@@ -103,6 +103,8 @@ pub struct ImageBox {
 pub enum Deco {
     Quad { bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, border: Option<(Pixels, Hsla)> },
     Text { origin: Point<Pixels>, line_height: Pixels, shaped: Rc<WrappedLine> },
+    /// An SVG from the bundled icon set (e.g. `icons/chevron-down.svg`).
+    Icon { bounds: Bounds<Pixels>, path: SharedString, color: Hsla },
 }
 
 #[derive(Clone, Debug)]
@@ -781,16 +783,32 @@ struct Pass<'a, 'w> {
     pending_images: bool,
     tables: Vec<(usize, Vec<Pixels>, Vec<Pixels>)>,
     code_tokens: HashMap<usize, Vec<(Range<usize>, safire_markdown::TokenKind)>>,
+    /// Lines hidden inside a folded callout (outer or nested).
+    folded_away: Vec<bool>,
 }
 
 pub fn layout_document(input: &LayoutInput, window: &mut Window, cx: &mut App, cache: &mut ShapeCache) -> DocLayout {
     cache.begin();
     let doc = input.doc;
-    let block_revealed = doc
+    let block_revealed: Vec<bool> = doc
         .blocks
         .iter()
         .map(|b| input.source || touches(&input.selection, &b.range))
         .collect();
+    // Each folded callout hides its body, unless the caret is inside it.
+    let mut folded_away = vec![false; doc.lines.len()];
+    if !input.source {
+        for (bi, block) in doc.blocks.iter().enumerate() {
+            if let BlockKind::Callout { fold, .. } = &block.kind
+                && !block_revealed[bi]
+                && callout_folded(*fold, &doc.lines[block.lines.start], input.folded)
+            {
+                for hidden in &mut folded_away[block.lines.start + 1..block.lines.end] {
+                    *hidden = true;
+                }
+            }
+        }
+    }
     let mut pass = Pass {
         input,
         window,
@@ -801,6 +819,7 @@ pub fn layout_document(input: &LayoutInput, window: &mut Window, cx: &mut App, c
         pending_images: false,
         tables: Vec::new(),
         code_tokens: HashMap::new(),
+        folded_away,
     };
 
     let mut lines: Vec<LineLayout> = Vec::with_capacity(doc.lines.len());
@@ -1155,19 +1174,8 @@ impl<'a, 'w> Pass<'a, 'w> {
         let block_kind = self.block_kind(line);
         let block_revealed = self.revealed(line);
 
-        // Collapsed callout bodies.
-        if !source
-            && let Some(BlockKind::Callout { .. }) = block_kind
-            && !block_revealed
-            && !matches!(line.kind, LineKind::CalloutHeader { .. })
-        {
-            let block = &doc.blocks[line.block.unwrap()];
-            let header = &doc.lines[block.lines.start];
-            let folded_default = matches!(&header.kind, LineKind::CalloutHeader { fold: Some('-'), .. });
-            let toggled = self.input.folded.contains(&header.range.start);
-            if folded_default != toggled {
-                return out;
-            }
+        if self.folded_away[ix] {
+            return out;
         }
 
         // Horizontal geometry shared by quotes / callouts.
@@ -1387,15 +1395,21 @@ impl<'a, 'w> Pass<'a, 'w> {
                     base.bold = true;
                     self.inline_decor(line, title, &mut decor);
                     if fold.is_some() {
-                        let folded_default = *fold == Some('-');
-                        let toggled = self.input.folded.contains(&line.range.start);
-                        let folded = folded_default != toggled;
-                        let chev_base = Base { color: color.opacity(0.8), bold: false, ..base };
-                        let chev = self.plain_box(if folded { "›" } else { "⌄" }, &chev_base, &[], point(px(0.), px(0.)));
-                        let cw = chev.width();
-                        let cx = width - px(CALLOUT_PAD_X) - cw - px(4.);
-                        let bounds = Bounds::new(point(cx - px(6.), pad_top), size(cw + px(12.), base.line_height));
-                        out.deco.push(Deco::Text { origin: point(cx, pad_top), line_height: base.line_height, shaped: chev });
+                        let folded = callout_folded(*fold, line, self.input.folded);
+                        if folded {
+                            // The header is all that shows: close the box under it.
+                            pad_bottom = px(CALLOUT_PAD_Y);
+                        }
+                        // Same icon at the same spot in both states, centred on the title.
+                        let s = (st.font_size * 0.95).round();
+                        let icon_x = width - px(CALLOUT_PAD_X) - s;
+                        let icon_y = pad_top + ((base.line_height - s) / 2.).round();
+                        out.deco.push(Deco::Icon {
+                            bounds: Bounds::new(point(icon_x, icon_y), size(s, s)),
+                            path: if folded { "icons/chevron-right.svg".into() } else { "icons/chevron-down.svg".into() },
+                            color: color.opacity(0.85),
+                        });
+                        let bounds = Bounds::new(point(icon_x - px(8.), pad_top), size(s + px(16.), base.line_height));
                         self.hits.push((ix, Hit { bounds, action: HitAction::ToggleCallout(line.range.start) }));
                     }
                 }
@@ -1991,6 +2005,12 @@ impl<'a, 'w> Pass<'a, 'w> {
         }
         decos
     }
+}
+
+/// Whether a callout starting at `header` is folded: `-` folds by default,
+/// and clicking the chevron flips that.
+fn callout_folded(fold: Option<char>, header: &Line, toggled: &HashSet<usize>) -> bool {
+    fold.is_some() && ((fold == Some('-')) != toggled.contains(&header.range.start))
 }
 
 fn line_end(doc: &Document, ix: usize) -> usize {

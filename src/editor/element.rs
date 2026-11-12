@@ -257,5 +257,9 @@ fn paint_deco(deco: &Deco, origin: Point<Pixels>, window: &mut Window, cx: &mut 
         Deco::Text { origin: o, line_height, shaped } => {
             let _ = shaped.paint(origin + *o, *line_height, TextAlign::Left, None, window, cx);
         }
+        Deco::Icon { bounds, path, color } => {
+            let b = Bounds::new(bounds.origin + origin, bounds.size);
+            let _ = window.paint_svg(b, path.clone(), None, gpui::TransformationMatrix::unit(), *color, cx);
+        }
     }
 }
