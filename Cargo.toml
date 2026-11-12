@@ -25,6 +25,8 @@ smallvec = "1"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+# GPUI's macOS text backend (patched below) for the font-smoothing level.
+gpui-pre-apple = "=0.3.12"
 
 [profile.dev]
 opt-level = 1
@@ -34,3 +36,9 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
+
+# GPUI's Apple backend with a configurable minimum font-smoothing level, so
+# dark text gets macOS's own stem darkening too (vendor/gpui-pre-apple,
+# search for "Safire patch"; settings::apply_text_rendering sets it).
+[patch.crates-io]
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }

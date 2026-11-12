@@ -284,6 +284,7 @@ fn main() {
         }
         cx.set_global(settings);
         settings::apply_theme(cx);
+        settings::apply_text_rendering();
         cx.set_menus(menus(false));
         macos::register_help_menu();
 

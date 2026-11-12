@@ -104,6 +104,20 @@ impl Settings {
     }
 }
 
+/// CoreGraphics font-smoothing level used for every text colour.
+///
+/// Stock macOS (and GPUI, which mirrors it) only smooths light text; dark text
+/// on a light background is drawn without any stem darkening and looks thin.
+/// Level 2 asks CoreGraphics for the same smoothing it applies to mid-grey
+/// text, which makes dark text noticeably more solid while staying native.
+const TEXT_SMOOTHING: u8 = 2;
+
+/// Push the smoothing level into GPUI's (patched) macOS text backend.
+pub fn apply_text_rendering() {
+    #[cfg(target_os = "macos")]
+    gpui_apple::MIN_GLYPH_DILATION.store(TEXT_SMOOTHING, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Apply the theme setting ("system" follows macOS).
 pub fn apply_theme(cx: &mut App) {
     match Settings::get(cx).theme.as_str() {

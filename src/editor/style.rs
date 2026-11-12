@@ -77,7 +77,9 @@ impl EditorStyle {
         let readable = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.readable_line_length);
         let theme = cx.theme();
         let dark = theme.is_dark();
-        let text = if dark { hsl(0., 0., 0.86) } else { hsl(0., 0., 0.13) };
+        // Near-black / near-white body text for maximum contrast (with the
+        // system smoothing from `settings::apply_text_rendering`).
+        let text = if dark { hsl(0., 0., 0.95) } else { hsl(0., 0., 0.04) };
         let accent = if dark { hsl(258., 0.88, 0.74) } else { hsl(258., 0.6, 0.55) };
         let syntax = if dark {
             Syntax {
