@@ -1,0 +1,1369 @@
+//! The Markdown editor: a custom GPUI element with Obsidian-style Live Preview.
+
+mod buffer;
+mod commands;
+mod element;
+pub mod layout;
+pub mod style;
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, UTF16Selection, Window, div, point,
+    prelude::FluentBuilder, px,
+};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use safire_markdown::Document;
+use unicode_segmentation::UnicodeSegmentation;
+
+pub use buffer::Selection;
+use buffer::{Buffer, EditKind};
+use element::EditorElement;
+use layout::{Bias, DocLayout, HitAction, ShapeCache};
+use style::EditorStyle;
+
+use crate::vault::VaultIndex;
+
+/// Space above the text for the inline title.
+pub const TITLE_TOP: f32 = 58.;
+pub const TITLE_HEIGHT: f32 = 48.;
+pub const TOP_INSET: f32 = TITLE_TOP + TITLE_HEIGHT + 14.;
+const SIDE_PAD: f32 = 56.;
+
+gpui_kit::actions!(
+    editor,
+    [
+        MoveLeft,
+        MoveRight,
+        MoveUp,
+        MoveDown,
+        MoveWordLeft,
+        MoveWordRight,
+        MoveLineStart,
+        MoveLineEnd,
+        MoveDocStart,
+        MoveDocEnd,
+        PageUp,
+        PageDown,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectLineStart,
+        SelectLineEnd,
+        SelectDocStart,
+        SelectDocEnd,
+        SelectPageUp,
+        SelectPageDown,
+        SelectAll,
+        Backspace,
+        Delete,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToLineStart,
+        DeleteToLineEnd,
+        Newline,
+        SoftNewline,
+        Tab,
+        Outdent,
+        Undo,
+        Redo,
+        Copy,
+        Cut,
+        Paste,
+        Bold,
+        Italic,
+        Strikethrough,
+        Highlight,
+        InlineCode,
+        InsertLink,
+        ToggleTask,
+        Heading0,
+        Heading1,
+        Heading2,
+        Heading3,
+        Heading4,
+        Heading5,
+        Heading6,
+        MoveLineUp,
+        MoveLineDown,
+        DuplicateLine,
+        DeleteLine,
+        InsertTable,
+        TableAddRow,
+        TableAddColumn,
+        TableDeleteRow,
+        TableDeleteColumn,
+        ToggleSourceMode,
+        Cancel,
+        ShowCharacterPalette,
+        Find,
+        FindNext,
+        FindPrevious,
+        CloseFind,
+    ]
+);
+
+pub fn init(cx: &mut App) {
+    let c = Some("Editor");
+    cx.bind_keys([
+        KeyBinding::new("left", MoveLeft, c),
+        KeyBinding::new("right", MoveRight, c),
+        KeyBinding::new("up", MoveUp, c),
+        KeyBinding::new("down", MoveDown, c),
+        KeyBinding::new("ctrl-b", MoveLeft, c),
+        KeyBinding::new("ctrl-f", MoveRight, c),
+        KeyBinding::new("ctrl-p", MoveUp, c),
+        KeyBinding::new("ctrl-n", MoveDown, c),
+        KeyBinding::new("alt-left", MoveWordLeft, c),
+        KeyBinding::new("alt-right", MoveWordRight, c),
+        KeyBinding::new("cmd-left", MoveLineStart, c),
+        KeyBinding::new("cmd-right", MoveLineEnd, c),
+        KeyBinding::new("home", MoveLineStart, c),
+        KeyBinding::new("end", MoveLineEnd, c),
+        KeyBinding::new("ctrl-a", MoveLineStart, c),
+        KeyBinding::new("ctrl-e", MoveLineEnd, c),
+        KeyBinding::new("cmd-up", MoveDocStart, c),
+        KeyBinding::new("cmd-down", MoveDocEnd, c),
+        KeyBinding::new("pageup", PageUp, c),
+        KeyBinding::new("pagedown", PageDown, c),
+        KeyBinding::new("shift-left", SelectLeft, c),
+        KeyBinding::new("shift-right", SelectRight, c),
+        KeyBinding::new("shift-up", SelectUp, c),
+        KeyBinding::new("shift-down", SelectDown, c),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, c),
+        KeyBinding::new("alt-shift-right", SelectWordRight, c),
+        KeyBinding::new("cmd-shift-left", SelectLineStart, c),
+        KeyBinding::new("cmd-shift-right", SelectLineEnd, c),
+        KeyBinding::new("shift-home", SelectLineStart, c),
+        KeyBinding::new("shift-end", SelectLineEnd, c),
+        KeyBinding::new("cmd-shift-up", SelectDocStart, c),
+        KeyBinding::new("cmd-shift-down", SelectDocEnd, c),
+        KeyBinding::new("shift-pageup", SelectPageUp, c),
+        KeyBinding::new("shift-pagedown", SelectPageDown, c),
+        KeyBinding::new("cmd-a", SelectAll, c),
+        KeyBinding::new("backspace", Backspace, c),
+        KeyBinding::new("shift-backspace", Backspace, c),
+        KeyBinding::new("ctrl-h", Backspace, c),
+        KeyBinding::new("delete", Delete, c),
+        KeyBinding::new("ctrl-d", Delete, c),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, c),
+        KeyBinding::new("alt-delete", DeleteWordRight, c),
+        KeyBinding::new("cmd-backspace", DeleteToLineStart, c),
+        KeyBinding::new("cmd-delete", DeleteToLineEnd, c),
+        KeyBinding::new("ctrl-k", DeleteToLineEnd, c),
+        KeyBinding::new("enter", Newline, c),
+        KeyBinding::new("shift-enter", SoftNewline, c),
+        KeyBinding::new("tab", Tab, c),
+        KeyBinding::new("shift-tab", Outdent, c),
+        KeyBinding::new("cmd-z", Undo, c),
+        KeyBinding::new("cmd-shift-z", Redo, c),
+        KeyBinding::new("cmd-c", Copy, c),
+        KeyBinding::new("cmd-x", Cut, c),
+        KeyBinding::new("cmd-v", Paste, c),
+        KeyBinding::new("cmd-b", Bold, c),
+        KeyBinding::new("cmd-i", Italic, c),
+        KeyBinding::new("cmd-shift-x", Strikethrough, c),
+        KeyBinding::new("cmd-shift-h", Highlight, c),
+        KeyBinding::new("cmd-shift-c", InlineCode, c),
+        KeyBinding::new("cmd-k", InsertLink, c),
+        KeyBinding::new("cmd-l", ToggleTask, c),
+        KeyBinding::new("cmd-enter", ToggleTask, c),
+        KeyBinding::new("cmd-0", Heading0, c),
+        KeyBinding::new("cmd-1", Heading1, c),
+        KeyBinding::new("cmd-2", Heading2, c),
+        KeyBinding::new("cmd-3", Heading3, c),
+        KeyBinding::new("cmd-4", Heading4, c),
+        KeyBinding::new("cmd-5", Heading5, c),
+        KeyBinding::new("cmd-6", Heading6, c),
+        KeyBinding::new("alt-up", MoveLineUp, c),
+        KeyBinding::new("alt-down", MoveLineDown, c),
+        KeyBinding::new("cmd-shift-d", DuplicateLine, c),
+        KeyBinding::new("cmd-shift-k", DeleteLine, c),
+        KeyBinding::new("cmd-e", ToggleSourceMode, c),
+        KeyBinding::new("escape", Cancel, c),
+        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, c),
+        KeyBinding::new("cmd-f", Find, Some("Editor || FindBar")),
+        KeyBinding::new("cmd-g", FindNext, Some("Editor || FindBar")),
+        KeyBinding::new("cmd-shift-g", FindPrevious, Some("Editor || FindBar")),
+        KeyBinding::new("escape", CloseFind, Some("FindBar")),
+    ]);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Live,
+    Source,
+}
+
+#[derive(Clone, Debug)]
+pub enum EditorEvent {
+    Edited,
+    Saved,
+    OpenNote(String),
+    TitleCommitted(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Char,
+    Word(usize, usize),
+    Line(usize, usize),
+}
+
+pub struct FindState {
+    pub input: Entity<InputState>,
+    pub matches: Vec<Range<usize>>,
+    pub current: usize,
+    _subscription: Subscription,
+}
+
+pub struct Completion {
+    /// Offset right after `[[`.
+    pub start: usize,
+    pub items: Vec<String>,
+    pub selected: usize,
+}
+
+pub struct Editor {
+    focus_handle: FocusHandle,
+    pub(crate) buffer: Buffer,
+    pub(crate) doc: Rc<Document>,
+    pub(crate) selection: Selection,
+    marked: Option<Range<usize>>,
+    goal_x: Option<Pixels>,
+    pub(crate) mode: Mode,
+    pub(crate) scroll_y: Pixels,
+    pub(crate) style: EditorStyle,
+    pub(crate) layout: Option<Rc<DocLayout>>,
+    layout_key: Option<LayoutKey>,
+    pub(crate) shape_cache: ShapeCache,
+    /// Element bounds and text column from the last prepaint.
+    pub(crate) bounds: Option<Bounds<Pixels>>,
+    pub(crate) column_x: Pixels,
+    pub(crate) column_width: Pixels,
+    pub(crate) autoscroll: bool,
+    pub(crate) cursor_visible: bool,
+    blink_epoch: usize,
+    drag: Option<DragMode>,
+    pub(crate) folded: HashSet<usize>,
+    pub(crate) completion: Option<Completion>,
+    pub(crate) index: Rc<VaultIndex>,
+    pub(crate) path: Option<PathBuf>,
+    title: Entity<InputState>,
+    save_task: Option<Task<()>>,
+    pub(crate) scrollbar_until: Option<Instant>,
+    pub(crate) find: Option<FindState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, PartialEq)]
+struct LayoutKey {
+    version: u64,
+    selection: Range<usize>,
+    marked: Option<Range<usize>>,
+    mode: Mode,
+    width: i32,
+    style_dark: bool,
+    folded: usize,
+}
+
+impl EventEmitter<EditorEvent> for Editor {}
+
+impl Focusable for Editor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Editor {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
+        let subscriptions = vec![cx.subscribe_in(&title, window, Self::on_title_event)];
+        let focus_handle = cx.focus_handle();
+        Self {
+            focus_handle,
+            buffer: Buffer::new(String::new()),
+            doc: Rc::new(safire_markdown::parse("")),
+            selection: Selection::default(),
+            marked: None,
+            goal_x: None,
+            mode: Mode::Live,
+            scroll_y: px(0.),
+            style: EditorStyle::from_theme(cx),
+            layout: None,
+            layout_key: None,
+            shape_cache: ShapeCache::default(),
+            bounds: None,
+            column_x: px(0.),
+            column_width: px(600.),
+            autoscroll: false,
+            cursor_visible: true,
+            blink_epoch: 0,
+            drag: None,
+            folded: HashSet::new(),
+            completion: None,
+            index: Rc::new(VaultIndex::default()),
+            path: None,
+            title,
+            save_task: None,
+            scrollbar_until: None,
+            find: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    // -- Document lifecycle -------------------------------------------------
+
+    pub fn open(&mut self, path: PathBuf, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(cx);
+        let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        self.path = Some(path);
+        self.buffer.reset(text);
+        self.reparse();
+        // Start below the frontmatter so properties open rendered.
+        let start = self
+            .doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b.kind, safire_markdown::BlockKind::Frontmatter) && b.range.start == 0)
+            .map(|b| (b.range.end + 1).min(self.buffer.len()))
+            .unwrap_or(0);
+        self.selection = Selection::caret(start);
+        self.marked = None;
+        self.goal_x = None;
+        self.scroll_y = px(0.);
+        self.folded.clear();
+        self.completion = None;
+        self.layout = None;
+        self.layout_key = None;
+        self.title.update(cx, |t, cx| t.set_value(title, window, cx));
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(cx);
+        self.path = None;
+        self.buffer.reset(String::new());
+        self.reparse();
+        self.selection = Selection::caret(0);
+        self.title.update(cx, |t, cx| t.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn path(&self) -> Option<&PathBuf> {
+        self.path.as_ref()
+    }
+
+    pub fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        self.path = Some(path);
+        self.title.update(cx, |t, cx| t.set_value(title, window, cx));
+        cx.notify();
+    }
+
+    pub fn reset_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.title.update(cx, |t, cx| t.set_value(title, window, cx));
+    }
+
+    pub fn text(&self) -> &str {
+        self.buffer.text()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.buffer.is_dirty()
+    }
+
+    /// Replace the text after an external change, keeping the caret nearby.
+    pub fn reload(&mut self, text: String, cx: &mut Context<Self>) {
+        if text == self.buffer.text() {
+            self.buffer.mark_saved();
+            return;
+        }
+        let caret = self.selection.head;
+        self.buffer.reset(text);
+        self.reparse();
+        self.selection = Selection::caret(self.buffer.clamp(caret));
+        cx.notify();
+    }
+
+    pub fn set_index(&mut self, index: Rc<VaultIndex>, cx: &mut Context<Self>) {
+        self.index = index;
+        self.layout_key = None;
+        cx.notify();
+    }
+
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.save_task = None;
+        if !self.buffer.is_dirty() {
+            return;
+        }
+        let Some(path) = self.path.clone() else { return };
+        match std::fs::write(&path, self.buffer.text()) {
+            Ok(()) => {
+                self.buffer.mark_saved();
+                cx.emit(EditorEvent::Saved);
+            }
+            Err(err) => eprintln!("safire: failed to save {}: {err}", path.display()),
+        }
+    }
+
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = this.update(cx, |editor, cx| editor.save(cx));
+        }));
+    }
+
+    fn reparse(&mut self) {
+        let started = Instant::now();
+        self.doc = Rc::new(safire_markdown::parse(self.buffer.text()));
+        if std::env::var_os("SAFIRE_TIMING").is_some() {
+            eprintln!("parse: {:.2} ms", started.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn focus_title(&self, window: &mut Window, cx: &mut App) {
+        self.title.update(cx, |t, cx| {
+            t.focus(window, cx);
+            t.select_all(window, cx);
+        });
+    }
+
+    // -- Editing primitives -------------------------------------------------
+
+    /// Apply edits (in current coordinates) and set the new selection.
+    pub(crate) fn apply(
+        &mut self,
+        edits: Vec<(Range<usize>, String)>,
+        selection: Selection,
+        kind: EditKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.path.is_none() {
+            return;
+        }
+        if edits.is_empty() {
+            self.set_selection(selection, cx);
+            return;
+        }
+        // Shift folded callout anchors.
+        if !self.folded.is_empty() {
+            let mut shifted = HashSet::new();
+            for &anchor in &self.folded {
+                let mut delta: isize = 0;
+                let mut dropped = false;
+                for (r, s) in &edits {
+                    if r.end <= anchor && !(r.start == anchor && r.is_empty()) {
+                        delta += s.len() as isize - r.len() as isize;
+                    } else if r.start < anchor && anchor < r.end {
+                        dropped = true;
+                    }
+                }
+                if !dropped {
+                    shifted.insert((anchor as isize + delta) as usize);
+                }
+            }
+            self.folded = shifted;
+        }
+        let before = self.selection;
+        self.buffer.edit(edits, before, selection, kind);
+        self.reparse();
+        self.selection = Selection::new(self.buffer.clamp(selection.anchor), self.buffer.clamp(selection.head));
+        self.marked = None;
+        self.goal_x = None;
+        self.autoscroll = true;
+        self.pause_blink(cx);
+        self.update_completion();
+        self.refresh_find(cx);
+        self.schedule_save(cx);
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
+    }
+
+    pub(crate) fn replace(&mut self, range: Range<usize>, text: &str, kind: EditKind, cx: &mut Context<Self>) {
+        let caret = range.start + text.len();
+        self.apply(vec![(range, text.to_string())], Selection::caret(caret), kind, cx);
+    }
+
+    pub(crate) fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        let selection = Selection::new(self.buffer.clamp(selection.anchor), self.buffer.clamp(selection.head));
+        if selection != self.selection {
+            self.selection = selection;
+            self.buffer.break_undo_group();
+        }
+        self.autoscroll = true;
+        self.pause_blink(cx);
+        self.update_completion();
+        cx.notify();
+    }
+
+    pub(crate) fn pause_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_visible = true;
+        self.blink_epoch += 1;
+        let epoch = self.blink_epoch;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(530)).await;
+                let keep = this
+                    .update(cx, |e, cx| {
+                        if e.blink_epoch != epoch {
+                            return false;
+                        }
+                        e.cursor_visible = !e.cursor_visible;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    // -- Layout -------------------------------------------------------------
+
+    pub(crate) fn ensure_layout(&mut self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let key = LayoutKey {
+            version: self.buffer.version(),
+            selection: self.selection.range(),
+            marked: self.marked.clone(),
+            mode: self.mode,
+            width: f32::from(width).round() as i32,
+            style_dark: self.style.dark,
+            folded: self.folded.iter().sum::<usize>() + self.folded.len(),
+        };
+        if self.layout.is_some() && self.layout_key.as_ref() == Some(&key) {
+            return;
+        }
+        let input = layout::LayoutInput {
+            text: self.buffer.text(),
+            doc: &self.doc,
+            selection: self.selection.range(),
+            marked: self.marked.clone(),
+            source: self.mode == Mode::Source,
+            width,
+            style: &self.style,
+            folded: &self.folded,
+            resolver: &*self.index,
+        };
+        let started = Instant::now();
+        let layout = layout::layout_document(&input, window, cx, &mut self.shape_cache);
+        if std::env::var_os("SAFIRE_TIMING").is_some() {
+            eprintln!("layout: {:.2} ms ({} lines)", started.elapsed().as_secs_f64() * 1000., layout.lines.len());
+        }
+        let pending = layout.pending_images;
+        self.layout = Some(Rc::new(layout));
+        self.layout_key = if pending { None } else { Some(key) };
+    }
+
+    pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let line = self.buffer.line_of(self.selection.head);
+        layout.caret_bounds(line, self.selection.head)
+    }
+
+    pub(crate) fn max_scroll(&self) -> Pixels {
+        let Some(bounds) = self.bounds else { return px(0.) };
+        let Some(layout) = &self.layout else { return px(0.) };
+        let content = px(TOP_INSET) + layout.height + bounds.size.height * 0.4;
+        (content - bounds.size.height).max(px(0.))
+    }
+
+    /// Point in window coordinates → point relative to the text column.
+    fn to_column(&self, p: Point<Pixels>) -> Point<Pixels> {
+        let top = self.bounds.map(|b| b.top()).unwrap_or(px(0.));
+        point(p.x - self.column_x, p.y - top - px(TOP_INSET) + self.scroll_y)
+    }
+
+    fn offset_at_point(&self, p: Point<Pixels>, bias: Bias) -> Option<usize> {
+        let layout = self.layout.as_ref()?;
+        Some(layout.offset_at(self.to_column(p), bias))
+    }
+
+    // -- Mouse --------------------------------------------------------------
+
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        let local = self.to_column(event.position);
+        if event.click_count == 1
+            && !event.modifiers.shift
+            && let Some(layout) = &self.layout
+            && let Some(hit) = layout.hits.iter().find(|h| h.bounds.contains(&local)).cloned()
+        {
+            self.perform_hit(hit.action, event.modifiers.platform, cx);
+            return;
+        }
+        let Some(offset) = self.offset_at_point(event.position, Bias::Right) else { return };
+        if event.modifiers.platform && event.click_count == 1
+            && let Some(action) = self.link_at(offset) {
+                self.perform_hit(action, true, cx);
+                return;
+            }
+        match event.click_count {
+            2 => {
+                let (a, b) = self.word_at(offset);
+                self.drag = Some(DragMode::Word(a, b));
+                self.set_selection(Selection::new(a, b), cx);
+            }
+            n if n >= 3 => {
+                let line = self.buffer.line_of(offset);
+                let r = self.buffer.line_range(line);
+                let end = (r.end + 1).min(self.buffer.len());
+                self.drag = Some(DragMode::Line(r.start, end));
+                self.set_selection(Selection::new(r.start, end), cx);
+            }
+            _ => {
+                self.drag = Some(DragMode::Char);
+                if event.modifiers.shift {
+                    self.set_selection(Selection::new(self.selection.anchor, offset), cx);
+                } else {
+                    self.set_selection(Selection::caret(offset), cx);
+                }
+            }
+        }
+    }
+
+    fn on_right_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        if let Some(offset) = self.offset_at_point(event.position, Bias::Right) {
+            let r = self.selection.range();
+            if !(r.start <= offset && offset <= r.end && !r.is_empty()) {
+                self.set_selection(Selection::caret(offset), cx);
+            }
+        }
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else { return };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        // Scroll while dragging past the top or bottom edge.
+        if let Some(bounds) = self.bounds {
+            let edge = px(24.);
+            let dy = if event.position.y < bounds.top() + edge {
+                event.position.y - (bounds.top() + edge)
+            } else if event.position.y > bounds.bottom() - edge {
+                event.position.y - (bounds.bottom() - edge)
+            } else {
+                px(0.)
+            };
+            if dy != px(0.) {
+                self.scroll_y = (self.scroll_y + dy * 0.5).clamp(px(0.), self.max_scroll());
+            }
+        }
+        let Some(offset) = self.offset_at_point(event.position, Bias::Right) else { return };
+        let selection = match drag {
+            DragMode::Char => Selection::new(self.selection.anchor, offset),
+            DragMode::Word(a, b) => {
+                let (wa, wb) = self.word_at(offset);
+                if offset < a { Selection::new(b, wa) } else { Selection::new(a, wb.max(b)) }
+            }
+            DragMode::Line(a, b) => {
+                let line = self.buffer.line_of(offset);
+                let r = self.buffer.line_range(line);
+                if offset < a { Selection::new(b, r.start) } else { Selection::new(a, (r.end + 1).min(self.buffer.len())) }
+            }
+        };
+        self.set_selection(selection, cx);
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.drag = None;
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(self.style.line_height);
+        let max = self.max_scroll();
+        let next = (self.scroll_y - delta.y).clamp(px(0.), max);
+        if next != self.scroll_y {
+            self.scroll_y = next;
+            self.scrollbar_until = Some(Instant::now() + Duration::from_millis(900));
+            cx.notify();
+            let until = self.scrollbar_until;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(950)).await;
+                let _ = this.update(cx, |e, cx| {
+                    if e.scrollbar_until == until {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.stop_propagation();
+    }
+
+    fn perform_hit(&mut self, action: HitAction, _cmd: bool, cx: &mut Context<Self>) {
+        match action {
+            HitAction::ToggleTask(at) => {
+                let state = self.buffer.text().as_bytes().get(at + 1).copied();
+                let new = if state == Some(b' ') { "x" } else { " " };
+                let sel = self.selection;
+                self.apply(vec![(at + 1..at + 2, new.into())], sel, EditKind::Other, cx);
+                self.autoscroll = false;
+            }
+            HitAction::OpenNote(target) => cx.emit(EditorEvent::OpenNote(target)),
+            HitAction::OpenUrl(url) => cx.open_url(&url),
+            HitAction::ToggleCallout(anchor) => {
+                if !self.folded.remove(&anchor) {
+                    self.folded.insert(anchor);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// The link (wikilink, markdown link or URL) under a buffer offset.
+    fn link_at(&self, offset: usize) -> Option<HitAction> {
+        use safire_markdown::InlineKind as K;
+        let line = self.doc.lines.get(self.buffer.line_of(offset))?;
+        let inline = line
+            .inlines
+            .iter()
+            .filter(|i| i.range.start <= offset && offset <= i.range.end)
+            .find(|i| matches!(i.kind, K::WikiLink { .. } | K::Link { .. } | K::Autolink { .. } | K::Url { .. }))?;
+        Some(match &inline.kind {
+            K::WikiLink { target, .. } => HitAction::OpenNote(target.clone()),
+            K::Link { url } if !url.contains("://") => HitAction::OpenNote(url.trim_end_matches(".md").replace("%20", " ")),
+            K::Link { url } | K::Autolink { url } | K::Url { url } => HitAction::OpenUrl(url.clone()),
+            _ => return None,
+        })
+    }
+
+    fn on_drop_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self
+            .offset_at_point(window.mouse_position(), Bias::Right)
+            .unwrap_or(self.selection.head);
+        let mut links = Vec::new();
+        for path in paths.paths() {
+            let Some(name) = self.index.import_file(path) else { continue };
+            let is_note = name.ends_with(".md");
+            let label = name.trim_end_matches(".md");
+            links.push(if is_note { format!("[[{label}]]") } else { format!("![[{name}]]") });
+        }
+        if links.is_empty() {
+            return;
+        }
+        let text = links.join("\n");
+        window.focus(&self.focus_handle, cx);
+        self.replace(at..at, &text, EditKind::Other, cx);
+    }
+
+    pub(crate) fn word_at(&self, offset: usize) -> (usize, usize) {
+        let line = self.buffer.line_of(offset);
+        let r = self.buffer.line_range(line);
+        let text = self.buffer.slice(r.clone());
+        let local = offset - r.start;
+        for (start, word) in text.split_word_bound_indices() {
+            let end = start + word.len();
+            if local >= start && local < end || (local == end && end == text.len()) {
+                if word.chars().all(char::is_whitespace) && local > 0 {
+                    continue;
+                }
+                return (r.start + start, r.start + end);
+            }
+        }
+        (offset, offset)
+    }
+
+    // -- Title --------------------------------------------------------------
+
+    fn on_title_event(&mut self, state: &Entity<InputState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            InputEvent::PressEnter { .. } => {
+                let value = state.read(cx).value().to_string();
+                cx.emit(EditorEvent::TitleCommitted(value));
+                window.focus(&self.focus_handle, cx);
+                self.set_selection(Selection::caret(0), cx);
+            }
+            InputEvent::Blur => {
+                let value = state.read(cx).value().to_string();
+                cx.emit(EditorEvent::TitleCommitted(value));
+            }
+            _ => {}
+        }
+    }
+
+    // -- Completion ---------------------------------------------------------
+
+    pub(crate) fn update_completion(&mut self) {
+        let head = self.selection.head;
+        if !self.selection.is_empty() {
+            self.completion = None;
+            return;
+        }
+        let line = self.buffer.line_of(head);
+        let r = self.buffer.line_range(line);
+        let before = &self.buffer.text()[r.start..head];
+        let Some(open) = before.rfind("[[") else {
+            self.completion = None;
+            return;
+        };
+        let query = &before[open + 2..];
+        if query.contains("]]") || query.contains('|') || query.contains('#') {
+            self.completion = None;
+            return;
+        }
+        let start = r.start + open + 2;
+        let items = self.index.complete(query, 8);
+        if items.is_empty() {
+            self.completion = None;
+            return;
+        }
+        let selected = self
+            .completion
+            .as_ref()
+            .filter(|c| c.start == start)
+            .map(|c| c.selected.min(items.len() - 1))
+            .unwrap_or(0);
+        self.completion = Some(Completion { start, items, selected });
+    }
+
+    pub(crate) fn accept_completion(&mut self, ix: Option<usize>, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.completion.take() else { return false };
+        let Some(name) = c.items.get(ix.unwrap_or(c.selected)).cloned() else { return false };
+        let head = self.selection.head;
+        let rest = &self.buffer.text()[head..];
+        let close = if rest.starts_with("]]") { 2 } else { 0 };
+        let insert = if close == 2 { name.clone() } else { format!("{name}]]") };
+        let caret = c.start + name.len() + 2;
+        self.apply(vec![(c.start..head, insert)], Selection::caret(caret), EditKind::Other, cx);
+        self.completion = None;
+        true
+    }
+
+    fn render_completion(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let c = self.completion.as_ref()?;
+        let caret = self.caret_bounds()?;
+        let theme = cx.theme();
+        let popup_h = px(31. * c.items.len() as f32 + 10.);
+        let view_h = self.bounds.map(|b| b.size.height).unwrap_or(px(800.));
+        let below = caret.bottom() + px(TOP_INSET) - self.scroll_y + px(6.);
+        let top = if below + popup_h > view_h - px(8.) {
+            caret.top() + px(TOP_INSET) - self.scroll_y - popup_h - px(6.)
+        } else {
+            below
+        };
+        let left = caret.left() + self.column_x - self.bounds.map(|b| b.left()).unwrap_or(px(0.)) - px(8.);
+        let accent = self.style.accent_soft;
+        let entity = cx.entity();
+        Some(
+            div()
+                .absolute()
+                .top(top)
+                .left(left)
+                .w(px(300.))
+                .py_1()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_lg()
+                .text_size(px(13.))
+                .children(c.items.iter().enumerate().map(|(i, item)| {
+                    let entity = entity.clone();
+                    div()
+                        .id(i)
+                        .mx_1()
+                        .px_2()
+                        .py(px(5.))
+                        .rounded_md()
+                        .when(i == c.selected, |d| d.bg(accent))
+                        .child(SharedString::from(item.clone()))
+                        .on_click(move |_: &ClickEvent, _, cx| {
+                            entity.update(cx, |e, cx| {
+                                e.accept_completion(Some(i), cx);
+                            });
+                        })
+                })),
+        )
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = EditorStyle::from_theme(cx);
+        if style != self.style {
+            self.style = style;
+            self.layout_key = None;
+        }
+        let has_note = self.path.is_some();
+        let left = self.column_x - self.bounds.map(|b| b.left()).unwrap_or(px(0.));
+        let title_color = self.style.text;
+        let completion = self.render_completion(cx);
+        let find_bar = self.render_find(cx);
+        let _ = window;
+
+        let body = div()
+            .id("editor-body")
+            .key_context("Editor")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .cursor(CursorStyle::IBeam)
+            .on_action(cx.listener(Self::move_left))
+            .on_action(cx.listener(Self::move_right))
+            .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::move_down))
+            .on_action(cx.listener(Self::move_word_left))
+            .on_action(cx.listener(Self::move_word_right))
+            .on_action(cx.listener(Self::move_line_start))
+            .on_action(cx.listener(Self::move_line_end))
+            .on_action(cx.listener(Self::move_doc_start))
+            .on_action(cx.listener(Self::move_doc_end))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_line_start))
+            .on_action(cx.listener(Self::select_line_end))
+            .on_action(cx.listener(Self::select_doc_start))
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(Self::select_page_up))
+            .on_action(cx.listener(Self::select_page_down))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_line_start))
+            .on_action(cx.listener(Self::delete_to_line_end))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::soft_newline))
+            .on_action(cx.listener(Self::tab))
+            .on_action(cx.listener(Self::outdent))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::bold))
+            .on_action(cx.listener(Self::italic))
+            .on_action(cx.listener(Self::strikethrough))
+            .on_action(cx.listener(Self::highlight))
+            .on_action(cx.listener(Self::inline_code))
+            .on_action(cx.listener(Self::insert_link))
+            .on_action(cx.listener(Self::toggle_task))
+            .on_action(cx.listener(|e, _: &Heading0, w, cx| e.set_heading(0, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading1, w, cx| e.set_heading(1, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading2, w, cx| e.set_heading(2, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading3, w, cx| e.set_heading(3, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading4, w, cx| e.set_heading(4, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading5, w, cx| e.set_heading(5, w, cx)))
+            .on_action(cx.listener(|e, _: &Heading6, w, cx| e.set_heading(6, w, cx)))
+            .on_action(cx.listener(Self::move_line_up))
+            .on_action(cx.listener(Self::move_line_down))
+            .on_action(cx.listener(Self::duplicate_line))
+            .on_action(cx.listener(Self::delete_line))
+            .on_action(cx.listener(Self::insert_table))
+            .on_action(cx.listener(Self::table_add_row))
+            .on_action(cx.listener(Self::table_add_column))
+            .on_action(cx.listener(Self::table_delete_row))
+            .on_action(cx.listener(Self::table_delete_column))
+            .on_action(cx.listener(Self::toggle_source_mode))
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::show_character_palette))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::find_next))
+            .on_action(cx.listener(Self::find_previous))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_drop(cx.listener(Self::on_drop_paths))
+            .child(EditorElement::new(cx.entity()))
+            .context_menu({
+                let in_table = self.in_table();
+                move |menu, _, _| {
+                    let mut menu = menu
+                        .menu("Cut", Box::new(Cut))
+                        .menu("Copy", Box::new(Copy))
+                        .menu("Paste", Box::new(Paste))
+                        .separator()
+                        .menu("Bold", Box::new(Bold))
+                        .menu("Italic", Box::new(Italic))
+                        .menu("Strikethrough", Box::new(Strikethrough))
+                        .menu("Highlight", Box::new(Highlight))
+                        .menu("Code", Box::new(InlineCode))
+                        .menu("Link", Box::new(InsertLink))
+                        .separator()
+                        .menu("Toggle checklist", Box::new(ToggleTask));
+                    if in_table {
+                        menu = menu
+                            .separator()
+                            .menu("Add row below", Box::new(TableAddRow))
+                            .menu("Add column after", Box::new(TableAddColumn))
+                            .menu("Delete row", Box::new(TableDeleteRow))
+                            .menu("Delete column", Box::new(TableDeleteColumn));
+                    } else {
+                        menu = menu.menu("Insert table", Box::new(InsertTable));
+                    }
+                    let _ = PopupMenuItem::separator;
+                    menu
+                }
+            });
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .on_scroll(cx.listener(Self::on_scroll))
+            .child(body)
+            .when(has_note, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(TITLE_TOP) - self.scroll_y)
+                        .left(left - px(1.))
+                        .w(self.column_width)
+                        .child(
+                            Input::new(&self.title)
+                                .appearance(false)
+                                .px_0()
+                                .h(px(TITLE_HEIGHT))
+                                .line_height(px(TITLE_HEIGHT))
+                                .text_size(px(30.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(title_color),
+                        ),
+                )
+            })
+            .children(completion)
+            .children(find_bar)
+    }
+}
+
+impl EntityInputHandler for Editor {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_from_utf16(&range_utf16);
+        actual_range.replace(self.range_to_utf16(&range));
+        Some(self.buffer.text()[range].to_string())
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.range_to_utf16(&self.selection.range()),
+            reversed: self.selection.reversed(),
+        })
+    }
+
+    fn set_selected_text_range(&mut self, range_utf16: Range<usize>, _: &mut Window, cx: &mut Context<Self>) {
+        let r = self.range_from_utf16(&range_utf16);
+        self.set_selection(Selection::new(r.start, r.end), cx);
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.buffer.text().encode_utf16().count())
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.as_ref().map(|r| self.range_to_utf16(r))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let explicit = range_utf16.as_ref().map(|r| self.range_from_utf16(r)).or(self.marked.clone());
+        self.marked = None;
+        match explicit {
+            Some(range) => self.replace(range, text, EditKind::Typing, cx),
+            None => self.type_text(text, window, cx),
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range_utf16
+            .as_ref()
+            .map(|r| self.range_from_utf16(r))
+            .or(self.marked.clone())
+            .unwrap_or(self.selection.range());
+        let start = range.start;
+        self.apply(vec![(range, text.to_string())], Selection::caret(start + text.len()), EditKind::Typing, cx);
+        self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        if let Some(sel) = new_selected_range_utf16 {
+            let base16 = self.offset_to_utf16(start);
+            let len16 = text.encode_utf16().count();
+            let a = self.offset_from_utf16(base16 + sel.start.min(len16));
+            let b = self.offset_from_utf16(base16 + sel.end.min(len16));
+            self.selection = Selection::new(a, b);
+        }
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let range = self.range_from_utf16(&range_utf16);
+        let layout = self.layout.as_ref()?;
+        let line = self.buffer.line_of(range.start);
+        let caret = layout.caret_bounds(line, range.start)?;
+        let origin = point(self.column_x, element_bounds.top() + px(TOP_INSET) - self.scroll_y);
+        Some(Bounds::new(caret.origin + origin, caret.size))
+    }
+
+    fn character_index_for_point(&mut self, p: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        let offset = self.offset_at_point(p, Bias::Right)?;
+        Some(self.offset_to_utf16(offset))
+    }
+}
+
+impl Editor {
+    fn offset_from_utf16(&self, offset: usize) -> usize {
+        let mut utf8 = 0;
+        let mut utf16 = 0;
+        for ch in self.buffer.text().chars() {
+            if utf16 >= offset {
+                break;
+            }
+            utf16 += ch.len_utf16();
+            utf8 += ch.len_utf8();
+        }
+        utf8
+    }
+
+    fn offset_to_utf16(&self, offset: usize) -> usize {
+        let offset = self.buffer.clamp(offset);
+        self.buffer.text()[..offset].encode_utf16().count()
+    }
+
+    fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
+        self.offset_to_utf16(r.start)..self.offset_to_utf16(r.end)
+    }
+
+    fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
+        self.offset_from_utf16(r.start)..self.offset_from_utf16(r.end)
+    }
+}
+
+pub(crate) fn side_padding() -> Pixels {
+    px(SIDE_PAD)
+}
+
+// -- Find in note -------------------------------------------------------------
+
+impl Editor {
+    fn open_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.buffer.slice(self.selection.range()).to_string();
+        let seed = (!selected.is_empty() && !selected.contains('\n')).then_some(selected);
+        if let Some(find) = &self.find {
+            let input = find.input.clone();
+            input.update(cx, |i, cx| {
+                if let Some(seed) = &seed {
+                    i.set_value(seed.clone(), window, cx);
+                }
+                i.focus(window, cx);
+                i.select_all(window, cx);
+            });
+            self.refresh_find(cx);
+            return;
+        }
+        let input = cx.new(|cx| {
+            let state = InputState::new(window, cx).placeholder("Find");
+            match &seed {
+                Some(seed) => state.default_value(seed.clone()),
+                None => state,
+            }
+        });
+        let sub = cx.subscribe_in(&input, window, |e: &mut Self, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                e.refresh_find(cx);
+                e.reveal_match(false, cx);
+            }
+            InputEvent::PressEnter { shift, .. } => {
+                if *shift {
+                    e.step_find(false, window, cx);
+                } else {
+                    e.step_find(true, window, cx);
+                }
+            }
+            _ => {}
+        });
+        input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        self.find = Some(FindState { input, matches: Vec::new(), current: 0, _subscription: sub });
+        self.refresh_find(cx);
+        self.reveal_match(false, cx);
+        cx.notify();
+    }
+
+    fn close_find(&mut self, _: &CloseFind, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = self.find.take()
+            && let Some(m) = find.matches.get(find.current)
+        {
+            self.selection = Selection::new(m.start, m.end);
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            self.open_find(&Find, window, cx);
+        }
+        self.step_find(true, window, cx);
+    }
+
+    fn find_previous(&mut self, _: &FindPrevious, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            self.open_find(&Find, window, cx);
+        }
+        self.step_find(false, window, cx);
+    }
+
+    pub(crate) fn refresh_find(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let query = find.input.read(cx).value().to_lowercase();
+        find.matches.clear();
+        if !query.is_empty() {
+            let text = self.buffer.text();
+            let lower = text.to_lowercase();
+            // Lowercasing can change byte lengths; only trust it when it doesn't.
+            if lower.len() == text.len() {
+                let mut at = 0;
+                while let Some(i) = lower[at..].find(&query) {
+                    let start = at + i;
+                    find.matches.push(start..start + query.len());
+                    at = start + query.len().max(1);
+                }
+            } else {
+                for (i, _) in text.match_indices(find.input.read(cx).value().as_ref()) {
+                    find.matches.push(i..i + query.len());
+                }
+            }
+        }
+        if find.current >= find.matches.len() {
+            find.current = 0;
+        }
+        cx.notify();
+    }
+
+    /// Select the first match at or after the caret (or the current one).
+    fn reveal_match(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        if find.matches.is_empty() {
+            return;
+        }
+        if !keep {
+            let caret = self.selection.range().start;
+            find.current = find.matches.iter().position(|m| m.start >= caret).unwrap_or(0);
+        }
+        let m = find.matches[find.current].clone();
+        self.selection = Selection::new(m.start, m.end);
+        self.autoscroll = true;
+        cx.notify();
+    }
+
+    fn step_find(&mut self, forward: bool, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let n = find.matches.len();
+        if n == 0 {
+            return;
+        }
+        let caret = self.selection.range();
+        let current = find.matches.get(find.current).cloned();
+        find.current = if current.as_ref() != Some(&caret) {
+            if forward {
+                find.matches.iter().position(|m| m.start >= caret.end).unwrap_or(0)
+            } else {
+                find.matches.iter().rposition(|m| m.end <= caret.start).unwrap_or(n - 1)
+            }
+        } else if forward {
+            (find.current + 1) % n
+        } else {
+            (find.current + n - 1) % n
+        };
+        self.reveal_match(true, cx);
+    }
+
+    fn render_find(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let find = self.find.as_ref()?;
+        let theme = cx.theme();
+        let count = if find.matches.is_empty() {
+            if find.input.read(cx).value().is_empty() { String::new() } else { "No results".into() }
+        } else {
+            format!("{} of {}", find.current + 1, find.matches.len())
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(12.))
+                .right(px(16.))
+                .key_context("FindBar")
+                .on_action(cx.listener(Self::close_find))
+                .on_action(cx.listener(Self::find_next))
+                .on_action(cx.listener(Self::find_previous))
+                .flex()
+                .items_center()
+                .gap_2()
+                .w(px(300.))
+                .pl_1()
+                .pr_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .child(div().flex_1().child(Input::new(&find.input).appearance(false).small()))
+                .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(SharedString::from(count))),
+        )
+    }
+}

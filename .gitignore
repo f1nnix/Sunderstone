@@ -1,5 +1,2 @@
-build/
-DerivedData/
-*.xcuserstate
-xcuserdata/
+target/
 .DS_Store
