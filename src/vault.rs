@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
 
+use crate::disk::{self, FileId, Stamp};
 use crate::editor::layout::Resolver;
 
 pub const NOTE_EXT: &str = "md";
@@ -15,6 +15,8 @@ pub struct Node {
     pub name: String,
     pub is_dir: bool,
     pub children: Vec<Node>,
+    /// Survives renames and moves, so folder state can follow them.
+    pub id: FileId,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +38,9 @@ pub struct VaultIndex {
     pub notes: Vec<NoteEntry>,
     /// Lowercase file name → path, for every file (notes and attachments).
     files: HashMap<String, PathBuf>,
+    /// File identity → current path, for notes and folders. Lets an open
+    /// note follow external renames and moves (including of its folder).
+    pub by_id: HashMap<FileId, PathBuf>,
 }
 
 impl Resolver for VaultIndex {
@@ -58,6 +63,11 @@ impl Resolver for VaultIndex {
 }
 
 impl VaultIndex {
+    /// The index of a vault with nothing in it.
+    pub fn empty(root: PathBuf) -> Self {
+        Self { root, ..Default::default() }
+    }
+
     pub fn resolve_note(&self, target: &str) -> Option<PathBuf> {
         let target = target.trim().trim_end_matches(".md");
         if target.is_empty() {
@@ -128,7 +138,7 @@ impl VaultIndex {
         }
         let dir = self.attachments_dir();
         std::fs::create_dir_all(&dir).ok()?;
-        let stamp = chrono_like_stamp();
+        let stamp = local_timestamp().replace(['-', ' ', '.'], "");
         let mut name = format!("Pasted image {stamp}.{ext}");
         let mut n = 1;
         while dir.join(&name).exists() {
@@ -140,25 +150,23 @@ impl VaultIndex {
     }
 }
 
-fn chrono_like_stamp() -> String {
+/// Local date and time as `2026-11-12 15.30.12` (safe in file names).
+pub fn local_timestamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_secs() as libc::time_t)
         .unwrap_or(0);
-    // Civil-from-days (UTC) without pulling in a date crate.
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}{m:02}{d:02}{:02}{:02}{:02}", rem / 3600, rem / 60 % 60, rem % 60)
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&secs, &mut tm) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
 }
 
 /// Subsequence match, case-insensitive. Higher is better.
@@ -209,10 +217,13 @@ impl Vault {
     }
 
     pub fn rescan(&mut self) -> VaultIndex {
-        let mut index = VaultIndex { root: self.root.clone(), ..Default::default() };
-        self.tree = scan_dir(&self.root, &self.root, &mut index).unwrap_or_default();
-        index.notes.sort_by_key(|n| n.rel.to_lowercase());
-        index
+        match scan(&self.root) {
+            Ok((tree, index)) => {
+                self.tree = tree;
+                index
+            }
+            Err(_) => VaultIndex { root: self.root.clone(), ..Default::default() },
+        }
     }
 
     pub fn first_note(&self) -> Option<PathBuf> {
@@ -267,7 +278,7 @@ impl Vault {
     }
 
     pub fn trash(&self, path: &Path) -> io::Result<()> {
-        trash::delete(path).map_err(io::Error::other)
+        disk::move_to_trash(path)
     }
 
     /// Rewrite `[[old]]`-style links in every note after a rename.
@@ -282,30 +293,16 @@ impl Vault {
         };
         let mut changed = Vec::new();
         for note in &index.notes {
-            let Ok(text) = std::fs::read_to_string(&note.path) else { continue };
-            if !re.is_match(&text) {
+            let Ok(file) = disk::read_note(&note.path) else { continue };
+            if file.lossy || !re.is_match(&file.text) {
                 continue;
             }
-            let replaced = re.replace_all(&text, |c: &regex::Captures| format!("{}{}{}", &c[1], new_stem, &c[2]));
-            if replaced != text && std::fs::write(&note.path, replaced.as_ref()).is_ok() {
+            let replaced = re.replace_all(&file.text, |c: &regex::Captures| format!("{}{}{}", &c[1], new_stem, &c[2]));
+            if replaced != file.text && disk::write_note(&note.path, &replaced, file.format).is_ok() {
                 changed.push(note.path.clone());
             }
         }
         changed
-    }
-
-    /// Watch the vault for external changes.
-    pub fn watch(&self) -> Option<(notify::RecommendedWatcher, Receiver<notify::Event>)> {
-        use notify::Watcher as _;
-        let (tx, rx) = channel();
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(event) = res {
-                let _ = tx.send(event);
-            }
-        })
-        .ok()?;
-        watcher.watch(&self.root, notify::RecursiveMode::Recursive).ok()?;
-        Some((watcher, rx))
     }
 }
 
@@ -332,40 +329,55 @@ fn is_hidden(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
-fn scan_dir(dir: &Path, root: &Path, index: &mut VaultIndex) -> io::Result<Vec<Node>> {
+/// Scan a vault folder into the sidebar tree and the link index. Runs on a
+/// background thread; only an unreadable root is an error.
+pub fn scan(root: &Path) -> io::Result<(Vec<Node>, VaultIndex)> {
+    let mut index = VaultIndex { root: root.to_path_buf(), ..Default::default() };
+    std::fs::read_dir(root)?;
+    let tree = scan_dir(root, root, &mut index);
+    index.notes.sort_by_key(|n| n.rel.to_lowercase());
+    Ok((tree, index))
+}
+
+fn scan_dir(dir: &Path, root: &Path, index: &mut VaultIndex) -> Vec<Node> {
     let mut nodes = Vec::new();
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
-    for entry in entries {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        // Unreadable folder (permissions, vanished mid-scan): skip it, keep the rest.
+        return nodes;
+    };
+    for entry in read.filter_map(|e| e.ok()) {
         let name = entry.file_name().to_string_lossy().to_string();
         if is_hidden(&name) {
             continue;
         }
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_dir() {
-            let has_any = std::fs::read_dir(&path).map(|mut d| d.next().is_some()).unwrap_or(false);
-            let children = scan_dir(&path, root, index)?;
-            // Hide folders that only hold attachments; keep empty folders
-            // (the user just created them).
-            if children.is_empty() && has_any {
+        // Follow symlinks to files; never descend into symlinked folders (cycles).
+        let meta = if ft.is_symlink() { std::fs::metadata(&path) } else { entry.metadata() };
+        let Ok(meta) = meta else { continue };
+        let id = Stamp::from_metadata(&meta).id();
+        if meta.is_dir() {
+            if ft.is_symlink() {
                 continue;
             }
-            nodes.push(Node { path, name, is_dir: true, children });
-        } else {
+            let children = scan_dir(&path, root, index);
+            index.by_id.insert(id, path.clone());
+            nodes.push(Node { path, name, is_dir: true, children, id });
+        } else if meta.is_file() {
             index.files.entry(name.to_lowercase()).or_insert_with(|| path.clone());
             let is_note = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(NOTE_EXT));
             if is_note {
                 let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let rel_path = path.strip_prefix(root).unwrap_or(&path).with_extension("");
                 let rel = rel_path.to_string_lossy().replace('\\', "/");
+                index.by_id.insert(id, path.clone());
                 index.notes.push(NoteEntry { stem_lower: stem.to_lowercase(), stem: stem.clone(), rel, path: path.clone() });
-                nodes.push(Node { path, name: stem, is_dir: false, children: Vec::new() });
+                nodes.push(Node { path, name: stem, is_dir: false, children: Vec::new(), id });
             }
         }
     }
     nodes.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(nodes)
+    nodes
 }
 
 #[cfg(test)]
@@ -380,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn stamp_shape() {
-        assert_eq!(chrono_like_stamp().len(), 14);
+    fn timestamp_shape() {
+        assert_eq!(local_timestamp().len(), 19);
     }
 }

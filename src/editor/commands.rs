@@ -13,7 +13,7 @@ use super::*;
 /// Shift an offset through edits given in pre-edit coordinates. An offset
 /// inside a replaced range moves to the end of the replacement; insertions
 /// exactly at the offset push it right.
-fn map_offset(offset: usize, edits: &[(Range<usize>, String)]) -> usize {
+pub(super) fn map_offset(offset: usize, edits: &[(Range<usize>, String)]) -> usize {
     let mut delta: isize = 0;
     for (r, s) in edits {
         if r.end <= offset {

@@ -2,6 +2,7 @@
 
 mod buffer;
 mod commands;
+mod disk_sync;
 mod element;
 pub mod layout;
 pub mod style;
@@ -26,6 +27,7 @@ use safire_markdown::Document;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use buffer::Selection;
+pub use disk_sync::{DiskStatus, SyncIssue};
 use buffer::{Buffer, EditKind};
 use element::EditorElement;
 use layout::{Bias, DocLayout, HitAction, ShapeCache};
@@ -224,6 +226,12 @@ pub enum EditorEvent {
     OpenNote(String),
     TitleCommitted(String),
     ModeChanged,
+    /// Open another file (e.g. a conflict copy) in the editor.
+    OpenPath(PathBuf),
+    /// The note was closed from inside the editor.
+    Closed,
+    /// The note's file is gone; the workspace should look for where it went.
+    FileMissing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,6 +284,8 @@ pub struct Editor {
     pub(crate) path: Option<PathBuf>,
     title: Entity<InputState>,
     save_task: Option<Task<()>>,
+    pub(crate) disk: disk_sync::DiskState,
+    pub(crate) issue: Option<SyncIssue>,
     pub(crate) scrollbar_until: Option<Instant>,
     pub(crate) find: Option<FindState>,
     _subscriptions: Vec<Subscription>,
@@ -331,6 +341,8 @@ impl Editor {
             path: None,
             title,
             save_task: None,
+            disk: Default::default(),
+            issue: None,
             scrollbar_until: None,
             find: None,
             _subscriptions: subscriptions,
@@ -339,11 +351,12 @@ impl Editor {
 
     // -- Document lifecycle -------------------------------------------------
 
-    pub fn open(&mut self, path: PathBuf, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, path: PathBuf, file: crate::disk::NoteFile, window: &mut Window, cx: &mut Context<Self>) {
         self.save(cx);
         let title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         self.path = Some(path);
-        self.buffer.reset(text);
+        self.set_disk_state(&file);
+        self.buffer.reset(file.text);
         self.reparse();
         // Start below the frontmatter so properties open rendered.
         let start = self
@@ -369,6 +382,8 @@ impl Editor {
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save(cx);
         self.path = None;
+        self.disk = Default::default();
+        self.issue = None;
         self.buffer.reset(String::new());
         self.reparse();
         self.selection = Selection::caret(0);
@@ -423,37 +438,10 @@ impl Editor {
     }
 
     /// Replace the text after an external change, keeping the caret nearby.
-    pub fn reload(&mut self, text: String, cx: &mut Context<Self>) {
-        if text == self.buffer.text() {
-            self.buffer.mark_saved();
-            return;
-        }
-        let caret = self.selection.head;
-        self.buffer.reset(text);
-        self.reparse();
-        self.selection = Selection::caret(self.buffer.clamp(caret));
-        cx.notify();
-    }
-
     pub fn set_index(&mut self, index: Rc<VaultIndex>, cx: &mut Context<Self>) {
         self.index = index;
         self.layout_key = None;
         cx.notify();
-    }
-
-    pub fn save(&mut self, cx: &mut Context<Self>) {
-        self.save_task = None;
-        if !self.buffer.is_dirty() {
-            return;
-        }
-        let Some(path) = self.path.clone() else { return };
-        match std::fs::write(&path, self.buffer.text()) {
-            Ok(()) => {
-                self.buffer.mark_saved();
-                cx.emit(EditorEvent::Saved);
-            }
-            Err(err) => eprintln!("safire: failed to save {}: {err}", path.display()),
-        }
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
@@ -463,7 +451,7 @@ impl Editor {
         }));
     }
 
-    fn reparse(&mut self) {
+    pub(crate) fn reparse(&mut self) {
         let started = Instant::now();
         self.doc = Rc::new(safire_markdown::parse(self.buffer.text()));
         if std::env::var_os("SAFIRE_TIMING").is_some() {
@@ -508,25 +496,7 @@ impl Editor {
             self.set_selection(selection, cx);
             return;
         }
-        // Shift folded callout anchors.
-        if !self.folded.is_empty() {
-            let mut shifted = HashSet::new();
-            for &anchor in &self.folded {
-                let mut delta: isize = 0;
-                let mut dropped = false;
-                for (r, s) in &edits {
-                    if r.end <= anchor && !(r.start == anchor && r.is_empty()) {
-                        delta += s.len() as isize - r.len() as isize;
-                    } else if r.start < anchor && anchor < r.end {
-                        dropped = true;
-                    }
-                }
-                if !dropped {
-                    shifted.insert((anchor as isize + delta) as usize);
-                }
-            }
-            self.folded = shifted;
-        }
+        self.shift_folded(&edits);
         let before = self.selection;
         self.buffer.edit(edits, before, selection, kind);
         self.reparse();
@@ -540,6 +510,29 @@ impl Editor {
         self.schedule_save(cx);
         cx.emit(EditorEvent::Edited);
         cx.notify();
+    }
+
+    /// Keep folded-callout anchors pointing at their headers through edits.
+    pub(crate) fn shift_folded(&mut self, edits: &[(Range<usize>, String)]) {
+        if self.folded.is_empty() {
+            return;
+        }
+        let mut shifted = HashSet::new();
+        for &anchor in &self.folded {
+            let mut delta: isize = 0;
+            let mut dropped = false;
+            for (r, s) in edits {
+                if r.end <= anchor && !(r.start == anchor && r.is_empty()) {
+                    delta += s.len() as isize - r.len() as isize;
+                } else if r.start < anchor && anchor < r.end {
+                    dropped = true;
+                }
+            }
+            if !dropped {
+                shifted.insert((anchor as isize + delta) as usize);
+            }
+        }
+        self.folded = shifted;
     }
 
     pub(crate) fn replace(&mut self, range: Range<usize>, text: &str, kind: EditKind, cx: &mut Context<Self>) {
@@ -649,6 +642,18 @@ impl Editor {
     // -- Mouse --------------------------------------------------------------
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The title bar is transparent: the strip above the note drags the
+        // window (overlays drawn there, like the find bar, get clicks first).
+        if let Some(bounds) = self.bounds
+            && event.position.y < bounds.top() + px(36.)
+        {
+            if event.click_count == 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+            return;
+        }
         window.focus(&self.focus_handle, cx);
         let local = self.to_column(event.position);
         if event.click_count == 1
@@ -989,6 +994,7 @@ impl Render for Editor {
         let title_height = self.style.title_height();
         let completion = self.render_completion(cx);
         let find_bar = self.render_find(cx);
+        let issue_bar = self.render_issue(cx);
         let _ = window;
 
         let body = div()
@@ -1162,6 +1168,7 @@ impl Render for Editor {
             })
             .children(completion)
             .children(find_bar)
+            .children(issue_bar)
     }
 }
 

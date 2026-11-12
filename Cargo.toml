@@ -20,10 +20,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 smallvec = "1"
+futures = "0.3"
+diffy = "0.5"
+similar = "3"
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSError", "NSFileManager", "NSPathUtilities"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
 # GPUI's macOS text backend (patched below) for the font-smoothing level.
 gpui-pre-apple = "=0.3.12"

@@ -1,6 +1,6 @@
 //! The file sidebar: folders and notes of the vault.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -13,6 +13,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
+use crate::disk::FileId;
 use crate::vault::Node;
 use crate::workspace::Workspace;
 
@@ -35,6 +36,9 @@ pub struct Sidebar {
     state: Entity<TreeState>,
     workspace: WeakEntity<Workspace>,
     expanded: HashSet<String>,
+    /// File identity → tree item id from the last scan, so folders renamed
+    /// or moved by other programs stay expanded.
+    known: HashMap<FileId, String>,
     active: Option<PathBuf>,
     renaming: Option<(PathBuf, Entity<InputState>)>,
     root: PathBuf,
@@ -56,6 +60,7 @@ impl Sidebar {
             state,
             workspace,
             expanded: HashSet::new(),
+            known: HashMap::new(),
             active: None,
             renaming: None,
             root: PathBuf::new(),
@@ -65,6 +70,22 @@ impl Sidebar {
 
     pub fn set_tree(&mut self, root: &Path, nodes: &[Node], cx: &mut Context<Self>) {
         self.root = root.to_path_buf();
+        fn follow(nodes: &[Node], known: &HashMap<FileId, String>, expanded: &mut HashSet<String>, next: &mut HashMap<FileId, String>) {
+            for n in nodes {
+                let id = item_id(n);
+                if let Some(old) = known.get(&n.id)
+                    && *old != id
+                    && expanded.remove(old)
+                {
+                    expanded.insert(id.clone());
+                }
+                next.insert(n.id, id);
+                follow(&n.children, known, expanded, next);
+            }
+        }
+        let mut next = HashMap::new();
+        follow(nodes, &self.known, &mut self.expanded, &mut next);
+        self.known = next;
         fn build(nodes: &[Node], expanded: &HashSet<String>) -> Vec<TreeItem> {
             nodes
                 .iter()

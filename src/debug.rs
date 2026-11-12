@@ -8,6 +8,8 @@
 //! * `action:editor::MakeUpperCase` — dispatch an action by name
 //! * `wait:MS` — pause
 //! * `dump` — print the note text to stdout between markers
+//! * `sh:COMMAND` — run a shell command (simulates other programs)
+//! * `state` — print the open note, unsaved/issue state, all notes and the text
 //! * `quit`
 
 use std::time::Duration;
@@ -149,6 +151,29 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                             e.scroll_y = gpui::px(arg.parse().unwrap_or(0.));
                             cx.notify();
                         });
+                    });
+                }
+                "sh" => {
+                    // Simulate another program touching the vault.
+                    let status = std::process::Command::new("/bin/sh").arg("-c").arg(&arg).status();
+                    if !status.is_ok_and(|s| s.success()) {
+                        eprintln!("safire script: sh failed: {arg}");
+                    }
+                }
+                "state" => {
+                    let ws = workspace.clone();
+                    cx.update(|cx| {
+                        let w = ws.read(cx);
+                        let e = w.editor().read(cx);
+                        println!(
+                            "STATE path={:?} dirty={} issue={:?} sel={:?}",
+                            e.path().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()),
+                            e.is_dirty(),
+                            e.issue,
+                            e.selection.range()
+                        );
+                        println!("NOTES {:?}", w.note_paths());
+                        println!("TEXT {:?}", e.text());
                     });
                 }
                 "dump" => {

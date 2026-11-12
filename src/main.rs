@@ -3,12 +3,15 @@
 extern crate gpui_kit as gpui;
 
 mod debug;
+mod disk;
 mod editor;
+mod merge;
 mod macos;
 mod settings;
 mod settings_window;
 mod sidebar;
 mod state;
+mod sync;
 mod vault;
 mod workspace;
 

@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use gpui::{
@@ -13,7 +12,9 @@ use gpui::{
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
-use crate::editor::{Editor, EditorEvent, Mode};
+use crate::disk;
+use crate::editor::{DiskStatus, Editor, EditorEvent, Mode};
+use crate::sync::{Signal, VaultWatcher};
 use crate::sidebar::Sidebar;
 use crate::state::AppState;
 use crate::vault::{Vault, VaultIndex};
@@ -117,7 +118,18 @@ pub struct Workspace {
     switcher: Option<Switcher>,
     /// Most recently run commands first.
     recent_commands: Vec<SharedString>,
-    watcher: Option<(notify::RecommendedWatcher, Receiver<notify::Event>)>,
+    // -- Keeping up with the disk --
+    watcher: Option<VaultWatcher>,
+    /// Receives watcher signals; replaced (and so cancelled) per vault.
+    watch_task: Option<gpui::Task<()>>,
+    /// A background rescan is running / another one was requested meanwhile.
+    scanning: bool,
+    rescan_again: bool,
+    /// The open note's file vanished; decide after the next rescan whether
+    /// it moved (follow it) or was deleted.
+    note_missing: bool,
+    /// The vault folder itself is gone (deleted, moved, unmounted).
+    root_missing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -142,14 +154,32 @@ impl Workspace {
             switcher: None,
             recent_commands: Vec::new(),
             watcher: None,
+            watch_task: None,
+            scanning: false,
+            rescan_again: false,
+            note_missing: false,
+            root_missing: false,
             _subscriptions: subscriptions,
         };
-        ws.start_watch_loop(window, cx);
+        // Coming back to the app: catch up with anything that changed meanwhile.
+        let activation = cx.observe_window_activation(window, |ws: &mut Self, window, cx| {
+            if window.is_window_active() {
+                ws.sync_open_note(window, cx);
+                ws.request_rescan(window, cx);
+            }
+        });
+        ws._subscriptions.push(activation);
+        ws.start_polling(window, cx);
         ws
     }
 
     pub fn editor(&self) -> &Entity<Editor> {
         &self.editor
+    }
+
+    /// Vault-relative paths of every note (debug harness).
+    pub fn note_paths(&self) -> Vec<String> {
+        self.index.notes.iter().map(|n| n.rel.clone()).collect()
     }
 
     // -- Vault --------------------------------------------------------------
@@ -159,7 +189,6 @@ impl Workspace {
         self.editor.update(cx, |e, cx| e.save(cx));
         let state = AppState::load();
         let last = state.last_note_for(&vault.root);
-        self.watcher = vault.watch();
         self.history.clear();
         self.history_ix = 0;
         self.vault = Some(vault);
@@ -169,6 +198,7 @@ impl Workspace {
             let root = v.root.clone();
             crate::settings::Settings::update(cx, |s| s.vault = Some(root));
         }
+        self.start_watching(window, cx);
         let target = open
             .map(|p| if p.is_absolute() { p } else { self.vault.as_ref().unwrap().root.join(p) })
             .filter(|p| p.is_file())
@@ -192,26 +222,53 @@ impl Workspace {
         }
     }
 
-    fn rescan(&mut self, cx: &mut Context<Self>) {
-        let Some(vault) = &mut self.vault else { return };
-        let index = vault.rescan();
-        self.set_index(index, cx);
+    // -- Keeping up with the disk ------------------------------------------
+    //
+    // Sources of truth, from fastest to slowest:
+    // 1. the OS watcher (FSEvents) signals that something changed;
+    // 2. a cheap stamp check of the open note every second;
+    // 3. a full background rescan every 10 s and on window activation.
+    // The watcher only triggers work; what changed is always read from disk.
+
+    fn start_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.watcher = None;
+        self.watch_task = None;
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let (watcher, mut rx) = match crate::sync::watch(&root) {
+            Ok(pair) => pair,
+            Err(err) => {
+                eprintln!("safire: can't watch {}: {err}; relying on polling", root.display());
+                return;
+            }
+        };
+        self.watcher = Some(watcher);
+        self.watch_task = Some(cx.spawn_in(window, async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(first) = rx.next().await {
+                // Let a burst of events (a save, a git checkout) settle.
+                cx.background_executor().timer(Duration::from_millis(60)).await;
+                let mut signals = vec![first];
+                while let Ok(signal) = rx.try_recv() {
+                    signals.push(signal);
+                }
+                if this.update_in(cx, |ws, window, cx| ws.on_signals(&signals, window, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
-    fn start_watch_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_polling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
+            let mut tick: u32 = 0;
             loop {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
+                cx.background_executor().timer(Duration::from_millis(1000)).await;
+                tick = tick.wrapping_add(1);
                 let alive = this
                     .update_in(cx, |ws, window, cx| {
-                        let mut changed = Vec::new();
-                        if let Some((_, rx)) = &ws.watcher {
-                            while let Ok(event) = rx.try_recv() {
-                                changed.extend(event.paths);
-                            }
-                        }
-                        if !changed.is_empty() {
-                            ws.on_fs_change(changed, window, cx);
+                        ws.sync_open_note(window, cx);
+                        if tick.is_multiple_of(10) || ws.watcher.is_none() {
+                            ws.request_rescan(window, cx);
                         }
                     })
                     .is_ok();
@@ -223,17 +280,172 @@ impl Workspace {
         .detach();
     }
 
-    fn on_fs_change(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        self.rescan(cx);
-        let current = self.editor.read(cx).path().cloned();
-        if let Some(current) = current {
-            if !current.exists() {
-                self.editor.update(cx, |e, cx| e.close(window, cx));
-                self.sidebar.update(cx, |s, cx| s.set_active(None, cx));
-            } else if paths.iter().any(|p| same_file(p, &current)) && !self.editor.read(cx).is_dirty()
-                && let Ok(text) = std::fs::read_to_string(&current) {
-                    self.editor.update(cx, |e, cx| e.reload(text, cx));
+    fn on_signals(&mut self, signals: &[Signal], window: &mut Window, cx: &mut Context<Self>) {
+        let structure = signals.iter().any(|s| matches!(s, Signal::Resync | Signal::Changed { structure: true }));
+        if signals.contains(&Signal::Resync) && self.watcher.is_some() {
+            // The watcher lost events; make sure it is still alive.
+            self.start_watching(window, cx);
+        }
+        self.sync_open_note(window, cx);
+        if structure {
+            self.request_rescan(window, cx);
+        }
+    }
+
+    /// Bring the open note up to date with its file (cheap if unchanged).
+    fn sync_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.read(cx).path().is_none() {
+            return;
+        }
+        let status = self.editor.update(cx, |e, cx| e.sync_with_disk(cx));
+        if status == DiskStatus::Missing && !self.note_missing {
+            // Renamed, moved or deleted: the next rescan tells which.
+            self.note_missing = true;
+            self.request_rescan(window, cx);
+        }
+    }
+
+    /// Rescan the vault on a background thread; coalesces overlapping requests.
+    fn request_rescan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scanning {
+            self.rescan_again = true;
+            return;
+        }
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        self.scanning = true;
+        let scan = cx.background_executor().spawn(async move { crate::vault::scan(&root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = scan.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.scanning = false;
+                match result {
+                    Ok((tree, index)) => {
+                        if std::mem::take(&mut ws.root_missing) {
+                            ws.start_watching(window, cx);
+                        }
+                        ws.apply_scan(tree, index, window, cx);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => ws.on_root_missing(window, cx),
+                    Err(err) => eprintln!("safire: vault scan failed: {err}"),
                 }
+                if std::mem::take(&mut ws.rescan_again) {
+                    ws.request_rescan(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The vault folder disappeared: show it empty and let the open note go
+    /// the way of any deleted file (closed, or kept with a banner if it has
+    /// unsaved changes). Polling brings everything back if it reappears.
+    fn on_root_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        if !self.root_missing {
+            eprintln!("safire: vault folder {} is gone", root.display());
+        }
+        self.root_missing = true;
+        self.watcher = None;
+        self.watch_task = None;
+        self.note_missing = self.editor.read(cx).path().is_some();
+        self.apply_scan(Vec::new(), VaultIndex::empty(root), window, cx);
+    }
+
+    /// Synchronous rescan, for changes the app itself just made.
+    fn rescan_now(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = &mut self.vault else { return };
+        let index = vault.rescan();
+        self.set_index(index, cx);
+    }
+
+    fn apply_scan(&mut self, tree: Vec<crate::vault::Node>, index: VaultIndex, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = &mut self.vault else { return };
+        if index.root != vault.root {
+            return; // A scan of a vault that is no longer open.
+        }
+        vault.tree = tree;
+        self.set_index(index, cx);
+        if self.note_missing {
+            self.resolve_missing_note(window, cx);
+        }
+    }
+
+    /// The open note's file is gone from its path. Follow it if it was
+    /// renamed or moved (same file identity, or the same text under the
+    /// same name elsewhere); otherwise treat it as deleted.
+    fn resolve_missing_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let Some(old) = editor.path().cloned() else {
+            self.note_missing = false;
+            return;
+        };
+        if old.is_file() {
+            self.note_missing = false;
+            self.sync_open_note(window, cx);
+            return;
+        }
+        let by_id = editor.file_id().and_then(|id| self.index.by_id.get(&id).cloned()).filter(|p| p.is_file());
+        let by_content = || {
+            let text = editor.disk_text();
+            let name = old.file_name()?;
+            let mut hits = self
+                .index
+                .notes
+                .iter()
+                .filter(|n| n.path.file_name() == Some(name))
+                .filter(|n| disk::read_note(&n.path).is_ok_and(|f| f.text == text));
+            let first = hits.next()?.path.clone();
+            hits.next().is_none().then_some(first)
+        };
+        let moved = by_id.or_else(by_content);
+        self.note_missing = false;
+        match moved {
+            Some(new_path) => {
+                self.follow_note(&old, &new_path, window, cx);
+                self.sync_open_note(window, cx);
+            }
+            None => {
+                let dirty = self.editor.read(cx).is_dirty();
+                if dirty {
+                    // Keep the unsaved text; the banner offers to save it again.
+                    self.editor.update(cx, |e, cx| e.mark_deleted(cx));
+                } else {
+                    self.editor.update(cx, |e, cx| e.close(window, cx));
+                    self.sidebar.update(cx, |s, cx| s.set_active(None, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Keep editing the open note at `new` (after a rename or move).
+    fn follow_note(&mut self, old: &Path, new: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let new = new.to_path_buf();
+        self.editor.update(cx, |e, cx| e.follow_move(new.clone(), window, cx));
+        self.sidebar.update(cx, |s, cx| s.set_active(Some(&new), cx));
+        // A moved folder moves everything below it.
+        let (old_dir, new_dir) = (old.parent().map(Path::to_path_buf), new.parent().map(Path::to_path_buf));
+        self.remap_history(old, &new);
+        if let (Some(od), Some(nd)) = (old_dir, new_dir)
+            && od != nd
+        {
+            self.remap_history(&od, &nd);
+        }
+        if let Some(vault) = &self.vault {
+            let mut s = AppState::load();
+            s.set_last_note(&vault.root, &new);
+            s.save();
+        }
+    }
+
+    /// Point history entries at `old` (or inside it) to `new`.
+    fn remap_history(&mut self, old: &Path, new: &Path) {
+        for h in &mut self.history {
+            if h == old {
+                *h = new.to_path_buf();
+            } else if let Ok(rest) = h.strip_prefix(old) {
+                *h = new.join(rest);
+            }
         }
     }
 
@@ -244,10 +456,11 @@ impl Workspace {
     }
 
     fn open_path_inner(&mut self, path: &Path, record: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let Ok(file) = disk::read_note(path) else { return };
         let path = path.to_path_buf();
+        self.note_missing = false;
         self.editor.update(cx, |e, cx| {
-            e.open(path.clone(), text, window, cx);
+            e.open(path.clone(), file, window, cx);
             e.focus(window, cx);
         });
         self.sidebar.update(cx, |s, cx| s.set_active(Some(&path), cx));
@@ -294,7 +507,7 @@ impl Workspace {
         }
         let path = dir.join(format!("{name}.md"));
         if std::fs::write(&path, "").is_ok() {
-            self.rescan(cx);
+            self.rescan_now(cx);
             self.open_path(&path, window, cx);
         }
     }
@@ -302,7 +515,7 @@ impl Workspace {
     pub fn new_note_in(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = &self.vault else { return };
         if let Ok(path) = vault.create_note(dir, "Untitled") {
-            self.rescan(cx);
+            self.rescan_now(cx);
             self.open_path(&path, window, cx);
             self.editor.update(cx, |e, cx| e.focus_title(window, cx));
         }
@@ -311,7 +524,7 @@ impl Workspace {
     pub fn new_folder_in(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = &self.vault else { return };
         if let Ok(path) = vault.create_folder(dir) {
-            self.rescan(cx);
+            self.rescan_now(cx);
             self.sidebar.update(cx, |s, cx| s.start_rename(path, window, cx));
         }
     }
@@ -330,7 +543,7 @@ impl Workspace {
                     let changed = vault.update_links(&self.index, &old_stem, &new_stem);
                     let _ = changed;
                 }
-                self.rescan(cx);
+                self.rescan_now(cx);
                 let current = self.editor.read(cx).path().cloned();
                 if let Some(current) = current {
                     let moved = if current == path {
@@ -340,20 +553,13 @@ impl Workspace {
                     } else {
                         None
                     };
-                    let target = moved.unwrap_or(current);
-                    if let Ok(text) = std::fs::read_to_string(&target) {
-                        self.editor.update(cx, |e, cx| {
-                            e.set_path(target.clone(), window, cx);
-                            e.reload(text, cx);
-                        });
-                        self.sidebar.update(cx, |s, cx| s.set_active(Some(&target), cx));
+                    if let Some(target) = moved {
+                        self.follow_note(&current, &target, window, cx);
                     }
-                    for h in &mut self.history {
-                        if h == path {
-                            *h = new_path.clone();
-                        }
-                    }
+                    // Link updates may have rewritten the open note too.
+                    self.sync_open_note(window, cx);
                 }
+                self.remap_history(path, &new_path);
             }
             Err(_) => {
                 self.editor.update(cx, |e, cx| e.reset_title(window, cx));
@@ -371,7 +577,7 @@ impl Workspace {
         if vault.trash(path).is_ok() {
             self.history.retain(|h| !h.starts_with(path));
             self.history_ix = self.history.len().saturating_sub(1);
-            self.rescan(cx);
+            self.rescan_now(cx);
             if is_current {
                 let next = self.history.last().cloned().or_else(|| self.vault.as_ref().and_then(|v| v.first_note()));
                 match next {
@@ -405,6 +611,16 @@ impl Workspace {
             EditorEvent::ModeChanged => {
                 let reading = self.editor.read(cx).mode() == Mode::Reading;
                 crate::rebuild_menus(reading, cx);
+            }
+            EditorEvent::OpenPath(path) => {
+                let path = path.clone();
+                self.request_rescan(window, cx);
+                self.open_path(&path, window, cx);
+            }
+            EditorEvent::Closed => self.sidebar.update(cx, |s, cx| s.set_active(None, cx)),
+            EditorEvent::FileMissing => {
+                self.note_missing = true;
+                self.request_rescan(window, cx);
             }
             EditorEvent::Edited | EditorEvent::Saved => {}
         }
@@ -457,18 +673,25 @@ impl Workspace {
     }
 
     fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
-        if self.history_ix > 0 {
+        // Skip notes that no longer exist.
+        while self.history_ix > 0 {
             self.history_ix -= 1;
             let p = self.history[self.history_ix].clone();
-            self.open_path_inner(&p, false, window, cx);
+            if p.is_file() {
+                self.open_path_inner(&p, false, window, cx);
+                return;
+            }
         }
     }
 
     fn go_forward(&mut self, _: &GoForward, window: &mut Window, cx: &mut Context<Self>) {
-        if self.history_ix + 1 < self.history.len() {
+        while self.history_ix + 1 < self.history.len() {
             self.history_ix += 1;
             let p = self.history[self.history_ix].clone();
-            self.open_path_inner(&p, false, window, cx);
+            if p.is_file() {
+                self.open_path_inner(&p, false, window, cx);
+                return;
+            }
         }
     }
 
@@ -709,9 +932,6 @@ impl Workspace {
     }
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || a.canonicalize().ok().as_deref() == b.canonicalize().ok().as_deref()
-}
 
 impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -788,23 +1008,6 @@ impl Render for Workspace {
                     .h_full()
                     .min_w_0()
                     .child(self.editor.clone())
-                    // Window drag strip above the text (the title bar is transparent).
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(36.))
-                            .on_mouse_down(MouseButton::Left, |e, window, cx| {
-                                if e.click_count == 2 {
-                                    window.titlebar_double_click();
-                                } else {
-                                    window.start_window_move();
-                                }
-                                cx.stop_propagation();
-                            }),
-                    )
                     .when(!has_note, |d| {
                         d.child(
                             v_flex()
