@@ -103,7 +103,6 @@ gpui_kit::actions!(
         TableAddColumn,
         TableDeleteRow,
         TableDeleteColumn,
-        ToggleSourceMode,
         Cancel,
         ShowCharacterPalette,
         Find,
@@ -197,7 +196,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-down", MoveLineDown, c),
         KeyBinding::new("cmd-shift-d", DuplicateLine, c),
         KeyBinding::new("cmd-shift-k", DeleteLine, c),
-        KeyBinding::new("cmd-shift-e", ToggleSourceMode, c),
         KeyBinding::new("cmd-e", UseSelectionForFind, c),
         KeyBinding::new("cmd-j", JumpToSelection, c),
         KeyBinding::new("alt-shift-cmd-v", PasteAndMatchStyle, c),
@@ -213,8 +211,10 @@ pub fn init(cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
-    Live,
-    Source,
+    /// Live Preview: markup appears around the caret.
+    Editing,
+    /// Rendered note: no caret, no editing, comments hidden.
+    Reading,
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +223,7 @@ pub enum EditorEvent {
     Saved,
     OpenNote(String),
     TitleCommitted(String),
+    ModeChanged,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -311,7 +312,7 @@ impl Editor {
             selection: Selection::default(),
             marked: None,
             goal_x: None,
-            mode: Mode::Live,
+            mode: if crate::settings::Settings::get(cx).opens_in_reading() { Mode::Reading } else { Mode::Editing },
             scroll_y: px(0.),
             style: EditorStyle::from_theme(cx),
             layout: None,
@@ -394,6 +395,23 @@ impl Editor {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         self.title.update(cx, |t, cx| t.set_value(title, window, cx));
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.completion = None;
+        self.marked = None;
+        self.layout_key = None;
+        window.focus(&self.focus_handle, cx);
+        cx.emit(EditorEvent::ModeChanged);
+        cx.notify();
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     pub fn text(&self) -> &str {
@@ -483,7 +501,7 @@ impl Editor {
         kind: EditKind,
         cx: &mut Context<Self>,
     ) {
-        if self.path.is_none() {
+        if self.path.is_none() || self.mode == Mode::Reading {
             return;
         }
         if edits.is_empty() {
@@ -584,9 +602,11 @@ impl Editor {
         let input = layout::LayoutInput {
             text: self.buffer.text(),
             doc: &self.doc,
-            selection: self.selection.range(),
+            // Reading view reveals nothing.
+            selection: if self.mode == Mode::Reading { usize::MAX..usize::MAX } else { self.selection.range() },
             marked: self.marked.clone(),
-            source: self.mode == Mode::Source,
+            source: false,
+            reading: self.mode == Mode::Reading,
             width,
             style: &self.style,
             folded: &self.folded,
@@ -964,6 +984,7 @@ impl Render for Editor {
         let has_note = self.path.is_some();
         let title_color = self.style.text;
         let title_size = self.style.title_size();
+        let reading = self.mode == Mode::Reading;
         let max_width = self.style.max_width;
         let title_height = self.style.title_height();
         let completion = self.render_completion(cx);
@@ -1039,7 +1060,6 @@ impl Render for Editor {
             .on_action(cx.listener(Self::table_add_column))
             .on_action(cx.listener(Self::table_delete_row))
             .on_action(cx.listener(Self::table_delete_column))
-            .on_action(cx.listener(Self::toggle_source_mode))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::open_find))
@@ -1063,7 +1083,11 @@ impl Render for Editor {
             .child(EditorElement::new(cx.entity()))
             .context_menu({
                 let in_table = self.in_table();
+                let reading = self.mode == Mode::Reading;
                 move |menu, _, _| {
+                    if reading {
+                        return menu.menu("Copy", Box::new(Copy)).menu("Select All", Box::new(SelectAll));
+                    }
                     let mut menu = menu
                         .menu("Cut", Box::new(Cut))
                         .menu("Copy", Box::new(Copy))
@@ -1124,6 +1148,7 @@ impl Render for Editor {
                         }))
                         .child(
                             Input::new(&self.title)
+                                .readonly(reading)
                                 .appearance(false)
                                 .px_0()
                                 .h(title_height)
@@ -1201,6 +1226,9 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.mode == Mode::Reading {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))

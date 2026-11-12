@@ -9,13 +9,11 @@ pub const BODY_FONT: &str = ".SystemUIFont";
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextScale(pub f32);
 
-impl gpui::Global for TextScale {}
-
 impl TextScale {
     pub const STEPS: [f32; 9] = [0.75, 0.85, 0.92, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75];
 
     pub fn current(cx: &App) -> f32 {
-        cx.try_global::<TextScale>().map(|s| s.0).unwrap_or(1.0)
+        cx.try_global::<crate::settings::Settings>().map(|s| s.text_scale).unwrap_or(1.0)
     }
 
     /// The next step up or down from `scale`.
@@ -76,6 +74,7 @@ fn hsl(h: f32, s: f32, l: f32) -> Hsla {
 impl EditorStyle {
     pub fn from_theme(cx: &App) -> Self {
         let scale = TextScale::current(cx);
+        let readable = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.readable_line_length);
         let theme = cx.theme();
         let dark = theme.is_dark();
         let text = if dark { hsl(0., 0., 0.86) } else { hsl(0., 0., 0.13) };
@@ -114,7 +113,7 @@ impl EditorStyle {
             scale,
             font_size: px(16. * scale),
             line_height: px((26. * scale).round()),
-            max_width: px(720. * scale.max(1.)),
+            max_width: if readable { px(720. * scale.max(1.)) } else { px(100_000.) },
             text,
             muted: text.opacity(0.38),
             faint: text.opacity(0.55),

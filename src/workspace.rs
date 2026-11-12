@@ -13,14 +13,28 @@ use gpui::{
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
-use crate::editor::{Editor, EditorEvent};
+use crate::editor::{Editor, EditorEvent, Mode};
 use crate::sidebar::Sidebar;
 use crate::state::AppState;
 use crate::vault::{Vault, VaultIndex};
 
 gpui_kit::actions!(
     workspace,
-    [NewNote, NewFolder, OpenFolder, QuickOpen, ToggleSidebar, GoBack, GoForward, RenameNote, DeleteNote, RevealInFinder, Save]
+    [
+        NewNote,
+        NewFolder,
+        OpenFolder,
+        QuickOpen,
+        CommandPalette,
+        ToggleSidebar,
+        ToggleReadingView,
+        GoBack,
+        GoForward,
+        RenameNote,
+        DeleteNote,
+        RevealInFinder,
+        Save
+    ]
 );
 
 pub fn init(cx: &mut App) {
@@ -32,6 +46,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-shift-n", NewFolder, None),
         KeyBinding::new("cmd-s", Save, None),
+        KeyBinding::new("cmd-p", CommandPalette, None),
+        KeyBinding::new("cmd-shift-p", CommandPalette, None),
+        KeyBinding::new("cmd-shift-e", ToggleReadingView, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("cmd-alt-left", GoBack, None),
@@ -45,10 +62,45 @@ pub fn init(cx: &mut App) {
 
 gpui_kit::actions!(switcher, [CloseSwitcher, SwitcherUp, SwitcherDown]);
 
+/// What the picker (⌘O notes, ⌘P commands) is listing.
+enum PickerKind {
+    Notes,
+    Commands(Vec<(SharedString, SharedString, Box<dyn gpui::Action>)>),
+}
+
 struct Switcher {
     input: Entity<InputState>,
     selected: usize,
+    kind: PickerKind,
     _subscription: Subscription,
+}
+
+enum PickerTarget {
+    Note(PathBuf),
+    Command(usize),
+}
+
+struct PickerRow {
+    title: String,
+    detail: String,
+    target: PickerTarget,
+}
+
+/// The main window's workspace, so other windows (Settings) can reach it.
+pub struct MainWindow {
+    pub window: gpui::AnyWindowHandle,
+    pub workspace: gpui::WeakEntity<Workspace>,
+}
+
+impl gpui::Global for MainWindow {}
+
+/// Open a vault in the main window (from Settings ▸ Vault ▸ Change…).
+pub fn open_vault_in_main_window(path: PathBuf, cx: &mut App) {
+    let Some(main) = cx.try_global::<MainWindow>() else { return };
+    let (window, workspace) = (main.window, main.workspace.clone());
+    let _ = window.update(cx, |_, window, cx| {
+        let _ = workspace.update(cx, |ws, cx| ws.open_vault(path, None, window, cx));
+    });
 }
 
 pub struct Workspace {
@@ -63,6 +115,8 @@ pub struct Workspace {
     history: Vec<PathBuf>,
     history_ix: usize,
     switcher: Option<Switcher>,
+    /// Most recently run commands first.
+    recent_commands: Vec<SharedString>,
     watcher: Option<(notify::RecommendedWatcher, Receiver<notify::Event>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -86,6 +140,7 @@ impl Workspace {
             history: Vec::new(),
             history_ix: 0,
             switcher: None,
+            recent_commands: Vec::new(),
             watcher: None,
             _subscriptions: subscriptions,
         };
@@ -109,12 +164,11 @@ impl Workspace {
         self.history_ix = 0;
         self.vault = Some(vault);
         self.set_index(index, cx);
-        let mut s = AppState::load();
         if let Some(v) = &self.vault {
-            s.last_vault = Some(v.root.clone());
             window.set_window_title(&v.name);
+            let root = v.root.clone();
+            crate::settings::Settings::update(cx, |s| s.vault = Some(root));
         }
-        s.save();
         let target = open
             .map(|p| if p.is_absolute() { p } else { self.vault.as_ref().unwrap().root.join(p) })
             .filter(|p| p.is_file())
@@ -127,7 +181,8 @@ impl Workspace {
         cx.notify();
     }
 
-    fn set_index(&mut self, index: VaultIndex, cx: &mut Context<Self>) {
+    fn set_index(&mut self, mut index: VaultIndex, cx: &mut Context<Self>) {
+        index.attachments_folder = crate::settings::Settings::get(cx).attachments_folder.clone();
         self.index = Rc::new(index);
         let index = self.index.clone();
         self.editor.update(cx, |e, cx| e.set_index(index, cx));
@@ -347,6 +402,10 @@ impl Workspace {
                     self.rename_path(&path, name, window, cx);
                 }
             }
+            EditorEvent::ModeChanged => {
+                let reading = self.editor.read(cx).mode() == Mode::Reading;
+                crate::rebuild_menus(reading, cx);
+            }
             EditorEvent::Edited | EditorEvent::Saved => {}
         }
     }
@@ -355,10 +414,12 @@ impl Workspace {
 
     fn new_note(&mut self, _: &NewNote, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = &self.vault else { return };
+        let in_current = crate::settings::Settings::get(cx).new_note_location == "current";
         let dir = self
             .editor
             .read(cx)
             .path()
+            .filter(|_| in_current)
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| vault.root.clone());
         self.new_note_in(&dir, window, cx);
@@ -430,11 +491,45 @@ impl Workspace {
     // -- Quick switcher -----------------------------------------------------
 
     fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
-        if self.switcher.is_some() {
+        self.open_picker(PickerKind::Notes, "Find a note…", window, cx);
+    }
+
+    fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+        let mut commands = Vec::new();
+        let os = cx.platform_info().os;
+        let keymap = cx.key_bindings();
+        for (name, action) in crate::command_list(cx) {
+            // First binding in any context (editor shortcuts included), as
+            // the menu bar shows them.
+            let shortcut = keymap
+                .borrow()
+                .bindings_for_action(&*action)
+                .next()
+                .map(|b| b.keystrokes().iter().map(|k| k.display(os).to_string()).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
+            commands.push((name, SharedString::from(shortcut), action));
+        }
+        let _ = &window;
+        self.open_picker(PickerKind::Commands(commands), "Type a command…", window, cx);
+    }
+
+    fn toggle_reading_view(&mut self, _: &ToggleReadingView, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |e, cx| {
+            let next = if e.mode() == Mode::Reading { Mode::Editing } else { Mode::Reading };
+            e.set_mode(next, window, cx);
+        });
+    }
+
+    fn open_picker(&mut self, kind: PickerKind, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let same = matches!(
+            (&self.switcher.as_ref().map(|s| &s.kind), &kind),
+            (Some(PickerKind::Notes), PickerKind::Notes) | (Some(PickerKind::Commands(_)), PickerKind::Commands(_))
+        );
+        if same {
             self.close_switcher(&CloseSwitcher, window, cx);
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find a note…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let sub = cx.subscribe_in(&input, window, |ws: &mut Self, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if let Some(s) = &mut ws.switcher {
@@ -446,36 +541,72 @@ impl Workspace {
             _ => {}
         });
         input.update(cx, |i, cx| i.focus(window, cx));
-        self.switcher = Some(Switcher { input, selected: 0, _subscription: sub });
+        self.switcher = Some(Switcher { input, selected: 0, kind, _subscription: sub });
         cx.notify();
     }
 
-    fn switcher_results(&self, cx: &App) -> Vec<(String, String, PathBuf)> {
+    fn switcher_results(&self, cx: &App) -> Vec<PickerRow> {
         let Some(s) = &self.switcher else { return Vec::new() };
         let query = s.input.read(cx).value().to_string();
-        self.index
-            .search(&query, 12)
-            .into_iter()
-            .map(|n| {
-                let folder = n.rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
-                (n.stem.clone(), folder, n.path.clone())
-            })
-            .collect()
+        match &s.kind {
+            PickerKind::Notes => self
+                .index
+                .search(&query, 12)
+                .into_iter()
+                .map(|n| PickerRow {
+                    title: n.stem.clone(),
+                    detail: n.rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default(),
+                    target: PickerTarget::Note(n.path.clone()),
+                })
+                .collect(),
+            PickerKind::Commands(commands) => {
+                let mut scored: Vec<(i32, usize)> = commands
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (name, _, _))| {
+                        // Match on the command name, then on "Menu: Command".
+                        let short = name.split_once(": ").map(|(_, n)| n).unwrap_or(name);
+                        let score = crate::vault::fuzzy_score(&query, short)
+                            .map(|s| s + 10)
+                            .max(crate::vault::fuzzy_score(&query, name))?;
+                        let recent = self.recent_commands.iter().position(|r| r == name);
+                        let boost = recent.map(|r| 1000 - r as i32 * 10).unwrap_or(0);
+                        Some((if query.is_empty() { boost } else { score + boost / 20 }, i))
+                    })
+                    .collect();
+                scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+                scored
+                    .into_iter()
+                    .take(50)
+                    .map(|(_, i)| PickerRow {
+                        title: commands[i].0.to_string(),
+                        detail: commands[i].1.to_string(),
+                        target: PickerTarget::Command(i),
+                    })
+                    .collect()
+            }
+        }
     }
 
     fn switcher_confirm(&mut self, ix: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.switcher else { return };
         let query = s.input.read(cx).value().trim().to_string();
         let selected = ix.unwrap_or(s.selected);
-        let results = self.switcher_results(cx);
-        self.switcher = None;
-        match results.get(selected) {
-            Some((_, _, path)) => {
-                let p = path.clone();
-                self.open_path(&p, window, cx);
+        let rows = self.switcher_results(cx);
+        let Some(s) = self.switcher.take() else { return };
+        match (rows.into_iter().nth(selected).map(|r| r.target), s.kind) {
+            (Some(PickerTarget::Note(path)), _) => self.open_path(&path, window, cx),
+            (Some(PickerTarget::Command(i)), PickerKind::Commands(mut commands)) => {
+                let (name, _, action) = commands.swap_remove(i);
+                self.recent_commands.retain(|r| *r != name);
+                self.recent_commands.insert(0, name);
+                self.recent_commands.truncate(8);
+                // Run it where the user was working: in the editor.
+                self.editor.update(cx, |e, cx| e.focus(window, cx));
+                window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
-            None if !query.is_empty() => self.open_link(&query, window, cx),
-            None => self.editor.update(cx, |e, cx| e.focus(window, cx)),
+            (None, PickerKind::Notes) if !query.is_empty() => self.open_link(&query, window, cx),
+            _ => self.editor.update(cx, |e, cx| e.focus(window, cx)),
         }
         cx.notify();
     }
@@ -506,6 +637,7 @@ impl Workspace {
         let theme = cx.theme();
         let results = self.switcher_results(cx);
         let query_empty = s.input.read(cx).value().is_empty();
+        let commands = matches!(s.kind, PickerKind::Commands(_));
         let selected = s.selected;
         let accent = theme.accent;
         let muted = theme.muted_foreground;
@@ -537,7 +669,7 @@ impl Workspace {
                         .child(div().px_2().py_1().child(Input::new(&s.input).appearance(false).large()))
                         .when(!results.is_empty(), |d| d.child(div().h(px(1.)).bg(theme.border)))
                         .child(
-                            v_flex().p_1().children(results.into_iter().enumerate().map(|(i, (name, folder, _))| {
+                            v_flex().id("picker-rows").p_1().max_h(px(360.)).overflow_y_scroll().children(results.into_iter().enumerate().map(|(i, row)| {
                                 let entity = entity.clone();
                                 h_flex()
                                     .id(i)
@@ -547,14 +679,15 @@ impl Workspace {
                                     .gap_2()
                                     .text_size(px(14.))
                                     .when(i == selected, |d| d.bg(accent))
-                                    .child(SharedString::from(name))
-                                    .child(div().text_size(px(12.)).text_color(muted).child(SharedString::from(folder)))
+                                    .when(commands, |d| d.justify_between())
+                                    .child(SharedString::from(row.title))
+                                    .child(div().text_size(px(12.)).text_color(muted).child(SharedString::from(row.detail)))
                                     .on_click(move |_: &ClickEvent, window, cx| {
                                         entity.update(cx, |ws, cx| ws.switcher_confirm(Some(i), window, cx));
                                     })
                             })),
                         )
-                        .when(query_empty && self.index.notes.is_empty(), |d| d.child(div().p_3().text_color(muted).child("No notes yet"))),
+                        .when(query_empty && !commands && self.index.notes.is_empty(), |d| d.child(div().p_3().text_color(muted).child("No notes yet"))),
                 ),
         )
     }
@@ -606,6 +739,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_folder))
             .on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::quick_open))
+            .on_action(cx.listener(Self::command_palette))
+            .on_action(cx.listener(Self::toggle_reading_view))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::go_back))
             .on_action(cx.listener(Self::go_forward))

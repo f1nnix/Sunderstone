@@ -44,6 +44,8 @@ pub struct LayoutInput<'a> {
     pub selection: Range<usize>,
     pub marked: Option<Range<usize>>,
     pub source: bool,
+    /// Reading view: also hides comments and block ids.
+    pub reading: bool,
     pub width: Pixels,
     pub style: &'a EditorStyle,
     pub folded: &'a HashSet<usize>,
@@ -946,8 +948,23 @@ impl<'a, 'w> Pass<'a, 'w> {
                     decor.replaces.push((inline.range.clone(), safire_markdown::render_tex(tex), vec![Layer::Math]));
                 }
             }
+            InlineKind::Comment if self.input.reading => {
+                // Drop one of the spaces around the comment so no gap is left.
+                let bytes = self.text().as_bytes();
+                let start = inline.range.start;
+                let space_before = start > 0 && bytes.get(start - 1) == Some(&b' ');
+                let space_after = bytes.get(inline.range.end) == Some(&b' ');
+                let start = if space_before && space_after { start - 1 } else { start };
+                decor.hides.push(start..inline.range.end);
+            }
             InlineKind::Comment => {
                 decor.spans.push((inline.range.clone(), Layer::Faint));
+            }
+            InlineKind::BlockId if self.input.reading => {
+                // Also hide the space in front of the id.
+                let start = inline.range.start.saturating_sub(1);
+                let start = if self.text().as_bytes().get(start) == Some(&b' ') { start } else { inline.range.start };
+                decor.hides.push(start..inline.range.end);
             }
             InlineKind::WikiLink { target, embed, .. } => {
                 let resolved = target.is_empty() || self.input.resolver.note_exists(target);
@@ -1455,6 +1472,9 @@ impl<'a, 'w> Pass<'a, 'w> {
                 decor.spans.push((line.range.clone(), Layer::Faint));
             }
             LineKind::CommentFence | LineKind::Comment => {
+                if self.input.reading {
+                    return out;
+                }
                 base.color = st.faint;
             }
             LineKind::FrontmatterFence => {

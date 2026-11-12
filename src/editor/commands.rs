@@ -112,7 +112,7 @@ impl Editor {
 
     fn snap(&self, offset: usize, forward: bool) -> usize {
         match &self.layout {
-            Some(layout) if self.mode == Mode::Live => {
+            Some(layout) if self.mode == Mode::Editing => {
                 layout.snap(offset, forward, self.buffer.line_of(offset))
             }
             _ => offset,
@@ -226,7 +226,7 @@ impl Editor {
             tb.map.to_buffer(d, Bias::Left).min(line_range.end).max(offset.min(line_range.end))
         } else {
             let start = tb.map.to_buffer(starts[row], Bias::Right).max(line_range.start);
-            if self.mode == Mode::Live
+            if self.mode == Mode::Editing
                 && row == 0
                 && start == offset
                 && let Some(list) = &self.line(line_ix).list
@@ -252,7 +252,25 @@ impl Editor {
     pub(super) fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.horizontal(true, true, cx);
     }
+    /// Reading view has no caret: navigation keys scroll instead.
+    fn reading_scroll(&mut self, delta: Pixels, cx: &mut Context<Self>) -> bool {
+        if self.mode != Mode::Reading {
+            return false;
+        }
+        self.scroll_y = (self.scroll_y + delta).clamp(px(0.), self.max_scroll());
+        cx.notify();
+        true
+    }
+
+    fn page_height(&self) -> Pixels {
+        self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.))
+    }
+
     pub(super) fn move_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.style.line_height * 2.;
+        if self.reading_scroll(-line, cx) {
+            return;
+        }
         if let Some(c) = &mut self.completion {
             c.selected = c.selected.checked_sub(1).unwrap_or(c.items.len() - 1);
             cx.notify();
@@ -273,6 +291,10 @@ impl Editor {
         !layout.lines.iter().any(|l| l.y + l.height <= row_top && l.height > px(0.5) && (l.text.is_some() || l.cells.iter().any(|c| c.editable)))
     }
     pub(super) fn move_down(&mut self, _: &MoveDown, _: &mut Window, cx: &mut Context<Self>) {
+        let line = self.style.line_height * 2.;
+        if self.reading_scroll(line, cx) {
+            return;
+        }
         if let Some(c) = &mut self.completion {
             c.selected = (c.selected + 1) % c.items.len();
             cx.notify();
@@ -287,10 +309,16 @@ impl Editor {
         let _ = self.vertical(true, true, px(0.), cx);
     }
     pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_scroll(-self.page_height(), cx) {
+            return;
+        }
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
         let _ = self.vertical(false, false, h, cx);
     }
     pub(super) fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_scroll(self.page_height(), cx) {
+            return;
+        }
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
         let _ = self.vertical(true, false, h, cx);
     }
@@ -335,9 +363,15 @@ impl Editor {
         self.move_to(t, true, cx);
     }
     pub(super) fn move_doc_start(&mut self, _: &MoveDocStart, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_scroll(px(-1e7), cx) {
+            return;
+        }
         self.move_to(0, false, cx);
     }
     pub(super) fn move_doc_end(&mut self, _: &MoveDocEnd, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_scroll(px(1e7), cx) {
+            return;
+        }
         let end = self.buffer.len();
         self.move_to(end, false, cx);
     }
@@ -367,8 +401,11 @@ impl Editor {
 
     pub(super) fn type_text(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         let sel = self.selection.range();
+        let auto_pair = crate::settings::Settings::get(cx).auto_pair;
         let mut chars = text.chars();
-        if let (Some(c), None) = (chars.next(), chars.next()) {
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && auto_pair
+        {
             let next = self.char_after(sel.end);
             let prev = self.char_before(sel.start);
             if !sel.is_empty()
@@ -380,7 +417,7 @@ impl Editor {
                 self.apply(edits, sel2, EditKind::Other, cx);
                 return;
             }
-            if c == '|' && self.mode == Mode::Live && self.table_cell_at(sel.start).is_some() {
+            if c == '|' && self.mode == Mode::Editing && self.table_cell_at(sel.start).is_some() {
                 self.replace(sel, "\\|", EditKind::Typing, cx);
                 return;
             }
@@ -449,7 +486,7 @@ impl Editor {
             self.apply(vec![(q.range.clone(), replacement)], Selection::caret(caret), EditKind::Deleting, cx);
             return;
         }
-        if self.mode == Mode::Live
+        if self.mode == Mode::Editing
             && let Some((_, ci, cells)) = self.table_cell_at(head)
             && cells[ci].start == head
         {
@@ -477,7 +514,7 @@ impl Editor {
         if head >= self.buffer.len() {
             return;
         }
-        if self.mode == Mode::Live
+        if self.mode == Mode::Editing
             && let Some((_, ci, cells)) = self.table_cell_at(head)
             && cells[ci].end == head
         {
@@ -542,7 +579,7 @@ impl Editor {
         let quote = line.quote.as_ref().map(|q| text[q.range.clone()].to_string()).unwrap_or_default();
 
         // Tables: Enter moves to the next row (adding one at the end).
-        if self.mode == Mode::Live
+        if self.mode == Mode::Editing
             && let Some((_, ci, _)) = self.table_cell_at(head)
         {
             self.table_next_row(li, ci, cx);
@@ -667,10 +704,11 @@ impl Editor {
     }
 
     fn indent_lines(&mut self, lines: Range<usize>, cx: &mut Context<Self>) {
+        let unit = crate::settings::Settings::get(cx).indent_unit();
         let edits: Vec<(Range<usize>, String)> = lines
             .map(|li| {
                 let at = self.indent_point(li);
-                (at..at, "\t".to_string())
+                (at..at, unit.to_string())
             })
             .collect();
         let sel = Selection::new(map_offset(self.selection.anchor, &edits), map_offset(self.selection.head, &edits));
@@ -683,10 +721,14 @@ impl Editor {
         for li in lines {
             let at = self.indent_point(li);
             let rest = &text[at..self.doc.lines[li].range.end];
+            let width = match crate::settings::Settings::get(cx).indent_unit() {
+                "\t" => 4,
+                unit => unit.len(),
+            };
             let n = if rest.starts_with('\t') {
                 1
             } else {
-                rest.chars().take(4).take_while(|c| *c == ' ').count()
+                rest.chars().take(width).take_while(|c| *c == ' ').count()
             };
             if n > 0 {
                 edits.push((at..at + n, String::new()));
@@ -704,7 +746,7 @@ impl Editor {
             return;
         }
         let sel = self.selection.range();
-        if self.mode == Mode::Live
+        if self.mode == Mode::Editing
             && let Some((li, ci, cells)) = self.table_cell_at(sel.start)
         {
             if ci + 1 < cells.len() {
@@ -721,12 +763,13 @@ impl Editor {
             self.indent_lines(lines, cx);
             return;
         }
-        self.type_text("\t", window, cx);
+        let unit = crate::settings::Settings::get(cx).indent_unit();
+        self.type_text(unit, window, cx);
     }
 
     pub(super) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         let sel = self.selection.range();
-        if self.mode == Mode::Live
+        if self.mode == Mode::Editing
             && let Some((li, ci, cells)) = self.table_cell_at(sel.start)
         {
             if ci > 0 {
@@ -1113,12 +1156,6 @@ impl Editor {
         self.autoscroll = true;
         self.schedule_save(cx);
         cx.emit(EditorEvent::Edited);
-        cx.notify();
-    }
-
-    pub(super) fn toggle_source_mode(&mut self, _: &ToggleSourceMode, _: &mut Window, cx: &mut Context<Self>) {
-        self.mode = if self.mode == Mode::Live { Mode::Source } else { Mode::Live };
-        self.autoscroll = true;
         cx.notify();
     }
 

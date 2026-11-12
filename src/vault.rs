@@ -31,6 +31,8 @@ pub struct NoteEntry {
 #[derive(Default)]
 pub struct VaultIndex {
     pub root: PathBuf,
+    /// Folder (relative to the root) for pasted and dropped files.
+    pub attachments_folder: String,
     pub notes: Vec<NoteEntry>,
     /// Lowercase file name → path, for every file (notes and attachments).
     files: HashMap<String, PathBuf>,
@@ -115,11 +117,8 @@ impl VaultIndex {
     }
 
     fn attachments_dir(&self) -> PathBuf {
-        ["Attachments", "attachments", "assets"]
-            .iter()
-            .map(|d| self.root.join(d))
-            .find(|d| d.is_dir())
-            .unwrap_or_else(|| self.root.join("Attachments"))
+        let folder = self.attachments_folder.trim().trim_matches('/');
+        if folder.is_empty() { self.root.clone() } else { self.root.join(folder) }
     }
 
     /// Store pasted image bytes; returns the file name to embed.

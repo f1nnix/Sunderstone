@@ -140,7 +140,7 @@ impl Element for EditorElement {
         let head = editor.selection.head;
         let head_line = editor.buffer.line_of(head);
         let sel_lines = editor.buffer.line_of(selection.start)..editor.buffer.line_of(selection.end) + 1;
-        let cursor_visible = editor.cursor_visible && focused && selection.is_empty();
+        let cursor_visible = editor.cursor_visible && focused && selection.is_empty() && editor.mode == super::Mode::Editing;
         let scroll_y = editor.scroll_y;
         let max_scroll = editor.max_scroll();
         let show_scrollbar = editor.scrollbar_until.is_some_and(|t| t > Instant::now());

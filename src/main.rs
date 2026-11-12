@@ -5,6 +5,8 @@ extern crate gpui_kit as gpui;
 mod debug;
 mod editor;
 mod macos;
+mod settings;
+mod settings_window;
 mod sidebar;
 mod state;
 mod vault;
@@ -19,12 +21,12 @@ use gpui::{
 use gpui_kit::component::theme::{Theme, ThemeMode};
 
 use crate::editor::style::TextScale;
-use crate::state::AppState;
-use crate::workspace::Workspace;
+use crate::settings::Settings;
+use crate::workspace::{MainWindow, Workspace};
 
 gpui_kit::actions!(
     safire,
-    [Quit, CloseWindow, Minimize, Zoom, About, Hide, HideOthers, ShowAll, BringAllToFront, ToggleFullScreen, ZoomIn, ZoomOut, ActualSize, StopSpeaking, Help]
+    [Quit, CloseWindow, Minimize, Zoom, About, OpenSettings, Hide, HideOthers, ShowAll, BringAllToFront, ToggleFullScreen, ZoomIn, ZoomOut, ActualSize, StopSpeaking, Help]
 );
 
 #[derive(Default, Clone)]
@@ -58,7 +60,8 @@ fn parse_args() -> Args {
     args
 }
 
-fn menus() -> Vec<Menu> {
+/// The menu bar. `reading` checks View ▸ Reading View.
+fn menus(reading: bool) -> Vec<Menu> {
     use crate::editor as e;
     use crate::workspace as w;
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_string().into(), items, disabled: false };
@@ -68,6 +71,8 @@ fn menus() -> Vec<Menu> {
             "Safire",
             vec![
                 MenuItem::action("About Safire", About),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
@@ -85,6 +90,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("New Folder", w::NewFolder),
                 MenuItem::separator(),
                 MenuItem::action("Open Note…", w::QuickOpen),
+                MenuItem::action("Command Palette…", w::CommandPalette),
                 MenuItem::action("Open Folder…", w::OpenFolder),
                 MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
@@ -164,7 +170,7 @@ fn menus() -> Vec<Menu> {
             "View",
             vec![
                 MenuItem::action("Toggle Sidebar", w::ToggleSidebar),
-                MenuItem::action("Toggle Source Mode", e::ToggleSourceMode),
+                MenuItem::action("Reading View", w::ToggleReadingView).checked(reading),
                 MenuItem::separator(),
                 MenuItem::action("Actual Size", ActualSize),
                 MenuItem::action("Zoom In", ZoomIn),
@@ -187,11 +193,45 @@ fn menus() -> Vec<Menu> {
 }
 
 fn set_text_scale(scale: f32, cx: &mut App) {
-    cx.set_global(TextScale(scale));
-    let mut state = AppState::load();
-    state.text_scale = scale;
-    state.save();
-    cx.refresh_windows();
+    Settings::update(cx, |s| s.text_scale = scale);
+}
+
+/// State shown in the menu bar (checkmarks).
+#[derive(Default)]
+struct MenuState {
+    reading: bool,
+}
+
+impl gpui::Global for MenuState {}
+
+fn is_reading(cx: &App) -> bool {
+    cx.try_global::<MenuState>().is_some_and(|s| s.reading)
+}
+
+/// Rebuild the menu bar after the view mode changes.
+pub fn rebuild_menus(reading: bool, cx: &mut App) {
+    cx.set_global(MenuState { reading });
+    cx.set_menus(menus(reading));
+    macos::register_help_menu();
+}
+
+/// Every menu command, as "Menu: Item", for the command palette.
+pub fn command_list(cx: &App) -> Vec<(gpui::SharedString, Box<dyn gpui::Action>)> {
+    fn walk(prefix: &str, items: &[MenuItem], out: &mut Vec<(gpui::SharedString, Box<dyn gpui::Action>)>) {
+        for item in items {
+            match item {
+                MenuItem::Action { name, action, .. } => out.push((format!("{prefix}: {name}").into(), action.boxed_clone())),
+                MenuItem::Submenu(menu) => walk(&menu.name, &menu.items, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for menu in menus(is_reading(cx)) {
+        let prefix = if menu.name.as_ref() == "Safire" { "App" } else { menu.name.as_ref() };
+        walk(prefix, &menu.items, &mut out);
+    }
+    out
 }
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window) + 'static) {
@@ -208,6 +248,7 @@ fn main() {
         workspace::init(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("cmd-h", Hide, None),
@@ -220,6 +261,7 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &About, _| macos::show_about_panel());
+        cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -234,13 +276,16 @@ fn main() {
         cx.on_action(|_: &ActualSize, cx| set_text_scale(1.0, cx));
         cx.on_action(|_: &ZoomIn, cx| set_text_scale(TextScale::step(TextScale::current(cx), true), cx));
         cx.on_action(|_: &ZoomOut, cx| set_text_scale(TextScale::step(TextScale::current(cx), false), cx));
-        cx.set_global(TextScale(AppState::load().text_scale.clamp(0.5, 2.0)));
-        cx.set_menus(menus());
-        macos::register_help_menu();
-        match args.appearance {
-            Some(mode) => Theme::change(mode, None, cx),
-            None => Theme::sync_system_appearance(None, cx),
+        let mut settings = Settings::load();
+        settings.text_scale = settings.text_scale.clamp(0.5, 2.0);
+        if let Some(mode) = args.appearance {
+            // Debug override for this run only.
+            settings.theme = if mode == ThemeMode::Dark { "dark".into() } else { "light".into() };
         }
+        cx.set_global(settings);
+        settings::apply_theme(cx);
+        cx.set_menus(menus(false));
+        macos::register_help_menu();
 
         let (w, h) = args.size.unwrap_or((1180., 780.));
         let options = WindowOptions {
@@ -253,13 +298,14 @@ fn main() {
             window_min_size: Some(size(px(520.), px(360.))),
             ..Default::default()
         };
-        let follow_system = args.appearance.is_none();
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
-            if follow_system {
-                window
-                    .observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx))
-                    .detach();
-            }
+            window
+                .observe_window_appearance(|window, cx| {
+                    if Settings::get(cx).theme == "system" {
+                        Theme::sync_system_appearance(Some(window), cx);
+                    }
+                })
+                .detach();
             window.on_window_should_close(cx, |_, cx| {
                 cx.quit();
                 true
@@ -271,7 +317,18 @@ fn main() {
             cx.quit();
             return;
         };
-        cx.on_action(|_: &CloseWindow, cx| cx.quit());
+        cx.set_global(MainWindow { window: handle, workspace: workspace.downgrade() });
+        let reading = workspace.read(cx).editor().read(cx).mode() == editor::Mode::Reading;
+        rebuild_menus(reading, cx);
+        // ⌘W closes the window in front; closing the main window quits.
+        cx.on_action(move |_: &CloseWindow, cx| {
+            match cx.active_window() {
+                Some(w) if w != handle => {
+                    let _ = w.update(cx, |_, window, _| window.remove_window());
+                }
+                _ => cx.quit(),
+            }
+        });
         cx.on_action(|_: &Minimize, cx| with_active_window(cx, |w| w.minimize_window()));
         cx.on_action(|_: &Zoom, cx| with_active_window(cx, |w| w.zoom_window()));
         // Save before quitting.
@@ -283,7 +340,7 @@ fn main() {
         })
         .detach();
 
-        let vault = args.vault.clone().or_else(|| AppState::load().last_vault).filter(|p| p.is_dir());
+        let vault = args.vault.clone().or_else(|| Settings::get(cx).vault.clone()).filter(|p| p.is_dir());
         let open = args.open.clone();
         let _ = handle.update(cx, |_, window, cx| {
             if let Some(vault) = vault {
