@@ -5,6 +5,7 @@
 //! * `key:cmd-b` — dispatch a keystroke through the keymap
 //! * `caret:N` / `select:A-B` — move the caret / select (byte offsets)
 //! * `find:TEXT` — put the caret right after the first occurrence of TEXT
+//! * `action:editor::MakeUpperCase` — dispatch an action by name
 //! * `wait:MS` — pause
 //! * `dump` — print the note text to stdout between markers
 //! * `quit`
@@ -132,6 +133,12 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                                 cx,
                             );
                         }
+                    });
+                }
+                "action" => {
+                    let _ = window.update(cx, |_, window, cx| match cx.build_action(&arg, None) {
+                        Ok(action) => window.dispatch_action(action, cx),
+                        Err(err) => eprintln!("safire script: bad action {arg}: {err}"),
                     });
                 }
                 "scroll" => {

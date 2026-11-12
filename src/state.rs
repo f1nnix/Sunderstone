@@ -12,11 +12,12 @@ pub struct AppState {
     pub last_notes: HashMap<String, PathBuf>,
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
+    pub text_scale: f32,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self { last_vault: None, last_notes: HashMap::new(), sidebar_visible: true, sidebar_width: 250. }
+        Self { last_vault: None, last_notes: HashMap::new(), sidebar_visible: true, sidebar_width: 250., text_scale: 1.0 }
     }
 }
 

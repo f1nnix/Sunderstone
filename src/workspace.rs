@@ -20,7 +20,7 @@ use crate::vault::{Vault, VaultIndex};
 
 gpui_kit::actions!(
     workspace,
-    [NewNote, NewFolder, OpenFolder, QuickOpen, ToggleSidebar, GoBack, GoForward, RenameNote, DeleteNote, RevealInFinder]
+    [NewNote, NewFolder, OpenFolder, QuickOpen, ToggleSidebar, GoBack, GoForward, RenameNote, DeleteNote, RevealInFinder, Save]
 );
 
 pub fn init(cx: &mut App) {
@@ -28,8 +28,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-n", NewNote, None),
         KeyBinding::new("cmd-shift-o", OpenFolder, None),
         KeyBinding::new("cmd-o", QuickOpen, None),
-        KeyBinding::new("cmd-p", QuickOpen, None),
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
+        KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
+        KeyBinding::new("cmd-shift-n", NewFolder, None),
+        KeyBinding::new("cmd-s", Save, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("cmd-alt-left", GoBack, None),
@@ -610,6 +612,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::rename_note))
             .on_action(cx.listener(Self::delete_note))
             .on_action(cx.listener(Self::reveal))
+            .on_action(cx.listener(|ws, _: &Save, _, cx| ws.editor.update(cx, |e, cx| e.save(cx))))
             .on_mouse_move(cx.listener(Self::on_resize_move))
             .on_mouse_up(MouseButton::Left, cx.listener(|ws, _, _, _| ws.resizing = false))
             .relative()

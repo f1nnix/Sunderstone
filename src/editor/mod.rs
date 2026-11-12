@@ -35,8 +35,6 @@ use crate::vault::VaultIndex;
 
 /// Space above the text for the inline title.
 pub const TITLE_TOP: f32 = 58.;
-pub const TITLE_HEIGHT: f32 = 48.;
-pub const TOP_INSET: f32 = TITLE_TOP + TITLE_HEIGHT + 14.;
 const SIDE_PAD: f32 = 56.;
 
 gpui_kit::actions!(
@@ -112,6 +110,15 @@ gpui_kit::actions!(
         FindNext,
         FindPrevious,
         CloseFind,
+        FindAndReplace,
+        UseSelectionForFind,
+        JumpToSelection,
+        PasteAndMatchStyle,
+        DeleteSelection,
+        MakeUpperCase,
+        MakeLowerCase,
+        Capitalize,
+        StartSpeaking,
     ]
 );
 
@@ -180,7 +187,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-k", InsertLink, c),
         KeyBinding::new("cmd-l", ToggleTask, c),
         KeyBinding::new("cmd-enter", ToggleTask, c),
-        KeyBinding::new("cmd-0", Heading0, c),
         KeyBinding::new("cmd-1", Heading1, c),
         KeyBinding::new("cmd-2", Heading2, c),
         KeyBinding::new("cmd-3", Heading3, c),
@@ -191,7 +197,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-down", MoveLineDown, c),
         KeyBinding::new("cmd-shift-d", DuplicateLine, c),
         KeyBinding::new("cmd-shift-k", DeleteLine, c),
-        KeyBinding::new("cmd-e", ToggleSourceMode, c),
+        KeyBinding::new("cmd-shift-e", ToggleSourceMode, c),
+        KeyBinding::new("cmd-e", UseSelectionForFind, c),
+        KeyBinding::new("cmd-j", JumpToSelection, c),
+        KeyBinding::new("alt-shift-cmd-v", PasteAndMatchStyle, c),
+        KeyBinding::new("alt-cmd-f", FindAndReplace, Some("Editor || FindBar")),
         KeyBinding::new("escape", Cancel, c),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, c),
         KeyBinding::new("cmd-f", Find, Some("Editor || FindBar")),
@@ -224,9 +234,11 @@ enum DragMode {
 
 pub struct FindState {
     pub input: Entity<InputState>,
+    /// Shown by Find and Replace (⌥⌘F).
+    pub replace: Option<Entity<InputState>>,
     pub matches: Vec<Range<usize>>,
     pub current: usize,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 pub struct Completion {
@@ -445,6 +457,15 @@ impl Editor {
         window.focus(&self.focus_handle, cx);
     }
 
+    /// Put the caret at the end of the inline title.
+    pub(crate) fn focus_title_end(&self, window: &mut Window, cx: &mut App) {
+        self.title.update(cx, |t, cx| {
+            let len = t.value().len();
+            t.focus(window, cx);
+            t.set_selected_range(len..len, cx);
+        });
+    }
+
     pub fn focus_title(&self, window: &mut Window, cx: &mut App) {
         self.title.update(cx, |t, cx| {
             t.focus(window, cx);
@@ -496,7 +517,7 @@ impl Editor {
         self.goal_x = None;
         self.autoscroll = true;
         self.pause_blink(cx);
-        self.update_completion();
+        self.update_completion(true);
         self.refresh_find(cx);
         self.schedule_save(cx);
         cx.emit(EditorEvent::Edited);
@@ -516,7 +537,7 @@ impl Editor {
         }
         self.autoscroll = true;
         self.pause_blink(cx);
-        self.update_completion();
+        self.update_completion(false);
         cx.notify();
     }
 
@@ -590,14 +611,14 @@ impl Editor {
     pub(crate) fn max_scroll(&self) -> Pixels {
         let Some(bounds) = self.bounds else { return px(0.) };
         let Some(layout) = &self.layout else { return px(0.) };
-        let content = px(TOP_INSET) + layout.height + bounds.size.height * 0.4;
+        let content = self.style.top_inset() + layout.height + bounds.size.height * 0.4;
         (content - bounds.size.height).max(px(0.))
     }
 
     /// Point in window coordinates → point relative to the text column.
     fn to_column(&self, p: Point<Pixels>) -> Point<Pixels> {
         let top = self.bounds.map(|b| b.top()).unwrap_or(px(0.));
-        point(p.x - self.column_x, p.y - top - px(TOP_INSET) + self.scroll_y)
+        point(p.x - self.column_x, p.y - top - self.style.top_inset() + self.scroll_y)
     }
 
     fn offset_at_point(&self, p: Point<Pixels>, bias: Bias) -> Option<usize> {
@@ -795,13 +816,23 @@ impl Editor {
 
     // -- Title --------------------------------------------------------------
 
+    /// First offset after the frontmatter (where the body starts).
+    fn first_text_offset(&self) -> usize {
+        self.doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b.kind, safire_markdown::BlockKind::Frontmatter) && b.range.start == 0)
+            .map(|b| (b.range.end + 1).min(self.buffer.len()))
+            .unwrap_or(0)
+    }
+
     fn on_title_event(&mut self, state: &Entity<InputState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             InputEvent::PressEnter { .. } => {
                 let value = state.read(cx).value().to_string();
                 cx.emit(EditorEvent::TitleCommitted(value));
                 window.focus(&self.focus_handle, cx);
-                self.set_selection(Selection::caret(0), cx);
+                self.set_selection(Selection::caret(self.first_text_offset()), cx);
             }
             InputEvent::Blur => {
                 let value = state.read(cx).value().to_string();
@@ -813,7 +844,13 @@ impl Editor {
 
     // -- Completion ---------------------------------------------------------
 
-    pub(crate) fn update_completion(&mut self) {
+    /// Refresh the `[[` suggestions. They open only while typing
+    /// (`may_open`); moving the caret into an existing link never opens
+    /// them, it only keeps an already open list in sync or closes it.
+    pub(crate) fn update_completion(&mut self, may_open: bool) {
+        if !may_open && self.completion.is_none() {
+            return;
+        }
         let head = self.selection.head;
         if !self.selection.is_empty() {
             self.completion = None;
@@ -832,6 +869,10 @@ impl Editor {
             return;
         }
         let start = r.start + open + 2;
+        if !may_open && self.completion.as_ref().is_some_and(|c| c.start != start) {
+            self.completion = None;
+            return;
+        }
         let items = self.index.complete(query, 8);
         if items.is_empty() {
             self.completion = None;
@@ -850,11 +891,17 @@ impl Editor {
         let Some(c) = self.completion.take() else { return false };
         let Some(name) = c.items.get(ix.unwrap_or(c.selected)).cloned() else { return false };
         let head = self.selection.head;
-        let rest = &self.buffer.text()[head..];
-        let close = if rest.starts_with("]]") { 2 } else { 0 };
-        let insert = if close == 2 { name.clone() } else { format!("{name}]]") };
-        let caret = c.start + name.len() + 2;
-        self.apply(vec![(c.start..head, insert)], Selection::caret(caret), EditKind::Other, cx);
+        // Replace the whole link target, keeping an existing `#heading` or
+        // `|alias` and the closing brackets.
+        let line_end = self.buffer.line_range(self.buffer.line_of(head)).end;
+        let rest = &self.buffer.text()[head..line_end];
+        let stop = ["]]", "|", "#"].iter().filter_map(|m| rest.find(m).map(|i| (i, *m))).min_by_key(|(i, _)| *i);
+        let (end, insert, caret) = match stop {
+            Some((i, "]]")) => (head + i, name.clone(), c.start + name.len() + 2),
+            Some((i, _)) => (head + i, name.clone(), c.start + name.len()),
+            None => (head, format!("{name}]]"), c.start + name.len() + 2),
+        };
+        self.apply(vec![(c.start..end, insert)], Selection::caret(caret), EditKind::Other, cx);
         self.completion = None;
         true
     }
@@ -865,9 +912,9 @@ impl Editor {
         let theme = cx.theme();
         let popup_h = px(31. * c.items.len() as f32 + 10.);
         let view_h = self.bounds.map(|b| b.size.height).unwrap_or(px(800.));
-        let below = caret.bottom() + px(TOP_INSET) - self.scroll_y + px(6.);
+        let below = caret.bottom() + self.style.top_inset() - self.scroll_y + px(6.);
         let top = if below + popup_h > view_h - px(8.) {
-            caret.top() + px(TOP_INSET) - self.scroll_y - popup_h - px(6.)
+            caret.top() + self.style.top_inset() - self.scroll_y - popup_h - px(6.)
         } else {
             below
         };
@@ -915,8 +962,10 @@ impl Render for Editor {
             self.layout_key = None;
         }
         let has_note = self.path.is_some();
-        let left = self.column_x - self.bounds.map(|b| b.left()).unwrap_or(px(0.));
         let title_color = self.style.text;
+        let title_size = self.style.title_size();
+        let max_width = self.style.max_width;
+        let title_height = self.style.title_height();
         let completion = self.render_completion(cx);
         let find_bar = self.render_find(cx);
         let _ = window;
@@ -994,6 +1043,15 @@ impl Render for Editor {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::find_and_replace))
+            .on_action(cx.listener(Self::use_selection_for_find))
+            .on_action(cx.listener(Self::jump_to_selection))
+            .on_action(cx.listener(Self::paste_and_match_style))
+            .on_action(cx.listener(Self::delete_selection))
+            .on_action(cx.listener(|e, _: &MakeUpperCase, _, cx| e.transform_case(Case::Upper, cx)))
+            .on_action(cx.listener(|e, _: &MakeLowerCase, _, cx| e.transform_case(Case::Lower, cx)))
+            .on_action(cx.listener(|e, _: &Capitalize, _, cx| e.transform_case(Case::Title, cx)))
+            .on_action(cx.listener(Self::start_speaking))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -1042,20 +1100,38 @@ impl Render for Editor {
             .child(body)
             .when(has_note, |d| {
                 d.child(
+                    // Same centring rule as the text column in `EditorElement`.
                     div()
                         .absolute()
                         .top(px(TITLE_TOP) - self.scroll_y)
-                        .left(left - px(1.))
-                        .w(self.column_width)
+                        .left_0()
+                        .right_0()
+                        .px(side_padding())
+                        .flex()
+                        .justify_center()
+                        .child(
+                    div()
+                        .w_full()
+                        .max_w(max_width)
+                        .ml(px(-1.))
+                        // Down / Enter from the title continue into the text.
+                        .capture_key_down(cx.listener(|e, ev: &gpui::KeyDownEvent, window, cx| {
+                            if ev.keystroke.key == "down" && ev.keystroke.modifiers == gpui::Modifiers::default() {
+                                window.focus(&e.focus_handle, cx);
+                                e.set_selection(Selection::caret(e.first_text_offset()), cx);
+                                cx.stop_propagation();
+                            }
+                        }))
                         .child(
                             Input::new(&self.title)
                                 .appearance(false)
                                 .px_0()
-                                .h(px(TITLE_HEIGHT))
-                                .line_height(px(TITLE_HEIGHT))
-                                .text_size(px(30.))
+                                .h(title_height)
+                                .line_height(title_height)
+                                .text_size(title_size)
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(title_color),
+                        ),
                         ),
                 )
             })
@@ -1154,7 +1230,7 @@ impl EntityInputHandler for Editor {
         let layout = self.layout.as_ref()?;
         let line = self.buffer.line_of(range.start);
         let caret = layout.caret_bounds(line, range.start)?;
-        let origin = point(self.column_x, element_bounds.top() + px(TOP_INSET) - self.scroll_y);
+        let origin = point(self.column_x, element_bounds.top() + self.style.top_inset() - self.scroll_y);
         Some(Bounds::new(caret.origin + origin, caret.size))
     }
 
@@ -1239,7 +1315,7 @@ impl Editor {
             i.focus(window, cx);
             i.select_all(window, cx);
         });
-        self.find = Some(FindState { input, matches: Vec::new(), current: 0, _subscription: sub });
+        self.find = Some(FindState { input, replace: None, matches: Vec::new(), current: 0, _subscriptions: vec![sub] });
         self.refresh_find(cx);
         self.reveal_match(false, cx);
         cx.notify();
@@ -1351,19 +1427,187 @@ impl Editor {
                 .on_action(cx.listener(Self::close_find))
                 .on_action(cx.listener(Self::find_next))
                 .on_action(cx.listener(Self::find_previous))
-                .flex()
-                .items_center()
-                .gap_2()
+                .on_action(cx.listener(Self::find_and_replace))
                 .w(px(300.))
-                .pl_1()
-                .pr_3()
                 .rounded_lg()
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
                 .shadow_md()
-                .child(div().flex_1().child(Input::new(&find.input).appearance(false).small()))
-                .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(SharedString::from(count))),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl_1()
+                        .pr_3()
+                        .child(div().flex_1().child(Input::new(&find.input).appearance(false).small()))
+                        .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(SharedString::from(count))),
+                )
+                .when_some(find.replace.clone(), |d, replace| {
+                    d.child(div().h(px(1.)).bg(theme.border)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pl_1()
+                            .pr_3()
+                            .child(div().flex_1().child(Input::new(&replace).appearance(false).small()))
+                            .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child("↩ one · ⌘↩ all")),
+                    )
+                }),
         )
+    }
+}
+
+// -- Edit menu commands --------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub(crate) enum Case {
+    Upper,
+    Lower,
+    Title,
+}
+
+impl Editor {
+    fn find_and_replace(&mut self, _: &FindAndReplace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            self.open_find(&Find, window, cx);
+        }
+        let Some(find) = &mut self.find else { return };
+        if let Some(replace) = &find.replace {
+            let replace = replace.clone();
+            replace.update(cx, |i, cx| i.focus(window, cx));
+            return;
+        }
+        let replace = cx.new(|cx| InputState::new(window, cx).placeholder("Replace"));
+        let sub = cx.subscribe_in(&replace, window, |e: &mut Self, input, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { secondary, .. } = event {
+                let with = input.read(cx).value().to_string();
+                if *secondary {
+                    e.replace_all(&with, cx);
+                } else {
+                    e.replace_current(&with, window, cx);
+                }
+            }
+        });
+        find.replace = Some(replace.clone());
+        find._subscriptions.push(sub);
+        // Focus the replacement field when there is already something to find.
+        if !find.input.read(cx).value().is_empty() {
+            replace.update(cx, |i, cx| i.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn replace_current(&mut self, with: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else { return };
+        let Some(m) = find.matches.get(find.current).cloned() else { return };
+        if self.selection.range() != m {
+            self.reveal_match(true, cx);
+            return;
+        }
+        let caret = m.start + with.len();
+        self.apply(vec![(m, with.to_string())], Selection::caret(caret), EditKind::Other, cx);
+        self.step_find(true, window, cx);
+    }
+
+    fn replace_all(&mut self, with: &str, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else { return };
+        if find.matches.is_empty() {
+            return;
+        }
+        let edits: Vec<(Range<usize>, String)> = find.matches.iter().map(|m| (m.clone(), with.to_string())).collect();
+        let caret = self.selection.head.min(self.buffer.len());
+        self.apply(edits, Selection::caret(caret), EditKind::Other, cx);
+    }
+
+    /// Edit ▸ Find ▸ Use Selection for Find (⌘E): seed the search without
+    /// leaving the text.
+    fn use_selection_for_find(&mut self, _: &UseSelectionForFind, window: &mut Window, cx: &mut Context<Self>) {
+        let sel = self.selection.range();
+        let range = if sel.is_empty() {
+            let (a, b) = self.word_at(sel.start);
+            a..b
+        } else {
+            sel
+        };
+        let text = self.buffer.slice(range.clone()).to_string();
+        if text.is_empty() || text.contains('\n') {
+            return;
+        }
+        self.selection = Selection::new(range.start, range.end);
+        self.open_find(&Find, window, cx);
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Edit ▸ Find ▸ Jump to Selection (⌘J).
+    fn jump_to_selection(&mut self, _: &JumpToSelection, _: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(caret), Some(bounds)) = (self.caret_bounds(), self.bounds) {
+            let target = caret.top() + self.style.top_inset() - bounds.size.height / 2.;
+            self.scroll_y = target.clamp(px(0.), self.max_scroll());
+            cx.notify();
+        }
+    }
+
+    fn paste_and_match_style(&mut self, _: &PasteAndMatchStyle, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        let sel = self.selection.range();
+        self.replace(sel, &text.replace("\r\n", "\n"), EditKind::Other, cx);
+    }
+
+    fn delete_selection(&mut self, _: &DeleteSelection, _: &mut Window, cx: &mut Context<Self>) {
+        let sel = self.selection.range();
+        if !sel.is_empty() {
+            let start = sel.start;
+            self.apply(vec![(sel, String::new())], Selection::caret(start), EditKind::Deleting, cx);
+        }
+    }
+
+    /// Edit ▸ Transformations.
+    pub(crate) fn transform_case(&mut self, case: Case, cx: &mut Context<Self>) {
+        let sel = self.selection.range();
+        let range = if sel.is_empty() {
+            let (a, b) = self.word_at(sel.start);
+            a..b
+        } else {
+            sel
+        };
+        if range.is_empty() {
+            return;
+        }
+        let text = self.buffer.slice(range.clone());
+        let new = match case {
+            Case::Upper => text.to_uppercase(),
+            Case::Lower => text.to_lowercase(),
+            Case::Title => {
+                let mut out = String::with_capacity(text.len());
+                let mut at_word_start = true;
+                for ch in text.chars() {
+                    if ch.is_alphanumeric() {
+                        if at_word_start {
+                            out.extend(ch.to_uppercase());
+                        } else {
+                            out.extend(ch.to_lowercase());
+                        }
+                        at_word_start = false;
+                    } else {
+                        out.push(ch);
+                        at_word_start = ch.is_whitespace() || ch == '-';
+                    }
+                }
+                out
+            }
+        };
+        let end = range.start + new.len();
+        let selection = if self.selection.is_empty() { Selection::caret(self.selection.head.min(end)) } else { Selection::new(range.start, end) };
+        self.apply(vec![(range, new)], selection, EditKind::Other, cx);
+    }
+
+    /// Edit ▸ Speech ▸ Start Speaking: the selection, or the whole note.
+    fn start_speaking(&mut self, _: &StartSpeaking, _: &mut Window, _: &mut Context<Self>) {
+        let sel = self.selection.range();
+        let text = if sel.is_empty() { self.buffer.text() } else { self.buffer.slice(sel) };
+        crate::macos::start_speaking(text);
     }
 }

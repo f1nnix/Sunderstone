@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::layout::{Deco, DocLayout};
-use super::{Editor, TOP_INSET, side_padding};
+use super::{Editor, side_padding};
 
 pub struct EditorElement {
     editor: Entity<Editor>,
@@ -74,17 +74,23 @@ impl Element for EditorElement {
             let max_w = editor.style.max_width;
             let width = (bounds.size.width - pad * 2.).min(max_w).max(px(160.));
             let column_x = bounds.left() + ((bounds.size.width - width) / 2.).max(px(16.));
+            let moved = editor.column_x != column_x.round() || editor.column_width != width;
             editor.bounds = Some(bounds);
             editor.column_x = column_x.round();
             editor.column_width = width;
+            if moved {
+                // The title overlay is positioned from these in `render`.
+                cx.notify();
+            }
             editor.ensure_layout(width, window, cx);
 
             if editor.autoscroll {
                 editor.autoscroll = false;
                 if let Some(caret) = editor.caret_bounds() {
                     let view_h = bounds.size.height;
-                    let top = caret.top() + px(TOP_INSET);
-                    let bottom = caret.bottom() + px(TOP_INSET);
+                    let inset = editor.style.top_inset();
+                    let top = caret.top() + inset;
+                    let bottom = caret.bottom() + inset;
                     let margin = px(48.).min(view_h / 4.);
                     if top - margin < editor.scroll_y {
                         editor.scroll_y = (top - margin).max(px(0.));
@@ -101,7 +107,7 @@ impl Element for EditorElement {
             if editor.layout.as_ref().is_some_and(|l| l.pending_images) {
                 window.request_animation_frame();
             }
-            let origin = point(editor.column_x, bounds.top() + px(TOP_INSET) - editor.scroll_y);
+            let origin = point(editor.column_x, bounds.top() + editor.style.top_inset() - editor.scroll_y);
             let mut hitboxes = Vec::new();
             if let Some(layout) = &editor.layout {
                 for hit in &layout.hits {

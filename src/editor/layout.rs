@@ -313,6 +313,20 @@ impl DocLayout {
         line.text.as_ref()
     }
 
+    /// Vertical extent of the visual row holding `offset` and of the text box
+    /// that row belongs to (both without the line's padding):
+    /// `(row_top, row_bottom, box_top, box_bottom)`.
+    pub fn row_span(&self, line_ix: usize, offset: usize) -> Option<(Pixels, Pixels, Pixels, Pixels)> {
+        let line = self.lines.get(line_ix)?;
+        let Some(tb) = self.box_for_offset(line, offset) else {
+            return Some((line.y, line.y + line.height, line.y, line.y + line.height));
+        };
+        let p = tb.position(tb.map.to_display(offset));
+        let box_top = line.y + tb.origin.y;
+        let row_top = box_top + p.y;
+        Some((row_top, row_top + tb.line_height, box_top, box_top + tb.height()))
+    }
+
     /// Caret rectangle for a buffer offset (relative to the column origin).
     pub fn caret_bounds(&self, line_ix: usize, offset: usize) -> Option<Bounds<Pixels>> {
         let line = self.lines.get(line_ix)?;
@@ -845,7 +859,7 @@ impl<'a, 'w> Pass<'a, 'w> {
         let st = self.st();
         Base {
             size: st.font_size * 0.875,
-            line_height: px(22.),
+            line_height: st.mono_line_height(),
             color: st.code_text,
             bold: false,
             italic: false,
@@ -1318,6 +1332,16 @@ impl<'a, 'w> Pass<'a, 'w> {
                         border: None,
                     });
                     out.height = lh;
+                    // Invisible caret target: landing here reveals the `---`.
+                    out.text = Some(TextBox {
+                        origin: point(x, px(0.)),
+                        line_height: lh,
+                        shaped: None,
+                        map: DisplayMap { segs: Vec::new(), empty_at: line.range.end },
+                        pills: Vec::new(),
+                        buf: line.range.clone(),
+                        editable: true,
+                    });
                     return out;
                 }
                 decor.spans.push((line.range.clone(), Layer::Mark));
@@ -1420,7 +1444,8 @@ impl<'a, 'w> Pass<'a, 'w> {
                         map: DisplayMap { segs: Vec::new(), empty_at: line.range.start },
                         pills: Vec::new(),
                         buf: line.range.clone(),
-                        editable: false,
+                        // Arrow keys and clicks land here and reveal the TeX.
+                        editable: true,
                     };
                     out.height = tb.height() + px(16.);
                     out.cells.push(tb);
@@ -1679,7 +1704,7 @@ impl<'a, 'w> Pass<'a, 'w> {
             return out;
         }
         let mut base = self.base(0.875);
-        base.line_height = px(24.);
+        base.line_height = st.compact_line_height();
         let Some(key) = key else { return out };
         let key_base = Base { color: st.faint, ..base };
         let key_decor = Decor::new();
@@ -1775,7 +1800,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                 let mut decor = Decor::new();
                 self.inline_decor(line, &cell.range, &mut decor);
                 let mut base = self.base(1.0);
-                base.line_height = px(24.);
+                base.line_height = st.compact_line_height();
                 base.bold = cell.header;
                 let tb = self.text_box(cell.range.clone(), &decor, &base, &[], point(px(0.), px(0.)), None);
                 natural[ci] = natural[ci].max(tb.width() + px(CELL_PAD_X * 2.) + px(2.));
@@ -1830,7 +1855,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                 continue;
             };
             layout.table_row = true;
-            let mut row_h = px(24.);
+            let mut row_h = st.compact_line_height();
             let mut boxes = Vec::new();
             for (ci, cell) in cells.iter().enumerate() {
                 let (decor, base) = built.remove(&(li, ci)).unwrap_or_else(|| (Decor::new(), self.base(1.0)));

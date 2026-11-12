@@ -144,21 +144,38 @@ impl Editor {
         self.move_to(target, select, cx);
     }
 
-    fn vertical(&mut self, down: bool, select: bool, distance: Pixels, cx: &mut Context<Self>) {
-        let Some(layout) = self.layout.clone() else { return };
-        let head = self.selection.head;
+    /// Move the caret one visual row (or `distance`) up or down, keeping the
+    /// goal column. Returns `true` when moving up from the first row.
+    fn vertical(&mut self, down: bool, select: bool, distance: Pixels, cx: &mut Context<Self>) -> bool {
+        let Some(layout) = self.layout.clone() else { return false };
         if !select && !self.selection.is_empty() && distance == px(0.) {
             let r = self.selection.range();
             let target = if down { r.end } else { r.start };
-            self.set_selection(Selection::caret(target), cx);
+            self.selection = Selection::caret(target);
         }
-        let head = if !select && !self.selection.is_empty() { head } else { self.selection.head };
-        let Some(caret) = layout.caret_bounds(self.buffer.line_of(head), head) else { return };
+        let head = self.selection.head;
+        let line_ix = self.buffer.line_of(head);
+        let Some(caret) = layout.caret_bounds(line_ix, head) else { return false };
+        let Some((row_top, row_bottom, box_top, box_bottom)) = layout.row_span(line_ix, head) else { return false };
         let x = self.goal_x.unwrap_or(caret.left());
-        let pad = caret.size.height * 0.25;
-        let mut y = if down { caret.bottom() + pad + distance + px(1.) } else { caret.top() - pad - distance - px(1.) };
+
+        // Probe just past the current row. Padding around the text (headings,
+        // callout headers, code blocks, table cells) belongs to the line we
+        // are leaving, so step over it instead of landing back on this row.
+        let mut y = if down { row_bottom + distance + px(0.5) } else { row_top - distance - px(0.5) };
+        if let Some(current) = layout.lines.get(line_ix) {
+            if !down && y < box_top && y >= current.y {
+                y = current.y - px(0.5);
+            } else if down && y >= box_bottom && y < current.y + current.height {
+                y = current.y + current.height + px(0.5);
+            }
+        }
+        let mut hit_top = false;
+        let mut guard = layout.lines.len() + 2;
         let target = loop {
-            if y < px(0.) {
+            guard = guard.saturating_sub(1);
+            if y < px(0.) || guard == 0 {
+                hit_top = !down;
                 break 0;
             }
             if y >= layout.height {
@@ -167,15 +184,17 @@ impl Editor {
             let li = layout.line_at_y(y);
             let line = &layout.lines[li];
             let usable = line.text.is_some() || line.cells.iter().any(|c| c.editable);
-            if !usable {
-                y = if down { line.y + line.height + px(1.) } else { line.y - px(1.) };
+            if !usable || line.height <= px(0.5) {
+                y = if down { line.y + line.height + px(0.5) } else { line.y - px(0.5) };
                 continue;
             }
-            break layout.offset_at(point(x, y), Bias::Right);
+            let off = layout.offset_at(point(x, y), Bias::Right);
+            break off;
         };
         let selection = if select { Selection::new(self.selection.anchor, target) } else { Selection::caret(target) };
         self.set_selection(selection, cx);
         self.goal_x = Some(x);
+        hit_top && distance == px(0.)
     }
 
     fn row_edge(&self, offset: usize, end: bool) -> usize {
@@ -233,13 +252,25 @@ impl Editor {
     pub(super) fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.horizontal(true, true, cx);
     }
-    pub(super) fn move_up(&mut self, _: &MoveUp, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn move_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(c) = &mut self.completion {
             c.selected = c.selected.checked_sub(1).unwrap_or(c.items.len() - 1);
             cx.notify();
             return;
         }
-        self.vertical(false, false, px(0.), cx);
+        let first_row = self.selection.is_empty() && self.at_first_row();
+        let hit_top = self.vertical(false, false, px(0.), cx);
+        // Up from the first row moves into the title, like Obsidian.
+        if hit_top && first_row {
+            self.focus_title_end(window, cx);
+        }
+    }
+
+    fn at_first_row(&self) -> bool {
+        let Some(layout) = &self.layout else { return false };
+        let head = self.selection.head;
+        let Some((row_top, _, _, _)) = layout.row_span(self.buffer.line_of(head), head) else { return false };
+        !layout.lines.iter().any(|l| l.y + l.height <= row_top && l.height > px(0.5) && (l.text.is_some() || l.cells.iter().any(|c| c.editable)))
     }
     pub(super) fn move_down(&mut self, _: &MoveDown, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(c) = &mut self.completion {
@@ -247,29 +278,29 @@ impl Editor {
             cx.notify();
             return;
         }
-        self.vertical(true, false, px(0.), cx);
+        let _ = self.vertical(true, false, px(0.), cx);
     }
     pub(super) fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.vertical(false, true, px(0.), cx);
+        let _ = self.vertical(false, true, px(0.), cx);
     }
     pub(super) fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.vertical(true, true, px(0.), cx);
+        let _ = self.vertical(true, true, px(0.), cx);
     }
     pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
-        self.vertical(false, false, h, cx);
+        let _ = self.vertical(false, false, h, cx);
     }
     pub(super) fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
-        self.vertical(true, false, h, cx);
+        let _ = self.vertical(true, false, h, cx);
     }
     pub(super) fn select_page_up(&mut self, _: &SelectPageUp, _: &mut Window, cx: &mut Context<Self>) {
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
-        self.vertical(false, true, h, cx);
+        let _ = self.vertical(false, true, h, cx);
     }
     pub(super) fn select_page_down(&mut self, _: &SelectPageDown, _: &mut Window, cx: &mut Context<Self>) {
         let h = self.bounds.map(|b| b.size.height * 0.85).unwrap_or(px(400.));
-        self.vertical(true, true, h, cx);
+        let _ = self.vertical(true, true, h, cx);
     }
     pub(super) fn move_word_left(&mut self, _: &MoveWordLeft, _: &mut Window, cx: &mut Context<Self>) {
         let t = self.snap(self.word_left(self.selection.head), false);

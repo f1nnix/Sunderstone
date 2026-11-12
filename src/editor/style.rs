@@ -4,11 +4,35 @@ use gpui::{App, Font, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, hsla, p
 use gpui_kit::component::ActiveTheme as _;
 
 pub const BODY_FONT: &str = ".SystemUIFont";
+
+/// View ▸ Zoom level for note text (1.0 = actual size).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextScale(pub f32);
+
+impl gpui::Global for TextScale {}
+
+impl TextScale {
+    pub const STEPS: [f32; 9] = [0.75, 0.85, 0.92, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75];
+
+    pub fn current(cx: &App) -> f32 {
+        cx.try_global::<TextScale>().map(|s| s.0).unwrap_or(1.0)
+    }
+
+    /// The next step up or down from `scale`.
+    pub fn step(scale: f32, up: bool) -> f32 {
+        if up {
+            Self::STEPS.iter().copied().find(|s| *s > scale + 0.001).unwrap_or(scale)
+        } else {
+            Self::STEPS.iter().rev().copied().find(|s| *s < scale - 0.001).unwrap_or(scale)
+        }
+    }
+}
 pub const MONO_FONT: &str = "Menlo";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorStyle {
     pub dark: bool,
+    pub scale: f32,
     pub font_size: Pixels,
     pub line_height: Pixels,
     pub max_width: Pixels,
@@ -51,6 +75,7 @@ fn hsl(h: f32, s: f32, l: f32) -> Hsla {
 
 impl EditorStyle {
     pub fn from_theme(cx: &App) -> Self {
+        let scale = TextScale::current(cx);
         let theme = cx.theme();
         let dark = theme.is_dark();
         let text = if dark { hsl(0., 0., 0.86) } else { hsl(0., 0., 0.13) };
@@ -86,9 +111,10 @@ impl EditorStyle {
         };
         Self {
             dark,
-            font_size: px(16.),
-            line_height: px(26.),
-            max_width: px(720.),
+            scale,
+            font_size: px(16. * scale),
+            line_height: px((26. * scale).round()),
+            max_width: px(720. * scale.max(1.)),
             text,
             muted: text.opacity(0.38),
             faint: text.opacity(0.55),
@@ -116,6 +142,29 @@ impl EditorStyle {
             weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
             style: if italic { FontStyle::Italic } else { FontStyle::Normal },
         }
+    }
+
+    pub fn title_size(&self) -> Pixels {
+        px((30. * self.scale).round())
+    }
+
+    pub fn title_height(&self) -> Pixels {
+        px((48. * self.scale).round())
+    }
+
+    /// Space above the text: drag area, inline title and a gap.
+    pub fn top_inset(&self) -> Pixels {
+        px(super::TITLE_TOP) + self.title_height() + px(14.)
+    }
+
+    /// Line height for code, frontmatter source and similar monospace text.
+    pub fn mono_line_height(&self) -> Pixels {
+        (self.line_height * 0.85).round()
+    }
+
+    /// Line height for table cells and properties.
+    pub fn compact_line_height(&self) -> Pixels {
+        (self.line_height * 0.92).round()
     }
 
     pub fn heading_scale(level: u8) -> f32 {

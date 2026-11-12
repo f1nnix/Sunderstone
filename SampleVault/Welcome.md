@@ -43,6 +43,7 @@ Safire is a **native macOS** knowledge base that reads plain *Markdown* files. E
 
 > A regular blockquote with *emphasis*.
 > It spans two lines.
+
 | Column 1 | Column 2 |
 | -------- | -------- |
 | фыафыва         | фывафывафы         |
