@@ -25,8 +25,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHumanReadableCopyright</key><string>Markdown notes, quietly.</string>
+  <key>NSRemindersUsageDescription</key><string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+  <key>NSCalendarsUsageDescription</key><string>Safire shows each day's events in the planner.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Safire shows each day's events in the planner.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>app.safire.Safire.task</string>
+      <key>CFBundleURLSchemes</key><array><string>safire</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+# Sign with an Apple Development certificate when there is one: macOS then
+# remembers Reminders/Calendar access across rebuilds (an ad-hoc signature
+# changes with every build, so access would be asked for again each time).
+# SAFIRE_SIGN picks another identity; "-" forces ad-hoc.
+IDENTITY=${SAFIRE_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}
+if [[ -n "$IDENTITY" && "$IDENTITY" != "-" ]] && codesign --force --sign "$IDENTITY" "$APP" >/dev/null 2>&1; then
+  echo "Signed with $IDENTITY"
+else
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
 echo "Built $APP"

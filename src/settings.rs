@@ -26,6 +26,10 @@ pub struct Settings {
     pub new_note_location: String,
     /// Folder (relative to the vault) for pasted and dropped files.
     pub attachments_folder: String,
+    /// Mirror tasks that have a day into Apple Reminders, both ways.
+    pub reminders_sync: bool,
+    /// Show calendar events in the planner.
+    pub planner_calendar: bool,
 }
 
 impl Default for Settings {
@@ -40,11 +44,25 @@ impl Default for Settings {
             indent: "tab".into(),
             new_note_location: "current".into(),
             attachments_folder: "Attachments".into(),
+            reminders_sync: true,
+            planner_calendar: true,
         }
     }
 }
 
 impl Global for Settings {}
+
+static EPHEMERAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Scripted test runs keep their settings, state and shortcuts to
+/// themselves: nothing is saved over the user's.
+pub fn set_ephemeral() {
+    EPHEMERAL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn ephemeral() -> bool {
+    EPHEMERAL.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 fn file() -> Option<PathBuf> {
     let dir = dirs::config_dir()?.join("Safire");
@@ -66,6 +84,9 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        if ephemeral() {
+            return;
+        }
         if let (Some(f), Ok(s)) = (file(), serde_json::to_string_pretty(self)) {
             let _ = std::fs::write(f, s);
         }
@@ -88,6 +109,7 @@ impl Settings {
         if theme_changed {
             apply_theme(cx);
         }
+        crate::tasks::configure(cx);
         cx.refresh_windows();
     }
 
@@ -118,11 +140,22 @@ pub fn apply_text_rendering() {
     gpui_apple::MIN_GLYPH_DILATION.store(TEXT_SMOOTHING, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Apply the theme setting ("system" follows macOS).
+/// Apply the theme setting ("system" follows macOS), then dress the theme
+/// in the system colours for that mode.
 pub fn apply_theme(cx: &mut App) {
     match Settings::get(cx).theme.as_str() {
-        "light" => Theme::change(ThemeMode::Light, None, cx),
-        "dark" => Theme::change(ThemeMode::Dark, None, cx),
-        _ => Theme::sync_system_appearance(None, cx),
+        "light" => {
+            crate::system::set_app_appearance(Some(false));
+            Theme::change(ThemeMode::Light, None, cx);
+        }
+        "dark" => {
+            crate::system::set_app_appearance(Some(true));
+            Theme::change(ThemeMode::Dark, None, cx);
+        }
+        _ => {
+            crate::system::set_app_appearance(None);
+            Theme::sync_system_appearance(None, cx);
+        }
     }
+    crate::system::apply(cx);
 }

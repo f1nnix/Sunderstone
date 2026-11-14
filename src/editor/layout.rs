@@ -21,15 +21,17 @@ use safire_markdown::{Align, BlockKind, Document, Inline, InlineKind, Line, Line
 
 use super::style::EditorStyle;
 
-pub const INDENT: f32 = 28.;
-pub const QUOTE_INDENT: f32 = 20.;
-const CODE_PAD_X: f32 = 16.;
-const CODE_PAD_Y: f32 = 10.;
-const CALLOUT_PAD_X: f32 = 16.;
-const CALLOUT_PAD_Y: f32 = 10.;
-const CELL_PAD_X: f32 = 12.;
-const CELL_PAD_Y: f32 = 7.;
-const PROP_KEY_W: f32 = 132.;
+// Spacing for 13 pt body text. A table row comes out at 24 pt, as in an
+// AppKit table view.
+pub const INDENT: f32 = 22.;
+pub const QUOTE_INDENT: f32 = 16.;
+const CODE_PAD_X: f32 = 12.;
+const CODE_PAD_Y: f32 = 8.;
+const CALLOUT_PAD_X: f32 = 12.;
+const CALLOUT_PAD_Y: f32 = 8.;
+const CELL_PAD_X: f32 = 10.;
+const CELL_PAD_Y: f32 = 4.;
+const PROP_KEY_W: f32 = 120.;
 const TAB_WIDTH: usize = 4;
 
 /// Answers questions about the vault for link colouring and embeds.
@@ -110,6 +112,8 @@ pub enum Deco {
 #[derive(Clone, Debug)]
 pub enum HitAction {
     ToggleTask(usize),
+    /// A `true` / `false` property value starting at this offset.
+    ToggleProperty(usize),
     OpenNote(String),
     OpenUrl(String),
     ToggleCallout(usize),
@@ -588,6 +592,8 @@ enum Layer {
     Math,
     Marked,
     Color(Hsla),
+    /// Not struck through even on a done task (its dates and repeat).
+    Unstruck,
 }
 
 struct Decor {
@@ -725,7 +731,7 @@ fn run_style(base: &Base, layers: &[Layer], st: &EditorStyle) -> RunStyle {
                 set_color(&mut s, 1, st.code_text);
             }
             Layer::Highlight => s.bg = Some(st.highlight_bg),
-            Layer::Link { resolved } => set_color(&mut s, 2, if *resolved { st.accent } else { st.unresolved }),
+            Layer::Link { resolved } => set_color(&mut s, 2, if *resolved { st.link } else { st.unresolved }),
             Layer::Tag | Layer::Accent => set_color(&mut s, 2, st.accent),
             Layer::Faint => set_color(&mut s, 3, st.faint),
             Layer::Mark => set_color(&mut s, 4, st.muted),
@@ -734,6 +740,7 @@ fn run_style(base: &Base, layers: &[Layer], st: &EditorStyle) -> RunStyle {
                 s.underline = true;
             }
             Layer::Color(c) => set_color(&mut s, 1, *c),
+            Layer::Unstruck => s.strike = false,
         }
     }
     s
@@ -842,8 +849,65 @@ pub fn layout_document(input: &LayoutInput, window: &mut Window, cx: &mut App, c
         ix += 1;
     }
 
+    // Blocks (tables, callouts, code, quotes, math) keep half a line of air
+    // from text written right against them, as paragraphs do.
+    let boxed = |ix: usize| {
+        doc.lines.get(ix).and_then(|l| l.block).filter(|b| {
+            matches!(
+                doc.blocks[*b].kind,
+                BlockKind::Table { .. } | BlockKind::Callout { .. } | BlockKind::Code { .. } | BlockKind::Quote | BlockKind::Math { .. }
+            )
+        })
+    };
+    let gap = if input.source { px(0.) } else { (input.style.line_height * 0.5).round() };
+    // Space above each heading: what the level asks for, less the blank
+    // lines already in front of it; nothing before the note's first text.
+    let heading_above: Vec<Pixels> = (0..lines.len())
+        .map(|ix| {
+            if input.source {
+                return px(0.);
+            }
+            let Some(level) = pass.heading_level(ix) else { return px(0.) };
+            let mut blank = px(0.);
+            let mut prev = ix;
+            while prev > 0 && matches!(doc.lines[prev - 1].kind, LineKind::Blank) {
+                prev -= 1;
+                blank += lines[prev].height;
+            }
+            if prev == 0 || matches!(doc.lines[prev - 1].kind, LineKind::FrontmatterFence) {
+                return px(0.);
+            }
+            let under_heading = pass.heading_level(prev - 1).is_some();
+            (input.style.heading_space(level, under_heading).0 - blank).max(px(0.))
+        })
+        .collect();
     let mut y = px(0.);
-    for line in &mut lines {
+    for (ix, line) in lines.iter_mut().enumerate() {
+        y += heading_above[ix];
+        if ix > 0 && gap > px(0.) && line.height > px(0.) {
+            let (prev, this) = (&doc.lines[ix - 1].kind, &doc.lines[ix].kind);
+            // A heading after a block has its own space above.
+            let leaves_block = boxed(ix - 1).is_some()
+                && boxed(ix) != boxed(ix - 1)
+                && !matches!(this, LineKind::Blank | LineKind::Heading { .. });
+            let enters_block = boxed(ix).is_some()
+                && boxed(ix) != boxed(ix - 1)
+                && !matches!(prev, LineKind::Blank | LineKind::Heading { .. } | LineKind::FrontmatterFence);
+            if leaves_block || enters_block {
+                y += gap;
+            } else if boxed(ix).is_none() && boxed(ix - 1).is_none() {
+                // A list and the paragraph next to it are separate blocks too.
+                let para = |l: &safire_markdown::Line| {
+                    matches!(l.kind, LineKind::Paragraph) && l.indent_level == 0 && l.quote.is_none()
+                };
+                let (p, t) = (&doc.lines[ix - 1], &doc.lines[ix]);
+                let list_edge = (matches!(prev, LineKind::ListItem) && para(t) && pass.heading_level(ix).is_none())
+                    || (para(p) && matches!(this, LineKind::ListItem) && pass.heading_level(ix - 1).is_none());
+                if list_edge {
+                    y += (input.style.line_height * 0.3).round();
+                }
+            }
+        }
         line.y = y;
         y += line.height;
     }
@@ -879,7 +943,7 @@ impl<'a, 'w> Pass<'a, 'w> {
     fn mono_base(&self) -> Base {
         let st = self.st();
         Base {
-            size: st.font_size * 0.875,
+            size: st.mono_size(),
             line_height: st.mono_line_height(),
             color: st.code_text,
             bold: false,
@@ -899,6 +963,83 @@ impl<'a, 'w> Pass<'a, 'w> {
 
     fn block_kind(&self, line: &Line) -> Option<&'a BlockKind> {
         line.block.map(|b| &self.input.doc.blocks[b].kind)
+    }
+
+    /// Obsidian Tasks fields (`⏳ 2026-11-21`, `🔁 every month`, `⏫`, …)
+    /// shown the quiet way, as the planner shows them: `21 Nov`,
+    /// `Due 20 Nov` (red when overdue), `↻ every month`, `!!!`. Created
+    /// dates and ids are hidden. A field shows as written while the caret
+    /// touches it.
+    fn task_fields_decor(&self, line: &Line, decor: &mut Decor) {
+        use safire_markdown::tasks::{Field, Priority};
+        let raw = &self.text()[line.range.clone()];
+        let Some(task) = safire_markdown::tasks::parse_task(raw) else { return };
+        let st = self.st();
+        let at = line.range.start;
+        let today = crate::tasks::today();
+        let open = task.is_open();
+        let day = |s: &str| {
+            chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| {
+                use chrono::Datelike as _;
+                if d.year() == today.year() { d.format("%-d %b").to_string() } else { d.format("%-d %b %Y").to_string() }
+            })
+        };
+        let mut shown_count = 0;
+        for f in &task.fields {
+            let range = at + f.range.start..at + f.range.end;
+            if !self.input.reading && touches(self.sel(), &range) {
+                shown_count += 1;
+                continue;
+            }
+            let value = &raw[f.value.clone()];
+            let shown: Option<(String, Layer)> = match f.field {
+                Field::Scheduled => day(value).map(|d| (d, Layer::Faint)),
+                Field::Due => day(value).map(|d| {
+                    let late = open && task.due.is_some_and(|due| due < today);
+                    (format!("Due {d}"), if late { Layer::Color(st.danger()) } else { Layer::Faint })
+                }),
+                Field::Start => day(value).map(|d| (format!("From {d}"), Layer::Faint)),
+                Field::Done => day(value).map(|d| (format!("Done {d}"), Layer::Faint)),
+                Field::Cancelled => day(value).map(|d| (format!("Cancelled {d}"), Layer::Faint)),
+                Field::Recurrence => Some((format!("↻ {}", value.trim()), Layer::Faint)),
+                Field::Priority => {
+                    let marks = match task.priority {
+                        Priority::Highest | Priority::High => "!!!",
+                        Priority::Medium => "!!",
+                        _ => "!",
+                    };
+                    Some((marks.to_string(), Layer::Color(st.priority())))
+                }
+                Field::Created | Field::Id | Field::DependsOn | Field::OnCompletion => {
+                    // Hidden, with the space in front.
+                    let start = raw[..f.range.start].trim_end().len().max(task.description.end);
+                    decor.hides.push(at + start..range.end);
+                    continue;
+                }
+            };
+            match shown {
+                Some((text, layer)) => {
+                    // Fields read as one quiet run: "↻ every month · 21 Nov".
+                    // The space in front is part of the replacement, so a
+                    // done task's line-through stops at its description.
+                    let start = raw[..f.range.start].trim_end().len().max(task.description.end);
+                    let lead = if start == f.range.start { "" } else { " " };
+                    let text = if shown_count > 0 { format!("{lead}· {text}") } else { format!("{lead}{text}") };
+                    shown_count += 1;
+                    decor.replaces.push((at + start..range.end, text, vec![layer, Layer::Unstruck]));
+                }
+                None => shown_count += 1, // An invalid date: left as written.
+            }
+        }
+    }
+
+    /// Heading level of line `ix` as laid out (ATX or setext), if any.
+    fn heading_level(&self, ix: usize) -> Option<u8> {
+        match &self.input.doc.lines.get(ix)?.kind {
+            LineKind::Heading { level, .. } => Some(*level),
+            LineKind::Paragraph if self.input.doc.lines[ix].quote.is_none() && self.input.doc.lines[ix].indent_level == 0 => self.setext_level(ix),
+            _ => None,
+        }
     }
 
     fn revealed(&self, line: &Line) -> bool {
@@ -979,8 +1120,10 @@ impl<'a, 'w> Pass<'a, 'w> {
             InlineKind::Comment => {
                 decor.spans.push((inline.range.clone(), Layer::Faint));
             }
-            InlineKind::BlockId if self.input.reading => {
-                // Also hide the space in front of the id.
+            InlineKind::BlockId if self.input.reading || !revealed => {
+                // Block ids (`^k3x9qa`, also the ones the Reminders sync adds)
+                // show only when the caret touches them. Also hide the space
+                // in front of the id.
                 let start = inline.range.start.saturating_sub(1);
                 let start = if self.text().as_bytes().get(start) == Some(&b' ') { start } else { inline.range.start };
                 decor.hides.push(start..inline.range.end);
@@ -1197,7 +1340,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                 for d in 0..q.depth {
                     out.deco.push(Deco::Quad {
                         bounds: Bounds::new(point(px(QUOTE_INDENT * d as f32 + 1.), px(0.)), size(px(3.), px(-1.))),
-                        color: st.accent.opacity(0.55),
+                        color: st.muted,
                         radius: px(0.),
                         border: None,
                     });
@@ -1219,13 +1362,13 @@ impl<'a, 'w> Pass<'a, 'w> {
 
         match &line.kind {
             LineKind::Heading { level, marker, closing } => {
-                let scale = if source { 1.0 } else { EditorStyle::heading_scale(*level) };
-                base = self.base(scale);
                 base.bold = true;
-                base.line_height = (st.font_size * scale * 1.3).round().max(st.line_height);
-                if !source && ix > 0 {
-                    pad_top = (st.font_size * scale * 0.55).round();
-                    pad_bottom = px(2.);
+                if !source {
+                    (base.size, base.line_height) = st.heading(*level);
+                    pad_bottom = st.heading_space(*level, false).1;
+                    if *level >= 6 {
+                        base.color = st.faint;
+                    }
                 }
                 let line_revealed = source || touches(self.sel(), &line.range);
                 for r in std::iter::once(marker).chain(closing.iter()) {
@@ -1257,15 +1400,15 @@ impl<'a, 'w> Pass<'a, 'w> {
                     x += level_x + px(INDENT);
                     let lh = base.line_height;
                     if let Some(task) = &list.task {
-                        let s = px(15.);
+                        let s = px(14.);
                         let bx = gx + (px(INDENT) - s) / 2. - px(2.);
                         let by = (lh - s) / 2.;
                         let bounds = Bounds::new(point(bx, by), size(s, s));
                         if checked {
                             out.deco.push(Deco::Quad { bounds, color: st.accent, radius: px(4.), border: None });
-                            let mut b = self.base(0.72);
+                            let mut b = self.base(0.8);
                             b.bold = true;
-                            b.color = st.background;
+                            b.color = gpui::white();
                             let shaped = self.plain_box("✓", &b, &[], point(px(0.), px(0.)));
                             let w = shaped.width();
                             out.deco.push(Deco::Text {
@@ -1278,7 +1421,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                                 bounds,
                                 color: gpui::transparent_black(),
                                 radius: px(4.),
-                                border: Some((px(1.5), st.faint)),
+                                border: Some((px(1.), st.muted)),
                             });
                         }
                         self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleTask(task.range.start) }));
@@ -1318,16 +1461,18 @@ impl<'a, 'w> Pass<'a, 'w> {
                     base.strike = true;
                 }
                 self.inline_decor(line, &line.content, &mut decor);
+                if !source && list.task.is_some() {
+                    self.task_fields_decor(line, &mut decor);
+                }
             }
             LineKind::Paragraph if !source && line.quote.is_none() && line.indent_level == 0 && self.setext_level(ix).is_some() => {
                 // Setext heading: text underlined by `===` or `---`.
                 let level = self.setext_level(ix).unwrap_or(2);
-                let scale = EditorStyle::heading_scale(level);
-                base = self.base(scale);
                 base.bold = true;
-                base.line_height = (st.font_size * scale * 1.3).round().max(st.line_height);
-                if ix > 0 {
-                    pad_top = (st.font_size * scale * 0.55).round();
+                (base.size, base.line_height) = st.heading(level);
+                pad_bottom = st.heading_space(level, false).1;
+                if level >= 6 {
+                    base.color = st.faint;
                 }
                 self.inline_decor(line, &line.content, &mut decor);
             }
@@ -1737,14 +1882,45 @@ impl<'a, 'w> Pass<'a, 'w> {
             // Merged into the key line above.
             return out;
         }
-        let mut base = self.base(0.875);
-        base.line_height = st.compact_line_height();
+        let mut base = self.base(1.0);
+        (base.size, base.line_height) = st.callout();
         let Some(key) = key else { return out };
         let key_base = Base { color: st.faint, ..base };
         let key_decor = Decor::new();
         let mut key_tb = self.text_box(key.clone(), &key_decor, &key_base, &[], point(px(0.), px(2.)), Some(px(PROP_KEY_W - 8.)));
         key_tb.editable = false;
         let key_name = self.text()[key.clone()].to_string();
+        // A boolean is a checkbox, as in Obsidian's Properties view.
+        let boolean = value.clone().filter(|v| matches!(self.text()[v.clone()].trim().to_ascii_lowercase().as_str(), "true" | "false"));
+        if let Some(v) = boolean {
+            let checked = self.text()[v.clone()].trim().eq_ignore_ascii_case("true");
+            let s = px(14.);
+            let bounds = Bounds::new(point(px(PROP_KEY_W), px(2.) + (base.line_height - s) / 2.), size(s, s));
+            if checked {
+                out.deco.push(Deco::Quad { bounds, color: st.accent, radius: px(4.), border: None });
+                let mut b = self.base(0.8);
+                b.bold = true;
+                b.color = gpui::white();
+                let shaped = self.plain_box("✓", &b, &[], point(px(0.), px(0.)));
+                let w = shaped.width();
+                out.deco.push(Deco::Text {
+                    origin: point(bounds.left() + (s - w) / 2., bounds.top() + (s - b.line_height) / 2.),
+                    line_height: b.line_height,
+                    shaped,
+                });
+            } else {
+                out.deco.push(Deco::Quad {
+                    bounds,
+                    color: gpui::transparent_black(),
+                    radius: px(4.),
+                    border: Some((px(1.), st.muted)),
+                });
+            }
+            self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleProperty(v.start) }));
+            out.height = key_tb.height().max(base.line_height) + px(4.);
+            out.cells.push(key_tb);
+            return out;
+        }
         // Collect list items that follow the key.
         let mut values: Vec<String> = Vec::new();
         if let Some(v) = &value {

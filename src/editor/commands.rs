@@ -992,10 +992,13 @@ impl Editor {
             let line = &self.doc.lines[li];
             match (&line.kind, &line.list) {
                 (LineKind::ListItem, Some(list)) => match &list.task {
-                    Some(task) => {
-                        let next = if task.is_checked() { " " } else { "x" };
-                        edits.push((task.range.start + 1..task.range.start + 2, next.to_string()));
-                    }
+                    Some(task) => match self.toggle_task_edit(li) {
+                        Some(edit) => edits.push(edit),
+                        None => {
+                            let next = if task.is_checked() { " " } else { "x" };
+                            edits.push((task.range.start + 1..task.range.start + 2, next.to_string()));
+                        }
+                    },
                     None => {
                         let at = list.marker.end;
                         let gap = &text[at..list.prefix.end];

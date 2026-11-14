@@ -7,13 +7,17 @@ use std::time::Duration;
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, PathPromptOptions, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, point,
+    prelude::FluentBuilder, px,
 };
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::disk;
 use crate::editor::{DiskStatus, Editor, EditorEvent, Mode};
+use crate::planner::Planner;
+use crate::tasks::edit::Request;
 use crate::sync::{Signal, VaultWatcher};
 use crate::sidebar::Sidebar;
 use crate::state::AppState;
@@ -34,27 +38,14 @@ gpui_kit::actions!(
         RenameNote,
         DeleteNote,
         RevealInFinder,
-        Save
+        Save,
+        TogglePlanner
     ]
 );
 
+/// The switcher's own keys; the commands' shortcuts are in `commands`.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-n", NewNote, None),
-        KeyBinding::new("cmd-shift-o", OpenFolder, None),
-        KeyBinding::new("cmd-o", QuickOpen, None),
-        KeyBinding::new("cmd-\\", ToggleSidebar, None),
-        KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
-        KeyBinding::new("cmd-shift-n", NewFolder, None),
-        KeyBinding::new("cmd-s", Save, None),
-        KeyBinding::new("cmd-p", CommandPalette, None),
-        KeyBinding::new("cmd-shift-p", CommandPalette, None),
-        KeyBinding::new("cmd-shift-e", ToggleReadingView, None),
-        KeyBinding::new("cmd-[", GoBack, None),
-        KeyBinding::new("cmd-]", GoForward, None),
-        KeyBinding::new("cmd-alt-left", GoBack, None),
-        KeyBinding::new("cmd-alt-right", GoForward, None),
-        KeyBinding::new("f2", RenameNote, None),
         KeyBinding::new("escape", CloseSwitcher, Some("Switcher")),
         KeyBinding::new("up", SwitcherUp, Some("Switcher")),
         KeyBinding::new("down", SwitcherDown, Some("Switcher")),
@@ -66,12 +57,20 @@ gpui_kit::actions!(switcher, [CloseSwitcher, SwitcherUp, SwitcherDown]);
 /// What the picker (⌘O notes, ⌘P commands) is listing.
 enum PickerKind {
     Notes,
-    Commands(Vec<(SharedString, SharedString, Box<dyn gpui::Action>)>),
+    /// Title ("Format: Bold"), shortcut, command id.
+    Commands(Vec<(SharedString, SharedString, SharedString)>),
+    /// A plugin's list (`app.ui.pick`): title and detail. Answers with the
+    /// chosen item's index; closing the picker drops the sender (no choice).
+    Choose { items: Vec<(SharedString, SharedString)>, answer: futures::channel::oneshot::Sender<usize> },
+    /// One line of text (`app.ui.prompt`).
+    Prompt { title: Option<SharedString>, answer: futures::channel::oneshot::Sender<String> },
 }
 
 struct Switcher {
     input: Entity<InputState>,
     selected: usize,
+    /// The result list's scroll position; follows the selection.
+    scroll: ScrollHandle,
     kind: PickerKind,
     _subscription: Subscription,
 }
@@ -79,6 +78,7 @@ struct Switcher {
 enum PickerTarget {
     Note(PathBuf),
     Command(usize),
+    Choice(usize),
 }
 
 struct PickerRow {
@@ -95,6 +95,24 @@ pub struct MainWindow {
 
 impl gpui::Global for MainWindow {}
 
+/// The open vault's folders, relative to it (Settings ▸ Plugins).
+pub fn vault_folders(cx: &App) -> Vec<String> {
+    fn walk(nodes: &[crate::vault::Node], root: &Path, out: &mut Vec<String>) {
+        for n in nodes.iter().filter(|n| n.is_dir) {
+            if let Ok(rel) = n.path.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+            walk(&n.children, root, out);
+        }
+    }
+    let Some(ws) = cx.try_global::<MainWindow>().and_then(|m| m.workspace.upgrade()) else { return Vec::new() };
+    let Some(vault) = &ws.read(cx).vault else { return Vec::new() };
+    let mut out = Vec::new();
+    walk(&vault.tree, &vault.root, &mut out);
+    out.sort_by_key(|f| f.to_lowercase());
+    out
+}
+
 /// Open a vault in the main window (from Settings ▸ Vault ▸ Change…).
 pub fn open_vault_in_main_window(path: PathBuf, cx: &mut App) {
     let Some(main) = cx.try_global::<MainWindow>() else { return };
@@ -110,14 +128,22 @@ pub struct Workspace {
     index: Rc<VaultIndex>,
     editor: Entity<Editor>,
     sidebar: Entity<Sidebar>,
+    /// Shown instead of the editor (View ▸ Planner).
+    planner: Entity<Planner>,
+    show_planner: bool,
     sidebar_visible: bool,
     sidebar_width: Pixels,
+    /// The system's translucent sidebar material behind the sidebar.
+    sidebar_material: Option<crate::system::SidebarMaterial>,
     resizing: bool,
     history: Vec<PathBuf>,
     history_ix: usize,
     switcher: Option<Switcher>,
     /// Most recently run commands first.
     recent_commands: Vec<SharedString>,
+    /// Short messages at the bottom of the window (plugins' notices), oldest first.
+    notices: Vec<(usize, SharedString)>,
+    notice_seq: usize,
     // -- Keeping up with the disk --
     watcher: Option<VaultWatcher>,
     /// Receives watcher signals; replaced (and so cancelled) per vault.
@@ -137,8 +163,14 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| Editor::new(window, cx));
         let weak = cx.entity().downgrade();
-        let sidebar = cx.new(|cx| Sidebar::new(weak, cx));
-        let subscriptions = vec![cx.subscribe_in(&editor, window, Self::on_editor_event)];
+        let sidebar = cx.new(|cx| Sidebar::new(weak.clone(), cx));
+        let planner = cx.new(|cx| Planner::new(weak, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&editor, window, Self::on_editor_event),
+            // Plugins see what the editor and the workspace show.
+            cx.observe(&editor, |_, _, cx| crate::plugins::schedule_sync(cx)),
+            cx.observe_self(|_, cx| crate::plugins::schedule_sync(cx)),
+        ];
         let state = AppState::load();
         let mut ws = Self {
             focus_handle: cx.focus_handle(),
@@ -146,13 +178,18 @@ impl Workspace {
             index: Rc::new(VaultIndex::default()),
             editor,
             sidebar,
+            planner,
+            show_planner: false,
             sidebar_visible: state.sidebar_visible,
             sidebar_width: px(state.sidebar_width.clamp(180., 460.)),
+            sidebar_material: crate::system::SidebarMaterial::install(window),
             resizing: false,
             history: Vec::new(),
             history_ix: 0,
             switcher: None,
             recent_commands: Vec::new(),
+            notices: Vec::new(),
+            notice_seq: 0,
             watcher: None,
             watch_task: None,
             scanning: false,
@@ -164,9 +201,16 @@ impl Workspace {
         // Coming back to the app: catch up with anything that changed meanwhile.
         let activation = cx.observe_window_activation(window, |ws: &mut Self, window, cx| {
             if window.is_window_active() {
+                // The accent or highlight colour may have changed meanwhile.
+                crate::system::refresh(cx);
                 ws.sync_open_note(window, cx);
                 ws.request_rescan(window, cx);
+                ws.planner.update(cx, |p, cx| p.refresh(cx));
+                crate::tasks::poke(cx);
+                crate::plugins::window_focused(cx);
             }
+            // Selections turn grey in an inactive window.
+            ws.editor.update(cx, |_, cx| cx.notify());
         });
         ws._subscriptions.push(activation);
         ws.start_polling(window, cx);
@@ -175,6 +219,106 @@ impl Workspace {
 
     pub fn editor(&self) -> &Entity<Editor> {
         &self.editor
+    }
+
+    pub fn planner(&self) -> &Entity<Planner> {
+        &self.planner
+    }
+
+    // -- For plugins -----------------------------------------------------------
+
+    pub fn vault_root(&self) -> Option<&Path> {
+        self.vault.as_ref().map(|v| v.root.as_path())
+    }
+
+    pub fn vault_name(&self) -> String {
+        self.vault.as_ref().map(|v| v.name.clone()).unwrap_or_default()
+    }
+
+    /// The notes of Back / Forward, and where the open one is.
+    pub fn history(&self) -> (&[PathBuf], usize) {
+        (&self.history, self.history_ix)
+    }
+
+    pub fn planner_visible(&self) -> bool {
+        self.show_planner
+    }
+
+    pub fn sidebar_visible(&self) -> bool {
+        self.sidebar_visible
+    }
+
+    pub fn set_sidebar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible != self.sidebar_visible {
+            self.sidebar_visible = visible;
+            let mut s = AppState::load();
+            s.sidebar_visible = visible;
+            s.save();
+            cx.notify();
+        }
+    }
+
+    pub fn reveal_in_sidebar(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.sidebar.update(cx, |s, cx| s.set_active(Some(path), cx));
+    }
+
+    /// A short message at the bottom of the window, gone after `timeout`.
+    pub fn notice(&mut self, text: SharedString, timeout: Duration, cx: &mut Context<Self>) {
+        if cfg!(debug_assertions) {
+            eprintln!("safire notice: {text}");
+        }
+        self.notice_seq += 1;
+        let id = self.notice_seq;
+        // The same message again (a key held down) shows once, for longer.
+        self.notices.retain(|(_, t)| *t != text);
+        self.notices.push((id, text));
+        if self.notices.len() > 3 {
+            self.notices.remove(0);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(timeout).await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.notices.retain(|(i, _)| *i != id);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Move or rename a note, file or folder to another vault path; links
+    /// to a renamed note are updated when asked. The open note follows.
+    pub fn move_path(&mut self, from: &Path, to: &Path, update_links: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(vault) = &self.vault else { return Err("no vault is open".into()) };
+        if !from.exists() {
+            return Err("no such file".into());
+        }
+        let case_only = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+        if to.exists() && !case_only {
+            return Err("a file with that name already exists".into());
+        }
+        if self.editor.read(cx).path().is_some_and(|p| p.starts_with(from)) {
+            self.editor.update(cx, |e, cx| e.save(cx));
+        }
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(from, to).map_err(|e| e.to_string())?;
+        let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if update_links && to.is_file() && stem(from) != stem(to) {
+            vault.update_links(&self.index, &stem(from), &stem(to));
+        }
+        self.rescan_now(cx);
+        if let Some(current) = self.editor.read(cx).path().cloned() {
+            let moved = if current == from { Some(to.to_path_buf()) } else { current.strip_prefix(from).ok().map(|rest| to.join(rest)) };
+            if let Some(target) = moved {
+                self.follow_note(&current, &target, window, cx);
+            }
+            self.sync_open_note(window, cx);
+        }
+        self.remap_history(from, to);
+        cx.notify();
+        Ok(())
     }
 
     /// Vault-relative paths of every note (debug harness).
@@ -196,7 +340,10 @@ impl Workspace {
         if let Some(v) = &self.vault {
             window.set_window_title(&v.name);
             let root = v.root.clone();
-            crate::settings::Settings::update(cx, |s| s.vault = Some(root));
+            crate::settings::Settings::update(cx, |s| s.vault = Some(root.clone()));
+            crate::tasks::set_vault(Some(root.clone()), cx);
+            // After this update: plugins read the workspace.
+            cx.defer(move |cx| crate::plugins::set_vault(Some(root), cx));
         }
         self.start_watching(window, cx);
         let target = open
@@ -216,6 +363,8 @@ impl Workspace {
         self.index = Rc::new(index);
         let index = self.index.clone();
         self.editor.update(cx, |e, cx| e.set_index(index, cx));
+        let notes: Vec<PathBuf> = self.index.notes.iter().map(|n| n.path.clone()).collect();
+        self.planner.update(cx, |p, cx| p.set_notes(notes, cx));
         if let Some(vault) = &self.vault {
             let (root, tree) = (vault.root.clone(), vault.tree.clone());
             self.sidebar.update(cx, |s, cx| s.set_tree(&root, &tree, cx));
@@ -290,6 +439,9 @@ impl Workspace {
         if structure {
             self.request_rescan(window, cx);
         }
+        // Task lines may have changed in any note.
+        self.planner.update(cx, |p, cx| p.refresh(cx));
+        crate::plugins::vault_changed(cx);
     }
 
     /// Bring the open note up to date with its file (cheap if unchanged).
@@ -352,7 +504,7 @@ impl Workspace {
     }
 
     /// Synchronous rescan, for changes the app itself just made.
-    fn rescan_now(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn rescan_now(&mut self, cx: &mut Context<Self>) {
         let Some(vault) = &mut self.vault else { return };
         let index = vault.rescan();
         self.set_index(index, cx);
@@ -365,6 +517,7 @@ impl Workspace {
         }
         vault.tree = tree;
         self.set_index(index, cx);
+        crate::plugins::vault_changed(cx);
         if self.note_missing {
             self.resolve_missing_note(window, cx);
         }
@@ -464,6 +617,7 @@ impl Workspace {
             e.focus(window, cx);
         });
         self.sidebar.update(cx, |s, cx| s.set_active(Some(&path), cx));
+        self.sync_checklist_menu(cx);
         if record {
             let keep = (self.history_ix + 1).min(self.history.len());
             self.history.truncate(keep);
@@ -617,12 +771,94 @@ impl Workspace {
                 self.request_rescan(window, cx);
                 self.open_path(&path, window, cx);
             }
-            EditorEvent::Closed => self.sidebar.update(cx, |s, cx| s.set_active(None, cx)),
+            EditorEvent::Closed => {
+                self.sidebar.update(cx, |s, cx| s.set_active(None, cx));
+                crate::set_menu_checklist(false, cx);
+            }
             EditorEvent::FileMissing => {
                 self.note_missing = true;
                 self.request_rescan(window, cx);
             }
-            EditorEvent::Edited | EditorEvent::Saved => {}
+            EditorEvent::Saved => {
+                if let Some(path) = self.editor.read(cx).path().cloned() {
+                    self.planner.update(cx, |p, cx| p.refresh_file(&path, cx));
+                }
+                self.sync_checklist_menu(cx);
+                crate::plugins::note_saved(cx);
+                crate::plugins::vault_changed(cx);
+            }
+            EditorEvent::Edited => self.sync_checklist_menu(cx),
+        }
+    }
+
+    // -- Tasks and the planner ---------------------------------------------
+
+    /// File ▸ Mark as Checklist shows whether the open note is one.
+    fn sync_checklist_menu(&self, cx: &mut Context<Self>) {
+        let checklist = self.editor.read(cx).is_checklist();
+        crate::set_menu_checklist(checklist, cx);
+    }
+
+    pub fn set_planner_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if visible == self.show_planner {
+            if visible {
+                self.planner.update(cx, |p, cx| p.focus(window, cx));
+            }
+            return;
+        }
+        self.show_planner = visible;
+        if visible {
+            self.switcher = None;
+            self.editor.update(cx, |e, cx| e.save(cx));
+            self.planner.update(cx, |p, cx| {
+                p.reset(cx);
+                p.refresh(cx);
+                p.focus(window, cx);
+            });
+        } else {
+            self.editor.update(cx, |e, cx| e.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn toggle_planner(&mut self, _: &TogglePlanner, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.is_some() {
+            self.set_planner_visible(!self.show_planner, window, cx);
+        }
+    }
+
+    /// Change task lines in a note (from the planner). The open note is saved
+    /// first, and takes the change right away (undoable, like any change
+    /// made outside the editor).
+    pub fn edit_tasks(&mut self, path: &Path, requests: Vec<Request>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.editor.read(cx).path().is_some_and(|p| p == path);
+        if open {
+            self.editor.update(cx, |e, cx| e.save(cx));
+        }
+        if let Err(err) = crate::tasks::edit::edit_file(path, &requests) {
+            eprintln!("safire: couldn't change a task in {}: {err}", path.display());
+        }
+        if open {
+            self.sync_open_note(window, cx);
+        }
+        crate::tasks::poke(cx);
+    }
+
+    /// Open the note and put the caret on the task's line.
+    pub fn reveal_task(&mut self, path: &Path, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_planner_visible(false, window, cx);
+        if self.editor.read(cx).path().is_none_or(|p| p != path) {
+            self.open_path(path, window, cx);
+        }
+        self.editor.update(cx, |e, cx| e.reveal_line(line, window, cx));
+    }
+
+    /// `safire://task/<id>` (the link in each reminder): show that task.
+    pub fn open_task_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = crate::tasks::block_id_from_url(url) else { return };
+        let found = self.planner.update(cx, |p, _| p.find_block(id));
+        if let Some((path, line)) = found {
+            self.reveal_task(&path, line, window, cx);
         }
     }
 
@@ -672,7 +908,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
         // Skip notes that no longer exist.
         while self.history_ix > 0 {
             self.history_ix -= 1;
@@ -684,7 +920,7 @@ impl Workspace {
         }
     }
 
-    fn go_forward(&mut self, _: &GoForward, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_forward(&mut self, _: &GoForward, window: &mut Window, cx: &mut Context<Self>) {
         while self.history_ix + 1 < self.history.len() {
             self.history_ix += 1;
             let p = self.history[self.history_ix].clone();
@@ -714,26 +950,49 @@ impl Workspace {
     // -- Quick switcher -----------------------------------------------------
 
     fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_picker(PickerKind::Notes, "Find a note…", window, cx);
+        self.open_picker(PickerKind::Notes, "Find a note…".into(), None, window, cx);
     }
 
     fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
-        let mut commands = Vec::new();
-        let os = cx.platform_info().os;
-        let keymap = cx.key_bindings();
-        for (name, action) in crate::command_list(cx) {
-            // First binding in any context (editor shortcuts included), as
-            // the menu bar shows them.
-            let shortcut = keymap
-                .borrow()
-                .bindings_for_action(&*action)
-                .next()
-                .map(|b| b.keystrokes().iter().map(|k| k.display(os).to_string()).collect::<Vec<_>>().join(" "))
-                .unwrap_or_default();
-            commands.push((name, SharedString::from(shortcut), action));
+        let commands = crate::commands::palette_entries(cx);
+        self.open_picker(PickerKind::Commands(commands), "Type a command…".into(), None, window, cx);
+    }
+
+    /// A list to choose from, in the ⌘O panel (for plugins). The receiver
+    /// gets the chosen item's index, or is cancelled if the panel closes.
+    pub fn pick(
+        &mut self,
+        items: Vec<(SharedString, SharedString)>,
+        placeholder: SharedString,
+        selected: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<usize> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.set_planner_visible(false, window, cx);
+        self.switcher = None;
+        self.open_picker(PickerKind::Choose { items, answer: tx }, placeholder, None, window, cx);
+        if let Some(s) = &mut self.switcher {
+            s.selected = selected;
+            s.scroll.scroll_to_item(selected);
         }
-        let _ = &window;
-        self.open_picker(PickerKind::Commands(commands), "Type a command…", window, cx);
+        rx
+    }
+
+    /// One line of text, in the ⌘O panel (for plugins).
+    pub fn prompt(
+        &mut self,
+        title: Option<SharedString>,
+        placeholder: SharedString,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<String> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.set_planner_visible(false, window, cx);
+        self.switcher = None;
+        self.open_picker(PickerKind::Prompt { title, answer: tx }, placeholder, value, window, cx);
+        rx
     }
 
     fn toggle_reading_view(&mut self, _: &ToggleReadingView, window: &mut Window, cx: &mut Context<Self>) {
@@ -743,7 +1002,14 @@ impl Workspace {
         });
     }
 
-    fn open_picker(&mut self, kind: PickerKind, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_picker(
+        &mut self,
+        kind: PickerKind,
+        placeholder: SharedString,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let same = matches!(
             (&self.switcher.as_ref().map(|s| &s.kind), &kind),
             (Some(PickerKind::Notes), PickerKind::Notes) | (Some(PickerKind::Commands(_)), PickerKind::Commands(_))
@@ -752,11 +1018,18 @@ impl Workspace {
             self.close_switcher(&CloseSwitcher, window, cx);
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder(placeholder);
+            if let Some(value) = value {
+                input.set_value(value, window, cx);
+            }
+            input
+        });
         let sub = cx.subscribe_in(&input, window, |ws: &mut Self, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if let Some(s) = &mut ws.switcher {
                     s.selected = 0;
+                    s.scroll.set_offset(point(px(0.), px(0.)));
                 }
                 cx.notify();
             }
@@ -764,7 +1037,7 @@ impl Workspace {
             _ => {}
         });
         input.update(cx, |i, cx| i.focus(window, cx));
-        self.switcher = Some(Switcher { input, selected: 0, kind, _subscription: sub });
+        self.switcher = Some(Switcher { input, selected: 0, scroll: ScrollHandle::new(), kind, _subscription: sub });
         cx.notify();
     }
 
@@ -800,7 +1073,6 @@ impl Workspace {
                 scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
                 scored
                     .into_iter()
-                    .take(50)
                     .map(|(_, i)| PickerRow {
                         title: commands[i].0.to_string(),
                         detail: commands[i].1.to_string(),
@@ -808,6 +1080,32 @@ impl Workspace {
                     })
                     .collect()
             }
+            PickerKind::Choose { items, .. } => {
+                // In the plugin's order until the user types.
+                let mut scored: Vec<(i32, usize)> = items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (title, detail))| {
+                        if query.is_empty() {
+                            return Some((0, i));
+                        }
+                        let score = crate::vault::fuzzy_score(&query, title)
+                            .map(|s| s + 10)
+                            .max(crate::vault::fuzzy_score(&query, detail))?;
+                        Some((score, i))
+                    })
+                    .collect();
+                scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+                scored
+                    .into_iter()
+                    .map(|(_, i)| PickerRow {
+                        title: items[i].0.to_string(),
+                        detail: items[i].1.to_string(),
+                        target: PickerTarget::Choice(i),
+                    })
+                    .collect()
+            }
+            PickerKind::Prompt { .. } => Vec::new(),
         }
     }
 
@@ -820,29 +1118,48 @@ impl Workspace {
         match (rows.into_iter().nth(selected).map(|r| r.target), s.kind) {
             (Some(PickerTarget::Note(path)), _) => self.open_path(&path, window, cx),
             (Some(PickerTarget::Command(i)), PickerKind::Commands(mut commands)) => {
-                let (name, _, action) = commands.swap_remove(i);
+                let (name, _, id) = commands.swap_remove(i);
                 self.recent_commands.retain(|r| *r != name);
                 self.recent_commands.insert(0, name);
                 self.recent_commands.truncate(8);
                 // Run it where the user was working: in the editor.
                 self.editor.update(cx, |e, cx| e.focus(window, cx));
-                window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+                crate::commands::run(&id, crate::commands::Source::Palette, None, cx);
+            }
+            (Some(PickerTarget::Choice(i)), PickerKind::Choose { answer, .. }) => {
+                self.focus_main(window, cx);
+                let _ = answer.send(i);
+            }
+            (_, PickerKind::Prompt { answer, .. }) => {
+                self.focus_main(window, cx);
+                let value = s.input.read(cx).value().to_string();
+                let _ = answer.send(value);
             }
             (None, PickerKind::Notes) if !query.is_empty() => self.open_link(&query, window, cx),
-            _ => self.editor.update(cx, |e, cx| e.focus(window, cx)),
+            _ => self.focus_main(window, cx),
         }
         cx.notify();
     }
 
     fn close_switcher(&mut self, _: &CloseSwitcher, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
-        self.editor.update(cx, |e, cx| e.focus(window, cx));
+        self.focus_main(window, cx);
         cx.notify();
+    }
+
+    /// Give focus back to what the window shows: the editor or the planner.
+    fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_planner {
+            self.planner.update(cx, |p, cx| p.focus(window, cx));
+        } else {
+            self.editor.update(cx, |e, cx| e.focus(window, cx));
+        }
     }
 
     fn switcher_up(&mut self, _: &SwitcherUp, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.switcher {
             s.selected = s.selected.saturating_sub(1);
+            s.scroll.scroll_to_item(s.selected);
             cx.notify();
         }
     }
@@ -851,20 +1168,74 @@ impl Workspace {
         let n = self.switcher_results(cx).len();
         if let Some(s) = &mut self.switcher {
             s.selected = (s.selected + 1).min(n.saturating_sub(1));
+            s.scroll.scroll_to_item(s.selected);
             cx.notify();
         }
     }
 
-    fn render_switcher(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn render_switcher(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        const TOP: f32 = 90.;
+        // 13 pt rows, 28 pt tall, as in AppKit menus and pickers.
+        const ROW: f32 = 28.;
+        // Room for ten and a half rows: the half row shows there is more
+        // below. In a short window, whatever fits under the search field.
+        let fits = f32::from(window.viewport_size().height) - TOP - 52. - 24.;
+        let list_height = px(fits.clamp(ROW * 2.5, ROW * 10.5));
         let s = self.switcher.as_ref()?;
+        let scroll = s.scroll.clone();
         let theme = cx.theme();
-        let results = self.switcher_results(cx);
         let query_empty = s.input.read(cx).value().is_empty();
-        let commands = matches!(s.kind, PickerKind::Commands(_));
-        let selected = s.selected;
-        let accent = theme.accent;
-        let muted = theme.muted_foreground;
+        let commands = matches!(s.kind, PickerKind::Commands(_) | PickerKind::Choose { .. });
+        let notes = matches!(s.kind, PickerKind::Notes);
+        let title = match &s.kind {
+            PickerKind::Prompt { title, .. } => title.clone(),
+            _ => None,
+        };
+        // The selected row: accent fill, white text, as a focused list.
+        let (accent, muted, white) = (theme.accent, theme.muted_foreground, gpui::white());
         let entity = cx.entity();
+        let rows: Vec<_> = self
+            .switcher_results(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let entity = entity.clone();
+                h_flex()
+                    .id(i)
+                    .flex_none()
+                    .h(px(ROW))
+                    .px_3()
+                    .rounded_md()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .when(i == s.selected, |d| d.bg(accent).text_color(white))
+                    .when(commands, |d| d.justify_between())
+                    .child(SharedString::from(row.title))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(if i == s.selected { white.opacity(0.85) } else { muted })
+                            .child(SharedString::from(row.detail)),
+                    )
+                    .on_click(move |_: &ClickEvent, window, cx| {
+                        entity.update(cx, |ws, cx| ws.switcher_confirm(Some(i), window, cx));
+                    })
+            })
+            .collect();
+        let has_rows = !rows.is_empty();
+        let list = div()
+            .relative()
+            .py_1()
+            .child(
+                v_flex()
+                    .id("picker-rows")
+                    .px_1()
+                    .max_h(list_height)
+                    .track_scroll(&scroll)
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .vertical_scrollbar(&scroll);
         Some(
             div()
                 .absolute()
@@ -872,7 +1243,7 @@ impl Workspace {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(px(90.))
+                .pt(px(TOP))
                 .on_mouse_down(MouseButton::Left, cx.listener(|ws, _: &MouseDownEvent, w, cx| ws.close_switcher(&CloseSwitcher, w, cx)))
                 .child(
                     v_flex()
@@ -881,36 +1252,19 @@ impl Workspace {
                         .on_action(cx.listener(Self::switcher_up))
                         .on_action(cx.listener(Self::switcher_down))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .w(px(520.))
-                        .max_h(px(420.))
-                        .rounded_xl()
+                        .w(px(560.))
+                        .rounded(px(12.))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.popover)
                         .shadow_lg()
                         .overflow_hidden()
+                        .when_some(title, |d, title| {
+                            d.child(div().px_3().pt_2().text_size(px(11.)).text_color(muted).child(title))
+                        })
                         .child(div().px_2().py_1().child(Input::new(&s.input).appearance(false).large()))
-                        .when(!results.is_empty(), |d| d.child(div().h(px(1.)).bg(theme.border)))
-                        .child(
-                            v_flex().id("picker-rows").p_1().max_h(px(360.)).overflow_y_scroll().children(results.into_iter().enumerate().map(|(i, row)| {
-                                let entity = entity.clone();
-                                h_flex()
-                                    .id(i)
-                                    .px_3()
-                                    .py(px(6.))
-                                    .rounded_md()
-                                    .gap_2()
-                                    .text_size(px(14.))
-                                    .when(i == selected, |d| d.bg(accent))
-                                    .when(commands, |d| d.justify_between())
-                                    .child(SharedString::from(row.title))
-                                    .child(div().text_size(px(12.)).text_color(muted).child(SharedString::from(row.detail)))
-                                    .on_click(move |_: &ClickEvent, window, cx| {
-                                        entity.update(cx, |ws, cx| ws.switcher_confirm(Some(i), window, cx));
-                                    })
-                            })),
-                        )
-                        .when(query_empty && !commands && self.index.notes.is_empty(), |d| d.child(div().p_3().text_color(muted).child("No notes yet"))),
+                        .when(has_rows, |d| d.child(div().h(px(1.)).bg(theme.border)).child(list))
+                        .when(query_empty && notes && self.index.notes.is_empty(), |d| d.child(div().p_3().text_color(muted).child("No notes yet"))),
                 ),
         )
     }
@@ -941,7 +1295,7 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let switcher = self.render_switcher(cx);
+        let switcher = self.render_switcher(window, cx);
         let theme = cx.theme();
         let bg = theme.background;
         let fg = theme.foreground;
@@ -950,6 +1304,16 @@ impl Render for Workspace {
         let has_vault = self.vault.is_some();
         let has_note = self.editor.read(cx).path().is_some();
         let _ = window;
+        let show_sidebar = self.sidebar_visible && has_vault;
+        let width = f32::from(self.sidebar_width);
+        let translucent = match &mut self.sidebar_material {
+            Some(material) => {
+                material.update(width, show_sidebar);
+                true
+            }
+            None => false,
+        };
+        let sidebar_fallback = crate::system::SystemColors::get(cx).window_background;
 
         div()
             .id("workspace")
@@ -967,24 +1331,26 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::rename_note))
             .on_action(cx.listener(Self::delete_note))
             .on_action(cx.listener(Self::reveal))
+            .on_action(cx.listener(Self::toggle_planner))
             .on_action(cx.listener(|ws, _: &Save, _, cx| ws.editor.update(cx, |e, cx| e.save(cx))))
             .on_mouse_move(cx.listener(Self::on_resize_move))
             .on_mouse_up(MouseButton::Left, cx.listener(|ws, _, _, _| ws.resizing = false))
             .relative()
             .size_full()
             .flex()
-            .bg(bg)
+            // Transparent where the sidebar is: the system material shows.
+            .when(!translucent, |d| d.bg(sidebar_fallback))
             .text_color(fg)
-            .when(self.sidebar_visible && has_vault, |d| {
+            .when(show_sidebar, |d| {
                 d.child(
                     div()
                         .relative()
                         .flex_none()
                         .w(self.sidebar_width)
                         .h_full()
-                        .border_r_1()
-                        .border_color(border)
                         .child(self.sidebar.clone())
+                        // The split view's hairline divider (0.5 pt).
+                        .child(div().absolute().top_0().right_0().w(px(0.5)).h_full().bg(border))
                         .child(
                             div()
                                 .id("sidebar-resize")
@@ -1007,8 +1373,10 @@ impl Render for Workspace {
                     .flex_1()
                     .h_full()
                     .min_w_0()
-                    .child(self.editor.clone())
-                    .when(!has_note, |d| {
+                    .bg(bg)
+                    .when(self.show_planner, |d| d.child(self.planner.clone()))
+                    .when(!self.show_planner, |d| d.child(self.editor.clone()))
+                    .when(!has_note && !self.show_planner, |d| {
                         d.child(
                             v_flex()
                                 .absolute()
@@ -1017,8 +1385,8 @@ impl Render for Workspace {
                                 .justify_center()
                                 .gap_2()
                                 .text_color(muted)
-                                .text_size(px(14.))
-                                .when(has_vault, |d| d.child("No note open").child(div().text_size(px(12.)).child("⌘N new note · ⌘O open")))
+                                .text_size(px(13.))
+                                .when(has_vault, |d| d.child("No note open").child(div().text_size(px(11.)).child("⌘N new note · ⌘O open")))
                                 .when(!has_vault, |d| {
                                     d.child(
                                         div()
@@ -1036,5 +1404,35 @@ impl Render for Workspace {
                     }),
             )
             .children(switcher)
+            .when(!self.notices.is_empty(), |d| d.child(self.render_notices(cx)))
+    }
+}
+
+impl Workspace {
+    /// Notices, stacked at the bottom centre: a small popover-like capsule each.
+    fn render_notices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        v_flex()
+            .absolute()
+            .bottom(px(20.))
+            .left_0()
+            .right_0()
+            .items_center()
+            .gap_2()
+            .children(self.notices.iter().map(|(id, text)| {
+                div()
+                    .id(("notice", *id))
+                    .max_w(px(460.))
+                    .px_3()
+                    .py(px(7.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .text_color(theme.popover_foreground)
+                    .shadow_md()
+                    .text_size(px(13.))
+                    .child(text.clone())
+            }))
     }
 }

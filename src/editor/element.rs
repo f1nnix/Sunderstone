@@ -84,6 +84,19 @@ impl Element for EditorElement {
             }
             editor.ensure_layout(width, window, cx);
 
+            if let Some((offset, center)) = editor.scroll_target.take()
+                && let Some(target) = editor.offset_bounds(offset)
+            {
+                let view_h = bounds.size.height;
+                let inset = editor.style.top_inset();
+                let (top, bottom) = (target.top() + inset, target.bottom() + inset);
+                if center {
+                    editor.scroll_y = (top - (view_h - target.size.height) / 2.).max(px(0.));
+                } else if top < editor.scroll_y || bottom > editor.scroll_y + view_h {
+                    editor.scroll_y = (top - px(48.).min(view_h / 4.)).max(px(0.));
+                }
+                editor.autoscroll = false;
+            }
             if editor.autoscroll {
                 editor.autoscroll = false;
                 if let Some(caret) = editor.caret_bounds() {
@@ -136,6 +149,9 @@ impl Element for EditorElement {
         let focus = editor.focus_handle.clone();
         let focused = focus.is_focused(window);
         let style = editor.style.clone();
+        // As in AppKit: the selection turns grey when the text view or its
+        // window loses focus.
+        let selection_color = if focused && window.is_window_active() { style.selection } else { style.selection_inactive };
         let selection = editor.selection.range();
         let head = editor.selection.head;
         let head_line = editor.buffer.line_of(head);
@@ -180,7 +196,7 @@ impl Element for EditorElement {
             // Selection.
             if !selection.is_empty() {
                 for rect in layout.selection_rects(selection.clone(), sel_lines.clone()) {
-                    window.paint_quad(fill(Bounds::new(rect.origin + origin, rect.size), style.selection));
+                    window.paint_quad(fill(Bounds::new(rect.origin + origin, rect.size), selection_color));
                 }
             }
 

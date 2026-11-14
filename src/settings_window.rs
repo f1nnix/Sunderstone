@@ -8,6 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsPanel,
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 
 use crate::editor::style::TextScale;
@@ -15,6 +16,11 @@ use crate::settings::Settings;
 
 /// The open Settings window, so ⌘, focuses it instead of opening another.
 struct SettingsWindow(AnyWindowHandle);
+
+/// The Settings window, if it is open (debug harness).
+pub fn window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<SettingsWindow>().map(|w| w.0)
+}
 
 impl Global for SettingsWindow {}
 
@@ -106,7 +112,49 @@ fn vault_row(cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-fn pages() -> Vec<SettingPage> {
+/// The Reminders sync's state, with a way to fix missing access.
+fn sync_status_row(cx: &App) -> impl IntoElement + use<> {
+    use crate::tasks::eventkit::Access;
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let state = crate::tasks::sync_state(cx).unwrap_or_default();
+    let on = Settings::get(cx).reminders_sync;
+    let (text, button): (String, Option<(&'static str, bool)>) = if !on {
+        ("Off".into(), None)
+    } else {
+        match state.access {
+            None => ("Starting…".into(), None),
+            Some(Access::NotDetermined) => ("Safire needs access to Reminders.".into(), Some(("Allow Access…", false))),
+            Some(Access::Full) if state.syncing && state.last_sync.is_none() => ("Syncing…".into(), None),
+            Some(Access::Full) => {
+                let list = state.list.clone().unwrap_or_else(|| crate::tasks::engine::LIST_TITLE.into());
+                let count = match state.linked {
+                    1 => "1 task".to_string(),
+                    n => format!("{n} tasks"),
+                };
+                let when = state.last_sync.map(|t| format!(" · synced at {}", t.format("%H:%M"))).unwrap_or_default();
+                let error = state.error.as_ref().map(|e| format!("\nLast problem: {e}")).unwrap_or_default();
+                (format!("{count} in the “{list}” list{when}{error}"), None)
+            }
+            Some(_) => ("Access to Reminders is off in System Settings ▸ Privacy & Security.".into(), Some(("Open Privacy Settings…", true))),
+        }
+    };
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(muted).child(SharedString::from(text)))
+        .when_some(button, |d, (label, open_settings)| {
+            d.child(
+                Button::new("reminders-access")
+                    .label(label)
+                    .small()
+                    .on_click(move |_: &ClickEvent, _, cx: &mut App| crate::tasks::request_reminders_access(open_settings, cx)),
+            )
+        })
+}
+
+fn pages(cx: &App) -> Vec<SettingPage> {
     let general = SettingPage::new("General").resettable(false).groups([
         SettingGroup::new().title("Vault").item(
             SettingItem::new("Location", SettingField::render(|_, _, cx| vault_row(cx)))
@@ -214,8 +262,38 @@ fn pages() -> Vec<SettingPage> {
                 ),
             )),
     );
+    let tasks = SettingPage::new("Tasks").resettable(false).groups([
+        SettingGroup::new()
+            .title("Reminders")
+            .item(
+                SettingItem::new(
+                    "Sync with Reminders",
+                    SettingField::switch(
+                        |cx: &App| Settings::get(cx).reminders_sync,
+                        |v: bool, cx: &mut App| Settings::update(cx, |s| s.reminders_sync = v),
+                    ),
+                )
+                .description(
+                    "Tasks with a day (⏳ scheduled or 📅 due) appear in the “Safire” list in Reminders, and changes go both ways. \
+                     A task deleted in Reminders is marked cancelled in its note.",
+                ),
+            )
+            .item(
+                SettingItem::new("Status", SettingField::render(|_, _, cx| sync_status_row(cx))).layout(gpui::Axis::Vertical),
+            ),
+        SettingGroup::new().title("Planner").item(
+            SettingItem::new(
+                "Calendar events",
+                SettingField::switch(
+                    |cx: &App| Settings::get(cx).planner_calendar,
+                    |v: bool, cx: &mut App| Settings::update(cx, |s| s.planner_calendar = v),
+                ),
+            )
+            .description("Show each day's events from Calendar in the planner (View ▸ Planner, ⌘T)."),
+        ),
+    ]);
     let _ = NumberFieldOptions::default;
-    vec![general, appearance, editor]
+    vec![general, appearance, editor, tasks, crate::keyboard_settings::page(cx), crate::plugins::settings_page::page(cx)]
 }
 
 impl Render for SettingsView {
@@ -225,6 +303,6 @@ impl Render for SettingsView {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(SettingsPanel::new("safire-settings").sidebar_width(px(200.)).pages(pages()))
+            .child(SettingsPanel::new("safire-settings").sidebar_width(px(200.)).pages(pages(cx)))
     }
 }

@@ -11,7 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::disk::FileId;
 use crate::vault::Node;
@@ -203,8 +203,11 @@ impl Render for Sidebar {
         let ws_root = ws.clone();
         let root = self.root.clone();
         let root2 = root.clone();
+        // Row height and text size of AppKit's source lists, per System
+        // Settings ▸ Appearance ▸ Sidebar icon size.
+        let size = crate::system::sidebar_size();
 
-        let tree_view = tree(&self.state, move |ix, entry, _selected, _, _| {
+        let tree_view = tree(&self.state, move |ix, entry, selected, _, _| {
             let id = entry.item().id.to_string();
             let (is_dir, path) = parse_id(&id);
             let depth = entry.depth();
@@ -213,21 +216,28 @@ impl Render for Sidebar {
             let editing = renaming.as_ref().filter(|(p, _)| *p == path).map(|(_, i)| i.clone());
             let ws = ws.clone();
             let open_path = path.clone();
+            // Measured on AppKit's sidebar: a full-height pill inset 10 pt,
+            // the chevron centred at 19 pt, the name at 27.5 pt, 13 pt per
+            // level, the selected name semibold.
             ListItem::new(ix)
-                .py(px(3.))
-                .px(px(8.))
-                .rounded(px(6.))
+                .h(px(size.row))
+                .py_0()
+                .px(px(2.))
+                .rounded(px(8.))
                 .child(
                     h_flex()
-                        .gap(px(4.))
-                        .pl(px(depth as f32 * 14.))
-                        .text_size(px(13.))
+                        .h_full()
+                        .gap(px(1.5))
+                        .pl(px(depth as f32 * 13.))
+                        .text_size(px(size.font))
                         .text_color(fg)
+                        .when(selected, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
                         .child(
                             div().w(px(14.)).flex().justify_center().when(is_dir, |d| {
                                 d.child(
-                                    Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                                        .xsmall()
+                                    gpui::svg()
+                                        .path(if expanded { "safire/disclosure-down.svg" } else { "safire/disclosure-right.svg" })
+                                        .size(px(14.))
                                         .text_color(muted),
                                 )
                             }),
@@ -252,7 +262,8 @@ impl Render for Sidebar {
         v_flex()
             .size_full()
             .bg(theme.sidebar)
-            .child(div().h(px(46.)).flex_none().on_mouse_down(gpui::MouseButton::Left, |e, window, _| {
+            // The title bar (32 pt): drag area above the list.
+            .child(div().h(px(32.)).flex_none().on_mouse_down(gpui::MouseButton::Left, |e, window, _| {
                 if e.click_count == 2 {
                     window.titlebar_double_click();
                 } else {
@@ -263,8 +274,8 @@ impl Render for Sidebar {
                 div()
                     .id("sidebar-tree")
                     .flex_1()
-                    .px(px(6.))
-                    .pb(px(10.))
+                    .px(px(10.))
+                    .py(px(10.))
                     .child(tree_view)
                     .context_menu(move |menu, _, _| {
                         let (w1, w2) = (ws_root.clone(), ws_root.clone());

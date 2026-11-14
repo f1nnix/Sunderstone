@@ -2,24 +2,30 @@
 
 extern crate gpui_kit as gpui;
 
+mod commands;
 mod debug;
 mod disk;
 mod editor;
+mod keyboard_settings;
 mod merge;
 mod macos;
+mod planner;
+mod plugins;
 mod settings;
 mod settings_window;
 mod sidebar;
 mod state;
 mod sync;
+mod system;
+mod tasks;
 mod vault;
 mod workspace;
 
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px, size,
+    App, AppContext, Bounds, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions, WindowBounds, WindowOptions, px,
+    size,
 };
 use gpui_kit::component::theme::{Theme, ThemeMode};
 
@@ -39,6 +45,8 @@ pub struct Args {
     pub script: Option<String>,
     pub size: Option<(f32, f32)>,
     pub appearance: Option<ThemeMode>,
+    /// Run the Reminders self-test, write its log here and quit.
+    pub reminders_selftest: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -54,6 +62,7 @@ fn parse_args() -> Args {
                     Some((w.parse().ok()?, h.parse().ok()?))
                 })
             }
+            "--reminders-selftest" => args.reminders_selftest = it.next().map(PathBuf::from),
             "--dark" => args.appearance = Some(ThemeMode::Dark),
             "--light" => args.appearance = Some(ThemeMode::Light),
             _ if !a.starts_with("--") => args.vault = Some(PathBuf::from(a)),
@@ -63,11 +72,16 @@ fn parse_args() -> Args {
     args
 }
 
-/// The menu bar. `reading` checks View ▸ Reading View.
-fn menus(reading: bool) -> Vec<Menu> {
+/// The menu bar. `reading` checks View ▸ Reading View, `checklist`
+/// File ▸ Mark as Checklist. Plugin commands go at the end of the menu they
+/// ask for, and all of them in the Plugins menu.
+fn menus(reading: bool, checklist: bool, cx: &App) -> Vec<Menu> {
     use crate::editor as e;
     use crate::workspace as w;
-    let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_string().into(), items, disabled: false };
+    let menu = |name: &str, mut items: Vec<MenuItem>| {
+        items.extend(commands::menu_items(name, cx));
+        Menu { name: name.to_string().into(), items, disabled: false }
+    };
     let sub = |name: &str, items: Vec<MenuItem>| MenuItem::submenu(Menu { name: name.to_string().into(), items, disabled: false });
     vec![
         menu(
@@ -100,6 +114,7 @@ fn menus(reading: bool) -> Vec<Menu> {
                 MenuItem::action("Save", w::Save),
                 MenuItem::separator(),
                 MenuItem::action("Rename…", w::RenameNote),
+                MenuItem::action("Mark as Checklist", e::ToggleChecklistNote).checked(checklist),
                 MenuItem::action("Reveal in Finder", w::RevealInFinder),
                 MenuItem::action("Move to Trash", w::DeleteNote),
             ],
@@ -173,6 +188,7 @@ fn menus(reading: bool) -> Vec<Menu> {
             "View",
             vec![
                 MenuItem::action("Toggle Sidebar", w::ToggleSidebar),
+                MenuItem::action("Planner", w::TogglePlanner),
                 MenuItem::action("Reading View", w::ToggleReadingView).checked(reading),
                 MenuItem::separator(),
                 MenuItem::action("Actual Size", ActualSize),
@@ -182,6 +198,10 @@ fn menus(reading: bool) -> Vec<Menu> {
             ],
         ),
         menu("Go", vec![MenuItem::action("Back", w::GoBack), MenuItem::action("Forward", w::GoForward)]),
+    ]
+    .into_iter()
+    .chain(commands::plugins_menu(cx))
+    .chain([
         menu(
             "Window",
             vec![
@@ -192,7 +212,8 @@ fn menus(reading: bool) -> Vec<Menu> {
             ],
         ),
         menu("Help", vec![MenuItem::action("Safire Help", Help)]),
-    ]
+    ])
+    .collect()
 }
 
 fn set_text_scale(scale: f32, cx: &mut App) {
@@ -203,38 +224,70 @@ fn set_text_scale(scale: f32, cx: &mut App) {
 #[derive(Default)]
 struct MenuState {
     reading: bool,
+    checklist: bool,
 }
 
 impl gpui::Global for MenuState {}
 
-fn is_reading(cx: &App) -> bool {
-    cx.try_global::<MenuState>().is_some_and(|s| s.reading)
+fn menu_state(cx: &App) -> (bool, bool) {
+    cx.try_global::<MenuState>().map(|s| (s.reading, s.checklist)).unwrap_or_default()
 }
 
 /// Rebuild the menu bar after the view mode changes.
 pub fn rebuild_menus(reading: bool, cx: &mut App) {
-    cx.set_global(MenuState { reading });
-    cx.set_menus(menus(reading));
+    let checklist = menu_state(cx).1;
+    cx.set_global(MenuState { reading, checklist });
+    refresh_menus(cx);
+}
+
+/// Check or uncheck File ▸ Mark as Checklist for the open note.
+pub fn set_menu_checklist(checklist: bool, cx: &mut App) {
+    let (reading, current) = menu_state(cx);
+    if current != checklist {
+        cx.set_global(MenuState { reading, checklist });
+        refresh_menus(cx);
+    }
+}
+
+/// Rebuild the menu bar (its shortcuts come from the keymap as it is now).
+pub fn refresh_menus(cx: &mut App) {
+    let (reading, checklist) = menu_state(cx);
+    let menus = menus(reading, checklist, cx);
+    cx.set_menus(menus);
     macos::register_help_menu();
 }
 
-/// Every menu command, as "Menu: Item", for the command palette.
-pub fn command_list(cx: &App) -> Vec<(gpui::SharedString, Box<dyn gpui::Action>)> {
-    fn walk(prefix: &str, items: &[MenuItem], out: &mut Vec<(gpui::SharedString, Box<dyn gpui::Action>)>) {
-        for item in items {
-            match item {
-                MenuItem::Action { name, action, .. } => out.push((format!("{prefix}: {name}").into(), action.boxed_clone())),
-                MenuItem::Submenu(menu) => walk(&menu.name, &menu.items, out),
-                _ => {}
-            }
+/// Run `f` in the main window, after the current update (so it can be
+/// called from anywhere, a window's own handlers included).
+pub fn with_main_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(main) = cx.try_global::<MainWindow>() {
+            let window = main.window;
+            let _ = window.update(cx, |_, window, cx| f(window, cx));
+        }
+    });
+}
+
+/// gpui-kit's icons plus Safire's own (the sidebar's disclosure chevrons,
+/// drawn like AppKit's: 8 pt tall with a 1.6 pt rounded stroke).
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        let own: Option<&'static [u8]> = match path {
+            "safire/disclosure-right.svg" => Some(include_bytes!("../assets/disclosure-right.svg")),
+            "safire/disclosure-down.svg" => Some(include_bytes!("../assets/disclosure-down.svg")),
+            _ => None,
+        };
+        match own {
+            Some(bytes) => Ok(Some(std::borrow::Cow::Borrowed(bytes))),
+            None => gpui_kit::assets::Assets.load(path),
         }
     }
-    let mut out = Vec::new();
-    for menu in menus(is_reading(cx)) {
-        let prefix = if menu.name.as_ref() == "Safire" { "App" } else { menu.name.as_ref() };
-        walk(prefix, &menu.items, &mut out);
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        gpui_kit::assets::Assets.list(path)
     }
-    out
 }
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window) + 'static) {
@@ -245,23 +298,33 @@ fn with_active_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window) + 'static)
 
 fn main() {
     let args = parse_args();
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
+    if args.script.is_some() {
+        settings::set_ephemeral();
+    }
+    let app = gpui_kit::application().with_assets(Assets);
+    // `safire://task/<id>` links (each reminder carries one back to its task).
+    let (url_tx, mut url_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+    app.on_open_urls(move |urls| {
+        let _ = url_tx.unbounded_send(urls);
+    });
+    app.run(move |cx: &mut App| {
+        if let Some(log) = args.reminders_selftest.clone() {
+            // No window, no vault: just the test, then quit.
+            let done = cx.background_executor().spawn(async move { tasks::selftest::run(&log) });
+            cx.spawn(async move |cx| {
+                done.await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            return;
+        }
         gpui_kit::init(cx);
         editor::init(cx);
         workspace::init(cx);
-        cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            KeyBinding::new("cmd-w", CloseWindow, None),
-            KeyBinding::new("cmd-m", Minimize, None),
-            KeyBinding::new("cmd-h", Hide, None),
-            KeyBinding::new("alt-cmd-h", HideOthers, None),
-            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
-            KeyBinding::new("cmd-0", ActualSize, None),
-            KeyBinding::new("cmd-+", ZoomIn, None),
-            KeyBinding::new("cmd-=", ZoomIn, None),
-            KeyBinding::new("cmd--", ZoomOut, None),
-        ]);
+        planner::init(cx);
+        // After every module's own keys: the registry keeps those as they are.
+        commands::init(cx);
+        plugins::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &About, _| macos::show_about_panel());
         cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));
@@ -286,10 +349,11 @@ fn main() {
             settings.theme = if mode == ThemeMode::Dark { "dark".into() } else { "light".into() };
         }
         cx.set_global(settings);
+        // Scripted test runs never touch the real Reminders.
+        tasks::start(args.script.is_some(), cx);
         settings::apply_theme(cx);
         settings::apply_text_rendering();
-        cx.set_menus(menus(false));
-        macos::register_help_menu();
+        refresh_menus(cx);
 
         let (w, h) = args.size.unwrap_or((1180., 780.));
         let options = WindowOptions {
@@ -297,26 +361,34 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Safire".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(16.), px(17.))),
+                // AppKit's own position for the window buttons.
+                traffic_light_position: None,
             }),
             window_min_size: Some(size(px(520.), px(360.))),
             ..Default::default()
         };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        let mut built = None;
+        let opened = cx.open_window(options, |window, cx| {
             window
                 .observe_window_appearance(|window, cx| {
                     if Settings::get(cx).theme == "system" {
                         Theme::sync_system_appearance(Some(window), cx);
                     }
+                    system::apply(cx);
+                    plugins::appearance_changed(cx);
                 })
                 .detach();
             window.on_window_should_close(cx, |_, cx| {
                 cx.quit();
                 true
             });
-            cx.new(|cx| Workspace::new(window, cx))
+            let workspace = cx.new(|cx| Workspace::new(window, cx));
+            built = Some(workspace.clone());
+            // A transparent root, so the system sidebar material behind the
+            // window shows through; the workspace paints everything else.
+            cx.new(|cx| gpui::Styled::bg(gpui_kit::base::Root::new(workspace, window, cx), gpui::transparent_black()))
         });
-        let Ok((handle, workspace)) = opened else {
+        let (Ok(handle), Some(workspace)) = (opened.map(gpui::AnyWindowHandle::from), built) else {
             eprintln!("safire: failed to open window");
             cx.quit();
             return;
@@ -352,6 +424,22 @@ fn main() {
             }
             cx.activate(true);
         });
+        let ws = workspace.clone();
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while let Some(urls) = url_rx.next().await {
+                let ws = ws.clone();
+                let _ = handle.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    for url in urls {
+                        if !plugins::open_url(&url, cx) {
+                            ws.update(cx, |ws, cx| ws.open_task_url(&url, window, cx));
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
         if let Some(script) = args.script.clone() {
             debug::run_script(script, handle, workspace, cx);
         }

@@ -36,6 +36,9 @@ impl AppState {
     }
 
     pub fn save(&self) {
+        if crate::settings::ephemeral() {
+            return;
+        }
         if let (Some(f), Ok(s)) = (file(), serde_json::to_string_pretty(self)) {
             let _ = std::fs::write(f, s);
         }

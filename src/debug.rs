@@ -10,6 +10,9 @@
 //! * `dump` — print the note text to stdout between markers
 //! * `sh:COMMAND` — run a shell command (simulates other programs)
 //! * `state` — print the open note, unsaved/issue state, all notes and the text
+//! * `url:safire://task/ID` — open a task link, as a reminder's link does
+//! * `picker:TITLE` — the planner's list menu for that task (lists from
+//!   `SAFIRE_DEBUG_LISTS=Safire,Work,…`, debug builds)
 //! * `quit`
 
 use std::time::Duration;
@@ -109,6 +112,64 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                         });
                     });
                 }
+                "settings" => {
+                    cx.update(crate::settings_window::open);
+                }
+                "stype" => {
+                    // One character per update, as typing does.
+                    let Some(target) = cx.update(|cx| crate::settings_window::window(cx)) else { continue };
+                    for ch in arg.chars() {
+                        let _ = target.update(cx, |_, window, cx| {
+                            let key = Keystroke {
+                                modifiers: gpui::Modifiers { shift: ch.is_uppercase(), ..Default::default() },
+                                key: ch.to_lowercase().to_string(),
+                                key_char: Some(ch.to_string()),
+                            };
+                            window.dispatch_keystroke(key, cx);
+                        });
+                        cx.background_executor().timer(Duration::from_millis(8)).await;
+                    }
+                }
+                "sclick" | "skey" => {
+                    // The same, in the Settings window.
+                    let Some(target) = cx.update(|cx| crate::settings_window::window(cx)) else {
+                        eprintln!("safire script: no Settings window");
+                        continue;
+                    };
+                    let arg2 = arg.clone();
+                    let _ = target.update(cx, |_, window, cx| match name {
+                        "sclick" => {
+                            let (x, y) = arg2.split_once(',').unwrap_or(("0", "0"));
+                            let position = gpui::point(gpui::px(x.parse().unwrap_or(0.)), gpui::px(y.parse().unwrap_or(0.)));
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                    button: gpui::MouseButton::Left,
+                                    position,
+                                    modifiers: Default::default(),
+                                    click_count: 1,
+                                    first_mouse: false,
+                                }),
+                                cx,
+                            );
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                    button: gpui::MouseButton::Left,
+                                    position,
+                                    modifiers: Default::default(),
+                                    click_count: 1,
+                                }),
+                                cx,
+                            );
+                        }
+                        "skey" => match Keystroke::parse_with_os(&arg2, cx.platform_info().os) {
+                            Ok(k) => {
+                                window.dispatch_keystroke(k, cx);
+                            }
+                            Err(_) => eprintln!("safire script: bad key {arg2}"),
+                        },
+                        _ => {}
+                    });
+                }
                 "click" | "dblclick" => {
                     let (x, y) = arg.split_once(',').unwrap_or(("0", "0"));
                     let position = gpui::point(gpui::px(x.parse().unwrap_or(0.)), gpui::px(y.parse().unwrap_or(0.)));
@@ -182,6 +243,19 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                         let editor = ws.read(cx).editor().read(cx);
                         println!("--- SAFIRE DUMP BEGIN ---\n{}\n--- SAFIRE DUMP END ---", editor.text());
                         println!("selection: {:?} scroll: {:?} max: {:?}", editor.selection.range(), editor.scroll_y, editor.max_scroll());
+                    });
+                }
+                "url" => {
+                    // As if a `safire://` link (from a reminder) was opened.
+                    let ws = workspace.clone();
+                    let _ = window.update(cx, |_, window, cx| ws.update(cx, |ws, cx| ws.open_task_url(&arg, window, cx)));
+                }
+                "picker" => {
+                    // The list menu of a ⌥-drop of this task onto tomorrow.
+                    let ws = workspace.clone();
+                    let _ = window.update(cx, |_, window, cx| {
+                        let planner = ws.read(cx).planner().clone();
+                        planner.update(cx, |p, cx| p.debug_list_picker(&arg, window, cx));
                     });
                 }
                 "quit" => {

@@ -36,8 +36,11 @@ use style::EditorStyle;
 use crate::vault::VaultIndex;
 
 /// Space above the text for the inline title.
-pub const TITLE_TOP: f32 = 58.;
-const SIDE_PAD: f32 = 56.;
+/// The title bar (32 pt on macOS 27) plus the standard 20 pt content margin.
+pub const TITLE_TOP: f32 = 52.;
+/// The standard 20 pt margin from the window edge (wider when the column is
+/// centred at the readable width).
+pub const SIDE_PAD: f32 = 20.;
 
 gpui_kit::actions!(
     editor,
@@ -89,6 +92,7 @@ gpui_kit::actions!(
         InlineCode,
         InsertLink,
         ToggleTask,
+        ToggleChecklistNote,
         Heading0,
         Heading1,
         Heading2,
@@ -123,92 +127,10 @@ gpui_kit::actions!(
     ]
 );
 
+/// The find bar's own key; the editor's commands and their shortcuts are in
+/// `commands`.
 pub fn init(cx: &mut App) {
-    let c = Some("Editor");
-    cx.bind_keys([
-        KeyBinding::new("left", MoveLeft, c),
-        KeyBinding::new("right", MoveRight, c),
-        KeyBinding::new("up", MoveUp, c),
-        KeyBinding::new("down", MoveDown, c),
-        KeyBinding::new("ctrl-b", MoveLeft, c),
-        KeyBinding::new("ctrl-f", MoveRight, c),
-        KeyBinding::new("ctrl-p", MoveUp, c),
-        KeyBinding::new("ctrl-n", MoveDown, c),
-        KeyBinding::new("alt-left", MoveWordLeft, c),
-        KeyBinding::new("alt-right", MoveWordRight, c),
-        KeyBinding::new("cmd-left", MoveLineStart, c),
-        KeyBinding::new("cmd-right", MoveLineEnd, c),
-        KeyBinding::new("home", MoveLineStart, c),
-        KeyBinding::new("end", MoveLineEnd, c),
-        KeyBinding::new("ctrl-a", MoveLineStart, c),
-        KeyBinding::new("ctrl-e", MoveLineEnd, c),
-        KeyBinding::new("cmd-up", MoveDocStart, c),
-        KeyBinding::new("cmd-down", MoveDocEnd, c),
-        KeyBinding::new("pageup", PageUp, c),
-        KeyBinding::new("pagedown", PageDown, c),
-        KeyBinding::new("shift-left", SelectLeft, c),
-        KeyBinding::new("shift-right", SelectRight, c),
-        KeyBinding::new("shift-up", SelectUp, c),
-        KeyBinding::new("shift-down", SelectDown, c),
-        KeyBinding::new("alt-shift-left", SelectWordLeft, c),
-        KeyBinding::new("alt-shift-right", SelectWordRight, c),
-        KeyBinding::new("cmd-shift-left", SelectLineStart, c),
-        KeyBinding::new("cmd-shift-right", SelectLineEnd, c),
-        KeyBinding::new("shift-home", SelectLineStart, c),
-        KeyBinding::new("shift-end", SelectLineEnd, c),
-        KeyBinding::new("cmd-shift-up", SelectDocStart, c),
-        KeyBinding::new("cmd-shift-down", SelectDocEnd, c),
-        KeyBinding::new("shift-pageup", SelectPageUp, c),
-        KeyBinding::new("shift-pagedown", SelectPageDown, c),
-        KeyBinding::new("cmd-a", SelectAll, c),
-        KeyBinding::new("backspace", Backspace, c),
-        KeyBinding::new("shift-backspace", Backspace, c),
-        KeyBinding::new("ctrl-h", Backspace, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("ctrl-d", Delete, c),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, c),
-        KeyBinding::new("alt-delete", DeleteWordRight, c),
-        KeyBinding::new("cmd-backspace", DeleteToLineStart, c),
-        KeyBinding::new("cmd-delete", DeleteToLineEnd, c),
-        KeyBinding::new("ctrl-k", DeleteToLineEnd, c),
-        KeyBinding::new("enter", Newline, c),
-        KeyBinding::new("shift-enter", SoftNewline, c),
-        KeyBinding::new("tab", Tab, c),
-        KeyBinding::new("shift-tab", Outdent, c),
-        KeyBinding::new("cmd-z", Undo, c),
-        KeyBinding::new("cmd-shift-z", Redo, c),
-        KeyBinding::new("cmd-c", Copy, c),
-        KeyBinding::new("cmd-x", Cut, c),
-        KeyBinding::new("cmd-v", Paste, c),
-        KeyBinding::new("cmd-b", Bold, c),
-        KeyBinding::new("cmd-i", Italic, c),
-        KeyBinding::new("cmd-shift-x", Strikethrough, c),
-        KeyBinding::new("cmd-shift-h", Highlight, c),
-        KeyBinding::new("cmd-shift-c", InlineCode, c),
-        KeyBinding::new("cmd-k", InsertLink, c),
-        KeyBinding::new("cmd-l", ToggleTask, c),
-        KeyBinding::new("cmd-enter", ToggleTask, c),
-        KeyBinding::new("cmd-1", Heading1, c),
-        KeyBinding::new("cmd-2", Heading2, c),
-        KeyBinding::new("cmd-3", Heading3, c),
-        KeyBinding::new("cmd-4", Heading4, c),
-        KeyBinding::new("cmd-5", Heading5, c),
-        KeyBinding::new("cmd-6", Heading6, c),
-        KeyBinding::new("alt-up", MoveLineUp, c),
-        KeyBinding::new("alt-down", MoveLineDown, c),
-        KeyBinding::new("cmd-shift-d", DuplicateLine, c),
-        KeyBinding::new("cmd-shift-k", DeleteLine, c),
-        KeyBinding::new("cmd-e", UseSelectionForFind, c),
-        KeyBinding::new("cmd-j", JumpToSelection, c),
-        KeyBinding::new("alt-shift-cmd-v", PasteAndMatchStyle, c),
-        KeyBinding::new("alt-cmd-f", FindAndReplace, Some("Editor || FindBar")),
-        KeyBinding::new("escape", Cancel, c),
-        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, c),
-        KeyBinding::new("cmd-f", Find, Some("Editor || FindBar")),
-        KeyBinding::new("cmd-g", FindNext, Some("Editor || FindBar")),
-        KeyBinding::new("cmd-shift-g", FindPrevious, Some("Editor || FindBar")),
-        KeyBinding::new("escape", CloseFind, Some("FindBar")),
-    ]);
+    cx.bind_keys([KeyBinding::new("escape", CloseFind, Some("FindBar"))]);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -275,6 +197,9 @@ pub struct Editor {
     pub(crate) column_x: Pixels,
     pub(crate) column_width: Pixels,
     pub(crate) autoscroll: bool,
+    /// Scroll this offset into view (centred when `true`) at the next
+    /// layout, without moving the caret (plugins' `editor.scrollTo`).
+    pub(crate) scroll_target: Option<(usize, bool)>,
     pub(crate) cursor_visible: bool,
     blink_epoch: usize,
     drag: Option<DragMode>,
@@ -332,6 +257,7 @@ impl Editor {
             column_x: px(0.),
             column_width: px(600.),
             autoscroll: false,
+            scroll_target: None,
             cursor_visible: true,
             blink_epoch: 0,
             drag: None,
@@ -461,6 +387,69 @@ impl Editor {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn focus_handle_is_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
+    /// Put the caret on `line` (zero-based) and scroll it into view.
+    pub fn reveal_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let line = line.min(self.buffer.line_count().saturating_sub(1));
+        let at = self.doc.lines.get(line).map(|l| l.content.start).unwrap_or_else(|| self.buffer.line_range(line).start);
+        self.set_selection(Selection::caret(at), cx);
+        self.focus(window, cx);
+    }
+
+    /// The note is marked `checklist: true` (see the planner).
+    pub fn is_checklist(&self) -> bool {
+        self.path.is_some()
+            && safire_markdown::properties::parse_properties(self.buffer.text()).is_true(crate::tasks::index::CHECKLIST)
+    }
+
+    /// File ▸ Mark as Checklist: add or remove `checklist: true`.
+    fn toggle_checklist_note(&mut self, _: &ToggleChecklistNote, _: &mut Window, cx: &mut Context<Self>) {
+        use safire_markdown::properties::{remove_property, set_property};
+        let key = crate::tasks::index::CHECKLIST;
+        let text = self.buffer.text();
+        let next = if self.is_checklist() { remove_property(text, key) } else { set_property(text, key, "true") };
+        let edits = crate::merge::edits(text, &next);
+        self.apply_anywhere(edits, cx);
+    }
+
+    /// An edit from a click or a command (property checkboxes, the
+    /// checklist mark) that applies in Reading view too, without moving the
+    /// view.
+    fn apply_anywhere(&mut self, edits: Vec<(Range<usize>, String)>, cx: &mut Context<Self>) {
+        if self.path.is_none() || self.disk.read_only || edits.is_empty() {
+            return;
+        }
+        let sel = self.selection;
+        let sel = Selection::new(commands::map_offset(sel.anchor, &edits), commands::map_offset(sel.head, &edits));
+        let mode = std::mem::replace(&mut self.mode, Mode::Editing);
+        self.apply(edits, sel, EditKind::Other, cx);
+        self.mode = mode;
+        self.autoscroll = false;
+        if mode == Mode::Reading {
+            self.layout_key = None;
+        }
+    }
+
+    /// The edit that checks off or reopens the task on `line`. Tasks with
+    /// dates or a recurrence behave as in the Obsidian Tasks plugin: they get
+    /// a done date, and a recurring one gets its next occurrence above.
+    pub(crate) fn toggle_task_edit(&self, line: usize) -> Option<(Range<usize>, String)> {
+        let range = self.buffer.line_range(line);
+        let task = safire_markdown::tasks::TaskLine::parse(self.buffer.slice(range.clone()))?;
+        let text = if task.task().is_open() {
+            let done = task.complete(crate::tasks::today());
+            done.next.into_iter().chain(done.line).collect::<Vec<_>>().join("\n")
+        } else {
+            let mut task = task;
+            task.reopen();
+            task.into_text()
+        };
+        Some((range, text))
     }
 
     /// Put the caret at the end of the inline title.
@@ -616,9 +605,106 @@ impl Editor {
     }
 
     pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.offset_bounds(self.selection.head)
+    }
+
+    pub(crate) fn offset_bounds(&self, offset: usize) -> Option<Bounds<Pixels>> {
         let layout = self.layout.as_ref()?;
-        let line = self.buffer.line_of(self.selection.head);
-        layout.caret_bounds(line, self.selection.head)
+        let offset = self.buffer.clamp(offset);
+        layout.caret_bounds(self.buffer.line_of(offset), offset)
+    }
+
+    // -- For plugins (offsets in UTF-16 code units, like JavaScript) --------
+
+    pub fn version(&self) -> u64 {
+        self.buffer.version()
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    /// A UTF-16 offset → a byte offset into the text (`None` past the end or
+    /// inside a character).
+    pub fn byte_offset(&self, utf16: usize) -> Option<usize> {
+        let text = self.buffer.text();
+        let mut units = 0;
+        for (i, ch) in text.char_indices() {
+            if units == utf16 {
+                return Some(i);
+            }
+            units += ch.len_utf16();
+            if units > utf16 {
+                return None;
+            }
+        }
+        (units == utf16).then_some(text.len())
+    }
+
+    /// A byte offset → a UTF-16 offset.
+    pub fn utf16_offset(&self, byte: usize) -> usize {
+        let text = self.buffer.text();
+        let byte = byte.min(text.len());
+        let byte = (0..=byte).rev().find(|b| text.is_char_boundary(*b)).unwrap_or(0);
+        text[..byte].encode_utf16().count()
+    }
+
+    /// Apply a plugin's edits (byte ranges in the current text) as one undo
+    /// step, in Reading view too. `false` if they overlap or the note is
+    /// read-only.
+    pub fn apply_external_edits(
+        &mut self,
+        mut edits: Vec<(Range<usize>, String)>,
+        selection: Option<Selection>,
+        reveal: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.path.is_none() || self.disk.read_only {
+            return false;
+        }
+        edits.sort_by_key(|(r, _)| (r.start, r.end));
+        if edits.windows(2).any(|w| w[0].0.end > w[1].0.start) || edits.iter().any(|(r, _)| r.end > self.buffer.len()) {
+            return false;
+        }
+        if edits.is_empty() {
+            if let Some(sel) = selection {
+                self.set_selection(sel, cx);
+            }
+            return true;
+        }
+        let sel = selection.unwrap_or_else(|| {
+            let s = self.selection;
+            Selection::new(commands::map_offset(s.anchor, &edits), commands::map_offset(s.head, &edits))
+        });
+        self.buffer.break_undo_group();
+        let mode = std::mem::replace(&mut self.mode, Mode::Editing);
+        self.apply(edits, sel, EditKind::Other, cx);
+        self.mode = mode;
+        self.buffer.break_undo_group();
+        self.autoscroll = reveal;
+        if mode == Mode::Reading {
+            self.layout_key = None;
+        }
+        true
+    }
+
+    /// Select (byte offsets) and, if asked, scroll the caret into view.
+    pub fn select_external(&mut self, selection: Selection, reveal: bool, cx: &mut Context<Self>) {
+        self.set_selection(selection, cx);
+        self.autoscroll = reveal;
+    }
+
+    /// Scroll a byte offset into view without moving the caret.
+    pub fn scroll_to_offset(&mut self, offset: usize, center: bool, cx: &mut Context<Self>) {
+        self.scroll_target = Some((offset, center));
+        cx.notify();
+    }
+
+    /// Replace the whole text (a plugin wrote the open note), as one undo
+    /// step that keeps the caret nearby.
+    pub fn replace_text_external(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let edits = crate::merge::edits(self.buffer.text(), text);
+        self.apply_external_edits(edits, None, false, cx)
     }
 
     pub(crate) fn max_scroll(&self) -> Pixels {
@@ -769,11 +855,27 @@ impl Editor {
     fn perform_hit(&mut self, action: HitAction, _cmd: bool, cx: &mut Context<Self>) {
         match action {
             HitAction::ToggleTask(at) => {
-                let state = self.buffer.text().as_bytes().get(at + 1).copied();
-                let new = if state == Some(b' ') { "x" } else { " " };
+                let line = self.buffer.line_of(at);
+                let edits = match self.toggle_task_edit(line) {
+                    Some(edit) => vec![edit],
+                    None => {
+                        let state = self.buffer.text().as_bytes().get(at + 1).copied();
+                        let new = if state == Some(b' ') { "x" } else { " " };
+                        vec![(at + 1..at + 2, new.into())]
+                    }
+                };
                 let sel = self.selection;
-                self.apply(vec![(at + 1..at + 2, new.into())], sel, EditKind::Other, cx);
+                let sel = Selection::new(commands::map_offset(sel.anchor, &edits), commands::map_offset(sel.head, &edits));
+                self.apply(edits, sel, EditKind::Other, cx);
                 self.autoscroll = false;
+            }
+            HitAction::ToggleProperty(at) => {
+                let text = self.buffer.text();
+                let end = text[at..].find('\n').map(|i| at + i).unwrap_or(text.len());
+                let word = text[at..end].trim_end();
+                let next = if word.eq_ignore_ascii_case("true") { "false" } else { "true" };
+                let range = at..at + word.len();
+                self.apply_anywhere(vec![(range, next.into())], cx);
             }
             HitAction::OpenNote(target) => cx.emit(EditorEvent::OpenNote(target)),
             HitAction::OpenUrl(url) => cx.open_url(&url),
@@ -1050,6 +1152,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::inline_code))
             .on_action(cx.listener(Self::insert_link))
             .on_action(cx.listener(Self::toggle_task))
+            .on_action(cx.listener(Self::toggle_checklist_note))
             .on_action(cx.listener(|e, _: &Heading0, w, cx| e.set_heading(0, w, cx)))
             .on_action(cx.listener(|e, _: &Heading1, w, cx| e.set_heading(1, w, cx)))
             .on_action(cx.listener(|e, _: &Heading2, w, cx| e.set_heading(2, w, cx)))
