@@ -32,11 +32,21 @@ use crate::state::AppState;
 use crate::system::SystemColors;
 use crate::vault::{Vault, VaultIndex};
 
-/// The title bar's height on macOS 27; AppKit centres the traffic lights
-/// in it (14 pt buttons at 16 pt from the top and left edges).
-pub const TITLE_BAR: f32 = 32.;
 /// The content surface's inset from the window edges and from the sidebar.
 pub const MARGIN: f32 = 6.;
+/// The traffic lights' centre line, from the window's top (and the close
+/// button's centre from its left edge): AppKit's 16 pt moved in by the
+/// margin, so with the sidebar hidden they keep the room in the surface's
+/// corner that a window's corner gives them (9 pt clear).
+pub const LIGHTS: f32 = 16. + MARGIN;
+/// The title bar row above the sidebar, with the traffic lights and the
+/// sidebar button centred in it.
+pub const TITLE_BAR: f32 = LIGHTS * 2.;
+/// The sidebar button, right of the traffic lights (the zoom button's edge
+/// is 55 pt right of the close button's centre): its glyph 14 pt clear of
+/// them, its 32 × 28 pt hover capsule centred on their line.
+const SIDEBAR_BUTTON_LEFT: f32 = LIGHTS + 62.;
+const SIDEBAR_BUTTON: (f32, f32) = (32., 28.);
 /// The content surface's corner radius: concentric with the window's
 /// 16 pt corners (and so with the close button) at a [`MARGIN`] inset.
 pub const SURFACE_RADIUS: f32 = 16. - MARGIN;
@@ -328,8 +338,10 @@ impl Workspace {
                 crate::tasks::poke(cx);
                 crate::plugins::window_focused(cx);
             }
-            // Selections turn grey in an inactive window.
+            // Selections turn grey in an inactive window, and the sidebar
+            // button dims.
             ws.editor.update(cx, |_, cx| cx.notify());
+            cx.notify();
         });
         ws._subscriptions.push(activation);
         ws.start_polling(window, cx);
@@ -1611,12 +1623,42 @@ impl Render for Workspace {
             })
             // While resizing, the pointer keeps its shape over the surface.
             .when(resizing, |d| d.child(div().id("resize-cover").absolute().inset_0().cursor_col_resize()))
+            .when(has_vault, |d| d.child(self.render_sidebar_button(window, cx)))
             .children(switcher)
             .when(!self.notices.is_empty(), |d| d.child(self.render_notices(surface_left, cx)))
     }
 }
 
 impl Workspace {
+    /// The sidebar button, beside the traffic lights. It stays put while the
+    /// sidebar slides under it (so a second click undoes the first), over
+    /// the backdrop or, with the sidebar hidden, over the content surface.
+    fn render_sidebar_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = SystemColors::get(cx);
+        let (w, h) = SIDEBAR_BUTTON;
+        let tip: SharedString = if self.sidebar_visible { "Hide Sidebar" } else { "Show Sidebar" }.into();
+        // It dims with the traffic lights when the window isn't active.
+        let glyph = if window.is_window_active() { c.secondary_label } else { c.tertiary_label };
+        div()
+            .id("sidebar-button")
+            .absolute()
+            .top(px(LIGHTS - h / 2.))
+            .left(px(SIDEBAR_BUTTON_LEFT))
+            .w(px(w))
+            .h(px(h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(h / 2.))
+            .hover(|s| s.bg(c.tertiary_fill))
+            .active(|s| s.bg(c.fill))
+            // Not a window drag, as the title bar strip under it is.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|ws, _: &ClickEvent, _, cx| ws.set_sidebar_visible(!ws.sidebar_visible, cx)))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .child(gpui::svg().path("safire/sidebar-left.svg").w(px(22.)).h(px(17.)).text_color(glyph))
+    }
+
     /// Notices, stacked at the bottom centre of the content surface: a small
     /// popover-like capsule each.
     fn render_notices(&self, surface_left: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {

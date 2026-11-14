@@ -35,12 +35,12 @@ use style::EditorStyle;
 
 use crate::vault::VaultIndex;
 
-/// Space above the inline title, from the top of the content surface: the
-/// standard 20 pt content margin below the title bar (the surface starts a
-/// margin below the window's top, inside the title bar's height). So the
-/// title sits where it would in a window without the inset surface, and
-/// clear of the traffic lights when the sidebar is hidden.
-pub const TITLE_TOP: f32 = crate::workspace::TITLE_BAR - crate::workspace::MARGIN + 20.;
+/// Space above the inline title, from the top of the content surface: so
+/// the title sits where it would in a plain window, below AppKit's 32 pt
+/// title bar and the standard 20 pt content margin (the surface starts a
+/// margin below the window's top). That is clear of the traffic lights and
+/// the sidebar button when the sidebar is hidden and they are over it.
+pub const TITLE_TOP: f32 = 32. + 20. - crate::workspace::MARGIN;
 /// The strip above the title that drags the window, as a title bar does.
 const DRAG_STRIP: f32 = TITLE_TOP - 10.;
 /// The standard 20 pt margin from the content surface's edge (wider when the

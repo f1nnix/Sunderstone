@@ -268,8 +268,9 @@ pub fn with_main_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App
     });
 }
 
-/// gpui-kit's icons plus Safire's own (the sidebar's disclosure chevrons,
-/// drawn like AppKit's: 8 pt tall with a 1.6 pt rounded stroke).
+/// gpui-kit's icons plus Safire's own, drawn like AppKit's: the sidebar's
+/// disclosure chevrons (8 pt tall with a 1.6 pt rounded stroke) and the
+/// sidebar button's glyph (SF Symbols' `sidebar.left` at 15 pt, measured).
 struct Assets;
 
 impl gpui::AssetSource for Assets {
@@ -277,6 +278,7 @@ impl gpui::AssetSource for Assets {
         let own: Option<&'static [u8]> = match path {
             "safire/disclosure-right.svg" => Some(include_bytes!("../assets/disclosure-right.svg")),
             "safire/disclosure-down.svg" => Some(include_bytes!("../assets/disclosure-down.svg")),
+            "safire/sidebar-left.svg" => Some(include_bytes!("../assets/sidebar-left.svg")),
             _ => None,
         };
         match own {
@@ -361,8 +363,8 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Safire".into()),
                 appears_transparent: true,
-                // AppKit's own position for the window buttons.
-                traffic_light_position: None,
+                // The window buttons (14 pt) centred on `workspace::LIGHTS`.
+                traffic_light_position: Some(gpui::point(px(workspace::LIGHTS - 7.), px(workspace::LIGHTS - 7.))),
             }),
             window_min_size: Some(size(px(520.), px(360.))),
             ..Default::default()
