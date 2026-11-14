@@ -43,6 +43,8 @@ pub mod text_style {
     pub const BODY: (f32, f32) = (13., 16.);
     /// Callout: secondary information, such as note properties.
     pub const CALLOUT: (f32, f32) = (12., 15.);
+    /// Footnote: the quiet second line of a list row.
+    pub const FOOTNOTE: (f32, f32) = (11., 14.);
     /// SF Mono for code: one point under the body, as in Xcode.
     pub const MONO: (f32, f32) = (12., 15.);
     pub const LARGE_TITLE: (f32, f32) = (26., 32.);
@@ -237,6 +239,12 @@ impl EditorStyle {
     pub fn callout(&self) -> (Pixels, Pixels) {
         let size = text_style::CALLOUT.0 * self.scale;
         (px(size), px((size * 1.4).round()))
+    }
+
+    /// Size and line height of small secondary text (the Footnote style).
+    pub fn footnote(&self) -> (Pixels, Pixels) {
+        let size = text_style::FOOTNOTE.0 * self.scale;
+        (px(size), px((size * 1.3).round()))
     }
 
     /// Line height for table cells (short, scanned across).

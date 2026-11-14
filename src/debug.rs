@@ -7,6 +7,7 @@
 //! * `find:TEXT` — put the caret right after the first occurrence of TEXT
 //! * `action:editor::MakeUpperCase` — dispatch an action by name
 //! * `drag:X1,Y1,X2,Y2` — press, move and release the mouse (window points)
+//! * `hover:X,Y` — move the pointer there (window points)
 //! * `wait:MS` — pause
 //! * `dump` — print the note text to stdout between markers
 //! * `sh:COMMAND` — run a shell command (simulates other programs)
@@ -302,6 +303,17 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                                 cx,
                             );
                         }
+                    });
+                }
+                "hover" => {
+                    // Move the pointer there without pressing a button.
+                    let (x, y) = arg.split_once(',').unwrap_or(("0", "0"));
+                    let position = gpui::point(gpui::px(x.parse().unwrap_or(0.)), gpui::px(y.parse().unwrap_or(0.)));
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers: Default::default() }),
+                            cx,
+                        );
                     });
                 }
                 "drag" => {

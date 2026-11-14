@@ -17,7 +17,7 @@ static MD_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[([^\]\n]*)
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[\s(])#([\p{L}\p{N}_/\-]+)").unwrap());
 
 /// Lines outside the frontmatter and fenced code, with their numbers.
-fn prose_lines(text: &str) -> Vec<(usize, &str)> {
+pub(crate) fn prose_lines(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut in_front = text.starts_with("---\n") || text.starts_with("---\r\n");
     let mut fence: Option<&str> = None;
@@ -78,7 +78,7 @@ pub fn headings(text: &str) -> Value {
 }
 
 /// `[[target|display]]` and `[display](target.md)` links: (target, display, line, embed).
-fn raw_links(text: &str) -> Vec<(String, String, usize, bool)> {
+pub(crate) fn raw_links(text: &str) -> Vec<(String, String, usize, bool)> {
     let mut out = Vec::new();
     for (line_no, line) in prose_lines(text) {
         for c in WIKI.captures_iter(line) {
