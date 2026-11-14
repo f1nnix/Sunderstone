@@ -517,6 +517,9 @@ impl Hash for RunStyle {
 pub struct ShapeCache {
     current: HashMap<u64, Rc<WrappedLine>>,
     previous: HashMap<u64, Rc<WrappedLine>>,
+    /// In this pass: texts asked for, and those shaped afresh.
+    asked: usize,
+    shaped: usize,
 }
 
 impl ShapeCache {
@@ -524,6 +527,14 @@ impl ShapeCache {
     /// next call.
     pub fn begin(&mut self) {
         self.previous = std::mem::take(&mut self.current);
+        self.asked = 0;
+        self.shaped = 0;
+    }
+
+    /// Whether the last pass shaped most of its text afresh (a new width,
+    /// another note) rather than reusing the previous pass.
+    pub fn mostly_new(&self) -> bool {
+        self.shaped * 2 > self.asked
     }
 
     fn shape(
@@ -538,6 +549,7 @@ impl ShapeCache {
         if text.is_empty() {
             return None;
         }
+        self.asked += 1;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         text.hash(&mut hasher);
         runs.hash(&mut hasher);
@@ -569,6 +581,7 @@ impl ShapeCache {
             .into_iter()
             .next()?;
         let shaped = Rc::new(shaped);
+        self.shaped += 1;
         self.current.insert(key, shaped.clone());
         Some(shaped)
     }

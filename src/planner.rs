@@ -1089,9 +1089,9 @@ impl Render for Planner {
             self.anchor.format("%-d %B"),
             (self.anchor + chrono::Duration::days(DAYS - 1)).format("%-d %B")
         );
+        // On the content surface, which paints the background (rounded).
         v_flex()
             .size_full()
-            .bg(c.text_background)
             .text_color(c.label)
             .pt(px(crate::editor::TITLE_TOP))
             .child(
