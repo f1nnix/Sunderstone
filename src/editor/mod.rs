@@ -200,6 +200,13 @@ pub struct Editor {
     /// Scroll this offset into view (centred when `true`) at the next
     /// layout, without moving the caret (plugins' `editor.scrollTo`).
     pub(crate) scroll_target: Option<(usize, bool)>,
+    /// AppKit scrolls the editor (see `native_scroll`): the offset follows
+    /// an invisible NSScrollView, rubber-banding included.
+    #[cfg(target_os = "macos")]
+    pub(crate) native_scroll: Option<crate::native_scroll::NativeScroll>,
+    /// `scroll_y` as last synced with the native scroll view: a different
+    /// value means the editor moved it itself (to the caret, a match…).
+    pub(crate) native_seen: Pixels,
     pub(crate) cursor_visible: bool,
     blink_epoch: usize,
     drag: Option<DragMode>,
@@ -240,7 +247,9 @@ impl Editor {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
         let subscriptions = vec![cx.subscribe_in(&title, window, Self::on_title_event)];
         let focus_handle = cx.focus_handle();
-        Self {
+        #[cfg(target_os = "macos")]
+        let native_scroll = Self::install_native_scroll(window, cx);
+        let mut editor = Self {
             focus_handle,
             buffer: Buffer::new(String::new()),
             doc: Rc::new(safire_markdown::parse("")),
@@ -258,6 +267,9 @@ impl Editor {
             column_width: px(600.),
             autoscroll: false,
             scroll_target: None,
+            #[cfg(target_os = "macos")]
+            native_scroll: None,
+            native_seen: px(0.),
             cursor_visible: true,
             blink_epoch: 0,
             drag: None,
@@ -272,7 +284,45 @@ impl Editor {
             scrollbar_until: None,
             find: None,
             _subscriptions: subscriptions,
+        };
+        #[cfg(target_os = "macos")]
+        {
+            editor.native_scroll = native_scroll;
         }
+        editor
+    }
+
+    /// AppKit's scroll view, unless `SAFIRE_NATIVE_SCROLL=0` (to compare).
+    #[cfg(target_os = "macos")]
+    fn install_native_scroll(window: &mut Window, cx: &mut Context<Self>) -> Option<crate::native_scroll::NativeScroll> {
+        if std::env::var("SAFIRE_NATIVE_SCROLL").is_ok_and(|v| v == "0") {
+            return None;
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let native = crate::native_scroll::NativeScroll::install(window, move || {
+            let _ = tx.unbounded_send(());
+        })?;
+        // Redraw whenever AppKit moves the content (tracking, inertia, bounce).
+        // `SAFIRE_SCROLL_DEBUG=1` logs where AppKit put it, frame by frame.
+        let debug = std::env::var_os("SAFIRE_SCROLL_DEBUG").is_some();
+        let started = Instant::now();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while rx.next().await.is_some() {
+                while rx.try_recv().is_ok() {}
+                let alive = this.update(cx, |e, cx| {
+                    if debug && let Some(native) = &e.native_scroll {
+                        eprintln!("appkit {:>7.1} ms  y={:.1}", started.elapsed().as_secs_f64() * 1000., native.offset());
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Some(native)
     }
 
     // -- Document lifecycle -------------------------------------------------
@@ -831,25 +881,44 @@ impl Editor {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // AppKit scrolls: give it the trackpad's own event. The offset comes
+        // back through the scroll view's bounds (see `prepaint`).
+        #[cfg(target_os = "macos")]
+        if event.source == gpui::ScrollSource::Pointer
+            && let Some(native) = &self.native_scroll
+            && native.forward_current_event()
+        {
+            if std::env::var_os("SAFIRE_SCROLL_DEBUG").is_some() {
+                eprintln!("event   {:?} {:?}", event.touch_phase, event.delta);
+            }
+            self.show_scrollbar(cx);
+            cx.stop_propagation();
+            return;
+        }
         let delta = event.delta.pixel_delta(self.style.line_height);
         let max = self.max_scroll();
         let next = (self.scroll_y - delta.y).clamp(px(0.), max);
         if next != self.scroll_y {
             self.scroll_y = next;
-            self.scrollbar_until = Some(Instant::now() + Duration::from_millis(900));
-            cx.notify();
-            let until = self.scrollbar_until;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(950)).await;
-                let _ = this.update(cx, |e, cx| {
-                    if e.scrollbar_until == until {
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.show_scrollbar(cx);
         }
         cx.stop_propagation();
+    }
+
+    /// Show the overlay scrollbar for a moment.
+    fn show_scrollbar(&mut self, cx: &mut Context<Self>) {
+        self.scrollbar_until = Some(Instant::now() + Duration::from_millis(900));
+        cx.notify();
+        let until = self.scrollbar_until;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(950)).await;
+            let _ = this.update(cx, |e, cx| {
+                if e.scrollbar_until == until {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn perform_hit(&mut self, action: HitAction, _cmd: bool, cx: &mut Context<Self>) {

@@ -9,6 +9,8 @@ mod editor;
 mod keyboard_settings;
 mod merge;
 mod macos;
+#[cfg(target_os = "macos")]
+mod native_scroll;
 mod planner;
 mod plugins;
 mod settings;

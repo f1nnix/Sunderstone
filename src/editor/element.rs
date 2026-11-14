@@ -84,6 +84,26 @@ impl Element for EditorElement {
             }
             editor.ensure_layout(width, window, cx);
 
+            // With AppKit scrolling, follow the native scroll view unless the
+            // editor moved the content itself since the last frame.
+            let content = editor.max_scroll() + bounds.size.height;
+            #[cfg(target_os = "macos")]
+            let native_offset = if let Some(native) = &mut editor.native_scroll {
+                native.set_geometry(bounds, content);
+                let offset = px(native.offset());
+                if editor.scroll_y == editor.native_seen {
+                    editor.scroll_y = offset;
+                }
+                Some(offset)
+            } else {
+                None
+            };
+            #[cfg(not(target_os = "macos"))]
+            let native_offset: Option<Pixels> = {
+                let _ = content;
+                None
+            };
+
             if let Some((offset, center)) = editor.scroll_target.take()
                 && let Some(target) = editor.offset_bounds(offset)
             {
@@ -116,7 +136,16 @@ impl Element for EditorElement {
                     }
                 }
             }
-            editor.scroll_y = editor.scroll_y.clamp(px(0.), editor.max_scroll());
+            if native_offset == Some(editor.scroll_y) {
+                // AppKit's offset, stretched past an edge or not.
+            } else {
+                editor.scroll_y = editor.scroll_y.clamp(px(0.), editor.max_scroll());
+                #[cfg(target_os = "macos")]
+                if let Some(native) = &editor.native_scroll {
+                    native.scroll_to(f32::from(editor.scroll_y));
+                }
+            }
+            editor.native_seen = editor.scroll_y;
             if editor.layout.as_ref().is_some_and(|l| l.pending_images) {
                 window.request_animation_frame();
             }
@@ -254,7 +283,7 @@ impl Element for EditorElement {
                 let view_h = bounds.size.height;
                 let content_h = view_h + max_scroll;
                 let thumb_h = (view_h * (view_h / content_h)).max(px(28.));
-                let t = scroll_y / max_scroll;
+                let t = (scroll_y / max_scroll).clamp(0., 1.);
                 let y = bounds.top() + px(4.) + (view_h - thumb_h - px(8.)) * t;
                 let b = Bounds::new(point(bounds.right() - px(9.), y), size(px(5.), thumb_h));
                 window.paint_quad(quad(b, px(2.5), style.text.opacity(0.22), px(0.), gpui::transparent_black(), BorderStyle::default()));

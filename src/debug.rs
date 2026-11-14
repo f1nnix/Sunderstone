@@ -112,6 +112,64 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                         });
                     });
                 }
+                "gesture" | "momentum" | "pull" => {
+                    // A synthetic trackpad gesture (or its inertia), straight to
+                    // the editor's AppKit scroll view: `gesture:dy,count`.
+                    #[cfg(target_os = "macos")]
+                    {
+                        let (dy, n) = arg.split_once(',').unwrap_or((&arg, "10"));
+                        let (dy, n): (f64, usize) = (dy.parse().unwrap_or(10.), n.parse().unwrap_or(10));
+                        for i in 0..=n {
+                            // kCGScrollPhaseBegan/Changed/Ended, kCGMomentumScrollPhaseBegin/Continue/End.
+                            // `pull` is a gesture whose fingers stay down (no end).
+                            let gesture = name.ends_with("gesture") || name == "pull";
+                            let (phase, momentum, d) = match (gesture, i) {
+                                (true, 0) => (1, 0, dy),
+                                (true, i) if i == n && name == "pull" => (2, 0, 0.),
+                                (true, i) if i == n => (4, 0, 0.),
+                                (true, _) => (2, 0, dy),
+                                (_, 0) => (0, 1, dy),
+                                (_, i) if i == n => (0, 3, 0.),
+                                // Inertia slows down.
+                                (_, i) => (0, 2, dy * (1. - i as f64 / n as f64)),
+                            };
+                            let ws = workspace.clone();
+                            cx.update(|cx| {
+                                let editor = ws.read(cx).editor().read(cx);
+                                if let (Some(native), Some(event)) =
+                                    (&editor.native_scroll, crate::native_scroll::synthetic_scroll(phase, momentum, d))
+                                {
+                                    native.send(&event);
+                                }
+                            });
+                            cx.background_executor().timer(Duration::from_millis(16)).await;
+                            let ws = workspace.clone();
+                            let offset = cx.update(|cx| ws.read(cx).editor().read(cx).native_scroll.as_ref().map(|n| n.offset()));
+                            print!("{}:{:.1} ", if i == n { "end" } else { "ev" }, offset.unwrap_or(f32::NAN));
+                        }
+                        println!();
+                    }
+                }
+                "trace" => {
+                    // The scroll offset every frame for `trace:ms`, as AppKit and the editor see it.
+                    let ms: u64 = arg.parse().unwrap_or(500);
+                    let started = std::time::Instant::now();
+                    let mut line = Vec::new();
+                    while started.elapsed().as_millis() < ms as u128 {
+                        let ws = workspace.clone();
+                        let (native, drawn) = cx.update(|cx| {
+                            let editor = ws.read(cx).editor().read(cx);
+                            #[cfg(target_os = "macos")]
+                            let native = editor.native_scroll.as_ref().map(|n| n.offset()).unwrap_or(f32::NAN);
+                            #[cfg(not(target_os = "macos"))]
+                            let native = f32::NAN;
+                            (native, f32::from(editor.scroll_y))
+                        });
+                        line.push(format!("{:.0}:{native:.1}/{drawn:.1}", started.elapsed().as_millis()));
+                        cx.background_executor().timer(Duration::from_millis(16)).await;
+                    }
+                    println!("TRACE {}", line.join(" "));
+                }
                 "settings" => {
                     cx.update(crate::settings_window::open);
                 }
