@@ -292,6 +292,32 @@ impl Editor {
         editor
     }
 
+    /// Take AppKit's scroll offset for this frame, once, before anything is
+    /// placed by it (the title here, the text in `prepaint`), unless the
+    /// editor moved the content itself since the last frame.
+    fn follow_native_scroll(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native_scroll
+            && self.scroll_y == self.native_seen
+        {
+            self.scroll_y = px(native.offset());
+            self.native_seen = self.scroll_y;
+        }
+    }
+
+    /// The content is where AppKit's scroll view put it (no move of the
+    /// editor's own since `follow_native_scroll`).
+    pub(crate) fn following_native(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.native_scroll.is_some() && self.scroll_y == self.native_seen
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     /// AppKit's scroll view, unless `SAFIRE_NATIVE_SCROLL=0` (to compare).
     #[cfg(target_os = "macos")]
     fn install_native_scroll(window: &mut Window, cx: &mut Context<Self>) -> Option<crate::native_scroll::NativeScroll> {
@@ -1152,6 +1178,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_native_scroll();
         let style = EditorStyle::from_theme(cx);
         if style != self.style {
             self.style = style;

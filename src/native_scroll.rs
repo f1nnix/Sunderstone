@@ -11,8 +11,10 @@
 //! animation or physics in this file.
 //!
 //! The scroll view sits under GPUI's view (it draws nothing) and is given
-//! only the events GPUI already routed to the editor, so overlays, the
-//! sidebar and the planner keep their own scrolling.
+//! only the events GPUI routed to the editor, so overlays, the sidebar and
+//! the planner keep their own scrolling. As in any Mac app, the scroll view
+//! takes the rest of a gesture (and its inertia) from the event stream by
+//! itself once it has the first event (responsive scrolling).
 
 use std::ptr::NonNull;
 
@@ -45,11 +47,11 @@ define_class!(
 );
 
 define_class!(
-    /// AppKit's scroll view, handling each event as it is handed over.
-    /// Responsive (concurrent) scrolling would make it pull the rest of a
-    /// gesture from the window's event queue on a thread of its own, behind
-    /// GPUI's back; without it AppKit tracks, rubber-bands and bounces on the
-    /// main thread, event by event: the same physics, driven by GPUI's events.
+    /// AppKit's scroll view without responsive (concurrent) scrolling: it
+    /// takes each event as it is handed over instead of following the rest of
+    /// a gesture from the event stream by itself. The same physics, but only
+    /// for the debug harness, whose synthetic events never reach that stream
+    /// (`SAFIRE_RESPONSIVE_SCROLL=0`).
     #[unsafe(super(NSScrollView))]
     #[thread_kind = MainThreadOnly]
     #[name = "SafireScrollView"]
@@ -84,13 +86,14 @@ impl NativeScroll {
         // SAFETY: on the main thread, the view is alive.
         let container = unsafe { gpui_view.superview() }?;
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(1., 1.));
-        // `SAFIRE_RESPONSIVE_SCROLL=1`: AppKit's default, responsive scrolling (to compare).
-        let scroll: Retained<NSScrollView> = if std::env::var("SAFIRE_RESPONSIVE_SCROLL").is_ok_and(|v| v == "1") {
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), frame)
-        } else {
+        // AppKit's default, responsive scrolling: given the first event of a
+        // gesture, the scroll view follows the rest by itself, as in any Mac app.
+        let scroll: Retained<NSScrollView> = if std::env::var("SAFIRE_RESPONSIVE_SCROLL").is_ok_and(|v| v == "0") {
             // SAFETY: NSScrollView's initialiser on a fresh instance.
             let scroll: Retained<ScrollView> = unsafe { msg_send![ScrollView::alloc(mtm), initWithFrame: frame] };
             Retained::into_super(scroll)
+        } else {
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), frame)
         };
         scroll.setDrawsBackground(false);
         // The editor leaves room for the title bar itself: no automatic inset.

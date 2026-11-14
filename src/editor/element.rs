@@ -84,25 +84,16 @@ impl Element for EditorElement {
             }
             editor.ensure_layout(width, window, cx);
 
-            // With AppKit scrolling, follow the native scroll view unless the
-            // editor moved the content itself since the last frame.
+            // With AppKit scrolling, `render` already took the scroll view's
+            // offset for this frame (the title and the text must agree);
+            // here only its size follows the note.
             let content = editor.max_scroll() + bounds.size.height;
             #[cfg(target_os = "macos")]
-            let native_offset = if let Some(native) = &mut editor.native_scroll {
+            if let Some(native) = &mut editor.native_scroll {
                 native.set_geometry(bounds, content);
-                let offset = px(native.offset());
-                if editor.scroll_y == editor.native_seen {
-                    editor.scroll_y = offset;
-                }
-                Some(offset)
-            } else {
-                None
-            };
+            }
             #[cfg(not(target_os = "macos"))]
-            let native_offset: Option<Pixels> = {
-                let _ = content;
-                None
-            };
+            let _ = content;
 
             if let Some((offset, center)) = editor.scroll_target.take()
                 && let Some(target) = editor.offset_bounds(offset)
@@ -136,16 +127,18 @@ impl Element for EditorElement {
                     }
                 }
             }
-            if native_offset == Some(editor.scroll_y) {
+            if editor.following_native() {
                 // AppKit's offset, stretched past an edge or not.
             } else {
+                // The editor moved the content itself (to the caret, a match…):
+                // AppKit's scroll view goes there too.
                 editor.scroll_y = editor.scroll_y.clamp(px(0.), editor.max_scroll());
                 #[cfg(target_os = "macos")]
                 if let Some(native) = &editor.native_scroll {
                     native.scroll_to(f32::from(editor.scroll_y));
                 }
+                editor.native_seen = editor.scroll_y;
             }
-            editor.native_seen = editor.scroll_y;
             if editor.layout.as_ref().is_some_and(|l| l.pending_images) {
                 window.request_animation_frame();
             }
