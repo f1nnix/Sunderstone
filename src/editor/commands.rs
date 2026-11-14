@@ -182,6 +182,21 @@ impl Editor {
                 break self.buffer.len();
             }
             let li = layout.line_at_y(y);
+            // The space between lines (above a heading, around tables, code
+            // and callouts) belongs to the line below it: going up from that
+            // line, step over it to the nearest line above.
+            if !down && li >= line_ix && y < layout.lines[line_ix].y {
+                match (0..line_ix).rev().find(|&i| layout.lines[i].height > px(0.5)) {
+                    Some(above) => {
+                        y = layout.lines[above].y + layout.lines[above].height - px(0.5);
+                        continue;
+                    }
+                    None => {
+                        hit_top = true;
+                        break 0;
+                    }
+                }
+            }
             let line = &layout.lines[li];
             let usable = line.text.is_some() || line.cells.iter().any(|c| c.editable);
             if !usable || line.height <= px(0.5) {
