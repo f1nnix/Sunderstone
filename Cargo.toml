@@ -51,3 +51,7 @@ debug = "line-tables-only"
 # search for "Safire patch"; settings::apply_text_rendering sets it).
 [patch.crates-io]
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+# gpui-kit's base components with scroll areas driven by AppKit's own
+# NSScrollView on macOS instead of an imitation of its bounce
+# (vendor/gpui-base, search for "Safire patch").
+gpui-base = { path = "vendor/gpui-base" }

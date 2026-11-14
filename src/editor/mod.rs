@@ -340,6 +340,8 @@ impl Editor {
         let native = crate::native_scroll::NativeScroll::install(window, move || {
             let _ = tx.unbounded_send(());
         })?;
+        // A text view's: it stretches even when the note fits.
+        native.set_always_bounce(true);
         // Redraw whenever AppKit moves the content (tracking, inertia, bounce).
         // `SAFIRE_SCROLL_DEBUG=1` logs where AppKit put it, frame by frame.
         let debug = std::env::var_os("SAFIRE_SCROLL_DEBUG").is_some();

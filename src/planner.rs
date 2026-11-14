@@ -933,7 +933,9 @@ impl Planner {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(
+            .child(gpui_kit::base::ScrollBounce::new(
+                "planner-days-scroll",
+                &scroll,
                 v_flex()
                     .id("planner-days")
                     .size_full()
@@ -942,7 +944,7 @@ impl Planner {
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .children(sections),
-            )
+            ))
             .vertical_scrollbar(&scroll)
     }
 
@@ -1018,7 +1020,9 @@ impl Planner {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(
+                    .child(gpui_kit::base::ScrollBounce::new(
+                        "planner-unplanned-scroll",
+                        &scroll,
                         v_flex()
                             .id("planner-unplanned-rows")
                             .size_full()
@@ -1036,7 +1040,7 @@ impl Planner {
                                         .child(if filtering { "No matching tasks" } else { "Every task has a day." }),
                                 )
                             }),
-                    )
+                    ))
                     .vertical_scrollbar(&scroll),
             )
     }

@@ -151,6 +151,53 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                         println!();
                     }
                 }
+                "agesture" | "apull" => {
+                    // A synthetic trackpad gesture to the AppKit scroll view of the
+                    // area at a point: `agesture:x,y,dy,count`; prints its offsets.
+                    #[cfg(target_os = "macos")]
+                    {
+                        let parts: Vec<f64> = arg.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                        let [x, y, dy, n] = parts[..] else {
+                            eprintln!("safire script: agesture:x,y,dy,count");
+                            continue;
+                        };
+                        let n = n as usize;
+                        let mut out = Vec::new();
+                        for i in 0..=n {
+                            let (phase, d) = match i {
+                                0 => (1, dy),
+                                i if i == n && name == "apull" => (2, 0.),
+                                i if i == n => (4, 0.),
+                                _ => (2, dy),
+                            };
+                            let offset = cx.update(|_| {
+                                let area = gpui_kit::base::native_scroll::debug_area_at(x as f32, y as f32)?;
+                                let event = crate::native_scroll::synthetic_scroll(phase, 0, d)?;
+                                area.send(&event);
+                                Some(area.offset())
+                            });
+                            out.push(offset.map(|o| format!("{o:.1}")).unwrap_or_else(|| "none".into()));
+                            cx.background_executor().timer(Duration::from_millis(16)).await;
+                        }
+                        println!("AREA {}", out.join(" "));
+                    }
+                }
+                "atrace" => {
+                    // The offset of the area at a point every frame: `atrace:x,y,ms`.
+                    #[cfg(target_os = "macos")]
+                    {
+                        let parts: Vec<f64> = arg.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                        let [x, y, ms] = parts[..] else { continue };
+                        let started = std::time::Instant::now();
+                        let mut out = Vec::new();
+                        while started.elapsed().as_millis() < ms as u128 {
+                            let offset = cx.update(|_| gpui_kit::base::native_scroll::debug_area_at(x as f32, y as f32).map(|a| a.offset()));
+                            out.push(format!("{}:{}", started.elapsed().as_millis(), offset.map(|o| format!("{o:.1}")).unwrap_or_else(|| "none".into())));
+                            cx.background_executor().timer(Duration::from_millis(16)).await;
+                        }
+                        println!("ATRACE {}", out.join(" "));
+                    }
+                }
                 "trace" => {
                     // The scroll offset every frame for `trace:ms`, as AppKit and the editor see it.
                     let ms: u64 = arg.parse().unwrap_or(500);

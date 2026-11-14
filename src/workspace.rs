@@ -1384,7 +1384,9 @@ impl Workspace {
         let list = div()
             .relative()
             .py_1()
-            .child(
+            .child(gpui_kit::base::ScrollBounce::new(
+                "picker-scroll",
+                &scroll,
                 v_flex()
                     .id("picker-rows")
                     .px_1()
@@ -1392,7 +1394,7 @@ impl Workspace {
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .children(rows),
-            )
+            ))
             .vertical_scrollbar(&scroll);
         Some(
             div()
