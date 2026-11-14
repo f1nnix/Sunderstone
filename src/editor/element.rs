@@ -26,6 +26,9 @@ pub struct Prepaint {
     layout: Option<Rc<DocLayout>>,
     origin: Point<Pixels>,
     hitboxes: Vec<gpui::Hitbox>,
+    /// The hitboxes of hits that highlight under the pointer, with their
+    /// bounds (window coordinates).
+    highlights: Vec<(gpui::Hitbox, Bounds<Pixels>)>,
 }
 
 impl IntoElement for EditorElement {
@@ -142,16 +145,21 @@ impl Element for EditorElement {
             }
             let origin = point(editor.column_x, bounds.top() + editor.style.top_inset() - editor.scroll_y);
             let mut hitboxes = Vec::new();
+            let mut highlights = Vec::new();
             if let Some(layout) = &editor.layout {
                 for hit in &layout.hits {
                     let b = Bounds::new(hit.bounds.origin + origin, hit.bounds.size);
                     if b.bottom() < bounds.top() || b.top() > bounds.bottom() {
                         continue;
                     }
-                    hitboxes.push(window.insert_hitbox(b, HitboxBehavior::Normal));
+                    let hitbox = window.insert_hitbox(b, HitboxBehavior::Normal);
+                    if hit.highlight {
+                        highlights.push((hitbox.clone(), b));
+                    }
+                    hitboxes.push(hitbox);
                 }
             }
-            Prepaint { layout: editor.layout.clone(), origin, hitboxes }
+            Prepaint { layout: editor.layout.clone(), origin, hitboxes, highlights }
         })
     }
 
@@ -202,6 +210,22 @@ impl Element for EditorElement {
             // Multi-line backgrounds (code blocks, callouts, tables).
             for deco in &layout.blocks {
                 paint_deco(deco, origin, window, cx);
+            }
+
+            // The row under the pointer (Dataview tables), and a repaint
+            // when the pointer moves to another one.
+            let hovered = prepaint.highlights.iter().position(|(h, _)| h.is_hovered(window));
+            if let Some(ix) = hovered {
+                let b = prepaint.highlights[ix].1;
+                window.paint_quad(quad(b, px(6.), style.table_head_bg, px(0.), gpui::transparent_black(), BorderStyle::default()));
+            }
+            if !prepaint.highlights.is_empty() {
+                let boxes: Vec<gpui::Hitbox> = prepaint.highlights.iter().map(|(h, _)| h.clone()).collect();
+                window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, _| {
+                    if phase == gpui::DispatchPhase::Bubble && boxes.iter().position(|h| h.is_hovered(window)) != hovered {
+                        window.refresh();
+                    }
+                });
             }
 
             // Find matches.

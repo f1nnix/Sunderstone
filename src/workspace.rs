@@ -25,7 +25,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use crate::disk;
 use crate::editor::{DiskStatus, Editor, EditorEvent, Mode};
 use crate::planner::Planner;
-use crate::tasks::edit::Request;
+use crate::tasks::edit::{Locator, Request, TaskEdit};
 use crate::sync::{Signal, VaultWatcher};
 use crate::sidebar::Sidebar;
 use crate::state::AppState;
@@ -502,6 +502,7 @@ impl Workspace {
             let root = v.root.clone();
             crate::settings::Settings::update(cx, |s| s.vault = Some(root.clone()));
             crate::tasks::set_vault(Some(root.clone()), cx);
+            crate::dataview::set_vault(Some(root.clone()), cx);
             // After this update: plugins read the workspace.
             cx.defer(move |cx| crate::plugins::set_vault(Some(root), cx));
         }
@@ -948,6 +949,16 @@ impl Workspace {
                 crate::plugins::vault_changed(cx);
             }
             EditorEvent::Edited => self.sync_checklist_menu(cx),
+            EditorEvent::ToggleTaskIn { path, line, raw } => {
+                let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+                let Ok(path) = crate::plugins::host::vault_path(&root, path) else { return };
+                let Some(task) = safire_markdown::tasks::parse_task(raw) else { return };
+                let edit = if task.is_open() { TaskEdit::Complete(crate::tasks::today()) } else { TaskEdit::Reopen };
+                let request = Request { locator: Locator::Line { line: *line, raw: raw.clone() }, edits: vec![edit] };
+                self.edit_tasks(&path, vec![request], window, cx);
+                self.planner.update(cx, |p, cx| p.refresh_file(&path, cx));
+                crate::plugins::vault_changed(cx);
+            }
         }
     }
 

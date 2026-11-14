@@ -371,6 +371,17 @@
     }));
   }
 
+  /** `text` with offset edits applied (they don't overlap). */
+  function applyOffsets(text, edits) {
+    let out = "";
+    let last = 0;
+    for (const e of [...edits].sort((a, b) => a.from - b.from)) {
+      out += text.slice(last, Math.min(e.from, e.to)) + e.text;
+      last = Math.max(e.from, e.to);
+    }
+    return out + text.slice(last);
+  }
+
   function selectionOffsets(sel, cache) {
     if (!sel) return null;
     if ("line" in sel) {
@@ -410,12 +421,14 @@
       const c = editorText(s);
       const base = options.baseVersion !== undefined ? options.baseVersion : s.version;
       if (base !== c.version) return false;
-      return send("editor.edit", {
-        edits: toOffsets(edits, c),
-        base,
-        selection: selectionOffsets(options.selection, c),
-        reveal: !!options.reveal,
-      });
+      const offsets = toOffsets(edits, c);
+      // The selection is in the coordinates of the text after the edits.
+      let after = null;
+      if (options.selection) {
+        const text = applyOffsets(c.text, offsets);
+        after = selectionOffsets(options.selection, { text, starts: lineStarts(text) });
+      }
+      return send("editor.edit", { edits: offsets, base, selection: after, reveal: !!options.reveal });
     },
     async transform(fn) {
       for (let attempt = 0; attempt < 5; attempt++) {

@@ -268,6 +268,19 @@ impl Ctx {
         }
     }
 
+    /// Run a script with `url` as its name (in stack traces and errors);
+    /// the exception it threw on failure.
+    pub fn eval_raw(self, source: &str, url: &str) -> Result<Value, Value> {
+        let script = JsString::new(source);
+        let url = JsString::new(url);
+        let mut exception: JSValueRef = ptr::null();
+        let r = unsafe { JSEvaluateScript(self.0, script.0, ptr::null_mut(), url.0, 1, &mut exception) };
+        if !exception.is_null() {
+            return Err(exception);
+        }
+        Ok(r)
+    }
+
     /// Keep `v` alive until [`Ctx::unprotect`].
     pub fn protect(self, v: Value) {
         unsafe { JSValueProtect(self.0, v) }

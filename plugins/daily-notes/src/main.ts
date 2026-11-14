@@ -6,17 +6,36 @@
 //   Go ▸ Daily Note…                 choose a day
 //   safire://plugin/daily-notes/today[?day=2026-11-20]
 //
+// Blocks: the day's other notes, one per topic, next to its day note.
+//
+//   File ▸ New Block           ⇧⌘M   daily/<today>/Untitled.md (Untitled 1, 2, …), caret in its body
+//   Go ▸ Resume Last Block     ⇧⌘J   today's most recently changed block (a new one if none), caret at its end
+//   Edit ▸ Extract to Block    ⌥⌘X   move the selection into a new block next to the open note
+//   Go ▸ Previous Block / Next Block   the blocks of the open note's day, in the order they were created
+//   Format ▸ Schedule Today / Push One Day   ⏳ on the caret's line (made a task if it isn't one)
+//   safire://plugin/daily-notes/new-block, …/resume-block (for Stream Deck, Shortcuts, Hammerspoon)
+//
 // The note name is a date pattern and may contain folders. By default every
 // day has a folder, "daily/2026-11-13/", with the day's note of the same
 // name in it ("2026-11-13.md") and any other notes of that day next to it
 // (blocks). A block belongs to its folder's day: from it, Previous and Next
 // step to the days around it. A day folder without its day note opens its
 // most recently changed note. With a plain pattern such as "YYYY-MM-DD",
-// daily notes are single files: daily/2026-11-13.md.
+// daily notes are single files: daily/2026-11-13.md (and there are no blocks).
 //
 // Build: plugins/build.sh (tsc to CommonJS, with the types in docs/plugins/safire.d.ts).
 
-import { Plugin, type Day, type FileInfo, type VaultPath } from "safire";
+import { Plugin, type Day, type FileInfo, type Position, type VaultPath } from "safire";
+
+/** What a new block starts as: an empty `tags` property, a blank line, the body. */
+const BLOCK_TEMPLATE = "---\ntags:\n---\n\n";
+
+/** `⏳ 2026-11-14`, the Tasks plugin's scheduled date. */
+const SCHEDULED = /⏳️?\s*(\d{4}-\d{2}-\d{2})/u;
+/** Where a task's Tasks fields start (a new ⏳ goes in front of them). */
+const TASK_FIELD = /\s*(?:[📅✅❌🔁🛫⏫🔼🔽⏬🔺➕🆔⛔🏁]|⏳)/u;
+/** A block id at the end of a line (`^k3x9qa`), which has to stay last. */
+const BLOCK_ID = /\s+\^[A-Za-z0-9-]+\s*$/;
 
 /** A day that has notes: its day note, if there is one, and its other notes. */
 interface DayEntry {
@@ -87,6 +106,70 @@ export default class DailyNotes extends Plugin {
     });
 
     this.registerUriHandler("today", (params) => this.openDay(params.day ?? this.app.date.today()));
+
+    // -- Blocks --
+
+    this.addCommand({
+      id: "new-block",
+      name: "New Block",
+      hotkeys: ["cmd-shift-m"],
+      menu: { menu: "File", group: "daily" },
+      when: "vault",
+      run: () => this.newBlock(),
+    });
+
+    this.addCommand({
+      id: "resume-block",
+      name: "Resume Last Block",
+      hotkeys: ["cmd-shift-j"],
+      menu: { menu: "Go", group: "blocks" },
+      when: "vault",
+      run: () => this.resumeBlock(),
+    });
+
+    this.addCommand({
+      id: "previous-block",
+      name: "Previous Block",
+      menu: { menu: "Go", group: "blocks" },
+      when: "note",
+      run: () => this.stepBlock(-1),
+    });
+
+    this.addCommand({
+      id: "next-block",
+      name: "Next Block",
+      menu: { menu: "Go", group: "blocks" },
+      when: "note",
+      run: () => this.stepBlock(+1),
+    });
+
+    this.addCommand({
+      id: "extract-block",
+      name: "Extract to Block",
+      hotkeys: ["alt-cmd-x"],
+      menu: { menu: "Edit", group: "daily" },
+      when: "editor",
+      run: () => this.extractBlock(),
+    });
+
+    this.addCommand({
+      id: "schedule-today",
+      name: "Schedule Today",
+      menu: { menu: "Format", group: "schedule" },
+      when: "editor",
+      run: () => this.schedule("today"),
+    });
+
+    this.addCommand({
+      id: "push-day",
+      name: "Push One Day",
+      menu: { menu: "Format", group: "schedule" },
+      when: "editor",
+      run: () => this.schedule("push"),
+    });
+
+    this.registerUriHandler("new-block", () => this.newBlock());
+    this.registerUriHandler("resume-block", () => this.resumeBlock());
   }
 
   folder(): string {
@@ -186,6 +269,141 @@ export default class DailyNotes extends Plugin {
     else await this.openDay(day);
   }
 
+  // -- Blocks ----------------------------------------------------------------
+
+  /** The folder of a day's notes, `daily/2026-11-13`; `null` when every day is a single file. */
+  dayFolder(day: Day): VaultPath | null {
+    if (!this.options.format.includes("/")) return null;
+    const path = this.pathFor(day);
+    return path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  }
+
+  /** The day's blocks: its notes other than the day note, in the order they were created. */
+  blocks(day: Day): FileInfo[] {
+    const folder = this.dayFolder(day);
+    if (folder === null) return [];
+    const note = this.pathFor(day);
+    return this.app.vault
+      .files({ folder, ext: "md", recursive: false })
+      .filter((f) => f.path !== note)
+      .sort((a, b) => a.created - b.created || a.path.localeCompare(b.path));
+  }
+
+  /** The day note lists the day's blocks: make sure it is there before adding one. */
+  async ensureDayNote(day: Day) {
+    const path = this.pathFor(day);
+    if (!this.app.vault.exists(path)) {
+      await this.app.vault.create(path, await this.render(day));
+    }
+  }
+
+  /** `Untitled`, else `Untitled 1`, `Untitled 2`, …: the first name free in `folder`. */
+  untitled(folder: VaultPath): VaultPath {
+    const pathOf = (name: string) => (folder ? `${folder}/${name}.md` : `${name}.md`);
+    let name = "Untitled";
+    for (let i = 1; this.app.vault.exists(pathOf(name)); i++) name = `Untitled ${i}`;
+    return pathOf(name);
+  }
+
+  noBlocks() {
+    this.app.ui.notice("Blocks need a folder for each day: set the note name to YYYY-MM-DD/YYYY-MM-DD in Settings ▸ Plugins ▸ Daily Notes");
+  }
+
+  /** Open a note for writing with the caret at `at`. */
+  async openAt(path: VaultPath, at: Position) {
+    await this.app.workspace.open(path, { mode: "editing", select: { from: at, to: at } });
+  }
+
+  /** A new block for today, with the caret on its first body line. */
+  async newBlock() {
+    const day = this.app.date.today();
+    const folder = this.dayFolder(day);
+    if (folder === null) return this.noBlocks();
+    await this.ensureDayNote(day);
+    const path = await this.app.vault.create(this.untitled(folder), BLOCK_TEMPLATE);
+    await this.openAt(path, endOf(BLOCK_TEMPLATE));
+  }
+
+  /** Today's most recently changed block, to write on at its end (a new block if there is none). */
+  async resumeBlock() {
+    const day = this.app.date.today();
+    const folder = this.dayFolder(day);
+    if (folder === null) return this.noBlocks();
+    await this.ensureDayNote(day);
+    const latest = [...this.blocks(day)].sort((a, b) => b.modified - a.modified)[0];
+    if (!latest) return this.newBlock();
+    await this.app.workspace.open(latest.path, { mode: "editing" });
+    const editor = this.app.editor;
+    if (editor.note?.path !== latest.path) return;
+    const end = endOf(editor.text);
+    if (editor.line(end.line).trim() !== "") {
+      // Write on a line of its own below what is there.
+      const below = { line: end.line + 1, ch: 0 };
+      await editor.edit([{ range: { from: end, to: end }, text: "\n" }], { selection: { anchor: below, head: below }, reveal: true });
+    } else {
+      await editor.setSelection(end);
+    }
+  }
+
+  /** Move the selection into a new block next to the open note (an empty block without one). */
+  async extractBlock() {
+    const editor = this.app.editor;
+    const note = editor.note;
+    if (!note) return;
+    const folder = note.path.slice(0, Math.max(0, note.path.lastIndexOf("/")));
+    const day = this.dayOf(note.path);
+    if (day && this.dayFolder(day) === folder) await this.ensureDayNote(day);
+    const { anchor, head } = editor.selection;
+    const [from, to] = editor.offsetAt(anchor) <= editor.offsetAt(head) ? [anchor, head] : [head, anchor];
+    const selected = editor.get({ from, to }).trim();
+    const text = BLOCK_TEMPLATE + (selected ? `${selected}\n` : "");
+    const path = await this.app.vault.create(this.untitled(folder), text);
+    // Cut, not copied: the day note lists the new block anyway.
+    if (selected) await editor.replaceSelection("");
+    await this.openAt(path, endOf(text));
+  }
+
+  /** The block created before (-1) or after (+1) the open one; from the day note, the last or first. */
+  async stepBlock(direction: -1 | 1) {
+    const path = this.app.workspace.activeNote?.path;
+    const day = this.dayOf(path);
+    const folder = day ? this.dayFolder(day) : null;
+    const inFolder = !!path && folder !== null && path.startsWith(`${folder}/`) && !path.slice(folder.length + 1).includes("/");
+    if (!day || !inFolder) {
+      this.app.ui.notice("This note isn't one of a day's blocks");
+      return;
+    }
+    const blocks = this.blocks(day);
+    const i = blocks.findIndex((b) => b.path === path);
+    const target = i < 0 ? (direction > 0 ? blocks[0] : blocks.at(-1)) : blocks[i + direction];
+    if (target) {
+      await this.app.workspace.open(target.path);
+    } else {
+      this.app.ui.notice(blocks.length === 0 ? "This day has no blocks" : direction > 0 ? "This is the day's last block" : "This is the day's first block");
+    }
+  }
+
+  /**
+   * ⏳ on the caret's line: today, or a day later than it was (tomorrow if it
+   * had none). A line that isn't a task becomes one. The due date 📅 is left
+   * alone.
+   */
+  async schedule(mode: "today" | "push") {
+    const editor = this.app.editor;
+    if (!editor.note) return;
+    const line = editor.selection.head.line;
+    const text = editor.line(line);
+    if (!text.trim()) return;
+    const [, indent, marker, status, body] = /^(\s*)(?:([-*+]|\d+[.)])\s+)?(?:\[(.)\]\s*)?(.*)$/su.exec(text) ?? [];
+    const today = this.app.date.today();
+    const day = mode === "push" ? this.app.date.addDays(SCHEDULED.exec(body ?? "")?.[1] ?? today, 1) : today;
+    const next = `${indent ?? ""}${marker ?? "-"} [${status ?? " "}] ${withSchedule(body ?? "", day)}`;
+    const end = { line, ch: next.length };
+    await editor.edit([{ range: { from: { line, ch: 0 }, to: { line, ch: text.length } }, text: next }], {
+      selection: { anchor: end, head: end },
+    });
+  }
+
   /** "3 notes" for a day with blocks; nothing for a day that is just its note. */
   describe(entry: DayEntry): string {
     const n = entry.others.length;
@@ -206,4 +424,24 @@ export default class DailyNotes extends Plugin {
       .replace(/\{\{time\}\}/g, this.app.date.format(now, "HH:mm"))
       .replace(/\{\{title\}\}/g, title);
   }
+}
+
+/** Where the caret goes at the end of `text`. */
+function endOf(text: string): Position {
+  const lines = text.split("\n");
+  return { line: lines.length - 1, ch: lines[lines.length - 1].length };
+}
+
+/**
+ * A task's description and fields with `⏳ day`: the scheduled date replaced,
+ * or added in front of the other Tasks fields and a block id (which stays
+ * last), else at the end.
+ */
+function withSchedule(body: string, day: Day): string {
+  const field = `⏳ ${day}`;
+  if (SCHEDULED.test(body)) return body.replace(SCHEDULED, field);
+  const at = Math.min(...[body.search(TASK_FIELD), BLOCK_ID.exec(body)?.index ?? -1].filter((i) => i >= 0), body.length);
+  const description = body.slice(0, at).trimEnd();
+  const rest = body.slice(at).trim();
+  return [description, field, rest].filter(Boolean).join(" ");
 }

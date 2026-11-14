@@ -6,9 +6,9 @@
 //! settings and data); built-in ones ship inside Safire. Their code runs on
 //! the plugin thread (`host`).
 
-mod host;
-mod jsc;
-mod meta;
+pub(crate) mod host;
+pub(crate) mod jsc;
+pub(crate) mod meta;
 pub mod settings_page;
 
 use std::collections::BTreeMap;
@@ -143,7 +143,7 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-fn system_locale() -> String {
+pub(crate) fn system_locale() -> String {
     #[cfg(target_os = "macos")]
     {
         use objc2_foundation::NSLocale;
@@ -441,8 +441,9 @@ pub fn keymap_changed(cx: &mut App) {
     emit("keymap:change", json!([]), cx);
 }
 
-/// Files in the vault may have changed.
+/// Files in the vault may have changed (for Dataview blocks too).
 pub fn vault_changed(cx: &mut App) {
+    crate::dataview::vault_changed(cx);
     if running(cx) {
         send(cx, ToHost::VaultChanged);
     }

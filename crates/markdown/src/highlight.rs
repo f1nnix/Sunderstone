@@ -99,7 +99,7 @@ fn lang_of(lang: &str) -> Lang {
     match lower {
         "rust" | "rs" => Lang::Code(&RUST),
         "swift" => Lang::Code(&SWIFT),
-        "js" | "javascript" | "jsx" | "mjs" | "cjs" | "node" => Lang::Code(&JS),
+        "js" | "javascript" | "jsx" | "mjs" | "cjs" | "node" | "dataviewjs" => Lang::Code(&JS),
         "ts" | "typescript" | "tsx" | "mts" => Lang::Code(&TS),
         "python" | "py" | "python3" | "py3" => Lang::Code(&PYTHON),
         "go" | "golang" => Lang::Code(&GO),
@@ -111,7 +111,8 @@ fn lang_of(lang: &str) -> Lang {
         "php" => Lang::Code(&PHP),
         "cs" | "csharp" | "c#" => Lang::Code(&CSHARP),
         "bash" | "sh" | "shell" | "zsh" | "fish" | "console" | "shellscript" | "ksh" => Lang::Code(&SHELL),
-        "sql" | "mysql" | "postgres" | "postgresql" | "sqlite" | "plsql" | "tsql" => Lang::Code(&SQL),
+        // Dataview queries read like SQL (TABLE … FROM … WHERE).
+        "sql" | "mysql" | "postgres" | "postgresql" | "sqlite" | "plsql" | "tsql" | "dataview" => Lang::Code(&SQL),
         "json" | "jsonc" | "json5" => Lang::Json,
         "yaml" | "yml" => Lang::Yaml,
         "toml" => Lang::Toml,

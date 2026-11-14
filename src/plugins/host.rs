@@ -169,9 +169,9 @@ impl FileEntry {
     }
 }
 
-struct VaultFiles {
-    files: Arc<Vec<FileEntry>>,
-    folders: Arc<Vec<String>>,
+pub(crate) struct VaultFiles {
+    pub files: Arc<Vec<FileEntry>>,
+    pub folders: Arc<Vec<String>>,
     listed: Instant,
 }
 
@@ -533,7 +533,7 @@ fn entry_for(rel: &str, md: &std::fs::Metadata) -> FileEntry {
 }
 
 /// Every file and folder of the vault, hidden ones (`.git`, `.safire`) left out.
-fn list_vault(root: &Path) -> VaultFiles {
+pub(crate) fn list_vault(root: &Path) -> VaultFiles {
     fn walk(dir: &Path, prefix: &str, files: &mut Vec<FileEntry>, folders: &mut Vec<String>) {
         let Ok(read) = std::fs::read_dir(dir) else { return };
         for entry in read.flatten() {

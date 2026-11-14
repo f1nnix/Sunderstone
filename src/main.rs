@@ -3,6 +3,7 @@
 extern crate gpui_kit as gpui;
 
 mod commands;
+mod dataview;
 mod debug;
 mod disk;
 mod editor;
@@ -329,6 +330,7 @@ fn main() {
         // After every module's own keys: the registry keeps those as they are.
         commands::init(cx);
         plugins::init(cx);
+        dataview::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &About, _| macos::show_about_panel());
         cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));

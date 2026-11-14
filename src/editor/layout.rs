@@ -21,6 +21,8 @@ use safire_markdown::{Align, BlockKind, Document, Inline, InlineKind, Line, Line
 
 use super::style::EditorStyle;
 
+mod dataview;
+
 // Spacing for 13 pt body text. A table row comes out at 24 pt, as in an
 // AppKit table view.
 pub const INDENT: f32 = 22.;
@@ -52,6 +54,8 @@ pub struct LayoutInput<'a> {
     pub style: &'a EditorStyle,
     pub folded: &'a HashSet<usize>,
     pub resolver: &'a dyn Resolver,
+    /// The note's file (Dataview blocks run against it).
+    pub note: Option<&'a std::path::Path>,
 }
 
 // ---------------------------------------------------------------------------
@@ -117,12 +121,17 @@ pub enum HitAction {
     OpenNote(String),
     OpenUrl(String),
     ToggleCallout(usize),
+    /// Check off or reopen a task line of a note (vault-relative path).
+    ToggleTaskIn { path: String, line: usize, raw: String },
 }
 
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub bounds: Bounds<Pixels>,
     pub action: HitAction,
+    /// Highlight `bounds` while the pointer is over it (a row of a
+    /// Dataview table that opens its note).
+    pub highlight: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -984,11 +993,18 @@ impl<'a, 'w> Pass<'a, 'w> {
     /// dates and ids are hidden. A field shows as written while the caret
     /// touches it.
     fn task_fields_decor(&self, line: &Line, decor: &mut Decor) {
-        use safire_markdown::tasks::{Field, Priority};
         let raw = &self.text()[line.range.clone()];
+        let reading = self.input.reading;
+        self.task_fields_in(raw, line.range.start, decor, |r| !reading && touches(self.sel(), r));
+    }
+
+    /// [`Self::task_fields_decor`] for a task line `raw` that starts at
+    /// `at` in the text being built. Fields for which `as_written` holds
+    /// are left as they are.
+    fn task_fields_in(&self, raw: &str, at: usize, decor: &mut Decor, as_written: impl Fn(&Range<usize>) -> bool) {
+        use safire_markdown::tasks::{Field, Priority};
         let Some(task) = safire_markdown::tasks::parse_task(raw) else { return };
         let st = self.st();
-        let at = line.range.start;
         let today = crate::tasks::today();
         let open = task.is_open();
         let day = |s: &str| {
@@ -1000,7 +1016,7 @@ impl<'a, 'w> Pass<'a, 'w> {
         let mut shown_count = 0;
         for f in &task.fields {
             let range = at + f.range.start..at + f.range.end;
-            if !self.input.reading && touches(self.sel(), &range) {
+            if as_written(&range) {
                 shown_count += 1;
                 continue;
             }
@@ -1068,7 +1084,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                 continue;
             }
             let revealed = source || touches(self.sel(), &inline.range);
-            self.decorate_inline(inline, revealed, decor, st);
+            self.decorate_inline(self.text(), inline, revealed, decor, st);
         }
         if let Some(marked) = &self.input.marked {
             let a = marked.start.max(within.start);
@@ -1079,7 +1095,9 @@ impl<'a, 'w> Pass<'a, 'w> {
         }
     }
 
-    fn decorate_inline(&self, inline: &Inline, revealed: bool, decor: &mut Decor, st: &EditorStyle) {
+    /// Decorations for one inline element of `text` (the note's, or a
+    /// Dataview cell's).
+    fn decorate_inline(&self, text: &str, inline: &Inline, revealed: bool, decor: &mut Decor, st: &EditorStyle) {
         let marks = |decor: &mut Decor| {
             for m in &inline.marks {
                 if revealed {
@@ -1117,13 +1135,13 @@ impl<'a, 'w> Pass<'a, 'w> {
                     decor.spans.push((content, Layer::Code));
                     marks(decor);
                 } else {
-                    let tex = &self.text()[content];
+                    let tex = &text[content];
                     decor.replaces.push((inline.range.clone(), safire_markdown::render_tex(tex), vec![Layer::Math]));
                 }
             }
             InlineKind::Comment if self.input.reading => {
                 // Drop one of the spaces around the comment so no gap is left.
-                let bytes = self.text().as_bytes();
+                let bytes = text.as_bytes();
                 let start = inline.range.start;
                 let space_before = start > 0 && bytes.get(start - 1) == Some(&b' ');
                 let space_after = bytes.get(inline.range.end) == Some(&b' ');
@@ -1138,7 +1156,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                 // show only when the caret touches them. Also hide the space
                 // in front of the id.
                 let start = inline.range.start.saturating_sub(1);
-                let start = if self.text().as_bytes().get(start) == Some(&b' ') { start } else { inline.range.start };
+                let start = if text.as_bytes().get(start) == Some(&b' ') { start } else { inline.range.start };
                 decor.hides.push(start..inline.range.end);
             }
             InlineKind::WikiLink { target, embed, .. } => {
@@ -1181,7 +1199,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                     decor.spans.push((content, Layer::Accent));
                     marks(decor);
                 } else {
-                    let label = &self.text()[content];
+                    let label = &text[content];
                     decor.replaces.push((inline.range.clone(), superscript(label), vec![Layer::Accent]));
                 }
             }
@@ -1200,8 +1218,13 @@ impl<'a, 'w> Pass<'a, 'w> {
 
     /// Build display text for `range` with decorations applied.
     fn build(&self, range: Range<usize>, decor: &Decor, base: &Base, extra: &[Layer]) -> (String, Vec<(usize, RunStyle)>, DisplayMap) {
+        self.build_in(self.text(), range, decor, base, extra)
+    }
+
+    /// [`Self::build`] over any text.
+    fn build_in(&self, text: &str, range: Range<usize>, decor: &Decor, base: &Base, extra: &[Layer]) -> (String, Vec<(usize, RunStyle)>, DisplayMap) {
         let st = self.st();
-        let mut b = Builder::new(self.text());
+        let mut b = Builder::new(text);
         let mut points: Vec<usize> = vec![range.start, range.end];
         let clip = |r: &Range<usize>, points: &mut Vec<usize>| {
             for p in [r.start, r.end] {
@@ -1304,7 +1327,7 @@ impl<'a, 'w> Pass<'a, 'w> {
             let a = tb.map.to_display(r.start);
             let b = tb.map.to_display(r.end);
             for rect in tb.range_rects(a..b) {
-                self.hits.push((line_ix, Hit { bounds: rect, action: action.clone() }));
+                self.hits.push((line_ix, Hit { bounds: rect, action: action.clone(), highlight: false }));
             }
         }
     }
@@ -1331,6 +1354,21 @@ impl<'a, 'w> Pass<'a, 'w> {
         let block_revealed = self.revealed(line);
 
         if self.folded_away[ix] {
+            return out;
+        }
+
+        // A Dataview block shows its output on its first line (unless the
+        // caret is in it).
+        if !source
+            && !block_revealed
+            && line.quote.is_none()
+            && let Some(BlockKind::Code { lang, .. }) = block_kind
+            && let Some(dv) = crate::dataview::Lang::of(lang)
+            && let Some(b) = line.block
+        {
+            if ix == doc.blocks[b].lines.start {
+                return self.layout_dataview(ix, b, dv, out);
+            }
             return out;
         }
 
@@ -1437,7 +1475,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                                 border: Some((px(1.), st.muted)),
                             });
                         }
-                        self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleTask(task.range.start) }));
+                        self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleTask(task.range.start), highlight: false }));
                     } else if list.ordered.is_some() {
                         let label = &self.text()[list.marker.clone()];
                         let mut b = base;
@@ -1568,7 +1606,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                             color: color.opacity(0.85),
                         });
                         let bounds = Bounds::new(point(icon_x - px(8.), pad_top), size(s + px(16.), base.line_height));
-                        self.hits.push((ix, Hit { bounds, action: HitAction::ToggleCallout(line.range.start) }));
+                        self.hits.push((ix, Hit { bounds, action: HitAction::ToggleCallout(line.range.start), highlight: false }));
                     }
                 }
                 if title.is_empty() && !source && !block_revealed {
@@ -1929,7 +1967,7 @@ impl<'a, 'w> Pass<'a, 'w> {
                     border: Some((px(1.), st.muted)),
                 });
             }
-            self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleProperty(v.start) }));
+            self.hits.push((ix, Hit { bounds: bounds.dilate(px(3.)), action: HitAction::ToggleProperty(v.start), highlight: false }));
             out.height = key_tb.height().max(base.line_height) + px(4.);
             out.cells.push(key_tb);
             return out;
@@ -2121,9 +2159,12 @@ impl<'a, 'w> Pass<'a, 'w> {
                 continue;
             }
             match &block.kind {
-                BlockKind::Code { .. } => {
+                BlockKind::Code { lang, .. } => {
                     if doc.lines[block.lines.start].quote.is_some() {
                         continue;
+                    }
+                    if crate::dataview::Lang::of(lang).is_some() && !self.input.source && !self.block_revealed[bi] {
+                        continue; // Rendered: no code box.
                     }
                     decos.push(Deco::Quad {
                         bounds: Bounds::new(point(px(0.), top), size(width, bottom - top)),

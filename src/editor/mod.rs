@@ -159,6 +159,9 @@ pub enum EditorEvent {
     Closed,
     /// The note's file is gone; the workspace should look for where it went.
     FileMissing,
+    /// A task's box was clicked in a Dataview block: check it off or reopen
+    /// it (a vault-relative path, the line and its text when it was read).
+    ToggleTaskIn { path: String, line: usize, raw: String },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,6 +245,8 @@ struct LayoutKey {
     width: i32,
     style_dark: bool,
     folded: usize,
+    /// Dataview outputs shown changed.
+    dataview: u64,
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -667,6 +672,7 @@ impl Editor {
             width: f32::from(width).round() as i32,
             style_dark: self.style.dark,
             folded: self.folded.iter().sum::<usize>() + self.folded.len(),
+            dataview: crate::dataview::version(cx),
         };
         if self.layout.is_some() && self.layout_key.as_ref() == Some(&key) {
             return;
@@ -683,6 +689,7 @@ impl Editor {
             style: &self.style,
             folded: &self.folded,
             resolver: &*self.index,
+            note: self.path.as_deref(),
         };
         let started = Instant::now();
         let layout = layout::layout_document(&input, window, cx, &mut self.shape_cache);
@@ -1032,6 +1039,7 @@ impl Editor {
                 }
                 cx.notify();
             }
+            HitAction::ToggleTaskIn { path, line, raw } => cx.emit(EditorEvent::ToggleTaskIn { path, line, raw }),
         }
     }
 
