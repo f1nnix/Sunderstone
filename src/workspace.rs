@@ -1,11 +1,19 @@
-//! The window content: file sidebar + editor.
+//! The window content: the file sidebar on the window's backdrop, and the
+//! editor (or the planner) on a content surface beside it.
+//!
+//! The layout of modern Mac apps with an inset content area: the sidebar
+//! sits right on the backdrop (the system sidebar material, spanning the
+//! window), and the content is a rounded surface with a hairline edge and a
+//! soft shadow, inset by [`MARGIN`] from the window edges and the sidebar.
+//! The sidebar slides out entirely when hidden and the surface takes its
+//! place, keeping its margins.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    App, AppContext, BoxShadow, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, PathPromptOptions, Pixels, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, point,
     prelude::FluentBuilder, px,
@@ -21,7 +29,120 @@ use crate::tasks::edit::Request;
 use crate::sync::{Signal, VaultWatcher};
 use crate::sidebar::Sidebar;
 use crate::state::AppState;
+use crate::system::SystemColors;
 use crate::vault::{Vault, VaultIndex};
+
+/// The content surface's inset from the window edges and from the sidebar.
+pub const MARGIN: f32 = 6.;
+/// The traffic lights' centre line, from the window's top (and the close
+/// button's centre from its left edge): AppKit's 16 pt moved in by the
+/// margin, so with the sidebar hidden they keep the room in the surface's
+/// corner that a window's corner gives them (9 pt clear).
+pub const LIGHTS: f32 = 16. + MARGIN;
+/// The title bar row above the sidebar, with the traffic lights and the
+/// sidebar button centred in it.
+pub const TITLE_BAR: f32 = LIGHTS * 2.;
+/// The sidebar button, right of the traffic lights (the zoom button's edge
+/// is 55 pt right of the close button's centre): its glyph 14 pt clear of
+/// them, its 32 × 28 pt hover capsule centred on their line.
+const SIDEBAR_BUTTON_LEFT: f32 = LIGHTS + 62.;
+const SIDEBAR_BUTTON: (f32, f32) = (32., 28.);
+/// The content surface's corner radius: concentric with the window's
+/// 16 pt corners (and so with the close button) at a [`MARGIN`] inset.
+pub const SURFACE_RADIUS: f32 = 16. - MARGIN;
+/// How long the sidebar takes to slide in or out all the way: as long as
+/// `NSSplitViewController`'s sidebar does on macOS 27 (measured).
+const SIDEBAR_SLIDE: Duration = Duration::from_millis(225);
+const SIDEBAR_MIN: f32 = 180.;
+const SIDEBAR_MAX: f32 = 460.;
+
+/// The sidebar sliding in or out: its position (0 hidden, 1 shown) goes
+/// from `from` to `to`.
+struct Slide {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+    /// Frames drawn so far.
+    frames: u32,
+}
+
+impl Slide {
+    fn position(&self) -> f32 {
+        let t = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32().max(f32::EPSILON);
+        self.from + (self.to - self.from) * ease(t.min(1.))
+    }
+
+    fn done(&self) -> bool {
+        self.start.elapsed() >= self.duration
+    }
+}
+
+/// Ease in, ease out (`kCAMediaTimingFunctionEaseInEaseOut`, a cubic Bézier
+/// through (0.42, 0) and (0.58, 1)): the curve `NSSplitViewController`'s
+/// sidebar slides on (measured), gentle at both ends.
+fn ease(t: f32) -> f32 {
+    let (x1, y1, x2, y2) = (0.42, 0.0, 0.58, 1.0);
+    let bezier = |a: f32, b: f32, s: f32| {
+        let u = 1. - s;
+        3. * u * u * s * a + 3. * u * s * s * b + s * s * s
+    };
+    // x(s) rises monotonically: find the s where it reaches t.
+    let (mut lo, mut hi) = (0f32, 1f32);
+    let mut s = t.clamp(0., 1.);
+    for _ in 0..24 {
+        let x = bezier(x1, x2, s);
+        if (x - t).abs() < 1e-5 {
+            break;
+        }
+        if x < t {
+            lo = s;
+        } else {
+            hi = s;
+        }
+        s = (lo + hi) / 2.;
+    }
+    bezier(y1, y2, s)
+}
+
+/// The content surface's shadow: a contact shadow along the edge and a
+/// wider, fainter one under it. Deeper on the dark backdrop, where a light
+/// shadow would not show.
+fn surface_shadow(c: &SystemColors) -> Vec<BoxShadow> {
+    let black = gpui::black();
+    let depth = if c.dark { 3. } else { 1. };
+    vec![
+        BoxShadow {
+            color: black.opacity(0.05 * depth),
+            offset: point(px(0.), px(0.5)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: black.opacity(0.04 * depth),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(4.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+    ]
+}
+
+/// A 0.5 pt border on every side (one device pixel on Retina displays).
+trait Hairline: Styled + Sized {
+    fn border_hairline(mut self) -> Self {
+        let width: gpui::AbsoluteLength = px(0.5).into();
+        let edges = &mut self.style().border_widths;
+        edges.top = Some(width);
+        edges.right = Some(width);
+        edges.bottom = Some(width);
+        edges.left = Some(width);
+        self
+    }
+}
+
+impl<T: Styled> Hairline for T {}
 
 gpui_kit::actions!(
     workspace,
@@ -132,10 +253,16 @@ pub struct Workspace {
     planner: Entity<Planner>,
     show_planner: bool,
     sidebar_visible: bool,
+    /// The sidebar sliding in or out, if it is.
+    sidebar_slide: Option<Slide>,
+    /// The window's width at the last render.
+    viewport_width: Pixels,
     sidebar_width: Pixels,
-    /// The system's translucent sidebar material behind the sidebar.
+    /// The system's sidebar material, behind the whole window.
     sidebar_material: Option<crate::system::SidebarMaterial>,
-    resizing: bool,
+    /// While the sidebar is being resized: where the pointer took hold of
+    /// its edge, relative to the sidebar's width.
+    resize_grab: Option<Pixels>,
     history: Vec<PathBuf>,
     history_ix: usize,
     switcher: Option<Switcher>,
@@ -181,9 +308,11 @@ impl Workspace {
             planner,
             show_planner: false,
             sidebar_visible: state.sidebar_visible,
-            sidebar_width: px(state.sidebar_width.clamp(180., 460.)),
+            sidebar_slide: None,
+            viewport_width: window.viewport_size().width,
+            sidebar_width: px(state.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)),
             sidebar_material: crate::system::SidebarMaterial::install(window),
-            resizing: false,
+            resize_grab: None,
             history: Vec::new(),
             history_ix: 0,
             switcher: None,
@@ -209,8 +338,10 @@ impl Workspace {
                 crate::tasks::poke(cx);
                 crate::plugins::window_focused(cx);
             }
-            // Selections turn grey in an inactive window.
+            // Selections turn grey in an inactive window, and the sidebar
+            // button dims.
             ws.editor.update(cx, |_, cx| cx.notify());
+            cx.notify();
         });
         ws._subscriptions.push(activation);
         ws.start_polling(window, cx);
@@ -248,13 +379,42 @@ impl Workspace {
         self.sidebar_visible
     }
 
+    /// Show or hide the sidebar; it slides in or out, from wherever it is if
+    /// it was already moving. Even with Reduce motion on, as AppKit's own
+    /// sidebars do: a short sideways slide without bounce is the kind of
+    /// motion that setting keeps.
     pub fn set_sidebar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if visible != self.sidebar_visible {
-            self.sidebar_visible = visible;
-            let mut s = AppState::load();
-            s.sidebar_visible = visible;
-            s.save();
-            cx.notify();
+        if visible == self.sidebar_visible {
+            return;
+        }
+        let from = self.sidebar_position();
+        let to = if visible { 1. } else { 0. };
+        self.sidebar_visible = visible;
+        self.sidebar_slide = self.vault.is_some().then(|| Slide {
+            from,
+            to,
+            start: Instant::now(),
+            // Part of the way back takes part of the time.
+            duration: SIDEBAR_SLIDE.mul_f32((to - from).abs()),
+            frames: 0,
+        });
+        if self.sidebar_slide.is_some() {
+            // The editor's width at the end: the surface's, less its hairline edges.
+            let end = self.viewport_width - px(MARGIN * 2. + 1.) - self.sidebar_width * to;
+            self.editor.update(cx, |e, cx| e.set_live_resize(Some(end), cx));
+        }
+        let mut s = AppState::load();
+        s.sidebar_visible = visible;
+        s.save();
+        cx.notify();
+    }
+
+    /// Where the sidebar is now: 0 hidden, 1 shown, between while it slides.
+    fn sidebar_position(&self) -> f32 {
+        match &self.sidebar_slide {
+            Some(slide) => slide.position(),
+            None if self.sidebar_visible => 1.,
+            None => 0.,
         }
     }
 
@@ -901,11 +1061,7 @@ impl Workspace {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_visible = !self.sidebar_visible;
-        let mut s = AppState::load();
-        s.sidebar_visible = self.sidebar_visible;
-        s.save();
-        cx.notify();
+        self.set_sidebar_visible(!self.sidebar_visible, cx);
     }
 
     pub(crate) fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
@@ -1173,7 +1329,9 @@ impl Workspace {
         }
     }
 
-    fn render_switcher(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    /// The ⌘O / ⌘P panel, centred over the content surface (whose left
+    /// edge is at `surface_left`); a click anywhere else closes it.
+    fn render_switcher(&self, surface_left: f32, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         const TOP: f32 = 90.;
         // 13 pt rows, 28 pt tall, as in AppKit menus and pickers.
         const ROW: f32 = 28.;
@@ -1244,6 +1402,9 @@ impl Workspace {
                 .justify_center()
                 .items_start()
                 .pt(px(TOP))
+                // At least 16 pt clear of the surface's edges.
+                .pl(px(surface_left + 16.))
+                .pr(px(MARGIN + 16.))
                 .on_mouse_down(MouseButton::Left, cx.listener(|ws, _: &MouseDownEvent, w, cx| ws.close_switcher(&CloseSwitcher, w, cx)))
                 .child(
                     v_flex()
@@ -1252,7 +1413,8 @@ impl Workspace {
                         .on_action(cx.listener(Self::switcher_up))
                         .on_action(cx.listener(Self::switcher_down))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .w(px(560.))
+                        .flex_1()
+                        .max_w(px(560.))
                         .rounded(px(12.))
                         .border_1()
                         .border_color(theme.border)
@@ -1272,17 +1434,46 @@ impl Workspace {
     // -- Sidebar resizing ---------------------------------------------------
 
     fn on_resize_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.resizing {
-            if e.pressed_button != Some(MouseButton::Left) {
-                self.resizing = false;
-                let mut s = AppState::load();
-                s.sidebar_width = f32::from(self.sidebar_width);
-                s.save();
-                return;
-            }
-            self.sidebar_width = e.position.x.clamp(px(180.), px(460.));
+        let Some(grab) = self.resize_grab else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.end_resize(cx);
+            return;
+        }
+        self.sidebar_width = (e.position.x - grab).clamp(px(SIDEBAR_MIN), px(SIDEBAR_MAX));
+        cx.notify();
+    }
+
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if self.resize_grab.take().is_some() {
+            let mut s = AppState::load();
+            s.sidebar_width = f32::from(self.sidebar_width);
+            s.save();
             cx.notify();
         }
+    }
+
+    /// Where the sidebar is this frame (0 hidden … 1 shown), asking for the
+    /// next frame while it slides.
+    fn sidebar_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> f32 {
+        if let Some(slide) = &mut self.sidebar_slide {
+            slide.frames += 1;
+            // A first frame that had to re-wrap a long note doesn't eat the
+            // slide: from the second frame on, it runs from where the first
+            // frame left it.
+            if slide.frames == 2
+                && let Some(one_frame_ago) = Instant::now().checked_sub(Duration::from_micros(16_667))
+            {
+                slide.start = slide.start.max(one_frame_ago);
+            }
+        }
+        if self.sidebar_slide.as_ref().is_some_and(Slide::done) {
+            self.sidebar_slide = None;
+            self.editor.update(cx, |e, cx| e.set_live_resize(None, cx));
+        }
+        if self.sidebar_slide.is_some() {
+            window.request_animation_frame();
+        }
+        self.sidebar_position()
     }
 }
 
@@ -1295,25 +1486,77 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let switcher = self.render_switcher(window, cx);
-        let theme = cx.theme();
-        let bg = theme.background;
-        let fg = theme.foreground;
-        let border = theme.sidebar_border;
-        let muted = theme.muted_foreground;
         let has_vault = self.vault.is_some();
         let has_note = self.editor.read(cx).path().is_some();
-        let _ = window;
-        let show_sidebar = self.sidebar_visible && has_vault;
-        let width = f32::from(self.sidebar_width);
-        let translucent = match &mut self.sidebar_material {
-            Some(material) => {
-                material.update(width, show_sidebar);
-                true
+        // 0 hidden … 1 shown; between while the sidebar slides.
+        let shown = if has_vault { self.sidebar_frame(window, cx) } else { 0. };
+        self.viewport_width = window.viewport_size().width;
+        // Whole device pixels, so the surface's hairline stays crisp as it moves.
+        let scale = window.scale_factor();
+        let snap = |x: f32| (x * scale).round() / scale;
+        let sidebar_width = f32::from(self.sidebar_width);
+        let sidebar_left = snap(-(1. - shown) * sidebar_width);
+        let surface_left = snap(MARGIN + shown * sidebar_width);
+        let switcher = self.render_switcher(surface_left, window, cx);
+        let c = SystemColors::get(cx);
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let resizing = self.resize_grab.is_some();
+
+        // The backdrop around the surface moves the window, as a title bar
+        // does; a double click in the title bar's height zooms it.
+        let drag = |e: &MouseDownEvent, window: &mut Window, _: &mut App| {
+            if e.click_count == 2 {
+                if e.position.y < px(TITLE_BAR) {
+                    window.titlebar_double_click();
+                }
+            } else {
+                window.start_window_move();
             }
-            None => false,
         };
-        let sidebar_fallback = crate::system::SystemColors::get(cx).window_background;
+        let margin = |id: &'static str| div().id(id).absolute().on_mouse_down(MouseButton::Left, drag);
+
+        let surface = div()
+            .id("surface")
+            .absolute()
+            .top(px(MARGIN))
+            .bottom(px(MARGIN))
+            .right(px(MARGIN))
+            .left(px(surface_left))
+            .rounded(px(SURFACE_RADIUS))
+            .border_hairline()
+            .border_color(c.separator)
+            .bg(theme.background)
+            .shadow(surface_shadow(&c))
+            .overflow_hidden()
+            .when(self.show_planner, |d| d.child(self.planner.clone()))
+            .when(!self.show_planner, |d| d.child(self.editor.clone()))
+            .when(!has_note && !self.show_planner, |d| {
+                d.child(
+                    v_flex()
+                        .absolute()
+                        .inset_0()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .text_color(muted)
+                        .text_size(px(13.))
+                        .when(has_vault, |d| d.child("No note open").child(div().text_size(px(11.)).child("⌘N new note · ⌘O open")))
+                        .when(!has_vault, |d| {
+                            d.child(
+                                div()
+                                    .id("open-folder")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(gpui::hsla(0., 0., 0.5, 0.1)))
+                                    .child("Open a folder…")
+                                    .on_click(cx.listener(|ws, _, w, cx| ws.open_folder(&OpenFolder, w, cx))),
+                            )
+                        }),
+                )
+            });
 
         div()
             .id("workspace")
@@ -1334,89 +1577,97 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_planner))
             .on_action(cx.listener(|ws, _: &Save, _, cx| ws.editor.update(cx, |e, cx| e.save(cx))))
             .on_mouse_move(cx.listener(Self::on_resize_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|ws, _, _, _| ws.resizing = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(|ws, _, _, cx| ws.end_resize(cx)))
             .relative()
             .size_full()
-            .flex()
-            // Transparent where the sidebar is: the system material shows.
-            .when(!translucent, |d| d.bg(sidebar_fallback))
-            .text_color(fg)
-            .when(show_sidebar, |d| {
+            .overflow_hidden()
+            // Transparent: the system material behind the window is the backdrop.
+            .when(self.sidebar_material.is_none(), |d| d.bg(c.backdrop()))
+            .text_color(theme.foreground)
+            // The sidebar, full width even while it slides (it moves, it
+            // doesn't squeeze), on the backdrop.
+            .when(shown > 0., |d| {
                 d.child(
                     div()
-                        .relative()
-                        .flex_none()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(sidebar_left))
                         .w(self.sidebar_width)
-                        .h_full()
-                        .child(self.sidebar.clone())
-                        // The split view's hairline divider (0.5 pt).
-                        .child(div().absolute().top_0().right_0().w(px(0.5)).h_full().bg(border))
-                        .child(
-                            div()
-                                .id("sidebar-resize")
-                                .absolute()
-                                .top_0()
-                                .right(px(-3.))
-                                .w(px(6.))
-                                .h_full()
-                                .cursor_col_resize()
-                                .on_mouse_down(MouseButton::Left, cx.listener(|ws, _, _, cx| {
-                                    ws.resizing = true;
-                                    cx.stop_propagation();
-                                })),
-                        ),
+                        .child(self.sidebar.clone()),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .bg(bg)
-                    .when(self.show_planner, |d| d.child(self.planner.clone()))
-                    .when(!self.show_planner, |d| d.child(self.editor.clone()))
-                    .when(!has_note && !self.show_planner, |d| {
-                        d.child(
-                            v_flex()
-                                .absolute()
-                                .inset_0()
-                                .items_center()
-                                .justify_center()
-                                .gap_2()
-                                .text_color(muted)
-                                .text_size(px(13.))
-                                .when(has_vault, |d| d.child("No note open").child(div().text_size(px(11.)).child("⌘N new note · ⌘O open")))
-                                .when(!has_vault, |d| {
-                                    d.child(
-                                        div()
-                                            .id("open-folder")
-                                            .px_3()
-                                            .py_1()
-                                            .rounded_md()
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(gpui::hsla(0., 0., 0.5, 0.1)))
-                                            .child("Open a folder…")
-                                            .on_click(cx.listener(|ws, _, w, cx| ws.open_folder(&OpenFolder, w, cx))),
-                                    )
-                                }),
-                        )
-                    }),
-            )
+            .child(surface)
+            // The margins: above, right of and below the surface, and left
+            // of it where the sidebar doesn't reach.
+            .child(margin("margin-top").top_0().left(px(surface_left - MARGIN)).right_0().h(px(MARGIN)))
+            .child(margin("margin-right").top_0().bottom_0().right_0().w(px(MARGIN)))
+            .child(margin("margin-bottom").bottom_0().left(px(surface_left - MARGIN)).right_0().h(px(MARGIN)))
+            .when(shown < 1., |d| d.child(margin("margin-left").top_0().bottom_0().left(px(surface_left - MARGIN)).w(px(MARGIN))))
+            // The gap between the sidebar and the surface resizes the sidebar.
+            .when(shown >= 1., |d| {
+                d.child(
+                    div()
+                        .id("sidebar-resize")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(self.sidebar_width - px(2.))
+                        .w(px(MARGIN + 4.))
+                        .cursor_col_resize()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|ws, e: &MouseDownEvent, _, cx| {
+                            ws.resize_grab = Some(e.position.x - ws.sidebar_width);
+                            cx.stop_propagation();
+                        })),
+                )
+            })
+            // While resizing, the pointer keeps its shape over the surface.
+            .when(resizing, |d| d.child(div().id("resize-cover").absolute().inset_0().cursor_col_resize()))
+            .when(has_vault, |d| d.child(self.render_sidebar_button(window, cx)))
             .children(switcher)
-            .when(!self.notices.is_empty(), |d| d.child(self.render_notices(cx)))
+            .when(!self.notices.is_empty(), |d| d.child(self.render_notices(surface_left, cx)))
     }
 }
 
 impl Workspace {
-    /// Notices, stacked at the bottom centre: a small popover-like capsule each.
-    fn render_notices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The sidebar button, beside the traffic lights. It stays put while the
+    /// sidebar slides under it (so a second click undoes the first), over
+    /// the backdrop or, with the sidebar hidden, over the content surface.
+    fn render_sidebar_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = SystemColors::get(cx);
+        let (w, h) = SIDEBAR_BUTTON;
+        let tip: SharedString = if self.sidebar_visible { "Hide Sidebar" } else { "Show Sidebar" }.into();
+        // It dims with the traffic lights when the window isn't active.
+        let glyph = if window.is_window_active() { c.secondary_label } else { c.tertiary_label };
+        div()
+            .id("sidebar-button")
+            .absolute()
+            .top(px(LIGHTS - h / 2.))
+            .left(px(SIDEBAR_BUTTON_LEFT))
+            .w(px(w))
+            .h(px(h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(h / 2.))
+            .hover(|s| s.bg(c.tertiary_fill))
+            .active(|s| s.bg(c.fill))
+            // Not a window drag, as the title bar strip under it is.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|ws, _: &ClickEvent, _, cx| ws.set_sidebar_visible(!ws.sidebar_visible, cx)))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .child(gpui::svg().path("safire/sidebar-left.svg").w(px(22.)).h(px(17.)).text_color(glyph))
+    }
+
+    /// Notices, stacked at the bottom centre of the content surface: a small
+    /// popover-like capsule each.
+    fn render_notices(&self, surface_left: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         v_flex()
             .absolute()
-            .bottom(px(20.))
-            .left_0()
-            .right_0()
+            .bottom(px(MARGIN + 16.))
+            .left(px(surface_left))
+            .right(px(MARGIN))
             .items_center()
             .gap_2()
             .children(self.notices.iter().map(|(id, text)| {
@@ -1434,5 +1685,38 @@ impl Workspace {
                     .text_size(px(13.))
                     .child(text.clone())
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ease_runs_from_start_to_end_without_overshoot() {
+        assert!(ease(0.).abs() < 1e-4);
+        assert!((ease(1.) - 1.).abs() < 1e-4);
+        // Symmetric, as ease-in-ease-out is.
+        assert!((ease(0.5) - 0.5).abs() < 1e-3);
+        assert!((ease(0.25) + ease(0.75) - 1.).abs() < 1e-3);
+        let mut last = 0.;
+        for i in 0..=100 {
+            let v = ease(i as f32 / 100.);
+            assert!((0. ..=1.).contains(&v) && v >= last, "not monotonic at {i}: {v}");
+            last = v;
+        }
+    }
+
+    #[test]
+    fn sliding_back_part_way_takes_part_of_the_time() {
+        let slide = Slide { from: 0.4, to: 0., start: Instant::now(), duration: SIDEBAR_SLIDE.mul_f32(0.4), frames: 0 };
+        assert!((slide.position() - 0.4).abs() < 0.05);
+        assert!(!slide.done());
+    }
+
+    #[test]
+    fn surface_corners_are_concentric_with_the_window() {
+        // macOS 27 rounds this window's corners at 16 pt.
+        assert_eq!(SURFACE_RADIUS + MARGIN, 16.);
     }
 }

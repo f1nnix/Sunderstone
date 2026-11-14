@@ -35,11 +35,16 @@ use style::EditorStyle;
 
 use crate::vault::VaultIndex;
 
-/// Space above the text for the inline title.
-/// The title bar (32 pt on macOS 27) plus the standard 20 pt content margin.
-pub const TITLE_TOP: f32 = 52.;
-/// The standard 20 pt margin from the window edge (wider when the column is
-/// centred at the readable width).
+/// Space above the inline title, from the top of the content surface: so
+/// the title sits where it would in a plain window, below AppKit's 32 pt
+/// title bar and the standard 20 pt content margin (the surface starts a
+/// margin below the window's top). That is clear of the traffic lights and
+/// the sidebar button when the sidebar is hidden and they are over it.
+pub const TITLE_TOP: f32 = 32. + 20. - crate::workspace::MARGIN;
+/// The strip above the title that drags the window, as a title bar does.
+const DRAG_STRIP: f32 = TITLE_TOP - 10.;
+/// The standard 20 pt margin from the content surface's edge (wider when the
+/// column is centred at the readable width).
 pub const SIDE_PAD: f32 = 20.;
 
 gpui_kit::actions!(
@@ -196,6 +201,11 @@ pub struct Editor {
     pub(crate) bounds: Option<Bounds<Pixels>>,
     pub(crate) column_x: Pixels,
     pub(crate) column_width: Pixels,
+    /// How long wrapping the whole note at a new width took, last time.
+    rewrap_cost: Duration,
+    /// While the sidebar slides: the narrower of the text column's widths
+    /// before and after (see [`Self::set_live_resize`]).
+    live_width_cap: Option<Pixels>,
     pub(crate) autoscroll: bool,
     /// Scroll this offset into view (centred when `true`) at the next
     /// layout, without moving the caret (plugins' `editor.scrollTo`).
@@ -265,6 +275,8 @@ impl Editor {
             bounds: None,
             column_x: px(0.),
             column_width: px(600.),
+            rewrap_cost: Duration::ZERO,
+            live_width_cap: None,
             autoscroll: false,
             scroll_target: None,
             #[cfg(target_os = "macos")]
@@ -672,12 +684,50 @@ impl Editor {
         };
         let started = Instant::now();
         let layout = layout::layout_document(&input, window, cx, &mut self.shape_cache);
+        // Most lines wrapped afresh (a new width, another note): what
+        // re-wrapping the whole note costs.
+        if self.shape_cache.mostly_new() {
+            self.rewrap_cost = started.elapsed();
+        }
         if std::env::var_os("SAFIRE_TIMING").is_some() {
             eprintln!("layout: {:.2} ms ({} lines)", started.elapsed().as_secs_f64() * 1000., layout.lines.len());
         }
         let pending = layout.pending_images;
         self.layout = Some(Rc::new(layout));
         self.layout_key = if pending { None } else { Some(key) };
+    }
+
+    /// The text column's width in `available` points: the readable width,
+    /// or less with the standard margins on both sides.
+    fn column_width_in(&self, available: Pixels) -> Pixels {
+        (available - side_padding() * 2.).min(self.style.max_width).max(px(160.))
+    }
+
+    /// The text column's width this frame, for the editor `available`
+    /// points wide. While the sidebar slides, a note too long to re-wrap
+    /// every frame keeps the narrower of its widths before and after, so
+    /// it wraps once (at the start or at the end) instead of stuttering.
+    pub(crate) fn column_width_now(&self, available: Pixels) -> Pixels {
+        /// Half a frame at 60 Hz.
+        const REWRAP_BUDGET: Duration = Duration::from_millis(8);
+        let width = self.column_width_in(available);
+        match self.live_width_cap {
+            Some(cap) if self.rewrap_cost > REWRAP_BUDGET => width.min(cap),
+            _ => width,
+        }
+    }
+
+    /// The editor is about to be resized to `end` points wide, a frame at
+    /// a time (the sidebar slides); `None` once it is done.
+    pub fn set_live_resize(&mut self, end: Option<Pixels>, cx: &mut Context<Self>) {
+        let cap = end.map(|end| {
+            let now = self.bounds.map_or(end, |b| b.size.width);
+            self.column_width_in(now).min(self.column_width_in(end))
+        });
+        if cap != self.live_width_cap {
+            self.live_width_cap = cap;
+            cx.notify();
+        }
     }
 
     pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
@@ -807,7 +857,7 @@ impl Editor {
         // The title bar is transparent: the strip above the note drags the
         // window (overlays drawn there, like the find bar, get clicks first).
         if let Some(bounds) = self.bounds
-            && event.position.y < bounds.top() + px(36.)
+            && event.position.y < bounds.top() + px(DRAG_STRIP)
         {
             if event.click_count == 2 {
                 window.titlebar_double_click();

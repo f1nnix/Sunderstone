@@ -71,6 +71,12 @@ impl SystemColors {
         c
     }
 
+    /// The window backdrop's grey where the system material is missing:
+    /// macOS 27's sidebar glass over the window background (measured).
+    pub fn backdrop(&self) -> Hsla {
+        if self.dark { rgba(37, 38, 38, 1.) } else { rgba(242, 242, 242, 1.) }
+    }
+
     /// The colours in effect (read by [`apply`]).
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_else(|| Self::fallback(false))
@@ -276,14 +282,14 @@ pub fn sidebar_size() -> SidebarSize {
     }
 }
 
-/// The sidebar's backdrop, placed under GPUI's view where the sidebar is
-/// (the window is transparent there): on macOS 26 and later the Liquid
-/// Glass that `NSSplitViewController` gives its sidebars, before that the
-/// translucent sidebar material.
+/// The window's backdrop, under GPUI's view and spanning the whole window
+/// (GPUI leaves the window transparent around the content surface): on
+/// macOS 26 and later the Liquid Glass that `NSSplitViewController` gives
+/// its sidebars, before that the translucent sidebar material. The sidebar
+/// sits right on it; the content surface is drawn over it.
 pub struct SidebarMaterial {
     #[cfg(target_os = "macos")]
     view: objc2::rc::Retained<objc2_app_kit::NSView>,
-    shown: Option<(f32, bool)>,
 }
 
 impl SidebarMaterial {
@@ -296,23 +302,13 @@ impl SidebarMaterial {
             // the window's own background, as in AppKit, not the desktop.
             window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
             appkit::keep_window_opaque(&view);
-            Some(Self { view, shown: None })
+            Some(Self { view })
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = window;
             None
         }
-    }
-
-    /// Cover `width` points from the window's left edge, or nothing.
-    pub fn update(&mut self, width: f32, visible: bool) {
-        if self.shown == Some((width, visible)) {
-            return;
-        }
-        self.shown = Some((width, visible));
-        #[cfg(target_os = "macos")]
-        appkit::place_sidebar_material(&self.view, width, visible);
     }
 }
 
@@ -337,7 +333,7 @@ mod appkit {
         NSAutoresizingMaskOptions, NSColor, NSColorSpace, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
         NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
     };
-    use objc2_foundation::{NSArray, NSObjectProtocol as _, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
+    use objc2_foundation::{NSArray, NSObjectProtocol as _, NSPoint, NSRect, NSString, NSUserDefaults};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::SystemColors;
@@ -465,10 +461,9 @@ mod appkit {
         let gpui_view: &NSView = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
         // SAFETY: called on the main thread, the view is alive.
         let content = unsafe { gpui_view.superview() }?;
-        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., content.bounds().size.height));
+        let frame = NSRect::new(NSPoint::new(0., 0.), content.bounds().size);
         let backdrop = sidebar_glass(frame).unwrap_or_else(|| sidebar_vibrancy(mtm, frame));
-        backdrop.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable | NSAutoresizingMaskOptions::ViewMaxXMargin);
-        backdrop.setHidden(true);
+        backdrop.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         content.addSubview_positioned_relativeTo(&backdrop, NSWindowOrderingMode::Below, Some(gpui_view));
         Some(backdrop)
     }
@@ -478,12 +473,5 @@ mod appkit {
             window.setOpaque(true);
             window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
         }
-    }
-
-    pub fn place_sidebar_material(material: &NSView, width: f32, visible: bool) {
-        // SAFETY: called on the main thread, the view is alive.
-        let height = unsafe { material.superview() }.map(|s| s.bounds().size.height).unwrap_or(0.);
-        material.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(width as f64, height)));
-        material.setHidden(!visible);
     }
 }

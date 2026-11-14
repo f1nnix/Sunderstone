@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::layout::{Deco, DocLayout};
-use super::{Editor, side_padding};
+use super::Editor;
 
 pub struct EditorElement {
     editor: Entity<Editor>,
@@ -70,9 +70,7 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> Prepaint {
         self.editor.update(cx, |editor, cx| {
-            let pad = side_padding();
-            let max_w = editor.style.max_width;
-            let width = (bounds.size.width - pad * 2.).min(max_w).max(px(160.));
+            let width = editor.column_width_now(bounds.size.width);
             let column_x = bounds.left() + ((bounds.size.width - width) / 2.).max(px(16.));
             let moved = editor.column_x != column_x.round() || editor.column_width != width;
             editor.bounds = Some(bounds);

@@ -6,6 +6,7 @@
 //! * `caret:N` / `select:A-B` — move the caret / select (byte offsets)
 //! * `find:TEXT` — put the caret right after the first occurrence of TEXT
 //! * `action:editor::MakeUpperCase` — dispatch an action by name
+//! * `drag:X1,Y1,X2,Y2` — press, move and release the mouse (window points)
 //! * `wait:MS` — pause
 //! * `dump` — print the note text to stdout between markers
 //! * `sh:COMMAND` — run a shell command (simulates other programs)
@@ -254,6 +255,51 @@ pub fn run_script(script: String, window: AnyWindowHandle, workspace: Entity<Wor
                                 cx,
                             );
                         }
+                    });
+                }
+                "drag" => {
+                    // Press at the first point, move to the second in steps, release.
+                    let n: Vec<f32> = arg.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                    let [x1, y1, x2, y2] = n[..] else {
+                        eprintln!("safire script: drag needs x1,y1,x2,y2");
+                        continue;
+                    };
+                    let at = |t: f32| gpui::point(gpui::px(x1 + (x2 - x1) * t), gpui::px(y1 + (y2 - y1) * t));
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                button: gpui::MouseButton::Left,
+                                position: at(0.),
+                                modifiers: Default::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            cx,
+                        );
+                    });
+                    for step in 1..=10 {
+                        cx.background_executor().timer(Duration::from_millis(16)).await;
+                        let _ = window.update(cx, |_, window, cx| {
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                    position: at(step as f32 / 10.),
+                                    pressed_button: Some(gpui::MouseButton::Left),
+                                    modifiers: Default::default(),
+                                }),
+                                cx,
+                            );
+                        });
+                    }
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button: gpui::MouseButton::Left,
+                                position: at(1.),
+                                modifiers: Default::default(),
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
                     });
                 }
                 "action" => {

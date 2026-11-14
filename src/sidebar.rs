@@ -15,10 +15,14 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::disk::FileId;
 use crate::vault::Node;
-use crate::workspace::Workspace;
+use crate::workspace::{LIGHTS, MARGIN, TITLE_BAR, Workspace};
 
 const DIR: &str = "d:";
 const FILE: &str = "f:";
+/// The selection pill's inset from the sidebar's edges, as in AppKit.
+const ROW_INSET: f32 = 10.;
+/// The first row's top, from the window's: 19 pt below the traffic lights.
+const LIST_TOP: f32 = LIGHTS + 7. + 19.;
 
 fn item_id(node: &Node) -> String {
     format!("{}{}", if node.is_dir { DIR } else { FILE }, node.path.display())
@@ -262,8 +266,8 @@ impl Render for Sidebar {
         v_flex()
             .size_full()
             .bg(theme.sidebar)
-            // The title bar (32 pt): drag area above the list.
-            .child(div().h(px(32.)).flex_none().on_mouse_down(gpui::MouseButton::Left, |e, window, _| {
+            // The title bar, with the traffic lights: drag area above the list.
+            .child(div().h(px(TITLE_BAR)).flex_none().on_mouse_down(gpui::MouseButton::Left, |e, window, _| {
                 if e.click_count == 2 {
                     window.titlebar_double_click();
                 } else {
@@ -274,8 +278,13 @@ impl Render for Sidebar {
                 div()
                     .id("sidebar-tree")
                     .flex_1()
-                    .px(px(10.))
-                    .py(px(10.))
+                    // Selection pills 10 pt from the window edge, and as far
+                    // from the content surface (past the margin before it).
+                    .pl(px(ROW_INSET))
+                    .pr(px(ROW_INSET - MARGIN))
+                    // The first row 19 pt below the traffic lights, as AppKit has it.
+                    .pt(px(LIST_TOP - TITLE_BAR))
+                    .pb(px(10.))
                     .child(tree_view)
                     .context_menu(move |menu, _, _| {
                         let (w1, w2) = (ws_root.clone(), ws_root.clone());
