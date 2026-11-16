@@ -1,0 +1,287 @@
+// The vault's folders and notes in a source list (docs/spec-app.md §3.2).
+
+public import AppKit
+public import SafireCore
+
+/// An outline item (NSOutlineView needs reference identity).
+final class SidebarItem: NSObject {
+    let url: URL
+    let name: String
+    let isFolder: Bool
+    let fileID: FileID
+    var children: [SidebarItem]
+
+    init(_ node: VaultNode) {
+        url = node.url
+        name = node.name
+        isFolder = node.isFolder
+        fileID = node.fileID
+        children = node.children.map(SidebarItem.init)
+    }
+
+    var key: String { url.standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+}
+
+@MainActor
+public final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+    let outline = NSOutlineView()
+    var roots: [SidebarItem] = []
+    /// Expanded folders, by path; kept across rescans and followed through
+    /// renames by file identity.
+    var expanded: Set<String> = []
+    var expandedIDs: [FileID: String] = [:]
+    var selected: URL?
+    var renaming: URL?
+    var onOpen: ((URL) -> Void)?
+    weak var workspace: MainWindowController?
+    var suppressSelection = false
+
+    public override func loadView() {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let column = NSTableColumn(identifier: .init("name"))
+        column.resizingMask = .autoresizingMask
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        outline.headerView = nil
+        outline.style = .sourceList
+        outline.rowSizeStyle = .default
+        outline.floatsGroupRows = false
+        outline.indentationPerLevel = 13
+        outline.autoresizesOutlineColumn = true
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.action = #selector(clicked)
+        outline.allowsEmptySelection = true
+        let menu = NSMenu()
+        menu.delegate = self
+        outline.menu = menu
+        scroll.documentView = outline
+        view = scroll
+    }
+
+    // MARK: Data
+
+    public func show(_ tree: [VaultNode]) {
+        // Follow expanded folders that moved (same file identity, new path).
+        var nextExpanded = expanded
+        let items = tree.map(SidebarItem.init)
+        func walk(_ list: [SidebarItem]) {
+            for i in list where i.isFolder {
+                if let old = expandedIDs[i.fileID], old != i.key, expanded.contains(old) {
+                    nextExpanded.remove(old)
+                    nextExpanded.insert(i.key)
+                }
+                walk(i.children)
+            }
+        }
+        walk(items)
+        expanded = nextExpanded
+        roots = items
+        suppressSelection = true
+        outline.reloadData()
+        restoreExpansion(roots)
+        reselect()
+        suppressSelection = false
+        rememberIDs()
+    }
+
+    func rememberIDs() {
+        expandedIDs = [:]
+        func walk(_ list: [SidebarItem]) {
+            for i in list where i.isFolder {
+                expandedIDs[i.fileID] = i.key
+                walk(i.children)
+            }
+        }
+        walk(roots)
+    }
+
+    func restoreExpansion(_ list: [SidebarItem]) {
+        for i in list where i.isFolder && expanded.contains(i.key) {
+            outline.expandItem(i)
+            restoreExpansion(i.children)
+        }
+    }
+
+    func item(for url: URL) -> SidebarItem? {
+        let key = url.standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        func find(_ list: [SidebarItem]) -> SidebarItem? {
+            for i in list {
+                if i.key == key { return i }
+                if i.isFolder, key.hasPrefix(i.key + "/"), let f = find(i.children) { return f }
+            }
+            return nil
+        }
+        return find(roots)
+    }
+
+    /// Select (and reveal) the open note; nil clears the selection.
+    public func select(_ url: URL?) {
+        selected = url
+        reselect()
+    }
+
+    func reselect() {
+        suppressSelection = true
+        defer { suppressSelection = false }
+        guard let url = selected, let item = item(for: url) else {
+            outline.deselectAll(nil)
+            return
+        }
+        // Expand the ancestors.
+        var chain: [SidebarItem] = []
+        func path(_ list: [SidebarItem]) -> Bool {
+            for i in list {
+                if i === item { return true }
+                if i.isFolder, path(i.children) {
+                    chain.insert(i, at: 0)
+                    return true
+                }
+            }
+            return false
+        }
+        _ = path(roots)
+        for folder in chain {
+            outline.expandItem(folder)
+            expanded.insert(folder.key)
+        }
+        let row = outline.row(forItem: item)
+        guard row >= 0 else { return }
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
+    }
+
+    public func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? SidebarItem)?.children.count ?? roots.count
+    }
+
+    public func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? SidebarItem)?.children[index] ?? roots[index]
+    }
+
+    public func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        (item as? SidebarItem)?.isFolder ?? false
+    }
+
+    public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let item = item as? SidebarItem else { return nil }
+        let id = NSUserInterfaceItemIdentifier("cell")
+        let cell = outlineView.makeView(withIdentifier: id, owner: self) as? NSTableCellView ?? {
+            let c = NSTableCellView()
+            c.identifier = id
+            let image = NSImageView()
+            image.translatesAutoresizingMaskIntoConstraints = false
+            let text = NSTextField(labelWithString: "")
+            text.translatesAutoresizingMaskIntoConstraints = false
+            text.lineBreakMode = .byTruncatingTail
+            text.delegate = self
+            c.addSubview(image)
+            c.addSubview(text)
+            c.imageView = image
+            c.textField = text
+            NSLayoutConstraint.activate([
+                image.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 2),
+                image.centerYAnchor.constraint(equalTo: c.centerYAnchor),
+                image.widthAnchor.constraint(equalToConstant: 16),
+                text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 6),
+                text.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -2),
+                text.centerYAnchor.constraint(equalTo: c.centerYAnchor),
+            ])
+            return c
+        }()
+        cell.textField?.stringValue = item.name
+        cell.textField?.isEditable = false
+        cell.imageView?.image = NSImage(systemSymbolName: item.isFolder ? "folder" : "doc.text", accessibilityDescription: nil)
+        return cell
+    }
+
+    public func outlineViewItemDidExpand(_ notification: Notification) {
+        if let i = notification.userInfo?["NSObject"] as? SidebarItem { expanded.insert(i.key) }
+    }
+
+    public func outlineViewItemDidCollapse(_ notification: Notification) {
+        if let i = notification.userInfo?["NSObject"] as? SidebarItem { expanded.remove(i.key) }
+    }
+
+    // MARK: Clicks
+
+    @objc func clicked() {
+        let row = outline.clickedRow
+        guard row >= 0, let item = outline.item(atRow: row) as? SidebarItem else { return }
+        if item.isFolder {
+            if outline.isItemExpanded(item) { outline.collapseItem(item) } else { outline.expandItem(item) }
+            reselect()
+        }
+    }
+
+    public func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !suppressSelection else { return }
+        let row = outline.selectedRow
+        guard row >= 0, let item = outline.item(atRow: row) as? SidebarItem else { return }
+        if item.isFolder {
+            reselect()
+            return
+        }
+        onOpen?(item.url)
+    }
+
+    // MARK: Context menu
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outline.clickedRow
+        let item = row >= 0 ? outline.item(atRow: row) as? SidebarItem : nil
+        let dir = item.map { $0.isFolder ? $0.url : $0.url.deletingLastPathComponent() }
+        func add(_ title: String, _ action: @escaping () -> Void) {
+            let mi = NSMenuItem(title: title, action: #selector(runMenuAction(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = MenuAction(action)
+            menu.addItem(mi)
+        }
+        add("New Note") { [weak self] in self?.workspace?.createNote(in: dir ?? self?.workspace?.vault?.root) }
+        add("New Folder") { [weak self] in self?.workspace?.createFolder(in: dir ?? self?.workspace?.vault?.root) }
+        guard let item else { return }
+        menu.addItem(.separator())
+        add("Rename") { [weak self] in self?.beginRename(item.url) }
+        add("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        menu.addItem(.separator())
+        add("Move to Trash") { [weak self] in self?.workspace?.trash(item.url) }
+    }
+
+    @objc func runMenuAction(_ sender: NSMenuItem) {
+        (sender.representedObject as? MenuAction)?.run()
+    }
+
+    // MARK: Inline rename
+
+    public func beginRename(_ url: URL) {
+        guard let item = item(for: url) else { return }
+        let row = outline.row(forItem: item)
+        guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView, let field = cell.textField else { return }
+        renaming = url
+        field.isEditable = true
+        view.window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    public func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let url = renaming else { return }
+        renaming = nil
+        field.isEditable = false
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty, name != url.deletingPathExtension().lastPathComponent {
+            if workspace?.rename(url, to: name) == nil { field.stringValue = url.deletingPathExtension().lastPathComponent }
+        } else {
+            field.stringValue = url.hasDirectoryPath ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        }
+    }
+}
+
+final class MenuAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+}

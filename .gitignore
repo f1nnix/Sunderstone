@@ -1,2 +1,6 @@
 target/
 .DS_Store
+
+# Swift app builds
+macos/build/
+macos/SafireKit/.build/

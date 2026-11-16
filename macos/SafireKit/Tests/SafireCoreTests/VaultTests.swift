@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import SafireCore
+
+private func makeVault(_ name: String, _ files: [String: String]) -> URL {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "safire-vault-\(name)-\(getpid())", directoryHint: .isDirectory)
+    try? FileManager.default.removeItem(at: dir)
+    for (path, text) in files {
+        let url = dir.appending(path: path)
+        try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! Data(text.utf8).write(to: url)
+    }
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+@Test func fuzzy() {
+    #expect(fuzzyScore("wel", "Welcome")! > (fuzzyScore("wel", "Jewel") ?? -100))
+    #expect(fuzzyScore("xyz", "Welcome") == nil)
+    #expect(fuzzyScore("sr", "Safire Roadmap") != nil)
+    #expect(fuzzyScore("", "x") == 0)
+}
+
+@Test func scanBuildsTreeAndIndex() throws {
+    let root = makeVault("scan", [
+        "b.md": "", "A.md": "", "Folder/c.md": "", "Folder/img.png": "",
+        ".hidden/x.md": "", "node_modules/y.md": "", "notes.txt": "",
+    ])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (vault, index) = try Vault.open(root)
+    #expect(vault.tree.map(\.name) == ["Folder", "A", "b"])
+    #expect(vault.tree[0].children.map(\.name) == ["c"])
+    #expect(index.notes.map(\.rel) == ["A", "b", "Folder/c"])
+    #expect(index.resolveFile("img.png")?.lastPathComponent == "img.png")
+    #expect(index.resolveNote("C")?.lastPathComponent == "c.md")
+    #expect(index.resolveNote("folder/c.md")?.lastPathComponent == "c.md")
+    #expect(index.resolveNote("missing") == nil)
+    #expect(vault.firstNote?.lastPathComponent == "A.md")
+}
+
+@Test func duplicateNamesLinkByPath() throws {
+    let root = makeVault("dupes", ["Note.md": "", "Sub/Note.md": ""])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (_, index) = try Vault.open(root)
+    #expect(index.resolveNote("Note")?.path(percentEncoded: false).hasSuffix("/Note.md") == true)
+    #expect(index.resolveNote("Note")?.path(percentEncoded: false).contains("Sub") == false)
+    #expect(Set(index.notes.map(index.linkName)) == ["Note", "Sub/Note"])
+}
+
+@Test func renameAndLinks() throws {
+    let root = makeVault("rename", ["Old.md": "x", "Other.md": "See [[Old]] and [[old#Head|alias]] and ![[Old]] but not [[Older]].\n"])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (vault, index) = try Vault.open(root)
+    let renamed = try vault.rename(root.appending(path: "Old.md"), to: "New: name")
+    #expect(renamed.lastPathComponent == "New- name.md")
+    let changed = vault.updateLinks(index, from: "Old", to: "New- name")
+    #expect(changed.map(\.lastPathComponent) == ["Other.md"])
+    let text = try String(contentsOf: root.appending(path: "Other.md"), encoding: .utf8)
+    #expect(text == "See [[New- name]] and [[New- name#Head|alias]] and ![[New- name]] but not [[Older]].\n")
+    #expect(throws: Vault.RenameError.exists) { try vault.rename(renamed, to: "Other") }
+    #expect(throws: Vault.RenameError.emptyName) { try vault.rename(renamed, to: "  ") }
+    // Case-only renames are allowed on case-insensitive volumes.
+    let cased = try vault.rename(root.appending(path: "Other.md"), to: "other")
+    #expect(cased.lastPathComponent == "other.md")
+}
+
+@Test func createUniqueNotes() throws {
+    let root = makeVault("create", ["Untitled.md": ""])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (vault, _) = try Vault.open(root)
+    #expect(try vault.createNote(in: root, base: "Untitled").lastPathComponent == "Untitled 1.md")
+    #expect(try vault.createFolder(in: root).lastPathComponent == "Untitled folder")
+}
+
+@Test func attachments() throws {
+    let root = makeVault("attach", ["a.md": ""])
+    defer { try? FileManager.default.removeItem(at: root) }
+    var (_, index) = try Vault.open(root)
+    index.attachmentsFolder = "Files/"
+    let name = try #require(index.saveAttachment(Data([1, 2, 3]), ext: "png"))
+    #expect(name.hasPrefix("Pasted image "))
+    #expect(FileManager.default.fileExists(atPath: root.appending(path: "Files/\(name)").path))
+    let outside = FileManager.default.temporaryDirectory.appending(path: "safire-outside-\(getpid()).pdf")
+    try Data([9]).write(to: outside)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    #expect(index.importFile(outside) == outside.lastPathComponent)
+    #expect(index.importFile(outside) == outside.deletingPathExtension().lastPathComponent + " 1.pdf")
+}

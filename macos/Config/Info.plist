@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Safire</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.safire.Safire.task</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>safire</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSRemindersUsageDescription</key>
+	<string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Safire shows each day's events in the planner.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Safire shows each day's events in the planner.</string>
+</dict>
+</plist>

@@ -1,0 +1,190 @@
+public import AppKit
+import SafireCore
+import SafireSync
+import SafireEditor
+
+/// Starts the app: the delegate owns windows, menus and services.
+public enum SafireApp {
+    @MainActor public static func run() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
+    }
+}
+
+/// Command-line arguments (for scripted runs and development).
+struct LaunchArguments {
+    var vault: URL?
+    /// A note path, relative to the vault or absolute.
+    var open: String?
+    var size: NSSize?
+    var appearance: String?
+    var script: String?
+    /// `--reminders-selftest LOG`: no window, just the sync self-test.
+    var selftest: URL?
+
+    init(_ args: [String] = CommandLine.arguments) {
+        var it = args.dropFirst().makeIterator()
+        while let a = it.next() {
+            switch a {
+            case "--open": open = it.next()
+            case "--script": script = it.next()
+            case "--size":
+                if let s = it.next() {
+                    let p = s.split(separator: "x").compactMap { Double($0) }
+                    if p.count == 2 { size = NSSize(width: p[0], height: p[1]) }
+                }
+            case "--reminders-selftest": selftest = it.next().map { URL(filePath: $0) }
+            case "--dark": appearance = "dark"
+            case "--light": appearance = "light"
+            default:
+                if !a.hasPrefix("-") { vault = URL(filePath: a) }
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
+    var main: MainWindowController!
+    var settingsWindow: SettingsWindowController?
+    var keyMonitor: Any?
+    let args = LaunchArguments()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if args.script != nil { SupportFolder.ephemeral = true }
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let log = args.selftest {
+            // No window, no vault: the test against the real Reminders (a
+            // throwaway list it deletes), then quit.
+            Task {
+                await RemindersSelfTest.runInBackground(log: log)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        let services = AppServices.shared
+        if let a = args.appearance { services.settings.theme = a }
+        services.startSync()
+        URLRouter.shared.taskHandler = { id in services.showTask(blockID: id) }
+        services.applyTheme()
+        let registry = CommandRegistry.shared
+        registry.onChange = { services.refreshMenus() }
+        services.refreshMenus()
+
+        main = MainWindowController()
+        services.main = main
+        main.editor.settings = services.settings
+        if let size = args.size { main.window?.setContentSize(size) }
+        main.showWindow(nil)
+        installKeyMonitor()
+        services.startPlugins(main: main)
+
+        let vaultURL = args.vault ?? services.settings.vault.map { URL(filePath: $0) }
+        var isDir: ObjCBool = false
+        if let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
+            let note = args.open.map { $0.hasPrefix("/") ? URL(filePath: $0) : vaultURL.appending(path: $0) }
+            main.openVault(vaultURL, note: note.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
+        } else {
+            main.content.updateEmptyState(hasVault: false, hasNote: false)
+        }
+        NSApp.activate()
+        if let script = args.script { ScriptRunner.run(script, main: main) }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        main?.editor.saveNow()
+        AppServices.shared.plugins?.shutdown()
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    // MARK: - URLs
+
+    @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue, let url = URL(string: s) else { return }
+        main?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        URLRouter.shared.handle(url)
+    }
+
+    // MARK: - Keys
+
+    /// Shortcuts that aren't a menu item's key equivalent: second shortcuts,
+    /// plugin commands, and text commands the user moved.
+    func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let handled = MainActor.assumeIsolated { self.handleKey(event) }
+            return handled ? nil : event
+        }
+    }
+
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard let window = event.window else { return false }
+        let responder = window.firstResponder
+        if let tv = responder as? NSTextView, tv.hasMarkedText() { return false }
+        var contexts: Set<String> = []
+        if window === main?.window { contexts.insert("Workspace") }
+        if responder is any SafireEditorResponder { contexts.insert("Editor") }
+        if let tv = responder as? NSTextView, tv.isFieldEditor, window === main?.window,
+           (tv.delegate as? NSView)?.enclosingScrollView?.findBarView?.isDescendant(of: window.contentView!) == true {
+            contexts.insert("FindBar")
+        }
+        if responder is any PlannerResponder { contexts.insert("PlannerList") }
+        // Text fields keep their editing keys: only commands with modifiers.
+        if let tv = responder as? NSTextView, tv.isFieldEditor, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            return false
+        }
+        let keys = KeyStroke.candidates(event)
+        let found = CommandRegistry.shared.command(for: keys, contexts: contexts)
+        if ProcessInfo.processInfo.environment["SAFIRE_KEY_DEBUG"] != nil {
+            print("KEY \(keys) contexts=\(contexts.sorted()) -> \(found?.id ?? "none") active=\(keys.map { k in CommandRegistry.shared.bindings.filter { b in b.keys == k }.map { b in "\(b.command):\(b.active)" } })")
+        }
+        guard let c = found else { return false }
+        return CommandRegistry.shared.run(c.id, source: .hotkey)
+    }
+
+    // MARK: - Actions
+
+    @objc func showSettings(_ sender: Any?) {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController() }
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showSafireHelp(_ sender: Any?) {
+        if let url = Bundle.main.url(forResource: "README", withExtension: "md") {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.open(URL(string: "https://github.com")!)
+        }
+    }
+
+    @objc func runPluginCommand(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        CommandRegistry.shared.run(id, source: .menu)
+    }
+
+    @objc func openFolder(_ sender: Any?) {
+        main?.openFolder(sender)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { true }
+}
+
+/// Marks the editor's text view for key contexts.
+@MainActor public protocol SafireEditorResponder {}
+/// Marks the planner's lists for key contexts.
+@MainActor public protocol PlannerResponder {}
+
+extension EditorTextView: SafireEditorResponder {}
