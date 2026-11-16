@@ -17,10 +17,20 @@ enum SettingsPages {
     /// Extra pages from other modules (Tasks, Plugins).
     static var extra: [() -> SettingsPage] = []
 
+    /// Every pane has this width; the window keeps it when the pane changes.
+    static let width: CGFloat = 600
+    /// The most a pane is tall: a long list (Keyboard, Plugins) stops here and
+    /// scrolls, so the window fits a 13-inch screen.
+    static let maxHeight: CGFloat = 560
+
     static func all() -> [SettingsPage] {
         let store = SettingsStore()
-        func host<V: View>(_ v: V) -> NSViewController {
-            let c = NSHostingController(rootView: v.frame(minWidth: 620, idealWidth: 680, minHeight: 360))
+        /// A pane as tall as its content, up to `maxHeight` (`fixed`: always
+        /// that tall, for a list that would not fit anyway).
+        func host<V: View>(_ v: V, fixed: Bool = false) -> NSViewController {
+            let c = NSHostingController(rootView: v
+                .frame(width: width, height: fixed ? maxHeight : nil)
+                .frame(maxHeight: maxHeight))
             c.sizingOptions = [.preferredContentSize]
             return c
         }
@@ -30,7 +40,7 @@ enum SettingsPages {
             SettingsPage(title: "Editor", symbol: "character.cursor.ibeam", controller: host(EditorPage(store: store))),
             SettingsPage(title: "Tasks", symbol: "checklist", controller: host(TasksPage(store: store))),
         ] + extra.map { $0() } + [
-            SettingsPage(title: "Keyboard", symbol: "keyboard", controller: host(KeyboardPage(model: KeyboardModel()))),
+            SettingsPage(title: "Keyboard", symbol: "keyboard", controller: host(KeyboardPage(model: KeyboardModel()), fixed: true)),
             SettingsPage(title: "Plugins", symbol: "puzzlepiece.extension", controller: host(PluginsPage())),
         ]
     }
@@ -54,38 +64,61 @@ final class SettingsStore {
 
 struct GeneralPage: View {
     @Bindable var store: SettingsStore
+    /// The attachments folder as typed, while it is being typed: the setting
+    /// itself is trimmed, which must not take a space or "/" from under the caret.
+    @State private var attachmentsDraft: String?
+    @FocusState private var attachmentsFocused: Bool
 
     var body: some View {
         Form {
-            Section("Vault") {
-                LabeledContent("Location") {
+            Section {
+                LabeledContent {
                     HStack {
-                        Text(store.settings.vault ?? "No vault selected")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                         Button("Change…") { chooseVault() }
                         Button("Show in Finder") {
                             if let v = store.settings.vault { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: v)]) }
                         }
                         .disabled(store.settings.vault == nil)
                     }
+                } label: {
+                    Text("Location")
+                    Text(vaultPath)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(store.settings.vault ?? "")
                 }
-                Text("The folder of notes Safire opens at launch.").font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Vault")
+            } footer: {
+                Text("The folder of notes Safire opens at launch.")
             }
-            Section("Files") {
+            Section {
                 Picker("New notes", selection: store.binding(\.newNoteLocation)) {
                     Text("In the current folder").tag("current")
                     Text("In the vault root").tag("root")
                 }
                 TextField("Attachments folder", text: Binding(
-                    get: { store.settings.attachmentsFolder },
-                    set: { store.settings.attachmentsFolder = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }))
+                    get: { attachmentsDraft ?? store.settings.attachmentsFolder },
+                    set: {
+                        attachmentsDraft = $0
+                        store.settings.attachmentsFolder = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    }))
+                    .focused($attachmentsFocused)
+                    .onSubmit { attachmentsDraft = nil }
+                    .onChange(of: attachmentsFocused) { if !attachmentsFocused { attachmentsDraft = nil } }
+            } header: {
+                Text("Files")
+            } footer: {
                 Text("New notes go where ⌘N puts them; pasted and dropped files go to the attachments folder.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// The vault folder, with ~ for the home folder.
+    var vaultPath: String {
+        guard let v = store.settings.vault else { return "No vault selected" }
+        return NSString(string: v).abbreviatingWithTildeInPath
     }
 
     @MainActor func chooseVault() {
@@ -104,19 +137,25 @@ struct AppearancePage: View {
 
     var body: some View {
         Form {
-            Picker("Theme", selection: store.binding(\.theme)) {
-                Text("Match System").tag("system")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
-            }
-            Picker("Text size", selection: store.binding(\.textScale)) {
-                ForEach(textScaleSteps, id: \.self) { s in
-                    Text("\(Int((s * 100).rounded()))%").tag(s)
+            Section {
+                Picker("Theme", selection: store.binding(\.theme)) {
+                    Text("Match System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                Picker(selection: store.binding(\.textScale)) {
+                    ForEach(textScaleSteps, id: \.self) { s in
+                        Text("\(Int((s * 100).rounded()))%").tag(s)
+                    }
+                } label: {
+                    Text("Text size")
+                    Text("Also View ▸ Zoom In / Zoom Out (⌘+ / ⌘−).")
+                }
+                Toggle(isOn: store.binding(\.readableLineLength)) {
+                    Text("Readable line length")
+                    Text("Keep lines at a comfortable width instead of filling the window.")
                 }
             }
-            Text("Also View ▸ Zoom In / Zoom Out (⌘+ / ⌘−).").font(.caption).foregroundStyle(.secondary)
-            Toggle("Readable line length", isOn: store.binding(\.readableLineLength))
-            Text("Keep lines at a comfortable width instead of filling the window.").font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }
@@ -127,17 +166,23 @@ struct EditorPage: View {
 
     var body: some View {
         Form {
-            Picker("Open notes in", selection: store.binding(\.defaultView)) {
-                Text("Editing view").tag("editing")
-                Text("Reading view").tag("reading")
-            }
-            Text("⇧⌘E switches between editing and reading.").font(.caption).foregroundStyle(.secondary)
-            Toggle("Auto-pair brackets", isOn: store.binding(\.autoPair))
-            Text("Insert the closing ), ], } and ` automatically.").font(.caption).foregroundStyle(.secondary)
-            Picker("Indent with", selection: store.binding(\.indent)) {
-                Text("Tabs").tag("tab")
-                Text("4 spaces").tag("4")
-                Text("2 spaces").tag("2")
+            Section {
+                Picker(selection: store.binding(\.defaultView)) {
+                    Text("Editing view").tag("editing")
+                    Text("Reading view").tag("reading")
+                } label: {
+                    Text("Open notes in")
+                    Text("⇧⌘E switches between editing and reading.")
+                }
+                Toggle(isOn: store.binding(\.autoPair)) {
+                    Text("Auto-pair brackets")
+                    Text(verbatim: "Insert the closing ), ], } and ` automatically.")
+                }
+                Picker("Indent with", selection: store.binding(\.indent)) {
+                    Text("Tabs").tag("tab")
+                    Text("4 spaces").tag("4")
+                    Text("2 spaces").tag("2")
+                }
             }
         }
         .formStyle(.grouped)
@@ -236,19 +281,13 @@ struct KeyboardPage: View {
     @Bindable var model: KeyboardModel
 
     var body: some View {
+        let groups = model.groups
         Form {
             Section {
-                HStack {
-                    Text("Click a shortcut and type a new one. ⌫ removes it, Esc keeps it as it was.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Restore Defaults") {
-                        CommandRegistry.shared.resetAll()
-                        model.version = CommandRegistry.shared.version
-                    }
-                }
+            } footer: {
+                Text("Click a shortcut and type a new one. ⌫ removes it, Esc keeps it as it was.")
             }
-            ForEach(model.groups, id: \.0) { group in
+            ForEach(groups, id: \.0) { group in
                 Section(group.0) {
                     ForEach(group.1, id: \.id) { c in
                         row(c)
@@ -257,15 +296,32 @@ struct KeyboardPage: View {
             }
         }
         .formStyle(.grouped)
-        .searchable(text: $model.query)
+        .overlay {
+            if groups.isEmpty { ContentUnavailableView.search(text: model.query) }
+        }
+        .safeAreaBar(edge: .top) {
+            // The system's window margin: in line with the sections below.
+            bar.scenePadding()
+        }
         .onDisappear { model.stop() }
+    }
+
+    /// Search and Restore Defaults, which stay put while the list scrolls.
+    var bar: some View {
+        HStack {
+            SearchField(text: $model.query, prompt: "Search")
+            Button("Restore Defaults") {
+                CommandRegistry.shared.resetAll()
+                model.version = CommandRegistry.shared.version
+            }
+        }
     }
 
     @ViewBuilder func row(_ c: Command) -> some View {
         let keys = model.configured(c.id)
         let notes = model.notes(c.id)
         LabeledContent {
-            HStack(spacing: 6) {
+            HStack {
                 ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
                     let recordingThis = model.recording.map { $0.id == c.id && $0.slot == i } ?? false
                     Button(recordingThis ? "Type Shortcut…" : Shortcut.display(k)) { model.record(c.id, slot: i) }
@@ -291,12 +347,36 @@ struct KeyboardPage: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.name)
-                if !notes.isEmpty {
-                    Text(notes).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            Text(c.name)
+            if !notes.isEmpty { Text(notes) }
         }
+    }
+}
+
+/// AppKit's search field. SwiftUI's `.searchable` puts its field in the
+/// window's toolbar, and the Settings toolbar belongs to the panes.
+struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    var prompt: String
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = prompt
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changed(_:))
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    @MainActor final class Coordinator: NSObject {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        @objc func changed(_ sender: NSSearchField) { text.wrappedValue = sender.stringValue }
     }
 }

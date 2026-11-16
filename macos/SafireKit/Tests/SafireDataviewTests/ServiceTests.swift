@@ -341,7 +341,7 @@ private func day(_ s: String) -> LocalDate { LocalDate(s)! }
     defer { removeVault(root) }
     let url = root.appending(path: "Note.md")
     try Data([0x2D, 0x20, 0x5B, 0x20, 0x5D, 0x20, 0xE9, 0x0A]).write(to: url)
-    #expect(throws: Dataview.TaskEditError(description: "the note isn't valid UTF-8")) {
+    #expect(throws: Dataview.TaskEditError(description: "the note isn’t valid UTF-8")) {
         try Dataview.toggleTask(in: url, line: 0, raw: "- [ ] \u{FFFD}")
     }
     #expect(throws: (any Error).self) {

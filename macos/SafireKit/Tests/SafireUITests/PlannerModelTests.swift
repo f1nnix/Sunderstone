@@ -399,7 +399,7 @@ private func section(_ s: PlannerSnapshot, _ day: LocalDate) -> [String] {
     #expect(PlannerStatus(state: s, syncOn: true).button == "Allow…")
     for a in [Access.denied, .restricted, .writeOnly] {
         s.access = a
-        #expect(PlannerStatus(state: s, syncOn: true).text == "Safire can't access Reminders.")
+        #expect(PlannerStatus(state: s, syncOn: true).text == "Safire can’t access Reminders.")
         #expect(PlannerStatus(state: s, syncOn: true).button == "Open Privacy Settings…")
     }
     #expect(PlannerStatus(state: s, syncOn: false) == .hidden)

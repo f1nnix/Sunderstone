@@ -90,6 +90,17 @@ enum ScriptRunner {
                     print("MENU \(arg) key=\(item?.keyEquivalent.debugDescription ?? "nil") mods=\(item?.keyEquivalentModifierMask.rawValue ?? 0) action=\(item?.action.map(NSStringFromSelector) ?? "nil") target=\(String(describing: NSApp.target(forAction: item?.action ?? #selector(NSResponder.noResponder(for:)), to: nil, from: item)))")
                     print("APP active=\(NSApp.isActive) key=\(NSApp.keyWindow?.title ?? "nil") main=\(NSApp.mainWindow?.title ?? "nil") fr=\(String(describing: main.window?.firstResponder)) responds=\(main.window?.responds(to: Selector(("undo:"))) ?? false)")
                     print("UNDO canUndo=\(main.window?.undoManager?.canUndo ?? false) tv=\(main.editor.textView.undoManager?.canUndo ?? false)")
+                case "notice":
+                    main.notice(arg, timeout: 30)
+                case "settings":
+                    // Open Settings on page N (0-based).
+                    if let app = NSApp.delegate as? AppDelegate {
+                        app.showSettings(nil)
+                        if let n = Int(arg), let tabs = app.settingsWindow?.contentViewController as? NSTabViewController,
+                           n < tabs.tabViewItems.count {
+                            tabs.selectedTabViewItemIndex = n
+                        }
+                    }
                 case "debug":
                     let w = main.window!
                     print("DEBUG toolbar items=\(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []) visible=\(w.toolbar?.isVisible ?? false) style=\(w.toolbarStyle.rawValue)")

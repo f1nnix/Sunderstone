@@ -46,12 +46,12 @@ import SafireMarkdown
             Issue.record("\(json): \(out)")
             continue
         }
-        #expect(message.hasPrefix("Safire couldn't read what the block rendered: "), "\(message)")
+        #expect(message.hasPrefix("Safire couldn’t read what the block rendered: "), "\(message)")
     }
     let unknown = Dataview.Output.parse(#"{"nodes":[{"t":"chart"}]}"#)
-    #expect(unknown == .error("Safire couldn't read what the block rendered: unknown variant `chart`, expected one of `table`, `list`, `tasks`, `header`, `paragraph`, `error`, `empty` at .nodes[0].t"))
+    #expect(unknown == .error("Safire couldn’t read what the block rendered: unknown variant `chart`, expected one of `table`, `list`, `tasks`, `header`, `paragraph`, `error`, `empty` at .nodes[0].t"))
     let missing = Dataview.Output.parse(#"{"nodes":[{"t":"table","rows":[]}]}"#)
-    #expect(missing == .error("Safire couldn't read what the block rendered: missing field `headers` at .nodes[0]"))
+    #expect(missing == .error("Safire couldn’t read what the block rendered: missing field `headers` at .nodes[0]"))
 }
 
 @Test func visualLines() {

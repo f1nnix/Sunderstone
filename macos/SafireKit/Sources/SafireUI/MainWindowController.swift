@@ -41,7 +41,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 520, height: 360)
-        window.setFrameAutosaveName("SafireMain")
+        // Scripted runs leave the user's window and sidebar sizes alone.
+        if !SupportFolder.ephemeral { window.setFrameAutosaveName("SafireMain") }
         window.tabbingMode = .disallowed
         super.init(window: window)
         window.delegate = self
@@ -55,7 +56,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         contentItem.minimumThickness = 320
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
-        split.splitView.autosaveName = "SafireSplit"
+        if !SupportFolder.ephemeral { split.splitView.autosaveName = "SafireSplit" }
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1180, height: 780))
         if window.frameAutosaveName.isEmpty || !window.setFrameUsingName("SafireMain") { window.center() }
@@ -368,7 +369,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             notice("A file with that name already exists")
             return nil
         } catch {
-            notice("Couldn't rename: \(error.localizedDescription)")
+            notice("Couldn’t rename: \(error.localizedDescription)")
             return nil
         }
         if isFile {
@@ -433,7 +434,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         do {
             try vault.trash(url)
         } catch {
-            notice("Couldn't move to the Trash: \(error.localizedDescription)")
+            notice("Couldn’t move to the Trash: \(error.localizedDescription)")
             return
         }
         history.removeAll { $0.path(percentEncoded: false) == p || $0.path(percentEncoded: false).hasPrefix(p + "/") }

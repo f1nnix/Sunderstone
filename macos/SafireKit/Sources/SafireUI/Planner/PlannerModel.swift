@@ -570,7 +570,7 @@ enum PlannerStatus: Equatable, Sendable {
         case .hidden: nil
         case .error(let e): "Reminders: \(e)"
         case .needsAccess: "Reminders sync needs access to Reminders."
-        case .noAccess: "Safire can't access Reminders."
+        case .noAccess: "Safire can’t access Reminders."
         }
     }
 

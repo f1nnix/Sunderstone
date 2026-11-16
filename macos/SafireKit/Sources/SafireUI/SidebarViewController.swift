@@ -49,7 +49,6 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         outline.style = .sourceList
         outline.rowSizeStyle = .default
         outline.floatsGroupRows = false
-        outline.indentationPerLevel = 13
         outline.autoresizesOutlineColumn = true
         outline.dataSource = self
         outline.delegate = self

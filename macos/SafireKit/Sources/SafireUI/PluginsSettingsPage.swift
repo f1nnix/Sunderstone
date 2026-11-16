@@ -33,37 +33,31 @@ struct PluginsPage: View {
     var body: some View {
         Form {
             if !model.hasVault {
-                Text("Open a vault to use its plugins.").foregroundStyle(.secondary)
+                Section {
+                    Text("Open a vault to use its plugins.")
+                }
             } else {
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Plugins of this vault")
-                            Text("Each plugin is a folder in .safire/plugins with manifest.json and main.js. A plugin reloads by itself when its main.js changes.")
-                                .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent {
+                        HStack {
+                            Button("Show in Finder") {
+                                if let url = model.manager?.makePluginsFolder() { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            }
+                            Button("Reload All") { model.manager?.rediscover() }
                         }
-                        Spacer()
-                        Button("Show Folder") {
-                            if let url = model.manager?.makePluginsFolder() { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        }
-                        Button("Reload All") { model.manager?.rediscover() }
+                    } label: {
+                        Text("Plugins of this vault")
+                        Text("Each plugin is a folder in .safire/plugins with manifest.json and main.js. A plugin reloads by itself when its main.js changes.")
                     }
                 }
                 ForEach(model.entries, id: \.id) { entry in
-                    Section(entry.manifest.name) {
+                    Section {
                         Toggle(isOn: Binding(get: { entry.enabled }, set: { model.manager?.setEnabled(entry.id, $0) })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("On")
-                                Text(entry.about).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        if let status = entry.statusText {
-                            LabeledContent("Status") {
-                                Text(status).foregroundStyle(entry.status == .starting ? Color.secondary : Color.red)
-                            }
+                            Text(entry.manifest.name)
+                            Text(entry.about)
                         }
                         if entry.enabled {
-                            LabeledContent("Plugin") {
+                            LabeledContent {
                                 HStack {
                                     Button("Reload") { model.manager?.reload(entry.id) }
                                     Button("Show Log") {
@@ -75,18 +69,34 @@ struct PluginsPage: View {
                                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.dir]) }
                                     }
                                 }
+                            } label: {
+                                status(entry)
                             }
                             if entry.status == .running, let manager = model.manager {
                                 ForEach(manager.settings(of: entry.id), id: \.key) { setting in
                                     SettingRow(manager: manager, plugin: entry.id, setting: setting, version: model.version)
                                 }
                             }
+                        } else if entry.statusText != nil {
+                            LabeledContent { EmptyView() } label: { status(entry) }
                         }
                     }
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// The plugin's state: "Running", "Starting…", or "Stopped" with why (in red).
+    @ViewBuilder func status(_ entry: PluginEntry) -> some View {
+        switch entry.status {
+        case .running: Text("Running")
+        case .starting: Text("Starting…")
+        case .off: Text("Off")
+        case .failed(let message):
+            Text("Stopped")
+            Text(message).foregroundStyle(.red)
+        }
     }
 }
 
@@ -99,47 +109,53 @@ struct SettingRow: View {
 
     var value: JSONValue { manager.settingValue(plugin, setting.key) }
 
+    var string: String { if case .string(let s) = value { s } else { "" } }
+    var number: Double { if case .number(let n) = value { n } else { 0 } }
+
     var body: some View {
         Group {
             switch setting.kind {
             case .toggle:
-                Toggle(setting.title, isOn: Binding(
+                Toggle(isOn: Binding(
                     get: { if case .bool(let b) = value { b } else { false } },
-                    set: { manager.setSetting(plugin, setting.key, .bool($0)) }))
+                    set: { manager.setSetting(plugin, setting.key, .bool($0)) })) { label }
             case let .number(min, max, step):
-                LabeledContent(setting.title) {
-                    TextField("", value: Binding(
-                        get: { if case .number(let n) = value { n } else { 0 } },
-                        set: { manager.setSetting(plugin, setting.key, .number(Swift.min(Swift.max($0, min), max))) }),
-                              format: .number)
-                        .frame(maxWidth: 120)
-                    Stepper("", value: Binding(
-                        get: { if case .number(let n) = value { n } else { 0 } },
-                        set: { manager.setSetting(plugin, setting.key, .number(Swift.min(Swift.max($0, min), max))) }), step: step)
-                        .labelsHidden()
-                }
+                let binding = Binding(
+                    get: { number },
+                    set: { manager.setSetting(plugin, setting.key, .number(Swift.min(Swift.max($0, min), max))) })
+                LabeledContent {
+                    HStack {
+                        TextField(value: binding, format: .number) { Text(setting.title) }
+                            .labelsHidden()
+                            .frame(maxWidth: 120)
+                        Stepper(value: binding, step: step) { Text(setting.title) }
+                            .labelsHidden()
+                    }
+                } label: { label }
             case let .choice(options):
-                Picker(setting.title, selection: Binding(
-                    get: { if case .string(let s) = value { s } else { "" } },
-                    set: { manager.setSetting(plugin, setting.key, .string($0)) })) {
+                Picker(selection: Binding(get: { string }, set: { manager.setSetting(plugin, setting.key, .string($0)) })) {
                     ForEach(options, id: \.value) { Text($0.title).tag($0.value) }
-                }
+                } label: { label }
             case .folder:
-                Picker(setting.title, selection: Binding(
-                    get: { if case .string(let s) = value { s } else { "" } },
-                    set: { manager.setSetting(plugin, setting.key, .string($0)) })) {
-                    ForEach(manager.folderChoices(), id: \.value) { Text($0.title).tag($0.value) }
-                }
+                // A folder that isn't there yet (the default, say) is still the choice shown.
+                let choices = manager.folderChoices()
+                Picker(selection: Binding(get: { string }, set: { manager.setSetting(plugin, setting.key, .string($0)) })) {
+                    ForEach(choices, id: \.value) { Text($0.title).tag($0.value) }
+                    if !choices.contains(where: { $0.value == string }) { Text(string).tag(string) }
+                } label: { label }
             case .text:
-                TextField(setting.title, text: Binding(
-                    get: { if case .string(let s) = value { s } else { "" } },
+                TextField(text: Binding(
+                    get: { string },
                     set: { manager.setSetting(plugin, setting.key, .string($0.trimmingCharacters(in: .whitespaces))) }),
-                          prompt: setting.placeholder.map { Text($0) })
-            }
-            if let d = setting.description {
-                Text(d).font(.caption).foregroundStyle(.secondary)
+                          prompt: setting.placeholder.map { Text($0) }) { label }
             }
         }
         .id(version)
+    }
+
+    /// The setting's title, and its description under it.
+    @ViewBuilder var label: some View {
+        Text(setting.title)
+        if let d = setting.description { Text(d) }
     }
 }

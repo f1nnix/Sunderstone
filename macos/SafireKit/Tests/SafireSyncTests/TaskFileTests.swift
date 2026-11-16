@@ -78,7 +78,7 @@ private func cleanUp(_ url: URL) {
         try TaskFile.edit(url, [TaskEditRequest(locator: .line(0, raw: "- [ ] \u{FFFD}"), edits: [.reopen])])
     }
     #expect(try Data(contentsOf: url) == Data([0x2D, 0x20, 0x5B, 0x20, 0x5D, 0x20, 0xE9, 0x0A]))
-    #expect(TaskEditError.notUTF8.description == "the note isn't valid UTF-8")
+    #expect(TaskEditError.notUTF8.description == "the note isn’t valid UTF-8")
     #expect(TaskEditError.keepsChanging.description == "the note keeps changing")
 }
 

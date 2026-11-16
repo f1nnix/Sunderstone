@@ -60,7 +60,7 @@ import Testing
     let m = rig.manager
     #expect(await until { m.entry("fails")?.status == .failed("boom") })
     #expect(await rig.notice { $0 == "Fails stopped: boom" } != nil)
-    #expect(m.entry("nocode")?.status == .failed("can't read \(rig.url(".safire/plugins/nocode/main.js").path)"))
+    #expect(m.entry("nocode")?.status == .failed("can’t read \(rig.url(".safire/plugins/nocode/main.js").path)"))
     #expect(await until { m.entry("syntax")?.status.isActive == false })
     guard case .failed(let s)? = m.entry("syntax")?.status else { throw TestFailure("syntax") }
     #expect(s.hasPrefix("main.js: SyntaxError"))

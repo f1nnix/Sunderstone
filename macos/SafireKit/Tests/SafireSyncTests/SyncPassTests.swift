@@ -233,7 +233,7 @@ import Testing
     try FileManager.default.removeItem(at: env.root)
     #expect {
         try env.rawPass()
-    } throws: { ($0 as? SyncError)?.message.hasPrefix("Can't read the vault: ") == true }
+    } throws: { ($0 as? SyncError)?.message.hasPrefix("Can’t read the vault: ") == true }
     #expect(env.fake.calls == 0)
 }
 

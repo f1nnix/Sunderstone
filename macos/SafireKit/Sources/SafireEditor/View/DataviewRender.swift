@@ -5,8 +5,8 @@
 // misses them reveals the source.
 
 public import AppKit
-public import SafireMarkdown
-public import SafireDataview
+import SafireMarkdown
+import SafireDataview
 import SafireCore
 
 private let rowPadX: CGFloat = 8

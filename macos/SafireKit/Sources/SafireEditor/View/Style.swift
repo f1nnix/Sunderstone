@@ -84,7 +84,8 @@ public struct EditorStyle: Sendable {
     public var calloutFont: NSFont { .systemFont(ofSize: calloutSize) }
     public var footnoteFont: NSFont { .systemFont(ofSize: footnoteSize) }
     public func headingFont(_ level: Int) -> NSFont { .systemFont(ofSize: headingSize(level), weight: .bold) }
-    public var titleFont: NSFont { .systemFont(ofSize: 26 * scale, weight: .bold) }
+    /// The note title: Large Title, bold, scaled with the text size.
+    public var titleFont: NSFont { .systemFont(ofSize: NSFont.style(.largeTitle).pointSize * scale, weight: .bold) }
 }
 
 /// The editor's colours: AppKit's semantic colours, so they follow light and

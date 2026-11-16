@@ -186,7 +186,7 @@ public final class PluginManager {
         guard let root, let i = entries.firstIndex(where: { $0.id == id }) else { return }
         let e = entries[i]
         guard let code = code(of: e) else {
-            entries[i].status = .failed("can't read \(e.codeURL.path(percentEncoded: false))")
+            entries[i].status = .failed("can’t read \(e.codeURL.path(percentEncoded: false))")
             return
         }
         entries[i].codeStamp = e.builtin ? nil : PluginManager.modified(e.codeURL)

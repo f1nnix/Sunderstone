@@ -4,6 +4,7 @@
 public import AppKit
 import SafireCore
 public import SafireEditor
+import SwiftUI
 
 @MainActor
 public final class ContentViewController: NSViewController {
@@ -69,31 +70,18 @@ public final class ContentViewController: NSViewController {
         emptyState = nil
         editor.view.isHidden = !hasNote || isShowingPlanner
         guard !hasNote else { return }
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        if hasVault {
-            let title = NSTextField(labelWithString: "No note open")
-            title.font = .systemFont(ofSize: 15, weight: .medium)
-            title.textColor = .secondaryLabelColor
-            let hint = NSTextField(labelWithString: "⌘N new note · ⌘O open")
-            hint.font = .systemFont(ofSize: 12)
-            hint.textColor = .tertiaryLabelColor
-            stack.addArrangedSubview(title)
-            stack.addArrangedSubview(hint)
-        } else {
-            let button = NSButton(title: "Open a Folder…", target: nil, action: #selector((any AppActions).openFolder(_:)))
-            button.bezelStyle = .push
-            button.controlSize = .large
-            stack.addArrangedSubview(button)
-        }
-        view.addSubview(stack)
+        let host = NSHostingView(rootView: EmptyStateView(hasVault: hasVault))
+        // It fills the content area; it must not size the window.
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host, positioned: .below, relativeTo: notices)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        emptyState = stack
+        emptyState = host
     }
 
     // MARK: - Notices
@@ -111,21 +99,28 @@ public final class ContentViewController: NSViewController {
             old.2.invalidate()
             old.1.removeFromSuperview()
         }
-        let capsule = NSVisualEffectView()
-        capsule.material = .popover
-        capsule.state = .active
-        capsule.wantsLayer = true
-        capsule.layer?.cornerRadius = 10
+        // A glass capsule, like the system's own transient messages.
+        let capsule = NSGlassEffectView()
+        capsule.cornerRadius = 16
+        let content = NSView()
         let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 13)
+        label.font = .preferredFont(forTextStyle: .body)
+        label.alignment = .center
+        // As wide as the text, wrapping at the notices' width.
+        label.preferredMaxLayoutWidth = 460 - 32
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
+        capsule.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        capsule.setContentHuggingPriority(.defaultLow, for: .vertical)
         label.translatesAutoresizingMaskIntoConstraints = false
-        capsule.addSubview(label)
+        content.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: capsule.topAnchor, constant: 8),
-            label.bottomAnchor.constraint(equalTo: capsule.bottomAnchor, constant: -8),
+            label.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            label.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            label.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
         ])
+        capsule.setFittingContent(content)
         notices.addArrangedSubview(capsule)
         let timer = Timer.scheduledTimer(timeInterval: min(max(timeout, 0.5), 60), target: self, selector: #selector(noticeExpired(_:)),
                                          userInfo: capsule, repeats: false)
@@ -167,6 +162,31 @@ public final class ContentViewController: NSViewController {
             view.window?.makeFirstResponder(plannerView)
         } else {
             view.window?.makeFirstResponder(editor.textView)
+        }
+    }
+}
+
+/// The system's empty state: no vault yet, or no note open.
+struct EmptyStateView: View {
+    var hasVault: Bool
+
+    var body: some View {
+        if hasVault {
+            ContentUnavailableView {
+                Label("No Note Selected", systemImage: "doc.text")
+            } description: {
+                Text("Choose a note in the sidebar, or press ⌘N to start a new one.")
+            }
+        } else {
+            ContentUnavailableView {
+                Label("No Vault", systemImage: "folder")
+            } description: {
+                Text("Open a folder of Markdown notes to use it as your vault.")
+            } actions: {
+                Button("Open Folder…") {
+                    NSApp.sendAction(#selector((any AppActions).openFolder(_:)), to: nil, from: nil)
+                }
+            }
         }
     }
 }

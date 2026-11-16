@@ -57,7 +57,7 @@ public enum SyncPass {
         do {
             vaultIndex = try Vault.scan(root).1
         } catch {
-            throw SyncError("Can't read the vault: \(describe(error))")
+            throw SyncError("Can’t read the vault: \(describe(error))")
         }
         index.refresh(vaultIndex.notes.map(\.url))
 
@@ -305,7 +305,7 @@ public enum SyncPass {
             do {
                 try store.save()
             } catch {
-                throw SyncError("Can't save the sync state: \(describe(error))")
+                throw SyncError("Can’t save the sync state: \(describe(error))")
             }
         }
         return report

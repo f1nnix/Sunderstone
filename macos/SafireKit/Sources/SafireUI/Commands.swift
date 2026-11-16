@@ -207,20 +207,47 @@ public final class CommandRegistry {
         public var id: String
         public var title: String
         public var name: String
+        public var category: String
         public var shortcut: String?
     }
 
-    public func paletteEntries() -> [PaletteEntry] {
+    /// The commands the palette offers, judged from `origin` — the responder
+    /// that was focused when the palette opened (the note, the planner), not
+    /// the palette's own search field.
+    public func paletteEntries(from origin: NSResponder?) -> [PaletteEntry] {
         commands.filter { c in
-            c.palette && c.enabled && !c.hidden && (c.plugin == nil || whenHolds(c.when)) && (c.action.map(canRun) ?? true)
+            c.palette && c.enabled && !c.hidden && (c.plugin == nil || whenHolds(c.when))
+                && (c.action.map { canRun($0, from: origin) } ?? true)
         }.map { c in
-            PaletteEntry(id: c.id, title: c.title, name: c.name, shortcut: hotkeys(c.id).first.map(Shortcut.display))
+            PaletteEntry(id: c.id, title: c.title, name: c.name, category: c.category,
+                         shortcut: hotkeys(c.id).first.map(Shortcut.display))
         }
     }
 
-    /// Whether the responder chain would handle `action` now.
-    func canRun(_ action: Selector) -> Bool {
-        NSApp.target(forAction: action, to: nil, from: nil) != nil
+    /// Whether the responder chain starting at `origin` (else the key
+    /// window's) would handle `action`, as the menus would validate it there.
+    func canRun(_ action: Selector, from origin: NSResponder?) -> Bool {
+        guard let origin else { return NSApp.target(forAction: action, to: nil, from: nil) != nil }
+        var r: NSResponder? = origin
+        while let x = r {
+            if x.responds(to: action) { return validates(x, action) }
+            r = x.nextResponder
+        }
+        if let window = (origin as? NSView)?.window ?? (origin as? NSWindow),
+           let d = window.delegate as? NSObject, d.responds(to: action) {
+            return true
+        }
+        if NSApp.responds(to: action) { return true }
+        if let d = NSApp.delegate as? NSObject, d.responds(to: action) { return true }
+        return false
+    }
+
+    /// The target's own menu validation (a disabled menu item is not offered).
+    private func validates(_ target: NSResponder, _ action: Selector) -> Bool {
+        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        if let v = target as? any NSMenuItemValidation { return v.validateMenuItem(item) }
+        if let v = target as? any NSUserInterfaceValidations { return v.validateUserInterfaceItem(item) }
+        return true
     }
 
     // MARK: Keys

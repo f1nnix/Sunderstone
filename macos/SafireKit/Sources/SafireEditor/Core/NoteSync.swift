@@ -42,9 +42,9 @@ public enum SyncIssue: Equatable, Sendable {
         case .deleted:
             "This note was deleted on disk. Your unsaved text is still here."
         case let .saveFailed(why):
-            "Couldn't save: \(why)"
+            "Couldn’t save: \(why)"
         case .readOnly:
-            "This file isn't UTF-8 text, so it's read-only to avoid damaging it."
+            "This file isn’t UTF-8 text, so it’s read-only to avoid damaging it."
         }
     }
 }
@@ -153,7 +153,7 @@ public final class NoteSync {
             } catch {
                 // Can't preserve their version: keep both untouched.
                 stamp = nil
-                issue = .saveFailed("The note changed on disk and the other version couldn't be kept (\(error.localizedDescription)). Not saving.")
+                issue = .saveFailed("The note changed on disk and the other version couldn’t be kept (\(error.localizedDescription)). Not saving.")
                 return .blocked
             }
         }
@@ -207,7 +207,7 @@ public final class NoteSync {
     public func useOtherVersion(_ copy: URL) {
         guard let host else { return }
         guard let file = try? Disk.readNote(copy) else {
-            issue = .saveFailed("Couldn't read \(copy.path(percentEncoded: false))")
+            issue = .saveFailed("Couldn’t read \(copy.path(percentEncoded: false))")
             return
         }
         host.applyExternal(file.text)

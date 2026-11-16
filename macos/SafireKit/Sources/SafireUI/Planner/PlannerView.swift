@@ -4,6 +4,7 @@
 
 import AppKit
 import SafireSync
+import SafireEditor
 
 @MainActor
 final class PlannerView: NSView, NSSearchFieldDelegate {
@@ -20,9 +21,9 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
     let days = PlannerColumnController(column: .days)
 
     // Header
-    let titleLabel = plannerLabel(.systemFont(ofSize: 26, weight: .bold))
-    let rangeLabel = plannerLabel(.systemFont(ofSize: 13), .secondaryLabelColor)
-    let statusLabel = plannerLabel(.systemFont(ofSize: 11), .secondaryLabelColor)
+    let titleLabel = plannerLabel(.style(.largeTitle, weight: .bold))
+    let rangeLabel = plannerLabel(.style(.body), .secondaryLabelColor)
+    let statusLabel = plannerLabel(.style(.subheadline), .secondaryLabelColor)
     let statusButton = NSButton(title: "", target: nil, action: nil)
     let nav = NSSegmentedControl()
 

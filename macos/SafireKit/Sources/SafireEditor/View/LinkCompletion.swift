@@ -14,42 +14,57 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let table = NSTableView()
     var provider: ((String) -> [String])?
 
+    /// A menu's metrics.
+    enum Metrics {
+        static let cornerRadius: CGFloat = 10
+        static let inset: CGFloat = 5
+        static let rowHeight: CGFloat = 22
+        static let minWidth: CGFloat = 200
+        static let maxWidth: CGFloat = 360
+    }
+
     init(textView: EditorTextView) {
         self.textView = textView
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Metrics.minWidth, height: 100),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         panel.isFloatingPanel = true
         panel.hasShadow = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
+        panel.setAccessibilityRole(.list)
         let effect = NSVisualEffectView()
         effect.material = .menu
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 8
+        effect.layer?.cornerRadius = Metrics.cornerRadius
+        effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
         let column = NSTableColumn(identifier: .init("note"))
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .inset
-        table.rowHeight = 24
+        table.style = .plain
+        table.rowHeight = Metrics.rowHeight
+        table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
         table.refusesFirstResponder = true
+        table.setAccessibilityLabel("Notes")
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
+        scroll.automaticallyAdjustsContentInsets = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -4),
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: Metrics.inset),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -Metrics.inset),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Metrics.inset),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Metrics.inset),
         ])
         panel.contentView = effect
     }
@@ -88,14 +103,19 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     func place() {
         guard let tv = textView, let window = tv.window else { return }
-        let height = CGFloat(items.count) * (table.rowHeight + table.intercellSpacing.height) + 8
+        let height = CGFloat(items.count) * Metrics.rowHeight + 2 * Metrics.inset
+        let font = NSFont.menuFont(ofSize: 0)
+        let widest = items.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let width = min(max(ceil(widest) + 2 * (Metrics.inset + 10), Metrics.minWidth), Metrics.maxWidth)
         var caret = tv.firstRect(forCharacterRange: tv.selectedRange(), actualRange: nil)
         if caret.isEmpty, caret.origin == .zero { caret = window.convertToScreen(tv.convert(tv.bounds, to: nil)) }
-        var origin = NSPoint(x: caret.minX - 4, y: caret.minY - 6 - height)
-        if let screen = window.screen ?? NSScreen.main, origin.y < screen.visibleFrame.minY + 8 {
-            origin.y = caret.maxY + 6
+        // The text in the rows lines up with the typed name.
+        var origin = NSPoint(x: caret.minX - Metrics.inset - 10, y: caret.minY - 4 - height)
+        if let screen = window.screen ?? NSScreen.main {
+            if origin.y < screen.visibleFrame.minY + 8 { origin.y = caret.maxY + 4 }
+            origin.x = min(origin.x, screen.visibleFrame.maxX - width - 8)
         }
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: 300, height: height)), display: true)
+        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
         if !panel.isVisible {
             window.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
@@ -165,17 +185,21 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        MenuSelectionRowView(radius: Metrics.cornerRadius - Metrics.inset)
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = NSTableCellView()
         let text = NSTextField(labelWithString: items[row])
-        text.font = .systemFont(ofSize: 13)
+        text.font = .menuFont(ofSize: 0)
         text.lineBreakMode = .byTruncatingMiddle
         text.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(text)
         cell.textField = text
         NSLayoutConstraint.activate([
-            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-            text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
+            text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
             text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
@@ -183,5 +207,28 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         if table.selectedRow >= 0 { selected = table.selectedRow }
+    }
+}
+
+/// A selected row as menus draw it: a rounded accent shape with white text,
+/// emphasized even though the keyboard stays in the text (or search field).
+public final class MenuSelectionRowView: NSTableRowView {
+    let radius: CGFloat
+
+    public init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    public override var isEmphasized: Bool {
+        get { true }
+        set {}
+    }
+
+    public override func drawSelection(in dirtyRect: NSRect) {
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }

@@ -194,11 +194,11 @@ import Testing
     defer { removeVault(root) }
     let limits = Dataview.Limits(timeLimit: 1, deadline: .milliseconds(1500))
     var out = await js(root, "Bank.md", "dv.paragraph('so far'); await new Promise(() => {}); dv.paragraph('never')", limits: limits)
-    #expect(paragraphs(out) == ["so far", "ERROR The block didn't finish within 1 seconds"])
+    #expect(paragraphs(out) == ["so far", "ERROR The block didn’t finish within 1 seconds"])
     // A block that keeps setting 0 ms timers still meets its deadline (the
     // Rust loop would keep firing them).
     out = await js(root, "Bank.md", "dv.paragraph('x'); (function f() { setTimeout(f, 0); })(); await new Promise(() => {})", limits: limits)
-    #expect(paragraphs(out) == ["x", "ERROR The block didn't finish within 1 seconds"])
+    #expect(paragraphs(out) == ["x", "ERROR The block didn’t finish within 1 seconds"])
 }
 
 @Test func timersAndIntervals() async {

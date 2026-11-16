@@ -38,7 +38,7 @@ extension Dataview {
     static func editTask(in url: URL, line: Int, raw: String, _ edit: TaskEdit) throws -> Bool {
         for _ in 0..<4 {
             let file = try Disk.readNote(url)
-            if file.lossy { throw TaskEditError(description: "the note isn't valid UTF-8") }
+            if file.lossy { throw TaskEditError(description: "the note isn’t valid UTF-8") }
             guard let ix = locateTask(file.text, line: line, raw: raw) else { return false }
             var lines = file.text.rustSplit("\n")
             guard var task = Tasks.TaskLine(lines[ix]) else { return false }

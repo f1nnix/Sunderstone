@@ -87,7 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         installKeyMonitor()
         services.startPlugins(main: main)
 
-        let vaultURL = args.vault ?? services.settings.vault.map { URL(filePath: $0) }
+        // A scripted run opens only the vault it is given, never the user's.
+        let vaultURL = args.vault ?? (args.script == nil ? services.settings.vault.map { URL(filePath: $0) } : nil)
         var isDir: ObjCBool = false
         if let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
             let note = args.open.map { $0.hasPrefix("/") ? URL(filePath: $0) : vaultURL.appending(path: $0) }

@@ -543,7 +543,7 @@ private final class EngineLoop {
             for id in waiting.filter({ $0.value.deadline <= now }).keys.sorted() {
                 waiting[id] = nil
                 guard let r = runtime else { continue }
-                let partial = r.abort(id, "The block didn't finish within \(limits.deadline.components.seconds) seconds")
+                let partial = r.abort(id, "The block didn’t finish within \(limits.deadline.components.seconds) seconds")
                 onDone(id, .parse(partial))
             }
             guard let i = queued.firstIndex(where: { job in !waiting.values.contains { $0.path == job.path } }) else { return }
@@ -563,7 +563,7 @@ private final class EngineLoop {
             do {
                 runtime = try Runtime(state: state, locale: locale, timeLimit: limits.timeLimit)
             } catch {
-                onDone(job.id, .error("Safire's Dataview runtime failed to start: \(error)"))
+                onDone(job.id, .error("Safire’s Dataview runtime failed to start: \(error)"))
                 return false
             }
         }

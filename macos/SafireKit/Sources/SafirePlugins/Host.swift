@@ -397,19 +397,19 @@ final class HostRuntime: @unchecked Sendable {
         let api: JSValue
         switch script.eval(PluginResources.prelude, url: "safire://prelude.js") {
         case .failure(let e):
-            return fail("Safire's plugin runtime failed to start: \(e.text)")
+            return fail("Safire’s plugin runtime failed to start: \(e.text)")
         case .success(let f):
-            guard f.isObject else { return fail("Safire's plugin runtime failed to start: prelude") }
+            guard f.isObject else { return fail("Safire’s plugin runtime failed to start: prelude") }
             switch script.call(f, [native]) {
-            case .failure(let e): return fail("Safire's plugin runtime failed to start: \(e.text)")
+            case .failure(let e): return fail("Safire’s plugin runtime failed to start: \(e.text)")
             case .success(let o):
-                guard o.isObject else { return fail("Safire's plugin runtime failed to start: prelude") }
+                guard o.isObject else { return fail("Safire’s plugin runtime failed to start: prelude") }
                 api = o
             }
         }
         guard let receive = api.objectForKeyedSubscript("receive"), receive.isObject,
               let start = api.objectForKeyedSubscript("start"), start.isObject
-        else { return fail("Safire's plugin runtime is broken") }
+        else { return fail("Safire’s plugin runtime is broken") }
         if let unhandled = api.objectForKeyedSubscript("unhandled"), unhandled.isObject {
             script.onUnhandledRejection(unhandled)
         }
@@ -686,7 +686,7 @@ extension HostRuntime {
             do {
                 try writeAtomic(plugin.dataDir.appending(path: "data.json"), data.fileText)
             } catch {
-                return .failure(.failed("couldn't save data: \(error.localizedDescription)"))
+                return .failure(.failed("couldn’t save data: \(error.localizedDescription)"))
             }
             return json(.null)
         case "plugin.status":

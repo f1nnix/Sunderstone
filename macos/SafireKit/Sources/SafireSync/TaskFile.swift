@@ -90,7 +90,7 @@ public enum TaskEditError: Error, Hashable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .notUTF8: "the note isn't valid UTF-8"
+        case .notUTF8: "the note isn’t valid UTF-8"
         case .keepsChanging: "the note keeps changing"
         }
     }

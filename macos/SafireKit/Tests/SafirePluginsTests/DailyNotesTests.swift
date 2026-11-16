@@ -40,7 +40,7 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     let rig = try await dailyRig()
     let byID = Dictionary(uniqueKeysWithValues: rig.app.commands.map { ($0.id, $0) })
     let today = try #require(byID["daily-notes.today"])
-    #expect(today.name == "Today's Note")
+    #expect(today.name == "Today’s Note")
     #expect(today.pluginName == "Daily Notes")
     #expect(today.hotkeys == ["cmd-shift-enter"])
     #expect(today.menus == [PluginMenuPlacement(menu: "Go", group: "daily")])
@@ -72,7 +72,7 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     #expect(!rig.manager.mirror.shortcuts.contains { $0.command == "text.select-line-start" && $0.keys == "cmd-shift-left" })
     let entry = try #require(rig.manager.entry("daily-notes"))
     #expect(entry.builtin)
-    #expect(entry.about == "A note for every day: today's note from a template, and the one before or after the note you're on.\nVersion 1.0.0 · built in · can read and change notes")
+    #expect(entry.about == "A note for every day: today’s note from a template, and the one before or after the note you’re on.\nVersion 1.0.0 · built in · can read and change notes")
 }
 
 @MainActor @Test func dailyNotesEndToEnd() async throws {
@@ -136,10 +136,10 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     #expect(await run(rig, "next-block") { app.note == block0 })
     #expect(await run(rig, "next-block") { app.note == block1 })
     #expect(await run(rig, "next-block") { app.note == block2 })
-    #expect(await run(rig, "next-block") { app.notices.last == "This is the day's last block" })
+    #expect(await run(rig, "next-block") { app.notices.last == "This is the day’s last block" })
     #expect(await run(rig, "previous-block") { app.note == block1 })
     #expect(await run(rig, "previous-block") { app.note == block0 })
-    #expect(await run(rig, "previous-block") { app.notices.last == "This is the day's first block" })
+    #expect(await run(rig, "previous-block") { app.notices.last == "This is the day’s first block" })
     app.openNote(dayNote)
     #expect(await run(rig, "previous-block") { app.note == block2 })
 
@@ -162,7 +162,7 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     await settle(0.3)
     #expect(app.version == before)
     // Not one of a day's blocks.
-    #expect(await run(rig, "next-block") { app.notices.last == "This note isn't one of a day's blocks" })
+    #expect(await run(rig, "next-block") { app.notices.last == "This note isn’t one of a day’s blocks" })
 
     // Previous / Next Daily Note: the nearest days with notes.
     write("old", to: rig.url("daily/2020-01-01/2020-01-01.md"))

@@ -5,15 +5,16 @@
 import AppKit
 import SafireMarkdown
 import SafireSync
+import SafireEditor
 
 /// Text in the planner's cells.
 @MainActor
 enum PlannerFonts {
-    static var row: NSFont { .systemFont(ofSize: 13) }
-    static var detail: NSFont { .systemFont(ofSize: 11) }
-    static var header: NSFont { .systemFont(ofSize: 13, weight: .bold) }
-    static var noteHeader: NSFont { .systemFont(ofSize: 11, weight: .semibold) }
-    static var event: NSFont { .systemFont(ofSize: 12) }
+    static var row: NSFont { .style(.body) }
+    static var detail: NSFont { .style(.subheadline) }
+    static var header: NSFont { .style(.headline) }
+    static var noteHeader: NSFont { .style(.subheadline, weight: .semibold) }
+    static var event: NSFont { .style(.callout) }
 }
 
 /// Selected rows of a focused list are drawn white on the accent colour.
@@ -420,7 +421,7 @@ final class PlannerEventCell: PlannerCell {
 @MainActor
 final class PlannerEmptyCell: PlannerCell {
     static let identifier = NSUserInterfaceItemIdentifier("PlannerEmpty")
-    let label = plannerLabel(.systemFont(ofSize: 12), .secondaryLabelColor)
+    let label = plannerLabel(.style(.callout), .secondaryLabelColor)
 
     override init(frame: NSRect) {
         super.init(frame: frame)

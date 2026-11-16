@@ -188,7 +188,7 @@ extension Dataview.Output {
         do {
             return try JSONDecoder().decode(Dataview.Output.self, from: Data(json.utf8))
         } catch {
-            return .error("Safire couldn't read what the block rendered: \(describe(error))")
+            return .error("Safire couldn’t read what the block rendered: \(describe(error))")
         }
     }
 

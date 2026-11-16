@@ -61,7 +61,7 @@ class DailyNotes extends safire_1.Plugin {
         const go = { menu: "Go", group: "daily" };
         this.addCommand({
             id: "today",
-            name: "Today's Note",
+            name: "Today’s Note",
             hotkeys: ["cmd-shift-enter"],
             menu: go,
             when: "vault",
@@ -351,7 +351,7 @@ class DailyNotes extends safire_1.Plugin {
         const folder = day ? this.dayFolder(day) : null;
         const inFolder = !!path && folder !== null && path.startsWith(`${folder}/`) && !path.slice(folder.length + 1).includes("/");
         if (!day || !inFolder) {
-            this.app.ui.notice("This note isn't one of a day's blocks");
+            this.app.ui.notice("This note isn’t one of a day’s blocks");
             return;
         }
         const blocks = this.blocks(day);
@@ -361,7 +361,7 @@ class DailyNotes extends safire_1.Plugin {
             await this.app.workspace.open(target.path);
         }
         else {
-            this.app.ui.notice(blocks.length === 0 ? "This day has no blocks" : direction > 0 ? "This is the day's last block" : "This is the day's first block");
+            this.app.ui.notice(blocks.length === 0 ? "This day has no blocks" : direction > 0 ? "This is the day’s last block" : "This is the day’s first block");
         }
     }
     /**

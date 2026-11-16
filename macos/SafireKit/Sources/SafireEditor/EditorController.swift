@@ -97,7 +97,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         tv.linkCompletion.provider = { [weak self] q in self?.index?.complete(q, limit: 8) ?? [] }
         images.onLoad = { [weak self] _ in self?.restyleAll() }
 
-        let sv = NSScrollView()
+        let sv = EditorScrollView()
         sv.documentView = tv
         sv.hasVerticalScroller = true
         sv.hasHorizontalScroller = false
@@ -121,7 +121,13 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         scrollView = sv
         textView = tv
         titleField = title
-        view = sv
+        // A plain container, so overlays (the banner) can use Auto Layout
+        // above the scroll view, which lays out its own subviews by frame.
+        let root = NSView()
+        sv.frame = root.bounds
+        sv.autoresizingMask = [.width, .height]
+        root.addSubview(sv)
+        view = root
         applySettings(old: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: tv)
         NotificationCenter.default.addObserver(self, selector: #selector(dataviewChanged), name: DataviewService.outputDidChange, object: nil)
@@ -138,7 +144,12 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
 
     /// Below a toolbar the title sits close under it; in a bare window,
     /// where the Rust app put it.
-    var titleTop: CGFloat { (scrollView?.contentInsets.top ?? 0) > 0 ? 10 : 46 }
+    var titleTop: CGFloat { ((scrollView?.contentInsets.top ?? 0) > 0 ? 10 : 46) + bannerSpace }
+
+    /// Room a banner takes above the title: the note moves down while it shows.
+    var bannerSpace: CGFloat = 0 {
+        didSet { if bannerSpace != oldValue { view.needsLayout = true } }
+    }
 
     public override func viewDidLayout() {
         super.viewDidLayout()
@@ -717,6 +728,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     func showBanner(_ issue: SyncIssue?) {
         banner?.removeFromSuperview()
         banner = nil
+        bannerSpace = 0
         guard let issue, let sync else { return }
         var actions: [(String, () -> Void)] = []
         switch issue {
@@ -741,16 +753,23 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         case .readOnly:
             break
         }
-        let b = BannerView(message: issue.message, actions: actions)
+        let symbol: (String, NSColor) = switch issue {
+        case .conflict, .saveFailed: ("exclamationmark.triangle.fill", .systemYellow)
+        case .deleted: ("trash.fill", .secondaryLabelColor)
+        case .readOnly: ("lock.fill", .secondaryLabelColor)
+        }
+        let b = BannerView(message: issue.message, symbol: symbol.0, tint: symbol.1, actions: actions)
         b.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(b)
         NSLayoutConstraint.activate([
-            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             b.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
-            b.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            b.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
         ])
         banner = b
+        view.layoutSubtreeIfNeeded()
+        bannerSpace = ceil(b.frame.height) + 8
     }
 }
 
@@ -758,48 +777,96 @@ extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 }
 
-/// A banner over the top of the note: a message and its buttons.
+/// A banner over the top of the note: an icon, a message and its buttons,
+/// on glass like the toolbar it sits under.
 @MainActor
-final class BannerView: NSVisualEffectView {
+final class BannerView: NSGlassEffectView {
     private var handlers: [() -> Void] = []
 
-    init(message: String, actions: [(String, () -> Void)]) {
+    init(message: String, symbol: String, tint: NSColor, actions: [(String, () -> Void)]) {
         super.init(frame: .zero)
-        material = .popover
-        blendingMode = .withinWindow
-        state = .active
-        wantsLayer = true
-        layer?.cornerRadius = 10
+        cornerRadius = 16
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(textStyle: .body, scale: .large)
+        icon.contentTintColor = tint
+        icon.setContentHuggingPriority(.required, for: .horizontal)
         let label = NSTextField(wrappingLabelWithString: message)
-        label.font = .systemFont(ofSize: NSFont.systemFontSize)
-        var views: [NSView] = [label]
+        label.font = .preferredFont(forTextStyle: .body)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [icon, label]
         for (i, (title, action)) in actions.enumerated() {
             let b = NSButton(title: title, target: self, action: #selector(pressed(_:)))
             b.tag = i
-            b.controlSize = .small
             b.bezelStyle = .push
+            b.controlSize = .regular
+            b.setContentHuggingPriority(.required, for: .horizontal)
             handlers.append(action)
             views.append(b)
         }
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
+        stack.alignment = .centerY
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 8)
+        stack.setCustomSpacing(10, after: icon)
+        stack.setCustomSpacing(16, after: label)
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 8)
+        let content = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.heightAnchor.constraint(greaterThanOrEqualToConstant: 2 * cornerRadius),
         ])
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setFittingContent(content)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(message)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     @objc func pressed(_ sender: NSButton) {
         handlers[sender.tag]()
+    }
+}
+
+extension NSGlassEffectView {
+    /// Glass as large as its content says (the view does not take its
+    /// content's size by itself).
+    public func setFittingContent(_ content: NSView) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        contentView = content
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+}
+
+/// The note's scroll view. AppKit puts the find bar at the top content
+/// inset (under the toolbar) but does not move the text below it; here the
+/// clip view gets the bar's height on top, so the bar pushes the note down
+/// as in TextEdit.
+final class EditorScrollView: NSScrollView {
+    override func tile() {
+        super.tile()
+        let bar = isFindBarVisible ? (findBarView?.frame.height ?? 0) : 0
+        var insets = contentInsets
+        insets.top += bar
+        let clip = contentView
+        guard clip.contentInsets.top != insets.top || clip.contentInsets.bottom != insets.bottom else { return }
+        let atTop = clip.bounds.origin.y <= -clip.contentInsets.top + 0.5
+        clip.automaticallyAdjustsContentInsets = false
+        clip.contentInsets = insets
+        if atTop {
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: -insets.top))
+            reflectScrolledClipView(clip)
+        }
     }
 }
 
