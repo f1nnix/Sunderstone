@@ -98,6 +98,13 @@ pub fn set_task_list(block_id: String, list: String, cx: &App) {
     }
 }
 
+/// Send new reminders to the Reminders list `list` (see Settings ▸ Tasks).
+pub fn set_default_list(list: String, cx: &App) {
+    if let Some(s) = cx.try_global::<TaskServices>().filter(|s| !s.disabled) {
+        s.engine.set_default_list(list);
+    }
+}
+
 /// Ask for Reminders access, or open the privacy settings if it was denied.
 pub fn request_reminders_access(open_settings: bool, cx: &mut App) {
     if open_settings {

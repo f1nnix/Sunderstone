@@ -154,6 +154,21 @@ fn sync_status_row(cx: &App) -> impl IntoElement + use<> {
         })
 }
 
+/// The writable Reminders lists, by id, named as Reminders shows them (with
+/// the account when two share a name).
+fn reminder_list_options(cx: &App) -> Vec<(SharedString, SharedString)> {
+    let state = crate::tasks::sync_state(cx).unwrap_or_default();
+    let writable: Vec<_> = state.lists.iter().filter(|l| l.writable).collect();
+    writable
+        .iter()
+        .map(|l| {
+            let shared = writable.iter().filter(|o| o.title == l.title).count() > 1;
+            let name = if shared { format!("{} ({})", l.title, l.source) } else { l.title.clone() };
+            (l.id.clone().into(), name.into())
+        })
+        .collect()
+}
+
 fn pages(cx: &App) -> Vec<SettingPage> {
     let general = SettingPage::new("General").resettable(false).groups([
         SettingGroup::new().title("Vault").item(
@@ -262,25 +277,38 @@ fn pages(cx: &App) -> Vec<SettingPage> {
                 ),
             )),
     );
-    let tasks = SettingPage::new("Tasks").resettable(false).groups([
-        SettingGroup::new()
-            .title("Reminders")
-            .item(
-                SettingItem::new(
-                    "Sync with Reminders",
-                    SettingField::switch(
-                        |cx: &App| Settings::get(cx).reminders_sync,
-                        |v: bool, cx: &mut App| Settings::update(cx, |s| s.reminders_sync = v),
-                    ),
-                )
-                .description(
-                    "Tasks with a day (⏳ scheduled or 📅 due) appear in the “Safire” list in Reminders, and changes go both ways. \
-                     A task deleted in Reminders is marked cancelled in its note.",
+    let mut reminders = SettingGroup::new().title("Reminders").item(
+        SettingItem::new(
+            "Sync with Reminders",
+            SettingField::switch(
+                |cx: &App| Settings::get(cx).reminders_sync,
+                |v: bool, cx: &mut App| Settings::update(cx, |s| s.reminders_sync = v),
+            ),
+        )
+        .description(
+            "Tasks with a day (⏳ scheduled or 📅 due) appear in Reminders, and changes go both ways. \
+             A task deleted in Reminders is marked cancelled in its note.",
+        ),
+    );
+    let lists = reminder_list_options(cx);
+    if Settings::get(cx).reminders_sync && !lists.is_empty() {
+        reminders = reminders.item(
+            SettingItem::new(
+                "List",
+                SettingField::dropdown(
+                    lists,
+                    |cx: &App| crate::tasks::sync_state(cx).and_then(|s| s.default_list).unwrap_or_default().into(),
+                    |v: SharedString, cx: &mut App| crate::tasks::set_default_list(v.to_string(), cx),
                 ),
             )
-            .item(
-                SettingItem::new("Status", SettingField::render(|_, _, cx| sync_status_row(cx))).layout(gpui::Axis::Vertical),
-            ),
+            .description("Where new reminders go. The ones already in the previous list move here too."),
+        );
+    }
+    let reminders = reminders.item(
+        SettingItem::new("Status", SettingField::render(|_, _, cx| sync_status_row(cx))).layout(gpui::Axis::Vertical),
+    );
+    let tasks = SettingPage::new("Tasks").resettable(false).groups([
+        reminders,
         SettingGroup::new().title("Planner").item(
             SettingItem::new(
                 "Calendar events",

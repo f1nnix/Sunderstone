@@ -33,7 +33,8 @@ use super::reconcile::{MdLookup, MdSide, Plan, RemLookup, md_priority_class, new
 use super::store::{Link, Store};
 use super::{new_block_id, task_url};
 
-/// The name of the list Safire creates in Reminders.
+/// The name of the list Safire makes in Reminders the first time it syncs
+/// a vault (until another list is chosen in Settings).
 pub const LIST_TITLE: &str = "Safire";
 
 /// What a sync pass needs from Reminders (EventKit, or a fake in tests).
@@ -435,6 +436,7 @@ enum Msg {
     Poke,
     RequestAccess,
     SetList { block_id: String, list: String },
+    SetDefaultList { list: String },
 }
 
 /// Handle to the sync thread.
@@ -486,6 +488,19 @@ impl Engine {
         let _ = self.tx.send(Msg::SetList { block_id, list });
     }
 
+    /// New reminders go to `list` from now on, and the ones in the old
+    /// default list move there (from Settings).
+    pub fn set_default_list(&self, list: String) {
+        if let Ok(mut s) = self.state.lock() {
+            // Show the choice right away; the next pass makes it so.
+            if let Some(title) = s.lists.iter().find(|l| l.id == list).map(|l| l.title.clone()) {
+                s.list = Some(title);
+            }
+            s.default_list = Some(list.clone());
+        }
+        let _ = self.tx.send(Msg::SetDefaultList { list });
+    }
+
     /// Ask for Reminders access again (from Settings).
     pub fn request_access(&self) {
         let _ = self.tx.send(Msg::RequestAccess);
@@ -504,6 +519,7 @@ fn sync_thread(api: EventKit, rx: Receiver<Msg>, shared: Arc<Mutex<SyncState>>, 
     let mut asked = false;
     let mut wake = Duration::from_secs(30);
     let mut choices: Vec<(String, String)> = Vec::new();
+    let mut default_list: Option<String> = None;
     let set = |f: &dyn Fn(&mut SyncState)| {
         if let Ok(mut s) = shared.lock() {
             let before = s.clone();
@@ -524,6 +540,7 @@ fn sync_thread(api: EventKit, rx: Receiver<Msg>, shared: Arc<Mutex<SyncState>>, 
             Msg::Poke => {}
             Msg::RequestAccess => *ask = true,
             Msg::SetList { block_id, list } => choices.push((block_id, list)),
+            Msg::SetDefaultList { list } => default_list = Some(list),
         };
         match rx.recv_timeout(wake) {
             Ok(msg) => handle(msg, &mut vault, &mut enabled, &mut ask),
@@ -552,6 +569,9 @@ fn sync_thread(api: EventKit, rx: Receiver<Msg>, shared: Arc<Mutex<SyncState>>, 
             index = TaskIndex::default();
         }
         let Some(store) = store.as_mut() else { continue };
+        if let Some(list) = default_list.take() {
+            store.set_default_list(list);
+        }
         for (id, list) in choices.drain(..) {
             store.list_choices.insert(id, list);
         }
@@ -645,9 +665,11 @@ mod tests {
         }
         fn ensure_list(&self, id: Option<String>, title: String) -> Result<ReminderList, String> {
             let mut lists = self.lists.borrow_mut();
-            let id = match id.filter(|i| lists.contains(i)) {
-                Some(i) => i,
-                None => {
+            let id = match id {
+                Some(i) if lists.contains(&i) => i,
+                // A deleted list's place goes to "Reminders' default list".
+                Some(_) if !lists.is_empty() => lists[0].clone(),
+                _ => {
                     *self.next.borrow_mut() += 1;
                     let i = format!("L{}", self.next.borrow());
                     lists.push(i.clone());
@@ -874,6 +896,48 @@ mod tests {
         assert_eq!(r.created, 1);
         assert_ne!(env.fake.find("Pay rent").list_id, "L1");
         assert!(env.read("A.md").starts_with("- [ ] Pay rent"));
+    }
+
+    #[test]
+    fn a_chosen_default_list_takes_the_reminders_along() {
+        let mut env = Env::new("default");
+        env.write("A.md", "- [ ] Pay rent 📅 2026-11-30\n- [ ] Report ⏳ 2026-11-14 ^rep001\n");
+        env.fake.lists.borrow_mut().push("Work".into());
+        env.store.list_choices.insert("rep001".into(), "Work".into());
+        env.pass();
+        let first = env.store.list.clone().unwrap();
+        assert_eq!(env.fake.find("Pay rent").list_id, first);
+        env.fake.lists.borrow_mut().push("Main".into());
+        env.store.set_default_list("Main".into());
+        let r = env.pass();
+        assert_eq!(r.updated, 1);
+        assert_eq!(env.fake.find("Pay rent").list_id, "Main");
+        assert_eq!(env.fake.find("Report").list_id, "Work");
+        assert_eq!(r.default_list, "Main");
+        // New ones go there too.
+        env.write("B.md", "- [ ] Call Bob ⏳ 2026-11-14\n");
+        assert_eq!(env.pass().created, 1);
+        assert_eq!(env.fake.find("Call Bob").list_id, "Main");
+        // Deleting the old list makes nothing again.
+        env.fake.lists.borrow_mut().retain(|l| *l != first);
+        env.pass();
+        assert!(!env.fake.lists.borrow().contains(&first));
+        assert_eq!(env.fake.lists.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_deleted_default_list_gives_way_to_another() {
+        let mut env = Env::new("gone");
+        env.fake.lists.borrow_mut().push("Main".into());
+        env.write("A.md", "- [ ] Pay rent 📅 2026-11-30\n");
+        env.pass();
+        let first = env.store.list.clone().unwrap();
+        env.fake.lists.borrow_mut().retain(|l| *l != first);
+        env.fake.items.borrow_mut().clear();
+        let r = env.pass();
+        assert_eq!(r.created, 1);
+        assert_eq!(env.fake.find("Pay rent").list_id, "Main");
+        assert_eq!(env.fake.lists.borrow().as_slice(), ["Main".to_string()]);
     }
 
     #[test]

@@ -174,8 +174,9 @@ impl EventKit {
             .unwrap_or_else(stopped)
     }
 
-    /// The list with `id` if it still exists; otherwise a writable list called `title` if there
-    /// is one; otherwise create a new reminder list called
+    /// The list with `id` if it still exists. If it was deleted, Reminders' own default list
+    /// (no list is made again behind the user's back). Without an `id` (the first sync): a
+    /// writable list called `title` if there is one; otherwise create a new reminder list called
     /// `title` in the account of the default reminder list (falling back to any account that
     /// already holds reminder lists), save it, and return it.
     pub fn ensure_list(&self, id: Option<String>, title: String) -> Result<ReminderList, String> {
@@ -578,6 +579,14 @@ mod mac {
         ) -> Result<ReminderList, String> {
             require(EKEntityType::Reminder)?;
             if let Some(calendar) = id.and_then(|id| self.reminder_calendar(id)) {
+                return Ok(list_data(&calendar));
+            }
+            // The chosen list was deleted: Reminders' default list takes its place.
+            // SAFETY: plain query and property read on the store's own thread.
+            if id.is_some()
+                && let Some(calendar) = unsafe { self.store.defaultCalendarForNewReminders() }
+                && unsafe { calendar.allowsContentModifications() }
+            {
                 return Ok(list_data(&calendar));
             }
             // A writable list with that title already exists (another vault's,

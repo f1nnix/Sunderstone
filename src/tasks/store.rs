@@ -105,6 +105,17 @@ impl Store {
         store
     }
 
+    /// Make `list` the one new reminders go to. The reminders in the old one
+    /// move there too; those planned into a list of their own stay put.
+    pub fn set_default_list(&mut self, list: String) {
+        let Some(old) = self.list.replace(list.clone()).filter(|old| *old != list) else { return };
+        for (id, link) in &self.links {
+            if link.list == old {
+                self.list_choices.entry(id.clone()).or_insert_with(|| list.clone());
+            }
+        }
+    }
+
     /// Write atomically (temp file + rename).
     pub fn save(&self) -> io::Result<()> {
         let Some(file) = &self.file else { return Ok(()) };
