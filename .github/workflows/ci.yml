@@ -5,6 +5,11 @@
 # Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
 # macOS, ARM64, larch): Xcode 27 is there, and the scenarios need a logged-in
 # GUI session. The scenarios open Larch windows while they run.
+#
+# The runner's LaunchAgent (~/Library/LaunchAgents/actions.runner.*.plist)
+# must not have SessionCreate: in a session of its own the login keychain is
+# locked and codesign fails with errSecInternalComponent. `svc.sh install`
+# writes it, so remove it again after reinstalling the service.
 name: CI
 
 on:
@@ -42,6 +47,8 @@ jobs:
 
       - name: Build (Release)
         run: script/bundle.sh
+        env:
+          LARCH_REQUIRE_SIGNATURE: "1"
 
       - name: Scenarios (editor, sidebar)
         run: script/scenarios.sh build/Larch.app
