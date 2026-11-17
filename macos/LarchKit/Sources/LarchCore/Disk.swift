@@ -9,6 +9,11 @@
 // * Writes are atomic and go through FileManager's replaceItemAt, the system
 //   "safe save" that also keeps the file's creation date, permissions and
 //   extended attributes (Finder tags).
+// * On iOS reads and writes are coordinated (NSFileCoordinator): vaults
+//   live in iCloud Drive or File Provider folders (OpenCloud and the like),
+//   where coordination downloads a file that is only a placeholder before
+//   it is read and tells the provider about a write. macOS keeps plain I/O
+//   (FSEvents sees every change; the Rust app did the same).
 
 public import Foundation
 import Darwin
@@ -112,6 +117,37 @@ public struct NoteFile: Sendable {
 public enum Disk {
     static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
 
+    /// Whether note reads, writes and deletions are coordinated (iOS).
+    nonisolated(unsafe) public static var coordinated: Bool = {
+        #if os(macOS)
+        false
+        #else
+        true
+        #endif
+    }()
+
+    /// The app's own vault presenter, handed to the coordinator. The system
+    /// may still tell a folder's presenter about the app's own writes inside
+    /// it; the workspace compares stamps, so such an echo changes nothing.
+    nonisolated(unsafe) public static weak var presenter: (any NSFilePresenter)?
+
+    /// Run `body` with coordinated access to `url` (if `coordinated`).
+    static func coordinate<T>(_ url: URL, writing: NSFileCoordinator.WritingOptions? = nil, coordinated: Bool,
+                              presenter: (any NSFilePresenter)?, _ body: (URL) throws -> T) throws -> T {
+        guard coordinated else { return try body(url) }
+        var failure: NSError?
+        var result: Result<T, any Error>?
+        let coordinator = NSFileCoordinator(filePresenter: presenter)
+        if let writing {
+            coordinator.coordinate(writingItemAt: url, options: writing, error: &failure) { url in result = Result { try body(url) } }
+        } else {
+            coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { url in result = Result { try body(url) } }
+        }
+        if let failure { throw failure }
+        guard let result else { throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: url.path(percentEncoded: false)]) }
+        return try result.get()
+    }
+
     public static func decode(_ data: Data) -> (text: String, format: TextFormat, lossy: Bool) {
         var bytes = data[...]
         let hasBOM = bytes.starts(with: bom)
@@ -141,6 +177,14 @@ public enum Disk {
     /// Read a note. If the file changes while it is being read (another
     /// program is writing it), wait a moment and read again.
     public static func readNote(_ url: URL) throws -> NoteFile {
+        try readNote(url, coordinated: coordinated, presenter: presenter)
+    }
+
+    static func readNote(_ url: URL, coordinated: Bool, presenter: (any NSFilePresenter)?) throws -> NoteFile {
+        try coordinate(url, coordinated: coordinated, presenter: presenter) { try readNoteNow($0) }
+    }
+
+    private static func readNoteNow(_ url: URL) throws -> NoteFile {
         var last: (Data, Stamp)?
         for attempt in 0..<6 {
             let before = try Stamp.of(url)
@@ -158,7 +202,16 @@ public enum Disk {
     /// Write a note atomically and return its new stamp.
     @discardableResult
     public static func writeNote(_ url: URL, text: String, format: TextFormat) throws -> Stamp {
+        try writeNote(url, text: text, format: format, coordinated: coordinated, presenter: presenter)
+    }
+
+    @discardableResult
+    static func writeNote(_ url: URL, text: String, format: TextFormat, coordinated: Bool, presenter: (any NSFilePresenter)?) throws -> Stamp {
         let data = encode(text, format)
+        return try coordinate(url, writing: .forReplacing, coordinated: coordinated, presenter: presenter) { try writeNow($0, data) }
+    }
+
+    private static func writeNow(_ url: URL, _ data: Data) throws -> Stamp {
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path(percentEncoded: false)) {
             do {
@@ -214,7 +267,9 @@ public enum Disk {
 
     /// Move a file or folder to the Trash.
     public static func moveToTrash(_ url: URL) throws {
-        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        try coordinate(url, writing: .forDeleting, coordinated: coordinated, presenter: presenter) {
+            try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+        }
     }
 
     /// `Note (conflict 2026-11-12 15.30.12).md` next to `url`, not yet taken.
