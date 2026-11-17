@@ -13,9 +13,18 @@ public struct RootView: View {
 
     public init() {}
 
+    /// `--script FILE` (and `--vault FOLDER`): run editor scenarios and quit.
+    static func argument(_ name: String) -> String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     public var body: some View {
         Group {
-            if let vault = model.vault {
+            if let script = Self.argument("--script") {
+                ScenarioHost(path: script, vault: Self.argument("--vault"))
+            } else if let vault = model.vault {
                 NotesView(model: model, vault: vault)
             } else {
                 VaultPicker(model: model)

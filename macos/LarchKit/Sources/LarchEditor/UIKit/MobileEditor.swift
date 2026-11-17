@@ -171,9 +171,18 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     // MARK: - Editing
 
-    var options: EditOptions { EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true) }
+    public var options: EditOptions { EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true) }
 
-    var model: TextModel {
+    /// Tests: replace the note's text (no undo, unsaved) and set the selection.
+    public func loadForTest(_ text: String, selection: NSRange) {
+        loadViewIfNeeded()
+        session.replaceAll(text, caret: selection.location)
+        textView.selectedRange = selection
+        textView.undoManager?.removeAllActions()
+        session.restyleForSelection(force: true)
+    }
+
+    public var model: TextModel {
         let r = textView.selectedRange
         return TextModel(text: session.storage.string as NSString, doc: session.doc, selection: Selection(r.location, NSMaxRange(r)))
     }
@@ -186,6 +195,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         let selected = tv.selectedRange
         if text == "\n" {
             plan = m.newline(options: options)
+        } else if text == "\t" {
+            plan = m.tab(options: options)
         } else if text.isEmpty, range.length > 0, selected.length == 0, NSMaxRange(range) == selected.location {
             m.selection = .caret(selected.location)
             plan = m.backspace(options: options)

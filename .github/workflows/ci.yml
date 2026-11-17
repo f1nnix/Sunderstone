@@ -1,6 +1,7 @@
-# Checks the Swift app (macos/) on every push and pull request that touches
-# it: unit tests on macOS and on an iOS simulator, the Release build, and the
-# GUI scenarios with real key presses and clicks.
+# Checks the Swift apps (macos/) on every push and pull request that touches
+# them: unit tests on macOS and on an iOS simulator, the iOS app with the
+# editor scenarios it can act out, the Release build of the Mac app, and the
+# Mac's GUI scenarios with real key presses and clicks.
 #
 # Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
 # macOS, ARM64, larch): Xcode 27 is there, and the scenarios need a logged-in
@@ -52,11 +53,10 @@ jobs:
           -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
           -derivedDataPath "$HOME/Library/Caches/larch-ci/ios-DerivedData"
 
-      - name: Build the iOS app (simulator)
-        run: >
-          xcodebuild -project Larch.xcodeproj -scheme "Larch iOS"
-          -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath "$HOME/Library/Caches/larch-ci/ios-app-DerivedData" build
+      - name: The iOS app, editor scenarios on a simulator
+        run: script/ios-scenarios.sh "iPhone 17 Pro"
+        env:
+          LARCH_IOS_DERIVED_DATA: ${{ runner.temp }}/ios-app-DerivedData
 
       - name: Build (Release)
         run: script/bundle.sh

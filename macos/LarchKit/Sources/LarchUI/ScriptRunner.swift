@@ -274,6 +274,7 @@ enum ScriptRunner {
                     print("DEBUG toolbar items=\(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []) visible=\(w.toolbar?.isVisible ?? false) style=\(w.toolbarStyle.rawValue)")
                     print("DEBUG insets=\(main.editor.scrollView.contentInsets) titleTop=\(main.editor.textView.style.titleTop)")
                 case "name": scenario = arg
+                case "platform": break  // `platform:mac`: not on iOS (yet); runs here
                 case "text":
                     let (t, sel) = unmark(arg)
                     main.editor.loadForTest(t, selection: sel)
@@ -432,37 +433,6 @@ enum KeyPoster {
             }
         }
     }
-}
-
-/// `a|b` / `«ab»` → text and selection (UTF-16).
-func unmark(_ s: String) -> (String, NSRange) {
-    let raw = s.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
-    // Tables use "‸" for the caret, since "|" is their pipe.
-    let caret: Character = raw.contains("‸") ? "‸" : "|"
-    var out = ""
-    var a: Int?, b: Int?
-    for ch in raw {
-        switch ch {
-        case caret: a = out.utf16.count; b = a
-        case "«": a = out.utf16.count
-        case "»": b = out.utf16.count
-        default: out.append(ch)
-        }
-    }
-    let x = a ?? out.utf16.count, y = b ?? x
-    return (out, NSRange(location: min(x, y), length: abs(y - x)))
-}
-
-/// The text with the selection marked like `unmark` reads it.
-func mark(_ text: String, _ r: NSRange, caret: String) -> String {
-    let ns = NSMutableString(string: text)
-    if r.length == 0 {
-        ns.insert(caret, at: r.location)
-    } else {
-        ns.insert("»", at: NSMaxRange(r))
-        ns.insert("«", at: r.location)
-    }
-    return ns as String
 }
 
 /// Synthesised mouse clicks.

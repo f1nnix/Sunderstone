@@ -199,22 +199,26 @@ type:|
 expect:| a | b |\n| - | - |\n| c\|‸ | d |
 
 name:link completion accepts a note
+platform:mac
 text:See |
 keys:[ [ d e enter
 expect:See [[Demo]]|
 
 # An empty query lists every note, shortest paths first (H, T, Demo, …).
 name:link completion: down then tab
+platform:mac
 text:See |
 keys:[ [ down tab
 expect:See [[T]]|
 
 name:link completion keeps an alias
+platform:mac
 text:See [[x‸|y]]
 keys:backspace d e enter
 expect:See [[Demo‸|y]]
 
 name:link completion closes when the caret leaves
+platform:mac
 text:See |
 keys:[ [ d left left left enter
 expect:See \n|[[d]]

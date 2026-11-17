@@ -49,6 +49,11 @@ The sidebar and the title, with real clicks (a fixture vault, a short window):
 Larch.app/Contents/MacOS/Larch Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 ```
 
+`script/ios-scenarios.sh [simulator]` builds the iOS app and runs the editor
+scenarios iOS can act out (typing, Return, Delete, Tab) in it on a
+simulator; the rest are skipped (Mac keys, clicks, menus, layout checks, and
+scenarios marked `platform:mac`).
+
 `script/scenarios.sh [Larch.app]` runs both on copies of the fixture vaults
 (scenarios edit notes) and fails if any scenario does; CI runs it
 (`.github/workflows/ci.yml`, on a self-hosted runner on a Mac: the
