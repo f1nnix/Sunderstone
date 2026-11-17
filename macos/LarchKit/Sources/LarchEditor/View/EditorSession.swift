@@ -72,10 +72,12 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     public var hasImages: Bool { doc.lines.contains { if case .embed = $0.kind { true } else { false } } }
 
     /// The first offset after the frontmatter, so properties open rendered.
-    public var firstBodyOffset: Int {
+    public var firstBodyOffset: Int { firstBodyOffset(storage.length) }
+
+    func firstBodyOffset(_ length: Int) -> Int {
         guard let b = doc.blocks.first, case .frontmatter = b.kind, b.range.lowerBound == 0 else { return 0 }
         let next = b.lines.upperBound
-        return next < doc.lines.count ? doc.lines[next].range.lowerBound : storage.length
+        return next < doc.lines.count ? doc.lines[next].range.lowerBound : length
     }
 
     // MARK: - Styling
@@ -94,15 +96,17 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     }
 
     /// Replace everything without undo (opening a note), with the caret
-    /// meant to be at `caret`. The new text is styled before it goes in,
+    /// meant to be at `caret` (nil: after the frontmatter, so properties
+    /// open rendered); returns where it is. The new text is styled before it goes in,
     /// and goes in while the layout manager is detached: TextKit then lays
     /// out once, from scratch, with the right attributes (a full replacement
     /// of styled text can make it lay out within its own layout pass and
     /// throw).
-    public func replaceAll(_ text: String, caret: Int = 0) {
+    @discardableResult
+    public func replaceAll(_ text: String, caret: Int? = 0) -> Int {
         let ns = text as NSString
         doc = Markdown.parse(ns)
-        let at = min(max(caret, 0), ns.length)
+        let at = min(max(caret ?? firstBodyOffset(ns.length), 0), ns.length)
         lastSelection = at..<at
         let style = host?.stylingStyle ?? EditorStyle()
         let styled = NSMutableAttributedString(string: text, attributes: Self.baseAttributes(style))
@@ -116,6 +120,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         storage.setAttributedString(styled)
         storage.addLayoutManager(layout)
         restyling = false
+        return at
     }
 
     /// Restyle every line (a setting, the width or the appearance changed).

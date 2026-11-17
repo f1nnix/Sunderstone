@@ -252,7 +252,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
             self.delegate?.editorDidSave(self)
         }
         sync = s
-        replaceAll(file.text, caret: caret ?? firstBodyOffset)
+        replaceAll(file.text, caret: caret)
         textView.undoManager?.removeAllActions()
         titleField.isHidden = false
         setTitleText(url.deletingPathExtension().lastPathComponent)
@@ -340,9 +340,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
     /// layout manager is detached: TextKit then lays out once, from scratch,
     /// with the right attributes (a full replacement of styled text can make
     /// it lay out within its own layout pass and throw).
-    func replaceAll(_ text: String, caret: Int = 0) {
-        session.replaceAll(text, caret: caret)
-        textView.setSelectedRange(NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0))
+    /// `caret` nil: after the frontmatter.
+    func replaceAll(_ text: String, caret: Int? = 0) {
+        let at = session.replaceAll(text, caret: caret)
+        textView.setSelectedRange(NSRange(location: at, length: 0))
         version += 1
         savedVersion = version
     }

@@ -5,6 +5,7 @@
 
 public import SwiftUI
 import LarchCore
+import LarchEditor
 
 public struct RootView: View {
     @State private var model = MobileVault()
@@ -103,7 +104,13 @@ struct NotesView: View {
             }
         } detail: {
             if let selection {
-                PlainNoteView(url: selection).id(selection)
+                NoteEditor(url: selection, index: model.index) { kind in
+                    // A note link opens the note; other files come later.
+                    if case let .note(target) = kind, let url = model.index?.resolveNote(target) { self.selection = url }
+                }
+                .navigationTitle(selection.deletingPathExtension().lastPathComponent)
+                .navigationBarTitleDisplayMode(.inline)
+                .ignoresSafeArea(.container, edges: .bottom)
             } else {
                 ContentUnavailableView("No Note", systemImage: "doc.text", description: Text("Choose a note."))
             }
@@ -115,37 +122,27 @@ extension VaultNode {
     var childrenIfFolder: [VaultNode]? { isFolder ? children : nil }
 }
 
-/// The note's text, editable and saved as it changes (temporary, until the
-/// Live Preview editor runs on UIKit).
-struct PlainNoteView: View {
+/// The open note in the Live Preview editor (LarchEditor's UIKit editor).
+struct NoteEditor: UIViewControllerRepresentable {
     let url: URL
-    @State private var text = ""
-    @State private var file: NoteFile?
-    @State private var save: Task<Void, Never>?
+    let index: VaultIndex?
+    let open: (LinkTarget.Kind) -> Void
 
-    var body: some View {
-        TextEditor(text: $text)
-            .font(.body)
-            .padding(.horizontal)
-            .navigationTitle(url.deletingPathExtension().lastPathComponent)
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if let f = try? Disk.readNote(url) {
-                    file = f
-                    text = f.text
-                }
-            }
-            .onChange(of: text) {
-                guard let f = file, !f.lossy, text != f.text else { return }
-                save?.cancel()
-                save = Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    guard !Task.isCancelled else { return }
-                    if (try? Disk.writeNote(url, text: text, format: f.format)) != nil {
-                        file?.text = text
-                    }
-                }
-            }
+    func makeUIViewController(context: Context) -> MobileEditorController {
+        let editor = MobileEditorController()
+        editor.resolver = index
+        editor.onOpenLink = open
+        editor.open(url)
+        return editor
+    }
+
+    func updateUIViewController(_ editor: MobileEditorController, context: Context) {
+        if editor.url != url { editor.open(url) }
+        editor.onOpenLink = open
+    }
+
+    static func dismantleUIViewController(_ editor: MobileEditorController, coordinator: ()) {
+        editor.saveNow()
     }
 }
 #endif

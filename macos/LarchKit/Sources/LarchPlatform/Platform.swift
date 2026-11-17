@@ -49,7 +49,6 @@ extension UIColor {
     public static var separatorColor: UIColor { .separator }
     public static var textBackgroundColor: UIColor { .systemBackground }
     public static var windowBackgroundColor: UIColor { .systemBackground }
-    public static var tertiarySystemFill: UIColor { .tertiarySystemFill }
 
     /// `NSColor(srgbRed:green:blue:alpha:)`.
     public convenience init(srgbRed r: CGFloat, green g: CGFloat, blue b: CGFloat, alpha a: CGFloat) {
