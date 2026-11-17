@@ -9,11 +9,13 @@
 // * Writes are atomic and go through FileManager's replaceItemAt, the system
 //   "safe save" that also keeps the file's creation date, permissions and
 //   extended attributes (Finder tags).
-// * On iOS reads and writes are coordinated (NSFileCoordinator): vaults
-//   live in iCloud Drive or File Provider folders (OpenCloud and the like),
-//   where coordination downloads a file that is only a placeholder before
-//   it is read and tells the provider about a write. macOS keeps plain I/O
-//   (FSEvents sees every change; the Rust app did the same).
+// * Reads and writes can be coordinated (NSFileCoordinator, `coordinated`):
+//   on iOS vaults live in iCloud Drive or File Provider folders (OpenCloud
+//   and the like), where coordination downloads a file that is only a
+//   placeholder before it is read and tells the provider about a write.
+//   It is off for now everywhere: on the iOS simulator many concurrent
+//   coordinated writes (the sync tests) sometimes stall for seconds. The
+//   iOS app turns it on once that is understood and checked on a device.
 
 public import Foundation
 import Darwin
@@ -117,14 +119,8 @@ public struct NoteFile: Sendable {
 public enum Disk {
     static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
 
-    /// Whether note reads, writes and deletions are coordinated (iOS).
-    nonisolated(unsafe) public static var coordinated: Bool = {
-        #if os(macOS)
-        false
-        #else
-        true
-        #endif
-    }()
+    /// Whether note reads, writes and deletions are coordinated.
+    nonisolated(unsafe) public static var coordinated = false
 
     /// The app's own vault presenter, handed to the coordinator. The system
     /// may still tell a folder's presenter about the app's own writes inside
