@@ -1,3 +1,4 @@
+#if os(macOS)
 public import AppKit
 import LarchCore
 import LarchSync
@@ -213,3 +214,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 @MainActor public protocol PlannerResponder {}
 
 extension EditorTextView: LarchEditorResponder {}
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 // The app as plugins see it: LarchPlugins' PluginHostApp over the window,
 // the editor, the command registry and the pickers.
 
@@ -225,3 +226,4 @@ final class PluginBridge: PluginHostApp {
         NSPasteboard.general.setString(text, forType: .string)
     }
 }
+#endif

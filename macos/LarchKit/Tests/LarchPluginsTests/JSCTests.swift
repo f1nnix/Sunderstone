@@ -42,7 +42,7 @@ private func jsonText(_ c: ScriptContext, _ v: JSValue) -> String? {
         Issue.record("the loop should have been stopped")
         return
     }
-    #expect(Date().timeIntervalSince(started) < 2)
+    #expect(Date().timeIntervalSince(started) < 2 * timeScale)
     #expect(c.stopped.take())
     #expect(!c.stopped.take())
     // The context still works afterwards.

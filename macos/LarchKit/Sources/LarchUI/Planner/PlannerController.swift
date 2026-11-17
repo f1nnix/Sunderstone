@@ -1,3 +1,4 @@
+#if os(macOS)
 // The planner (View ▸ Planner, ⌘T; docs/spec-app.md §6, Rust src/planner.rs):
 // every open task without a day on the left, the next two weeks on the right
 // with the day's calendar events.
@@ -720,4 +721,5 @@ final class ClosureMenuItem: NSMenuItem {
             return OtherReminders(reminders: reminders, lists: lists)
         }
     }
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 // Settings ▸ Tasks: Reminders sync and the planner (docs/spec-app.md §4.4).
 
 import AppKit
@@ -110,3 +111,4 @@ struct TasksPage: View {
         return "\(count) in the “\(list)” list\(when)"
     }
 }
+#endif

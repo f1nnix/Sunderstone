@@ -1,3 +1,4 @@
+#if os(macOS)
 // One component for transient messages (notices) and the note's banner
 // (docs/design-crest.md §3.7): a glass capsule with an optional symbol,
 // the text and at most a few buttons. At least 36 pt tall and fully
@@ -112,3 +113,4 @@ public final class GlassCapsule: NSGlassEffectView {
         }, completion: completion)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 // The planner's view (planner.rs:1081-1144): the header (title, the days
 // shown, the Reminders status, ‹ Today ›) above two columns, Unplanned
 // (300 pt, with the checklist toggle and the filter) and the Days.
@@ -243,3 +244,4 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
         return false
     }
 }
+#endif

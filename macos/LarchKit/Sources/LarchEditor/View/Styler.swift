@@ -1,3 +1,4 @@
+#if os(macOS)
 // Live Preview: the attributes of every line, from the parsed document and
 // the selection (docs/spec-editor.md §2). A port of the Rust layout pass
 // (src/editor/layout.rs) to text attributes: marks are hidden with
@@ -1365,3 +1366,4 @@ final class StylerCache {
         return h
     }
 }
+#endif

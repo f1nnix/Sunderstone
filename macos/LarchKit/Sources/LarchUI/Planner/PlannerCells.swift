@@ -1,3 +1,4 @@
+#if os(macOS)
 // The planner's table cells: task rows (checkbox, priority marks, title,
 // details), day and note headers, calendar events, the empty text; plus the
 // list colour dot and the drag image.
@@ -568,3 +569,4 @@ enum PlannerDragImage {
         }
     }
 }
+#endif

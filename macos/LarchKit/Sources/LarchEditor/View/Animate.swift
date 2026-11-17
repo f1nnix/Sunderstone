@@ -1,3 +1,4 @@
+#if os(macOS)
 // Animations that respect the accessibility display options
 // (docs/design-crest.md §3.9): under Reduce Motion nothing moves or
 // scales — callers drop the movement and keep at most a short cross-fade.
@@ -28,3 +29,4 @@ public enum Animate {
     /// The "snappy" curve for things that appear (quick start, soft end).
     public static let appear = CAMediaTimingFunctionName.easeOut
 }
+#endif

@@ -210,12 +210,14 @@ func writeAtomic(_ url: URL, _ text: String) throws {
 
 /// Where plugin logs go.
 public enum PluginLogs {
-    /// `~/Library/Logs/Larch/Plugins`, or a temporary folder for scripted
-    /// runs (`SupportFolder.ephemeral`), which leave the user's logs alone.
+    /// `~/Library/Logs/Larch/Plugins` (in the app's container on iOS), or a
+    /// temporary folder for scripted runs (`SupportFolder.ephemeral`), which
+    /// leave the user's logs alone.
     public static func defaultFolder(ephemeral: Bool) -> URL {
         if ephemeral {
             return FileManager.default.temporaryDirectory.appending(path: "larch-plugin-logs", directoryHint: .isDirectory)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Larch/Plugins", directoryHint: .isDirectory)
+        return FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appending(path: "Logs/Larch/Plugins", directoryHint: .isDirectory)
     }
 }

@@ -1,3 +1,4 @@
+#if os(macOS)
 // The app's side of the App Intents (LarchIntents): readiness, the command
 // list, running a command. PROTOTYPE (branch intents-prototype).
 
@@ -34,3 +35,4 @@ final class AppIntentHost: LarchIntentHost {
         AppServices.shared.main?.vault?.root.path(percentEncoded: false) ?? AppServices.shared.settings.vault
     }
 }
+#endif

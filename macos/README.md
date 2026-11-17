@@ -23,6 +23,8 @@ the Xcode project only wraps it into the app.
 
 ```sh
 cd LarchKit && swift test          # unit tests of every module
+# the same on iOS (LarchUI and the editor's AppKit view build empty there):
+cd LarchKit && xcodebuild test -scheme LarchKit-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
 ```
 
 Editor behaviour with real key presses (the app runs from the default

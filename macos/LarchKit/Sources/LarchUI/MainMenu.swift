@@ -1,3 +1,4 @@
+#if os(macOS)
 // The menu bar, built from the command registry: titles from the commands,
 // key equivalents from their first active shortcut.
 
@@ -188,3 +189,4 @@ enum MainMenu {
         return top
     }
 }
+#endif

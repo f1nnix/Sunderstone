@@ -1,3 +1,4 @@
+#if os(macOS)
 // The editor: an NSScrollView with the note's text view and its inline
 // title, the parsed document, Live Preview styling, disk sync and autosave.
 
@@ -906,3 +907,4 @@ extension StyleInput {
         return s
     }
 }
+#endif

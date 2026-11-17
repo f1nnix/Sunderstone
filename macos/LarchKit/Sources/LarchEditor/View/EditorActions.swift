@@ -1,3 +1,4 @@
+#if os(macOS)
 // Menu and shortcut actions of the editor, sent down the responder chain.
 // Undo, clipboard, find, speech, case changes and the character palette are
 // NSTextView's own.
@@ -65,3 +66,4 @@ extension EditorTextView {
         return super.validateUserInterfaceItem(item)
     }
 }
+#endif

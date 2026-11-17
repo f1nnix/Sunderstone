@@ -1,7 +1,10 @@
 // swift-tools-version: 6.2
-// Larch for macOS: everything but the app bundle lives here, so it builds and
-// tests with `swift build` / `swift test`. The Xcode project only wraps
-// LarchUI into Larch.app.
+// Larch: everything but the app bundles lives here, so it builds and tests
+// with `swift build` / `swift test` (macOS) and `xcodebuild test` on an iOS
+// simulator. The Xcode project only wraps LarchUI into Larch.app.
+//
+// On iOS, LarchUI and the AppKit half of LarchEditor (EditorController,
+// View/) build empty (`#if os(macOS)`) until their UIKit counterparts exist.
 import PackageDescription
 
 let strict: [SwiftSetting] = [
@@ -11,7 +14,7 @@ let strict: [SwiftSetting] = [
 
 let package = Package(
     name: "LarchKit",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .library(name: "LarchUI", targets: ["LarchUI"]),
         .library(name: "LarchIntents", targets: ["LarchIntents"]),
@@ -25,7 +28,7 @@ let package = Package(
         .target(name: "LarchCore", dependencies: ["LarchMarkdown"], swiftSettings: strict),
         // Spacing, radii, opacities and motion shared by the macOS and iOS interfaces.
         .target(name: "LarchDesign", swiftSettings: strict),
-        // The TextKit 1 editor.
+        // The TextKit 1 editor: Core/ on every platform, the AppKit view on macOS.
         .target(name: "LarchEditor", dependencies: ["LarchCore", "LarchMarkdown", "LarchHighlight", "LarchDataview", "LarchDesign"], swiftSettings: strict),
         // Tasks ↔ Reminders.
         .target(name: "LarchSync", dependencies: ["LarchCore", "LarchMarkdown"], swiftSettings: strict),
@@ -35,7 +38,7 @@ let package = Package(
         .target(name: "LarchDataview", dependencies: ["LarchCore", "LarchMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
         // App Intents: Larch's actions for Shortcuts, Spotlight and Siri (macOS now, iOS later).
         .target(name: "LarchIntents", swiftSettings: strict),
-        // Windows, sidebar, palette, planner, settings, menus.
+        // Windows, sidebar, palette, planner, settings, menus (macOS).
         .target(name: "LarchUI", dependencies: ["LarchCore", "LarchMarkdown", "LarchEditor", "LarchSync", "LarchPlugins", "LarchDataview", "LarchIntents", "LarchDesign"], swiftSettings: strict),
         .testTarget(name: "LarchMarkdownTests", dependencies: ["LarchMarkdown"]),
         .testTarget(name: "LarchHighlightTests", dependencies: ["LarchHighlight"]),

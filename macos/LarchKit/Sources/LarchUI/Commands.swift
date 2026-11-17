@@ -1,3 +1,4 @@
+#if os(macOS)
 // The command registry: everything a user can run from the palette, find in
 // a menu or bind to a key, under a stable id (`format.bold`, `go.back`,
 // `daily-notes.today`). Built-in commands are AppKit actions sent down the
@@ -532,3 +533,4 @@ extension KeyStroke {
         return out
     }
 }
+#endif

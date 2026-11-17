@@ -177,7 +177,7 @@ import Testing
     let started = ContinuousClock.now
     var out = await runner.run(note, .js, "while (true) {}")
     #expect(paragraphs(out) == ["ERROR Stopped: the code ran for more than 1 seconds"], "\(out)")
-    #expect(ContinuousClock.now - started < .seconds(3))
+    #expect(ContinuousClock.now - started < .seconds(3 * timeScale))
     // The context still works after that.
     out = await runner.run(note, .js, "dv.paragraph(dv.current().file.name)")
     #expect(paragraphs(out) == ["Bank"])

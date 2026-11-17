@@ -1,3 +1,4 @@
+#if os(macOS)
 // `--script "cmd;cmd;…"`: drive the app for tests and screenshots. Scripted
 // runs are ephemeral: they never save settings, state or shortcuts, and
 // never touch Reminders or Calendar.
@@ -448,3 +449,4 @@ enum MousePoster {
 func sidebarRow(_ ov: NSOutlineView, _ name: String) -> Int? {
     (0..<ov.numberOfRows).first { (ov.item(atRow: $0) as? SidebarItem)?.name == name }
 }
+#endif

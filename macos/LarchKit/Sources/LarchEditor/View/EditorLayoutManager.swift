@@ -1,3 +1,4 @@
+#if os(macOS)
 // TextKit 1 layout for Live Preview, driven by the styler's attributes:
 //
 // * hidden marks get `.null` glyphs; a replacement's first character becomes
@@ -612,3 +613,4 @@ extension NSImage {
         return img
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 // The main window's layout, as in the Rust app (docs/spec-app.md §1.6, §2.1):
 // the sidebar's glass fills the window, the sidebar sits on it, and the note
 // (or the planner) is a rounded card inset 6 pt from the window's edges and
@@ -233,3 +234,4 @@ enum VaultColor: String, CaseIterable, Identifiable {
         return p
     }
 }
+#endif

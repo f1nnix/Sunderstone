@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import LarchMarkdown
 import LarchSync
@@ -596,3 +597,4 @@ private func applied(_ changes: PlannerRowChanges, _ old: [PlannerRow], _ new: [
     // Nothing left.
     #expect(PlannerKeyboard.neighbor(of: PlannerSelection(column: .days, key: b), from: new, in: snapshot([])) == nil)
 }
+#endif

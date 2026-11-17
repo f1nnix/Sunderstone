@@ -1,3 +1,4 @@
+#if os(macOS)
 // The editor's own text attributes. The styler sets them on the text
 // storage from the parsed document; the layout manager reads them to hide
 // marks, draw replacements and decorations, and size lines.
@@ -154,3 +155,4 @@ public final class BlockDecor: NSObject, @unchecked Sendable {
         self.kind = kind
     }
 }
+#endif

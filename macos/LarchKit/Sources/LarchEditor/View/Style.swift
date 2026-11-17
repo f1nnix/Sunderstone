@@ -1,3 +1,4 @@
+#if os(macOS)
 // Typography, colours and geometry of the editor (docs/spec-editor.md §2.2–2.4).
 // Sizes scale with the text zoom; fixed paddings and indents do not.
 
@@ -170,3 +171,4 @@ public func defaultCalloutTitle(_ type: String) -> String {
     guard let i = type.firstIndex(where: { $0.isASCII && $0.isLetter }) else { return type }
     return type.replacingCharacters(in: i...i, with: type[i].uppercased())
 }
+#endif

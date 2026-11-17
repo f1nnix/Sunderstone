@@ -1,3 +1,4 @@
+#if os(macOS)
 // The editor's NSTextView: native text input, selection, scrolling and find,
 // with Larch's editing rules on top (docs/spec-editor.md §3–4).
 
@@ -722,3 +723,4 @@ extension NSWindow {
         }
     }
 }
+#endif

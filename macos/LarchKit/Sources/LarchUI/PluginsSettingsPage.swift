@@ -1,3 +1,4 @@
+#if os(macOS)
 // Settings ▸ Plugins (docs/spec-app.md §8.6–8.7).
 
 import AppKit
@@ -159,3 +160,4 @@ struct SettingRow: View {
         if let d = setting.description { Text(d) }
     }
 }
+#endif

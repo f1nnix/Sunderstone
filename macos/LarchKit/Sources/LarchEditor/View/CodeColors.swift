@@ -1,3 +1,4 @@
+#if os(macOS)
 // Syntax colours of code blocks: Xcode's "Default (Light)" and
 // "Default (Dark)" themes, as the Rust editor uses them.
 
@@ -31,3 +32,4 @@ public enum CodeColors {
         .labelColor
     }
 }
+#endif

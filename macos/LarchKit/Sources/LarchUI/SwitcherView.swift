@@ -1,3 +1,4 @@
+#if os(macOS)
 // The floating search panel shared by Quick Open (⌘O), the Command Palette
 // (⌘P) and plugins' pick / prompt (docs/spec-app.md §2.7).
 
@@ -505,3 +506,4 @@ extension NSLayoutConstraint {
         return self
     }
 }
+#endif

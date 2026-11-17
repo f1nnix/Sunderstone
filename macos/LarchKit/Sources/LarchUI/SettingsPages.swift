@@ -1,3 +1,4 @@
+#if os(macOS)
 // The Settings pages, in SwiftUI forms (docs/spec-app.md §4.4, §5.4).
 
 public import AppKit
@@ -410,3 +411,4 @@ struct SearchField: NSViewRepresentable {
         @objc func changed(_ sender: NSSearchField) { text.wrappedValue = sender.stringValue }
     }
 }
+#endif

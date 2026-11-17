@@ -382,7 +382,7 @@ struct Rig {
     }
 
     /// Wait for a notice that satisfies `match`.
-    func notice(_ match: (String) -> Bool = { _ in true }, timeout: Double = 5) async -> String? {
+    func notice(_ match: (String) -> Bool = { _ in true }, timeout: Double = 5 * timeScale) async -> String? {
         _ = await until(timeout: timeout) { app.notices.contains(where: match) }
         return app.notices.first(where: match)
     }

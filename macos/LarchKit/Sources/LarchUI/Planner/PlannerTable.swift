@@ -1,3 +1,4 @@
+#if os(macOS)
 // The planner's two lists: an NSTableView each (Unplanned, Days), with the
 // selection model in the controller (one selected task across both), drag
 // and drop between them, and the context menu.
@@ -391,3 +392,4 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
 }
+#endif

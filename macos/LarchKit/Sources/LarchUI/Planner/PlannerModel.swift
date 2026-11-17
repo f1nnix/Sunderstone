@@ -1,3 +1,4 @@
+#if os(macOS)
 // The planner's logic without views (docs/spec-app.md §6, Rust src/planner.rs):
 // what the two columns show and in what order, how the keyboard moves the
 // selection, the context menu's day choices, the status line, and the date
@@ -866,3 +867,4 @@ enum PlannerDates {
             .map(\.element)
     }
 }
+#endif

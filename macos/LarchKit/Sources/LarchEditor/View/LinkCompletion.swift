@@ -1,3 +1,4 @@
+#if os(macOS)
 // Wiki-link completion (docs/spec-editor.md §6.3): typing after `[[` lists
 // up to 8 notes under the caret; ↑/↓ choose, ↩ or ⇥ accept, ⎋ closes.
 
@@ -232,3 +233,4 @@ public final class MenuSelectionRowView: NSTableRowView {
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }
+#endif

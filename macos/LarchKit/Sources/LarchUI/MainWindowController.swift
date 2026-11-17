@@ -1,3 +1,4 @@
+#if os(macOS)
 // The main window: the vault's sidebar and the note (or the planner), and
 // everything that happens to the vault (docs/spec-app.md §2).
 
@@ -19,7 +20,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     public private(set) var vault: Vault?
     public private(set) var index: VaultIndex?
-    var watcher: VaultWatcher?
+    var watcher: (any VaultMonitor)?
     var pollTimer: Timer?
     var tick = 0
     var rescanRunning = false
@@ -256,7 +257,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     func startWatching() {
         watcher = nil
         guard let root = vault?.root else { return }
-        watcher = VaultWatcher(root: root) { [weak self] signals in self?.onSignals(signals) }
+        watcher = VaultMonitors.start(root: root) { [weak self] signals in self?.onSignals(signals) }
         if watcher == nil { NSLog("larch: can't watch %@; relying on polling", root.path(percentEncoded: false)) }
     }
 
@@ -705,3 +706,4 @@ struct MoveError: LocalizedError {
     init(_ m: String) { message = m }
     var errorDescription: String? { message }
 }
+#endif

@@ -63,3 +63,12 @@ func shortDate(_ day: Int, _ month: String, _ year: Int) -> String {
     let now = Calendar.current.component(.year, from: Date())
     return now == year ? "\(day) \(month)" : "\(day) \(month) \(year)"
 }
+
+/// How much longer waits may take: on the iOS simulator JavaScriptCore's
+/// watchdog fires seconds after a time limit, not tenths, and code stuck
+/// until then slows the tests running beside it.
+#if os(iOS)
+let timeScale: Double = 4
+#else
+let timeScale: Double = 1
+#endif

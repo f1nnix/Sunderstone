@@ -1,3 +1,4 @@
+#if os(macOS)
 // The content area: the note (or the planner), empty states, notices and
 // the Quick Open / Command Palette panel.
 
@@ -196,3 +197,4 @@ struct EmptyStateView: View {
         }
     }
 }
+#endif

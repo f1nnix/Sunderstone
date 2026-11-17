@@ -1,3 +1,4 @@
+#if os(macOS)
 // App-wide state and the glue between the window, settings, the sync and
 // plugins.
 
@@ -136,3 +137,4 @@ public final class AppServices {
     func noteOpened(_ url: URL) { onNoteOpened.forEach { $0(url) } }
     func windowFocused() { onWindowFocused.forEach { $0() } }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreServices
 import Foundation
 import Testing
@@ -36,3 +37,4 @@ import Testing
 private final class Box {
     var signals: [VaultSignal] = []
 }
+#endif

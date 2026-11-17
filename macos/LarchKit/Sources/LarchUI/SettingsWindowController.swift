@@ -1,3 +1,4 @@
+#if os(macOS)
 // Larch ▸ Settings… (⌘,): General, Appearance, Editor, Tasks, Keyboard,
 // Plugins (docs/spec-app.md §4.4).
 //
@@ -75,3 +76,4 @@ final class SettingsTabViewController: NSTabViewController {
 private extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
+#endif

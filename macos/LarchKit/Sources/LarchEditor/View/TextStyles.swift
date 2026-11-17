@@ -1,3 +1,4 @@
+#if os(macOS)
 // The system's text styles (the macOS type ramp), with a weight where the
 // design calls for one — so chrome text follows the system, not constants.
 
@@ -12,3 +13,4 @@ extension NSFont {
         return .systemFont(ofSize: base.pointSize, weight: weight)
     }
 }
+#endif

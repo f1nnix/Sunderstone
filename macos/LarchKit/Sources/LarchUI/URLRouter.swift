@@ -1,3 +1,4 @@
+#if os(macOS)
 // larch:// links (and safire:// ones from before the rename): plugin
 // handlers and tasks (docs/spec-app.md §1.5).
 
@@ -32,3 +33,4 @@ public final class URLRouter {
         return id
     }
 }
+#endif

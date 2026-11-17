@@ -38,7 +38,7 @@ final class Outbox: @unchecked Sendable {
 
     func push(_ m: FromHost) { lock.withLock { items.append(m) } }
 
-    func next(timeout: Double = 5) async throws -> FromHost {
+    func next(timeout: Double = 5 * timeScale) async throws -> FromHost {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let m = lock.withLock({ items.isEmpty ? nil : items.removeFirst() }) { return m }
@@ -48,13 +48,13 @@ final class Outbox: @unchecked Sendable {
     }
 
     /// The next request (method and args), failing on anything else.
-    func request(timeout: Double = 5) async throws -> (call: UInt64, method: String, args: JSONValue) {
+    func request(timeout: Double = 5 * timeScale) async throws -> (call: UInt64, method: String, args: JSONValue) {
         let m = try await next(timeout: timeout)
         guard case .request(_, let call, let method, let args) = m else { throw TestFailure("expected a request, got \(m)") }
         return (call, method, args)
     }
 
-    func status(timeout: Double = 5) async throws -> HostStatus {
+    func status(timeout: Double = 5 * timeScale) async throws -> HostStatus {
         let m = try await next(timeout: timeout)
         guard case .status(_, let status) = m else { throw TestFailure("expected a status, got \(m)") }
         return status
@@ -94,7 +94,7 @@ struct HostHarness {
 
 /// Wait (on the main actor, letting the main queue run) until `condition` holds.
 @MainActor
-func until(timeout: Double = 5, _ condition: () -> Bool) async -> Bool {
+func until(timeout: Double = 5 * timeScale, _ condition: () -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() { return true }
@@ -118,3 +118,12 @@ func plugin(_ body: String, imports: String = "Plugin") -> String {
     };
     """
 }
+
+/// How much longer waits may take: on the iOS simulator JavaScriptCore's
+/// watchdog fires seconds after a time limit, not tenths, and code stuck
+/// until then slows the tests running beside it.
+#if os(iOS)
+let timeScale: Double = 4
+#else
+let timeScale: Double = 1
+#endif

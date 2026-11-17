@@ -1,3 +1,4 @@
+#if os(macOS)
 // The vault's folders and notes in a source list (docs/spec-app.md §3.2).
 //
 // The tree is the user's: a click only selects (a folder or a note), a
@@ -379,3 +380,4 @@ final class SidebarOutlineView: NSOutlineView {
         }
     }
 }
+#endif

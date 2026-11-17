@@ -1,4 +1,6 @@
-// Watching the vault folder for changes made by other programs.
+#if os(macOS)
+// Watching the vault folder for changes made by other programs, with
+// FSEvents (macOS; see VaultMonitor.swift for the protocol and iOS).
 //
 // The watcher only says *that* something changed. The workspace then looks
 // at the disk itself (rescans the tree, compares the open note's stamp), so
@@ -7,17 +9,10 @@
 public import Foundation
 import CoreServices
 
-public enum VaultSignal: Equatable, Sendable {
-    /// Something changed. `structure` is set when files or folders may have
-    /// been created, removed or renamed, so the tree must be rescanned.
-    case changed(structure: Bool)
-    /// The watcher lost track of events (overflow, error): resync everything.
-    case resync
-}
-
-/// An FSEvents stream over the vault. Signals arrive on the main queue in
-/// batches, after a burst of events (a save, a git checkout) settles.
-public final class VaultWatcher: @unchecked Sendable {
+/// An FSEvents stream over the vault (macOS). Signals arrive on the main
+/// queue in batches, after a burst of events (a save, a git checkout)
+/// settles.
+public final class VaultWatcher: VaultMonitor, @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let root: String
     private let handler: @MainActor ([VaultSignal]) -> Void
@@ -76,7 +71,7 @@ public final class VaultWatcher: @unchecked Sendable {
         }
         // Hidden folders (.git, .obsidian, .trash, our own temp files) are
         // not shown and can be very noisy.
-        if isHiddenPath(path, root: root) { return nil }
+        if VaultMonitors.isHiddenPath(path, root: root) { return nil }
         let structural = kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
         let content = kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemXattrMod
             | kFSEventStreamEventFlagItemChangeOwner | kFSEventStreamEventFlagItemFinderInfoMod
@@ -85,10 +80,5 @@ public final class VaultWatcher: @unchecked Sendable {
         // Unknown kinds: assume the worst.
         return .changed(structure: true)
     }
-
-    static func isHiddenPath(_ path: String, root: String) -> Bool {
-        let base = root.hasSuffix("/") ? root : root + "/"
-        guard path.hasPrefix(base) else { return false }
-        return path.dropFirst(base.count).split(separator: "/").contains { $0.hasPrefix(".") }
-    }
 }
+#endif
