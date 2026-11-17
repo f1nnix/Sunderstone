@@ -241,3 +241,11 @@ func sampleVault() -> [(path: String, text: String)] {
     }
     return out.sorted { $0.0 < $1.0 }
 }
+
+/// How much longer timed work may take: the iOS simulator's debug builds,
+/// beside the other tests, parse several times slower than macOS.
+#if os(iOS)
+let timeScale: Double = 4
+#else
+let timeScale: Double = 1
+#endif

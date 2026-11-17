@@ -86,9 +86,11 @@ private func vault(_ name: String, _ text: String = "- [ ] Pay rent 📅 2026-11
     defer { e.stop() }
     e.configure(vault: root, enabled: false)
     e.configure(vault: nil, enabled: true)
+    // Once the engine has taken both in (its own thread, maybe late under
+    // load), nothing has asked Reminders anything.
+    #expect(await eventually { e.state.enabled && e.state.access == nil })
     try await Task.sleep(for: .milliseconds(300))
     #expect(fake.calls == 0)
-    #expect(e.state.enabled && e.state.access == nil)
 }
 
 @Test func accessIsAskedForOnceThenOnRequest() async throws {
@@ -175,7 +177,7 @@ private func vault(_ name: String, _ text: String = "- [ ] Pay rent 📅 2026-11
     #expect(await eventually { FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) })
     e.configure(vault: other, enabled: true)
     #expect(await eventually { fake.items.count == 2 && e.state.linked == 1 })
-    #expect(try FileManager.default.contentsOfDirectory(atPath: db.path(percentEncoded: false)).count == 2)
+    #expect(await eventually { (try? FileManager.default.contentsOfDirectory(atPath: db.path(percentEncoded: false)).count) == 2 })
 }
 
 @Test func calendarEventsAskForAccessWhenTold() async {

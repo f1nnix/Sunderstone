@@ -207,6 +207,6 @@ private func randomDoc(_ rng: inout Rng, _ max: Int) -> String {
     let elapsed = ContinuousClock.now - t0
     #expect(d.lines.count == 20_000)
     print("parse: 20000 lines, \(units.count / 1024) K UTF-16 units in \(elapsed)")
-    #expect(elapsed < .seconds(2), "parse too slow: \(elapsed)")
+    #expect(elapsed < .seconds(2 * timeScale), "parse too slow: \(elapsed)")
     #expect(invariantViolation(text, d) == nil)
 }
