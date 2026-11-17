@@ -121,7 +121,7 @@ extension MobileEditorController {
     }
 
     /// The command's first shortcut, as menus show it (`⇧⌘X`).
-    func shortcut(_ id: String) -> String? {
+    public func shortcut(_ id: String) -> String? {
         bindings.first { $0.command == id }.flatMap { KeyStroke(parsing: $0.keys)?.display }
     }
 }

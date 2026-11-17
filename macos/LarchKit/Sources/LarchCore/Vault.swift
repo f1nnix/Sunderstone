@@ -276,8 +276,28 @@ public struct Vault: Sendable {
         return target
     }
 
+    /// Move a note or folder to the Trash; where the volume has none (On
+    /// My iPhone, some file providers), to the vault's own `.trash` folder,
+    /// as Obsidian does.
     public func trash(_ url: URL) throws {
-        try Disk.moveToTrash(url)
+        do {
+            try Disk.moveToTrash(url)
+        } catch {
+            try moveToVaultTrash(url)
+        }
+    }
+
+    /// `.trash` in the vault (hidden, so not listed), the name numbered when
+    /// taken. Returns where the item went.
+    @discardableResult
+    func moveToVaultTrash(_ url: URL) throws -> URL {
+        let dir = root.appending(path: ".trash", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let ext = url.pathExtension
+        let base = ext.isEmpty ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        let target = uniqueURL(in: dir, base: base, ext: ext.isEmpty ? nil : ext)
+        try FileManager.default.moveItem(at: url, to: target)
+        return target
     }
 
     /// Rewrite `[[old]]`-style links in every note after a rename.

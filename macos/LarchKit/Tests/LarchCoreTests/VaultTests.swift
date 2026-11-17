@@ -126,3 +126,47 @@ private func makeVault(_ name: String, _ files: [String: String]) -> URL {
     #expect(Vault.configFolder(both).lastPathComponent == ".larch")
     for v in [fresh, old, both] { try? FileManager.default.removeItem(at: v) }
 }
+
+@Test func theVaultsOwnTrashTakesWhatTheSystemCant() throws {
+    let root = makeVault("vaulttrash", ["Note.md": "x", "Folder/Inner.md": "y"])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (vault, _) = try Vault.open(root)
+    let first = try vault.moveToVaultTrash(root.appending(path: "Note.md"))
+    #expect(first.path(percentEncoded: false).hasSuffix("/.trash/Note.md"))
+    // A second note of the same name is numbered, and folders go whole.
+    try Data("z".utf8).write(to: root.appending(path: "Note.md"))
+    let second = try vault.moveToVaultTrash(root.appending(path: "Note.md"))
+    #expect(second.lastPathComponent != "Note.md" && second.pathExtension == "md")
+    let folder = try vault.moveToVaultTrash(root.appending(path: "Folder", directoryHint: .isDirectory))
+    #expect(FileManager.default.fileExists(atPath: folder.appending(path: "Inner.md").path(percentEncoded: false)))
+    // `.trash` is hidden: the vault doesn't list it.
+    let (tree, index) = try Vault.scan(root)
+    #expect(tree.isEmpty && index.notes.isEmpty)
+}
+
+@Test func noteHistoryGoesBackAndForward() {
+    let a = URL(filePath: "/v/a.md"), b = URL(filePath: "/v/b.md"), c = URL(filePath: "/v/F/c.md")
+    var h = NoteHistory()
+    h.record(a); h.record(b); h.record(c)
+    #expect(h.step(-1, exists: { _ in true }) == b)
+    #expect(h.canStep(1, exists: { _ in true }))
+    // Opening another note drops what was ahead.
+    h.record(a)
+    #expect(h.urls == [a, b, a])
+    #expect(!h.canStep(1, exists: { _ in true }))
+    // Gone notes are skipped; a moved folder takes its notes along.
+    #expect(h.step(-1, exists: { $0 != b }) == a && h.index == 0)
+    h.record(c)
+    h.remap(from: URL(filePath: "/v/F"), to: URL(filePath: "/v/G"))
+    #expect(h.current == URL(filePath: "/v/G/c.md"))
+    h.remove(URL(filePath: "/v/G"))
+    #expect(h.current == a)
+}
+
+@Test func paletteRankingPutsRecentAndBetterMatchesFirst() {
+    let items = AppCommands.all
+    let none = rankCommands(items, query: "", recent: ["go.back"], id: \.id, name: \.name, title: \.title)
+    #expect(none.first?.id == "go.back")
+    let q = rankCommands(items, query: "new f", recent: [], id: \.id, name: \.name, title: \.title)
+    #expect(q.first?.id == "file.new-folder")
+}

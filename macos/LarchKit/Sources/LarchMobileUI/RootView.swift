@@ -1,16 +1,20 @@
 #if os(iOS)
 // The iOS app's window: the vault picker, or the vault's notes and the open
-// note in the Live Preview editor; the note's title renames it.
+// note in the Live Preview editor. The list searches (Quick Open by touch),
+// makes notes and folders, renames, shares and trashes them; the note's
+// title renames it and finds in it; Commands opens the palette.
 
 public import SwiftUI
 import LarchCore
 import LarchEditor
 
 public struct RootView: View {
-    @State private var model = MobileVault()
+    let workspace: MobileWorkspace
     @Environment(\.scenePhase) private var phase
 
-    public init() {}
+    public init(workspace: MobileWorkspace) {
+        self.workspace = workspace
+    }
 
     /// `--script FILE` (and `--vault FOLDER`): run editor scenarios and quit.
     static func argument(_ name: String) -> String? {
@@ -20,11 +24,12 @@ public struct RootView: View {
     }
 
     public var body: some View {
+        let model = workspace.vault
         Group {
             if let script = Self.argument("--script") {
                 ScenarioHost(path: script, vault: Self.argument("--vault"))
             } else if let vault = model.vault {
-                NotesView(model: model, vault: vault)
+                NotesView(workspace: workspace, vault: vault)
             } else {
                 VaultPicker(model: model)
             }
@@ -78,46 +83,22 @@ struct VaultPicker: View {
 }
 
 struct NotesView: View {
-    let model: MobileVault
+    @Bindable var workspace: MobileWorkspace
     let vault: Vault
-    /// `--open NOTE` (relative to the vault) opens a note at launch.
-    @State private var selection: URL?
-    /// The one editor, kept across notes (a rename saves it first).
-    @State private var editor = MobileEditorController()
-    @State private var editing = false
+    @State private var query = ""
+    @State private var searching = false
+    @State private var newName = ""
+
+    var editor: MobileEditorController { workspace.editor }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
-                OutlineGroup(vault.tree, children: \.childrenIfFolder) { node in
-                    if node.isFolder {
-                        Label(node.name, systemImage: "folder")
-                    } else {
-                        Text(node.name).tag(node.url)
-                    }
-                }
-            }
-            .navigationTitle(vault.name)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Other Vault…", systemImage: "folder") { model.close() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                }
-            }
-            .refreshable { await model.rescan() }
-            .task {
-                if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
-                    selection = vault.root.appending(path: CommandLine.arguments[i + 1])
-                }
-            }
+            sidebar
         } detail: {
-            if let selection {
-                NoteEditor(editor: editor, url: selection, index: model.index, generation: model.generation) { kind in
+            if let selection = workspace.selection {
+                NoteEditor(editor: editor, url: selection, index: workspace.vault.index, generation: workspace.vault.generation) { kind in
                     // A note link opens the note; other files come later.
-                    if case let .note(target) = kind, let url = model.index?.resolveNote(target) { self.selection = url }
+                    if case let .note(target) = kind, let url = workspace.vault.index?.resolveNote(target) { workspace.open(url) }
                 }
                 .navigationTitle(title(selection))
                 .navigationBarTitleDisplayMode(.inline)
@@ -125,35 +106,128 @@ struct NotesView: View {
                 .toolbarTitleMenu {
                     RenameButton()
                     Button("Find in Note") { editor.showFind() }
+                    Button("Move to Trash", role: .destructive) { workspace.trash(selection) }
                 }
                 .toolbar {
-                    if editing {
-                        ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button("Commands", systemImage: "command") { workspace.showPalette() }
+                        if workspace.editing {
                             Button("Done", systemImage: "checkmark") { editor.endEditing() }
+                                .buttonStyle(.glassProminent)
                         }
                     }
                 }
-                .onAppear { editor.onEditingChanged = { editing = $0 } }
                 .ignoresSafeArea(.container, edges: .bottom)
             } else {
-                ContentUnavailableView("No Note", systemImage: "doc.text", description: Text("Choose a note."))
+                ContentUnavailableView("No Note", systemImage: "doc.text", description: Text("Choose a note, or make one."))
             }
         }
-        .alert("Couldn’t Rename", isPresented: Binding { model.error != nil } set: { if !$0 { model.clearError() } }) {
+        .sheet(item: $workspace.sheet, onDismiss: workspace.sheetDismissed) { kind in
+            SwitcherSheet(workspace: workspace, kind: kind).id(kind)
+        }
+        .alert("Rename", isPresented: Binding { workspace.renaming != nil } set: { if !$0 { workspace.renaming = nil } }) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let url = workspace.renaming { workspace.rename(url, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        // A note opened from the search ends it (an open search would keep
+        // sheets such as the palette from showing).
+        .onChange(of: workspace.selection) { if workspace.selection != nil { searching = false } }
+        .onChange(of: workspace.renaming) { newName = workspace.renaming?.deletingPathExtension().lastPathComponent ?? "" }
+        .alert(workspace.vault.notice?.title ?? "", isPresented: Binding { workspace.vault.notice != nil } set: { if !$0 { workspace.vault.notice = nil } }) {
             Button("OK") {}
         } message: {
-            Text(model.error ?? "")
+            Text(workspace.vault.notice?.message ?? "")
         }
         .task {
+            if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
+                workspace.open(vault.root.appending(path: CommandLine.arguments[i + 1]))
+            }
             // Screenshots and checks: `--edit` puts the caret in the open note.
-            guard CommandLine.arguments.contains("--edit") else { return }
-            try? await Task.sleep(for: .milliseconds(900))
-            editor.textView?.becomeFirstResponder()
+            if CommandLine.arguments.contains("--edit") {
+                try? await Task.sleep(for: .milliseconds(900))
+                editor.textView?.becomeFirstResponder()
+            }
+            if let sheet = RootView.argument("--sheet").flatMap(MobileWorkspace.Sheet.init(rawValue:)) {
+                try? await Task.sleep(for: .milliseconds(600))
+                workspace.sheet = sheet
+            }
         }
     }
-}
 
-extension NotesView {
+    // MARK: The list
+
+    var sidebar: some View {
+        List(selection: $workspace.selection) {
+            if query.isEmpty {
+                OutlineGroup(vault.tree, children: \.childrenIfFolder) { node in
+                    if node.isFolder {
+                        Label(node.name, systemImage: "folder")
+                            .contextMenu { folderMenu(node.url) }
+                    } else {
+                        Text(node.name)
+                            .tag(node.url)
+                            .contextMenu { noteMenu(node.url) }
+                            .swipeActions { trashButton(node.url) }
+                    }
+                }
+            } else {
+                ForEach(workspace.searchNotes(query), id: \.url) { note in
+                    NoteRow(note: note)
+                        .tag(note.url)
+                        .contextMenu { noteMenu(note.url) }
+                        .swipeActions { trashButton(note.url) }
+                }
+            }
+        }
+        .searchable(text: $query, isPresented: $searching,
+                    placement: UIDevice.current.userInterfaceIdiom == .phone ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: "Notes")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .navigationTitle(vault.name)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New Folder", systemImage: "folder.badge.plus") { workspace.newFolder(in: vault.root) }
+                    Button("Commands", systemImage: "command") { workspace.showPalette() }
+                    Divider()
+                    Button("Other Vault…", systemImage: "folder") { workspace.selection = nil; workspace.vault.close() }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+            }
+            // On iPhone the search sits by New Note at the bottom, as in Notes;
+            // on iPad it stays at the top of the list.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                Button("New Note", systemImage: "square.and.pencil") { workspace.newNote() }
+            }
+        }
+        .refreshable { await workspace.vault.rescan() }
+    }
+
+    @ViewBuilder func noteMenu(_ url: URL) -> some View {
+        Button("Rename…", systemImage: "pencil") { workspace.renaming = url }
+        ShareLink(item: url)
+        Divider()
+        trashButton(url)
+    }
+
+    @ViewBuilder func folderMenu(_ url: URL) -> some View {
+        Button("New Note", systemImage: "square.and.pencil") { workspace.newNote(in: url) }
+        Button("New Folder", systemImage: "folder.badge.plus") { workspace.newFolder(in: url) }
+        Divider()
+        Button("Rename…", systemImage: "pencil") { workspace.renaming = url }
+        trashButton(url)
+    }
+
+    func trashButton(_ url: URL) -> some View {
+        Button("Move to Trash", systemImage: "trash", role: .destructive) { workspace.trash(url) }
+    }
+
     /// The note's name, which renames the file when edited (the title menu's
     /// Rename).
     func title(_ url: URL) -> Binding<String> {
@@ -161,11 +235,8 @@ extension NotesView {
             url.deletingPathExtension().lastPathComponent
         } set: { name in
             // (SwiftUI may commit the same name twice: the second finds it done.)
-            guard let current = selection, name != current.deletingPathExtension().lastPathComponent else { return }
-            editor.saveNow()
-            guard let moved = model.rename(current, to: name) else { return }
-            editor.followMove(to: moved)
-            selection = moved
+            guard let current = workspace.selection else { return }
+            workspace.rename(current, to: name)
         }
     }
 }

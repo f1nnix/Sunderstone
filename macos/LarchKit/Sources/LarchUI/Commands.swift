@@ -309,6 +309,11 @@ public final class CommandRegistry {
             c.palette = !quiet
             out.append(c)
         }
+        /// A command both platforms have (LarchCore.AppCommands).
+        func shared(_ id: String, _ action: Selector, _ context: String? = nil, tag: Int = 0) {
+            guard let c = AppCommands.spec(id) else { return assertionFailure("no shared command \(id)") }
+            add(c.id, c.name, c.category, action, c.defaults, context, tag: tag)
+        }
         let ed = "Editor", find = "Editor || FindBar", pl = "PlannerList"
         add("app.about", "About Larch", "App", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         add("app.settings", "Settings…", "App", #selector((any AppActions).showSettings(_:)), ["cmd-,"])
@@ -316,18 +321,18 @@ public final class CommandRegistry {
         add("app.hide-others", "Hide Others", "App", #selector(NSApplication.hideOtherApplications(_:)), ["alt-cmd-h"])
         add("app.show-all", "Show All", "App", #selector(NSApplication.unhideAllApplications(_:)))
         add("app.quit", "Quit Larch", "App", #selector(NSApplication.terminate(_:)), ["cmd-q"])
-        add("file.new-note", "New Note", "File", #selector((any AppActions).newNote(_:)), ["cmd-n"])
-        add("file.new-folder", "New Folder", "File", #selector((any AppActions).newFolder(_:)), ["cmd-shift-n"])
-        add("file.open-note", "Open Note…", "File", #selector((any AppActions).openNote(_:)), ["cmd-o"])
-        add("file.command-palette", "Command Palette…", "File", #selector((any AppActions).showCommandPalette(_:)), ["cmd-p", "cmd-shift-p"])
+        shared("file.new-note", #selector((any AppActions).newNote(_:)))
+        shared("file.new-folder", #selector((any AppActions).newFolder(_:)))
+        shared("file.open-note", #selector((any AppActions).openNote(_:)))
+        shared("file.command-palette", #selector((any AppActions).showCommandPalette(_:)))
         add("file.open-folder", "Open Folder…", "File", #selector((any AppActions).openFolder(_:)), ["cmd-shift-o"])
         add("file.close-window", "Close Window", "File", #selector(NSWindow.performClose(_:)), ["cmd-w"])
         add("file.save", "Save", "File", #selector((any AppActions).saveNote(_:)), ["cmd-s"])
-        add("file.rename", "Rename…", "File", #selector((any AppActions).renameNote(_:)), ["f2"])
+        shared("file.rename", #selector((any AppActions).renameNote(_:)))
         add("file.mark-checklist", "Mark as Checklist", "File", #selector((any AppActions).toggleChecklistNote(_:)))
         add("file.reveal-in-finder", "Reveal in Finder", "File", #selector((any AppActions).revealInFinder(_:)))
         add("file.reveal-in-sidebar", "Reveal in Sidebar", "File", #selector((any AppActions).revealInSidebar(_:)), ["cmd-shift-j"])
-        add("file.move-to-trash", "Move to Trash", "File", #selector((any AppActions).moveNoteToTrash(_:)))
+        shared("file.move-to-trash", #selector((any AppActions).moveNoteToTrash(_:)))
         add("edit.undo", "Undo", "Edit", Selector(("undo:")), ["cmd-z"], ed)
         add("edit.redo", "Redo", "Edit", Selector(("redo:")), ["cmd-shift-z"], ed)
         add("edit.cut", "Cut", "Edit", #selector(NSText.cut(_:)), ["cmd-x"], ed)
@@ -336,7 +341,7 @@ public final class CommandRegistry {
         add("edit.paste-plain", "Paste and Match Style", "Edit", #selector(NSTextView.pasteAsPlainText(_:)), ["alt-cmd-shift-v"], ed)
         add("edit.delete", "Delete", "Edit", #selector(NSText.delete(_:)), [], ed)
         add("edit.select-all", "Select All", "Edit", #selector(NSText.selectAll(_:)), ["cmd-a"], ed)
-        add("edit.find", "Find…", "Edit", #selector(NSTextView.performTextFinderAction(_:)), ["cmd-f"], find, tag: FinderTag.show)
+        shared("edit.find", #selector(NSTextView.performTextFinderAction(_:)), find, tag: FinderTag.show)
         add("edit.find-replace", "Find and Replace…", "Edit", #selector(NSTextView.performTextFinderAction(_:)), ["alt-cmd-f"], find, tag: FinderTag.replace)
         add("edit.find-next", "Find Next", "Edit", #selector(NSTextView.performTextFinderAction(_:)), ["cmd-g"], find, tag: FinderTag.next)
         add("edit.find-previous", "Find Previous", "Edit", #selector(NSTextView.performTextFinderAction(_:)), ["cmd-shift-g"], find, tag: FinderTag.previous)
@@ -358,8 +363,8 @@ public final class CommandRegistry {
         add("view.zoom-in", "Zoom In", "View", #selector((any AppActions).zoomIn(_:)), ["cmd-+", "cmd-="])
         add("view.zoom-out", "Zoom Out", "View", #selector((any AppActions).zoomOut(_:)), ["cmd--"])
         add("view.full-screen", "Enter Full Screen", "View", #selector(NSWindow.toggleFullScreen(_:)), ["ctrl-cmd-f"])
-        add("go.back", "Back", "Go", #selector((any AppActions).goBack(_:)), ["cmd-["])
-        add("go.forward", "Forward", "Go", #selector((any AppActions).goForward(_:)), ["cmd-]"])
+        shared("go.back", #selector((any AppActions).goBack(_:)))
+        shared("go.forward", #selector((any AppActions).goForward(_:)))
         add("window.minimize", "Minimize", "Window", #selector(NSWindow.performMiniaturize(_:)), ["cmd-m"])
         add("window.zoom", "Zoom", "Window", #selector(NSWindow.performZoom(_:)))
         add("window.bring-all-to-front", "Bring All to Front", "Window", #selector(NSApplication.arrangeInFront(_:)))

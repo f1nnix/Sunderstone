@@ -29,8 +29,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     var state = AppState.load()
 
     // History (Back / Forward), in memory only.
-    var history: [URL] = []
-    var historyIndex = -1
+    var history = NoteHistory()
     var navigating = false
 
     public var onVaultChanged: ((Vault?) -> Void)?
@@ -152,8 +151,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     public func openVault(_ url: URL, note: URL? = nil) {
         guard let (v, idx) = try? Vault.open(url) else { return }
         editor.saveNow()
-        history = []
-        historyIndex = -1
+        history.clear()
         vault = v
         install(idx)
         window?.title = v.name
@@ -223,12 +221,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         refreshMenus()
     }
 
-    func recordHistory(_ url: URL) {
-        if historyIndex >= 0, historyIndex < history.count, history[historyIndex] == url { return }
-        history = Array(history.prefix(historyIndex + 1))
-        history.append(url)
-        historyIndex = history.count - 1
-    }
+    func recordHistory(_ url: URL) { history.record(url) }
 
     /// Open a wiki link or a Markdown link target: a note, an attachment in
     /// its default app, or a new note.
@@ -369,16 +362,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         }
     }
 
-    func remapHistory(from old: URL, to new: URL) {
-        let o = old.standardizedFileURL.path(percentEncoded: false)
-        let n = new.standardizedFileURL.path(percentEncoded: false)
-        history = history.map { u in
-            let p = u.standardizedFileURL.path(percentEncoded: false)
-            if p == o { return new }
-            if p.hasPrefix(o.hasSuffix("/") ? o : o + "/") { return URL(filePath: n + p.dropFirst(o.count)) }
-            return u
-        }
-    }
+    func remapHistory(from old: URL, to new: URL) { history.remap(from: old, to: new) }
 
     // MARK: - Files
 
@@ -490,11 +474,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             notice("Couldn’t move to the Trash: \(error.localizedDescription)")
             return
         }
-        history.removeAll { $0.path(percentEncoded: false) == p || $0.path(percentEncoded: false).hasPrefix(p + "/") }
-        historyIndex = history.count - 1
+        history.remove(url)
         rescanNow()
         if affectsOpen {
-            if let last = history.last {
+            if let last = history.current {
                 navigating = true
                 open(last, record: false)
                 navigating = false
@@ -595,17 +578,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     @objc public func goForward(_ sender: Any?) { step(1) }
 
     func step(_ d: Int) {
-        var i = historyIndex + d
-        while i >= 0, i < history.count {
-            if FileManager.default.fileExists(atPath: history[i].path(percentEncoded: false)) {
-                historyIndex = i
-                navigating = true
-                open(history[i], record: false)
-                navigating = false
-                return
-            }
-            i += d
-        }
+        guard let url = history.step(d) else { return }
+        navigating = true
+        open(url, record: false)
+        navigating = false
     }
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -614,9 +590,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             item.title = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
             return true
         case #selector(goBack(_:)):
-            return (0..<max(historyIndex, 0)).contains { FileManager.default.fileExists(atPath: history[$0].path(percentEncoded: false)) }
+            return history.canStep(-1)
         case #selector(goForward(_:)):
-            return historyIndex + 1 < history.count
+            return history.canStep(1)
         case #selector(toggleReadingView(_:)):
             item.state = editor.mode == .reading ? .on : .off
             return editor.url != nil

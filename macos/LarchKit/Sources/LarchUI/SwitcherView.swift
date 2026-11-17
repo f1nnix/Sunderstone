@@ -291,20 +291,9 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
             let registry = CommandRegistry.shared
             // The palette doesn't offer itself.
             let entries = registry.paletteEntries(from: origin).filter { $0.id != "file.command-palette" }
-            let recent = registry.recent
-            var scored: [(Int, Int, CommandRegistry.PaletteEntry)] = []
-            for (order, e) in entries.enumerated() {
-                let boost = recent.firstIndex(of: e.id).map { 1000 - 10 * $0 } ?? 0
-                if q.isEmpty {
-                    scored.append((boost, order, e))
-                } else if let s = [fuzzyScore(q, e.name).map { $0 + 10 }, fuzzyScore(q, e.title)].compactMap({ $0 }).max() {
-                    scored.append((s + boost / 20, order, e))
-                }
-            }
-            scored.sort { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }
-            rows = scored.enumerated().map { i, t in
-                let e = t.2
-                return Row(title: e.name, subtitle: e.category, detail: e.shortcut, run: { [weak self] in
+            let ranked = rankCommands(entries, query: q, recent: registry.recent, id: \.id, name: \.name, title: \.title)
+            rows = ranked.enumerated().map { i, e in
+                Row(title: e.name, subtitle: e.category, detail: e.shortcut, run: { [weak self] in
                     self?.workspace?.content.showPlanner(false)
                     CommandRegistry.shared.run(e.id, source: .palette)
                 }, index: i)

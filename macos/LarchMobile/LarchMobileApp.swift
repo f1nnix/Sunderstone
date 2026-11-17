@@ -5,9 +5,12 @@ import LarchMobileUI
 
 @main
 struct LarchMobileApp: App {
+    @State private var workspace = MobileWorkspace()
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(workspace: workspace)
         }
+        .commands { LarchCommands(workspace: workspace) }
     }
 }

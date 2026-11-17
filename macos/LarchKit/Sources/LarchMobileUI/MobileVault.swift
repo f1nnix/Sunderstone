@@ -14,6 +14,12 @@ public final class MobileVault {
     /// Bumped whenever `index` changes (views can tell without comparing).
     public private(set) var generation = 0
     public private(set) var error: String?
+    /// Something a file operation couldn't do, for an alert.
+    public struct Notice: Equatable {
+        public var title: String
+        public var message: String
+    }
+    public var notice: Notice?
     public private(set) var opening = false
     private var access: VaultAccess?
     private var monitor: (any VaultMonitor)?
@@ -82,24 +88,61 @@ public final class MobileVault {
     /// to it; the new URL, or nil with `error` set.
     public func rename(_ url: URL, to name: String) -> URL? {
         guard let vault, let index else { return nil }
+        let isFile = !url.hasDirectoryPath && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
         let oldStem = url.deletingPathExtension().lastPathComponent
         do {
             let target = try vault.rename(url, to: name)
             let newStem = target.deletingPathExtension().lastPathComponent
-            if newStem != oldStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
+            if isFile, newStem != oldStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
             Task { await rescan() }
             return target
         } catch Vault.RenameError.exists {
-            error = "A note called “\(name)” is already in this folder."
+            notice = Notice(title: "Couldn’t Rename", message: "“\(name)” is already in this folder.")
         } catch Vault.RenameError.emptyName {
-            error = nil
         } catch {
-            self.error = error.localizedDescription
+            notice = Notice(title: "Couldn’t Rename", message: error.localizedDescription)
         }
         return nil
     }
 
-    public func clearError() { error = nil }
+    /// A new empty note in `dir`, "Untitled" (numbered when taken).
+    public func createNote(in dir: URL) -> URL? {
+        guard let vault else { return nil }
+        do {
+            let url = try vault.createNote(in: dir, base: "Untitled")
+            Task { await rescan() }
+            return url
+        } catch {
+            notice = Notice(title: "Couldn’t Make a Note", message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// A new folder in `dir`, "Untitled folder" (numbered when taken).
+    public func createFolder(in dir: URL) -> URL? {
+        guard let vault else { return nil }
+        do {
+            let url = try vault.createFolder(in: dir)
+            Task { await rescan() }
+            return url
+        } catch {
+            notice = Notice(title: "Couldn’t Make a Folder", message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Move a note or folder to the Trash (Recently Deleted in Files).
+    public func trash(_ url: URL) -> Bool {
+        guard let vault else { return false }
+        do {
+            try vault.trash(url)
+            Task { await rescan() }
+            return true
+        } catch {
+            notice = Notice(title: "Couldn’t Move to the Trash", message: error.localizedDescription)
+            return false
+        }
+    }
 
     /// Forget the vault (back to the picker).
     public func close() {

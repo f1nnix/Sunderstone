@@ -37,7 +37,7 @@ final class PluginBridge: PluginHostApp {
             vaultRoot: main.vault?.root, vaultName: main.vault?.name ?? "",
             plannerVisible: main.content.isShowingPlanner,
             sidebarVisible: !(main.split.splitViewItems.first?.isCollapsed ?? false),
-            history: main.history, historyIndex: main.historyIndex)
+            history: main.history.urls, historyIndex: main.history.index)
     }
 
     var editorState: PluginEditorState {
