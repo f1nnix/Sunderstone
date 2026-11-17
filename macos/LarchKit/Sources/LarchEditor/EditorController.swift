@@ -27,23 +27,30 @@ public protocol EditorControllerDelegate: AnyObject {
 public enum EditorMode: Sendable { case editing, reading }
 
 @MainActor
-public final class EditorController: NSViewController, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate, NSTextFieldDelegate,
-    EditorTextViewDelegate, NoteTextHost {
+public final class EditorController: NSViewController, NSTextViewDelegate, NSTextFieldDelegate,
+    EditorTextViewDelegate, NoteTextHost, EditorSessionHost {
     public weak var delegate: (any EditorControllerDelegate)?
     public private(set) var scrollView: NSScrollView!
     public private(set) var textView: EditorTextView!
     public private(set) var titleField: NSTextField!
-    let storage = NSTextStorage()
-    let layout = EditorLayoutManager()
-    let container = EditorTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
+    /// The note's text, parse and styling (shared with the iOS editor).
+    let session = EditorSession()
+    var storage: NSTextStorage { session.storage }
+    var layout: EditorLayoutManager { session.layout }
+    var container: EditorTextContainer { session.container }
     var banner: GlassCapsule?
 
     /// The note's parse, kept in step with the text.
-    public private(set) var doc = Markdown.parse("")
-    var keys: [Int] = []
+    public var doc: Document { session.doc }
     /// Header offsets of callouts whose fold was flipped.
-    var folded = Set<Int>()
-    public var resolver: (any LinkResolver)?
+    var folded: Set<Int> {
+        get { session.folded }
+        set { session.folded = newValue }
+    }
+    public var resolver: (any LinkResolver)? {
+        get { session.resolver }
+        set { session.resolver = newValue }
+    }
     public var index: VaultIndex? { resolver as? VaultIndex }
     public var settings = Settings() {
         didSet { applySettings(old: oldValue) }
@@ -54,18 +61,13 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     public private(set) var version = 0
     var savedVersion = 0
     var saveTimer: Timer?
-    var restyling = false
-    var images = ImageCache()
+    var restyling: Bool { session.restyling }
 
     public override func loadView() {
-        storage.addLayoutManager(layout)
-        container.widthTracksTextView = false
-        container.lineFragmentPadding = 0
-        layout.addTextContainer(container)
+        session.host = self
         let tv = EditorTextView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), textContainer: container)
         tv.editor = self
         tv.delegate = self
-        storage.delegate = self
         tv.isRichText = false
         tv.importsGraphics = false
         tv.updateDragTypeRegistration()  // with the file types (EditorTextView.acceptableDragTypes)
@@ -96,9 +98,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         tv.markedTextAttributes = [:]
         tv.displaysLinkToolTips = false
         tv.typingAttributes = baseTypingAttributes
-        layout.image = { [weak self] url in self?.images.image(url) }
         tv.linkCompletion.provider = { [weak self] q in self?.index?.complete(q, limit: 8) ?? [] }
-        images.onLoad = { [weak self] _ in self?.restyleAll() }
 
         let sv = EditorScrollView()
         sv.documentView = tv
@@ -143,11 +143,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     }
 
     var baseTypingAttributes: [NSAttributedString.Key: Any] {
-        let st = textView?.style ?? EditorStyle()
-        let ps = NSMutableParagraphStyle()
-        ps.minimumLineHeight = st.lineHeight
-        ps.maximumLineHeight = st.lineHeight
-        return [.font: st.bodyFont, .foregroundColor: NSColor.textColor, .paragraphStyle: ps]
+        EditorSession.baseAttributes(textView?.style ?? EditorStyle())
     }
 
     /// Below a toolbar the title sits close under it; in a bare window,
@@ -174,18 +170,16 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         layoutTitle()
         textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
         let w = textView.column.width
-        if abs(lastStyledWidth - w) > 0.5, doc.blocks.contains(where: { if case .table = $0.kind { true } else { false } }) || hasImages {
+        if abs(session.lastStyledWidth - w) > 0.5, doc.blocks.contains(where: { if case .table = $0.kind { true } else { false } }) || session.hasImages {
             // Not now: a frame change can come in the middle of TextKit's
             // own processing of an edit.
             DispatchQueue.main.async { [weak self] in
-                guard let self, abs(self.lastStyledWidth - self.textView.column.width) > 0.5 else { return }
+                guard let self, abs(self.session.lastStyledWidth - self.textView.column.width) > 0.5 else { return }
                 self.restyleAll()
             }
         }
     }
 
-    var lastStyledWidth: CGFloat = 0
-    var hasImages: Bool { doc.lines.contains { if case .embed = $0.kind { true } else { false } } }
 
     func setTitleText(_ text: String) {
         titleField.stringValue = text
@@ -258,7 +252,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
             self.delegate?.editorDidSave(self)
         }
         sync = s
-        doc = Markdown.parse(file.text as NSString)
         replaceAll(file.text, caret: caret ?? firstBodyOffset)
         textView.undoManager?.removeAllActions()
         titleField.isHidden = false
@@ -340,11 +333,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     }
 
     /// The first offset after the frontmatter, so properties open rendered.
-    public var firstBodyOffset: Int {
-        guard let b = doc.blocks.first, case .frontmatter = b.kind, b.range.lowerBound == 0 else { return 0 }
-        let next = b.lines.upperBound
-        return next < doc.lines.count ? doc.lines[next].range.lowerBound : storage.length
-    }
+    public var firstBodyOffset: Int { session.firstBodyOffset }
 
     /// Replace everything without undo (opening a note).
     /// The new text is styled before it goes in, and goes in while the
@@ -352,39 +341,15 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     /// with the right attributes (a full replacement of styled text can make
     /// it lay out within its own layout pass and throw).
     func replaceAll(_ text: String, caret: Int = 0) {
-        let ns = text as NSString
-        doc = Markdown.parse(ns)
-        let at = min(max(caret, 0), ns.length)
-        lastSelection = at..<at
-        let styled = NSMutableAttributedString(string: text, attributes: baseTypingAttributes)
-        let styler = Styler(styleInput(text: ns, selection: lastSelection))
-        styler.applyAll(to: styled)
-        keys = (0..<doc.lines.count).map(styler.key)
-        lastStyledWidth = textView.column.width
-        layout.dark = textView.effectiveAppearance.isDark
-        restyling = true
-        storage.removeLayoutManager(layout)
-        storage.setAttributedString(styled)
-        storage.addLayoutManager(layout)
-        restyling = false
-        textView.setSelectedRange(NSRange(location: at, length: 0))
+        session.replaceAll(text, caret: caret)
+        textView.setSelectedRange(NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0))
         version += 1
         savedVersion = version
     }
 
-    // MARK: - Styling
+    // MARK: - Styling (EditorSession)
 
-    func styleInput(selection: Range<Int>?) -> StyleInput {
-        styleInput(text: storage.string as NSString, selection: selection)
-    }
-
-    func styleInput(text: NSString, selection: Range<Int>?) -> StyleInput {
-        StyleInput(text: text, doc: doc, selection: mode == .reading ? nil : selection,
-                   style: textView.style, dark: textView.effectiveAppearance.isDark, resolver: resolver, folded: folded,
-                   today: LocalDate(Date()), width: textView.column.width,
-                   imageSize: { [weak self] url in self?.images.size(url) })
-            .withDataview(note: url, version: DataviewService.shared.version)
-    }
+    func styleInput(selection: Range<Int>?) -> StyleInput { session.styleInput(selection: selection) }
 
     var selectionRange: Range<Int> {
         let r = textView.selectedRange()
@@ -394,124 +359,21 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     public func restyleAll() {
         guard textView != nil else { return }
         textView.layoutManagerTK.hoveredRow = nil
-        // The keys below are for this selection; the next selection change
-        // compares against it.
-        lastSelection = selectionRange
-        let styler = Styler(styleInput(selection: lastSelection))
-        let t0 = CFAbsoluteTimeGetCurrent()
-        restyling = true
-        storage.beginEditing()
-        styler.applyAll(to: storage)
-        storage.endEditing()
-        restyling = false
-        keys = (0..<doc.lines.count).map(styler.key)
-        if EditorController.timing { print(String(format: "TIMING restyleAll %d lines %.1f ms", doc.lines.count, (CFAbsoluteTimeGetCurrent() - t0) * 1000)) }
-        lastStyledWidth = textView.column.width
-        layout.dark = textView.effectiveAppearance.isDark
-        textView.needsDisplay = true
+        session.restyleAll()
     }
 
-    /// During a text edit: reparse and restyle the lines whose keys changed.
-    public func textStorage(_ ts: NSTextStorage, willProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
-        guard mask.contains(.editedCharacters), !restyling else { return }
-        let t0 = CFAbsoluteTimeGetCurrent()
-        defer {
-            if EditorController.timing { print(String(format: "TIMING edit %.1f ms (%d lines)", (CFAbsoluteTimeGetCurrent() - t0) * 1000, doc.lines.count)) }
-        }
-        shiftFolds(range, delta)
-        doc = Markdown.parse(ts.string as NSString)
-        let t1 = CFAbsoluteTimeGetCurrent()
-        let sel = textView.pendingSelection?.range ?? (NSMaxRange(range)..<NSMaxRange(range))
-        let styler = Styler(styleInput(selection: sel))
-        let newKeys = (0..<doc.lines.count).map(styler.key)
-        if EditorController.timing { print(String(format: "TIMING parse %.1f ms keys %.1f ms", (t1 - t0) * 1000, (CFAbsoluteTimeGetCurrent() - t1) * 1000)) }
-        var p = 0
-        while p < min(keys.count, newKeys.count), keys[p] == newKeys[p] { p += 1 }
-        var s = 0
-        while s < min(keys.count, newKeys.count) - p, keys[keys.count - 1 - s] == newKeys[newKeys.count - 1 - s] { s += 1 }
-        let lines = p..<max(p, newKeys.count - s)
-        keys = newKeys
-        guard !lines.isEmpty else { return }
-        let t2 = CFAbsoluteTimeGetCurrent()
-        restyling = true
-        styler.apply(lines: expandToBlocks(lines), to: ts)
-        restyling = false
-        if EditorController.timing { print(String(format: "TIMING restyle %d lines (%d…) %.1f ms", lines.count, p, (CFAbsoluteTimeGetCurrent() - t2) * 1000)) }
-    }
+    func restyleForSelection(force: Bool = false) { session.restyleForSelection(force: force) }
 
-    /// Lines plus the whole blocks they touch (tables lay out as one).
-    func expandToBlocks(_ lines: Range<Int>) -> Range<Int> {
-        var lo = lines.lowerBound, hi = lines.upperBound
-        for li in [lo, max(hi - 1, lo)] where li < doc.lines.count {
-            if let b = doc.lines[li].block {
-                lo = min(lo, doc.blocks[b].lines.lowerBound)
-                hi = max(hi, doc.blocks[b].lines.upperBound)
-            }
-        }
-        return lo..<min(hi, doc.lines.count)
-    }
+    public func toggleFold(header: Int) { session.toggleFold(header: header) }
 
-    var lastSelection: Range<Int> = 0..<0
-    static let timing = ProcessInfo.processInfo.environment["LARCH_TIMING"] != nil
-
-    /// After a selection change: restyle the lines whose reveal changed.
-    func restyleForSelection(force: Bool = false) {
-        // Mid-replacement the parse may not match the text yet.
-        guard !restyling, (doc.lines.last?.range.upperBound ?? 0) <= storage.length else { return }
-        let sel = selectionRange
-        defer { lastSelection = sel }
-        guard force || sel != lastSelection, !doc.lines.isEmpty else { return }
-        let styler = Styler(styleInput(selection: sel))
-        let m = TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0))
-        var candidates = Set<Int>()
-        for r in [lastSelection, sel] {
-            let a = m.lineOf(min(r.lowerBound, storage.length)), b = m.lineOf(min(r.upperBound, storage.length))
-            for li in max(a - 1, 0)...min(b + 1, doc.lines.count - 1) {
-                candidates.insert(li)
-                if let bi = doc.lines[li].block {
-                    for x in doc.blocks[bi].lines { candidates.insert(x) }
-                }
-            }
-        }
-        if keys.count != doc.lines.count { keys = (0..<doc.lines.count).map(styler.key) }
-        var changed: [Int] = []
-        for li in candidates.sorted() {
-            let k = styler.key(li)
-            if keys[li] != k {
-                keys[li] = k
-                changed.append(li)
-            }
-        }
-        guard !changed.isEmpty else { return }
-        restyling = true
-        storage.beginEditing()
-        var i = 0
-        while i < changed.count {
-            var j = i
-            while j + 1 < changed.count, changed[j + 1] == changed[j] + 1 { j += 1 }
-            let range = expandToBlocks(changed[i]..<(changed[j] + 1))
-            styler.apply(lines: range, to: storage)
-            i = j + 1
-        }
-        storage.endEditing()
-        restyling = false
-    }
-
-    func shiftFolds(_ range: NSRange, _ delta: Int) {
-        guard !folded.isEmpty else { return }
-        let oldEnd = NSMaxRange(range) - delta
-        folded = Set(folded.compactMap { at in
-            if at < range.location { return at }
-            if at >= oldEnd { return at + delta }
-            // An anchor strictly inside the edited range is dropped.
-            return at == range.location ? at : nil
-        })
-    }
-
-    public func toggleFold(header: Int) {
-        if folded.contains(header) { folded.remove(header) } else { folded.insert(header) }
-        restyleAll()
-    }
+    public var stylingSelection: Range<Int> { selectionRange }
+    public var stylingPendingSelection: Range<Int>? { textView.pendingSelection?.range }
+    public var stylingStyle: EditorStyle { textView?.style ?? EditorStyle() }
+    public var stylingDark: Bool { textView?.effectiveAppearance.isDark ?? false }
+    public var stylingWidth: CGFloat { textView?.column.width ?? 600 }
+    public var stylingReading: Bool { mode == .reading }
+    public var stylingNote: URL? { url }
+    public func stylingDidChange() { textView?.needsDisplay = true }
 
     // MARK: - NSTextViewDelegate
 
@@ -742,22 +604,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     /// Restyle the Dataview blocks (their output changed).
     @objc func dataviewChanged() {
         textView.layoutManagerTK.hoveredRow = nil
-        guard doc.blocks.contains(where: { if case let .code(lang, _) = $0.kind { Dataview.Language(fence: lang) != nil } else { false } }) else { return }
-        let styler = Styler(styleInput(selection: selectionRange))
-        var lines: [Int] = []
-        for b in doc.blocks {
-            guard case let .code(lang, _) = b.kind, Dataview.Language(fence: lang) != nil else { continue }
-            lines += Array(b.lines)
-        }
-        guard keys.count == doc.lines.count else { return restyleAll() }
-        let changed = lines.filter { styler.key($0) != keys[$0] }
-        guard !changed.isEmpty else { return }
-        for li in changed { keys[li] = styler.key(li) }
-        restyling = true
-        storage.beginEditing()
-        for li in changed { styler.apply(lines: expandToBlocks(li..<(li + 1)), to: storage) }
-        storage.endEditing()
-        restyling = false
+        session.restyleDataview()
     }
 
     /// Without a toolbar, the strip at the top drags the window.
@@ -852,60 +699,6 @@ final class EditorScrollView: NSScrollView {
             clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: -insets.top))
             reflectScrolledClipView(clip)
         }
-    }
-}
-
-/// Embedded images, loaded off the main thread.
-@MainActor
-final class ImageCache {
-    private var images: [URL: NSImage] = [:]
-    private var loading: Set<URL> = []
-    private var failed: Set<URL> = []
-    var onLoad: ((URL) -> Void)?
-
-    func image(_ url: URL) -> NSImage? { images[url] }
-
-    /// The natural size in points (pixels ÷ the screen scale), or nil while
-    /// loading / when it failed.
-    func size(_ url: URL) -> CGSize? {
-        if let img = images[url] { return img.size }
-        if failed.contains(url) { return nil }
-        load(url)
-        return nil
-    }
-
-    private func load(_ url: URL) {
-        guard !loading.contains(url) else { return }
-        loading.insert(url)
-        Task.detached(priority: .userInitiated) {
-            let data: Data? = url.isFileURL ? try? Data(contentsOf: url) : try? await URLSession.shared.data(from: url).0
-            await MainActor.run {
-                self.loading.remove(url)
-                if let data, let img = NSImage(data: data) {
-                    let rep = img.representations.first
-                    let scale = NSScreen.main?.backingScaleFactor ?? 2
-                    if let rep, rep.pixelsWide > 0 {
-                        img.size = NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
-                    }
-                    self.images[url] = img
-                    self.onLoad?(url)
-                } else {
-                    self.failed.insert(url)
-                }
-            }
-        }
-    }
-}
-
-extension StyleInput {
-    /// With the Dataview outputs of the note at `note`.
-    func withDataview(note: URL?, version: UInt64) -> StyleInput {
-        var s = self
-        s.dataviewVersion = version
-        if let note {
-            s.dataview = { lang, source in MainActor.assumeIsolated { DataviewService.shared.output(note: note, language: lang, source: source) } }
-        }
-        return s
     }
 }
 #endif

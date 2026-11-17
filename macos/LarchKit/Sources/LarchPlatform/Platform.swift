@@ -11,6 +11,7 @@ public typealias PlatformFont = NSFont
 public typealias PlatformColor = NSColor
 public typealias PlatformImage = NSImage
 public typealias PlatformBezierPath = NSBezierPath
+public typealias TextStorageEditActions = NSTextStorageEditActions
 
 /// The icon Finder shows for the file at `url`.
 @MainActor
@@ -24,6 +25,7 @@ public typealias PlatformFont = UIFont
 public typealias PlatformColor = UIColor
 public typealias PlatformImage = UIImage
 public typealias PlatformBezierPath = UIBezierPath
+public typealias TextStorageEditActions = NSTextStorage.EditActions
 
 public typealias NSFont = UIFont
 public typealias NSColor = UIColor
