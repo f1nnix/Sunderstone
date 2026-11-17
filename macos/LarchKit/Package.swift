@@ -18,6 +18,7 @@ let package = Package(
     products: [
         .library(name: "LarchUI", targets: ["LarchUI"]),
         .library(name: "LarchIntents", targets: ["LarchIntents"]),
+        .library(name: "LarchMobileUI", targets: ["LarchMobileUI"]),
     ],
     targets: [
         // The Obsidian-flavoured Markdown model: parse, tasks, properties. Foundation only.
@@ -38,6 +39,8 @@ let package = Package(
         .target(name: "LarchDataview", dependencies: ["LarchCore", "LarchMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
         // App Intents: Larch's actions for Shortcuts, Spotlight and Siri (macOS now, iOS later).
         .target(name: "LarchIntents", swiftSettings: strict),
+        // The iOS app: vault picker, notes, the open note (iOS).
+        .target(name: "LarchMobileUI", dependencies: ["LarchCore", "LarchMarkdown", "LarchEditor", "LarchDesign"], swiftSettings: strict),
         // Windows, sidebar, palette, planner, settings, menus (macOS).
         .target(name: "LarchUI", dependencies: ["LarchCore", "LarchMarkdown", "LarchEditor", "LarchSync", "LarchPlugins", "LarchDataview", "LarchIntents", "LarchDesign"], swiftSettings: strict),
         .testTarget(name: "LarchMarkdownTests", dependencies: ["LarchMarkdown"]),

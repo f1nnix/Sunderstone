@@ -52,6 +52,12 @@ jobs:
           -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
           -derivedDataPath "$HOME/Library/Caches/larch-ci/ios-DerivedData"
 
+      - name: Build the iOS app (simulator)
+        run: >
+          xcodebuild -project Larch.xcodeproj -scheme "Larch iOS"
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$HOME/Library/Caches/larch-ci/ios-app-DerivedData" build
+
       - name: Build (Release)
         run: script/bundle.sh
         env:

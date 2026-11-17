@@ -16,7 +16,15 @@ vault's `.safire/` plugins and `safire://` links.
 script/bundle.sh            # Release build → macos/build/Larch.app (signed)
 ```
 
-or open `Larch.xcodeproj` in Xcode. All code is in the `LarchKit` package;
+or open `Larch.xcodeproj` in Xcode. The iOS app is the scheme "Larch iOS"
+(run it on a simulator with ⌘R; `--open-sample` and `--open NOTE` as launch
+arguments open the sample vault and a note):
+
+```sh
+xcodebuild -project Larch.xcodeproj -scheme "Larch iOS" -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath build/ios-DerivedData build
+xcrun simctl install booted build/ios-DerivedData/Build/Products/Debug-iphonesimulator/Larch.app
+xcrun simctl launch booted md.larch.Larch --open-sample
+``` All code is in the `LarchKit` package;
 the Xcode project only wraps it into the app.
 
 ## Test
