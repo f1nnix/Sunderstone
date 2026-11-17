@@ -1,4 +1,3 @@
-#if os(macOS)
 // Wide tables scroll sideways, as in Obsidian.
 //
 // A table's columns keep their natural widths, and each row is laid out on
@@ -9,7 +8,7 @@
 // scrolls the table under the pointer, and moving the caret into a cell
 // out of view scrolls its table to show it.
 
-public import AppKit
+public import LarchPlatform
 
 /// The editor's text container: table rows as wide as their table, shifted
 /// by its scroll.
@@ -117,4 +116,3 @@ extension EditorLayoutManager {
         if at < NSMaxRange(gr) { draw(NSRange(location: at, length: NSMaxRange(gr) - at)) }
     }
 }
-#endif

@@ -27,10 +27,12 @@ let package = Package(
         .target(name: "LarchHighlight", swiftSettings: strict),
         // Vault model, metadata, merge, dates, settings: Foundation only.
         .target(name: "LarchCore", dependencies: ["LarchMarkdown"], swiftSettings: strict),
+        // AppKit's drawing and text types on iOS too (UIKit underneath).
+        .target(name: "LarchPlatform", swiftSettings: strict),
         // Spacing, radii, opacities and motion shared by the macOS and iOS interfaces.
         .target(name: "LarchDesign", swiftSettings: strict),
         // The TextKit 1 editor: Core/ on every platform, the AppKit view on macOS.
-        .target(name: "LarchEditor", dependencies: ["LarchCore", "LarchMarkdown", "LarchHighlight", "LarchDataview", "LarchDesign"], swiftSettings: strict),
+        .target(name: "LarchEditor", dependencies: ["LarchCore", "LarchMarkdown", "LarchHighlight", "LarchDataview", "LarchDesign", "LarchPlatform"], swiftSettings: strict),
         // Tasks ↔ Reminders.
         .target(name: "LarchSync", dependencies: ["LarchCore", "LarchMarkdown"], swiftSettings: strict),
         // JavaScriptCore plugins.

@@ -1,11 +1,10 @@
-#if os(macOS)
 // Live Preview: the attributes of every line, from the parsed document and
 // the selection (docs/spec-editor.md §2). A port of the Rust layout pass
 // (src/editor/layout.rs) to text attributes: marks are hidden with
 // `.larchHidden`, replaced text uses `.larchReplace`, and line geometry and
 // decorations travel in `.larchLine` / `.larchBlock` for the layout manager.
 
-public import AppKit
+public import LarchPlatform
 public import LarchCore
 public import LarchMarkdown
 import LarchHighlight
@@ -1389,4 +1388,3 @@ final class StylerCache {
         return h
     }
 }
-#endif

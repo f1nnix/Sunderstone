@@ -1,8 +1,7 @@
-#if os(macOS)
 // Typography, colours and geometry of the editor (docs/spec-editor.md §2.2–2.4).
 // Sizes scale with the text zoom; fixed paddings and indents do not.
 
-public import AppKit
+public import LarchPlatform
 
 /// The text zoom steps of View ▸ Zoom In / Out.
 public let textScaleSteps: [Double] = [0.75, 0.85, 0.92, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75]
@@ -171,4 +170,3 @@ public func defaultCalloutTitle(_ type: String) -> String {
     guard let i = type.firstIndex(where: { $0.isASCII && $0.isLetter }) else { return type }
     return type.replacingCharacters(in: i...i, with: type[i].uppercased())
 }
-#endif

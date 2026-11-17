@@ -1,4 +1,3 @@
-#if os(macOS)
 // TextKit 1 layout for Live Preview, driven by the styler's attributes:
 //
 // * hidden marks get `.null` glyphs; a replacement's first character becomes
@@ -9,7 +8,7 @@
 // * block backgrounds, pills, gutters (bullets, checkboxes), quote bars,
 //   rules, replacements and images are drawn here.
 
-public import AppKit
+public import LarchPlatform
 
 // TextKit 1 lays out and draws on the main thread; the class itself isn't
 // main-actor isolated because NSLayoutManager's overridable methods aren't.
@@ -508,7 +507,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         EditorColors.border.setStroke()
         path.lineWidth = 1
         path.stroke()
-        let icon = NSWorkspace.shared.icon(forFile: card.url.path(percentEncoded: false))
+        let icon = MainActor.assumeIsolated { fileIcon(card.url) }
         let side: CGFloat = 32
         icon.draw(in: NSRect(x: r.minX + 10, y: r.midY - side / 2, width: side, height: side),
                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -668,6 +667,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     }
 }
 
+#if os(macOS)
 extension NSImage {
     func tinted(_ color: NSColor) -> NSImage {
         let img = NSImage(size: size, flipped: false) { rect in
@@ -678,5 +678,9 @@ extension NSImage {
         }
         return img
     }
+}
+#else
+extension UIImage {
+    func tinted(_ color: UIColor) -> UIImage { withTintColor(color, renderingMode: .alwaysOriginal) }
 }
 #endif

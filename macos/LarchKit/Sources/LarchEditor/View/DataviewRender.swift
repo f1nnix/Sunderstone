@@ -1,11 +1,10 @@
-#if os(macOS)
 // Dataview blocks drawn in place of their source (a port of the Rust
 // editor's layout/dataview.rs). The whole output sits on the block's first
 // line: text laid out with small TextKit stacks, rules, boxes and
 // checkboxes, plus hit areas for links, rows and checkboxes. A click that
 // misses them reveals the source.
 
-public import AppKit
+public import LarchPlatform
 import LarchMarkdown
 import LarchDataview
 import LarchCore
@@ -435,4 +434,3 @@ public final class DataviewRender: @unchecked Sendable {
         for child in item.children { task(child, level: level + 1, &cursor) }
     }
 }
-#endif

@@ -1,8 +1,7 @@
-#if os(macOS)
 // Syntax colours of code blocks: Xcode's "Default (Light)" and
 // "Default (Dark)" themes, as the Rust editor uses them.
 
-public import AppKit
+public import LarchPlatform
 public import LarchHighlight
 
 public enum CodeColors {
@@ -32,4 +31,3 @@ public enum CodeColors {
         .labelColor
     }
 }
-#endif

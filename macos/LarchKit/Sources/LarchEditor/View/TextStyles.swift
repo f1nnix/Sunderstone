@@ -1,8 +1,7 @@
-#if os(macOS)
 // The system's text styles (the macOS type ramp), with a weight where the
 // design calls for one — so chrome text follows the system, not constants.
 
-public import AppKit
+public import LarchPlatform
 
 extension NSFont {
     /// The text style's font, optionally at another weight
@@ -13,4 +12,3 @@ extension NSFont {
         return .systemFont(ofSize: base.pointSize, weight: weight)
     }
 }
-#endif
