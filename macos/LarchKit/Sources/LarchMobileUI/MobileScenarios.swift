@@ -2,10 +2,10 @@
 // Editor scenarios on iOS: `--script FILE` runs the scenarios of the Mac's
 // macos/Tests/editor-scenarios.txt that iOS can act out (typing, Return,
 // Delete, Tab, Shift-Tab) through the same UITextView a person types into,
-// prints PASS / FAIL / SKIP per scenario and a SUMMARY, and quits. Scenarios
-// with Mac keys (⌘, ⌥, arrows, Escape), clicks, menus or layout checks are
-// skipped, as are ones marked `platform:mac` (features iOS doesn't have
-// yet, such as link completion).
+// prints PASS / FAIL / SKIP per scenario and a SUMMARY, and quits. Arrows
+// and Escape move the caret or work the link list; scenarios with other Mac
+// keys (⌘, ⌥), clicks, menus or layout checks are skipped, as are ones
+// marked `platform:mac`.
 
 import SwiftUI
 import LarchCore
@@ -13,7 +13,7 @@ import LarchEditor
 
 @MainActor
 enum MobileScenarios {
-    static let simpleKeys: Set<String> = ["enter", "backspace", "tab", "shift-tab", "space"]
+    static let simpleKeys: Set<String> = ["enter", "backspace", "tab", "shift-tab", "space", "left", "right", "up", "down", "escape"]
 
     struct Scenario {
         var name: String
@@ -103,7 +103,8 @@ enum MobileScenarios {
         case "tab": type("\t", editor)
         case "space": type(" ", editor)
         case "backspace": deleteBackward(editor)
-        case "shift-tab": editor.perform(editor.model.shiftTab(options: editor.options))
+        case "shift-tab": editor.run("text.outdent")
+        case "left", "right", "up", "down", "escape": editor.press(key)
         default: type(key, editor)
         }
     }
@@ -131,7 +132,10 @@ struct ScenarioHost: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> MobileEditorController {
         let editor = MobileEditorController()
-        if let vault, let (_, index) = try? Vault.open(URL(filePath: vault)) { editor.resolver = index }
+        if let vault, let (_, index) = try? Vault.open(URL(filePath: vault)) {
+            editor.resolver = index
+            editor.completions = { index.complete($0, limit: 8) }
+        }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(800))
             await MobileScenarios.run(path: path, editor: editor)

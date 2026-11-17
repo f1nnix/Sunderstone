@@ -4,3 +4,5 @@ target/
 # Swift app builds
 macos/build/
 macos/LarchKit/.build/
+xcuserdata/
+macos/LarchKit/.swiftpm/

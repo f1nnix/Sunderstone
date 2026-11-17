@@ -73,18 +73,7 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var isOpen: Bool { panel.isVisible }
 
     /// `[[` before the caret on its line, and the query after it.
-    func query() -> (start: Int, text: String)? {
-        guard let tv = textView, let m = tv.model else { return nil }
-        let r = tv.selectedRange()
-        guard r.length == 0 else { return nil }
-        let lr = m.lineRange(m.lineOf(r.location))
-        let before = m.slice(lr.lowerBound..<r.location) as NSString
-        let open = before.range(of: "[[", options: .backwards)
-        guard open.location != NSNotFound else { return nil }
-        let q = before.substring(from: open.location + 2)
-        guard !q.contains("]]"), !q.contains("|"), !q.contains("#") else { return nil }
-        return (lr.lowerBound + open.location + 2, q)
-    }
+    func query() -> (start: Int, text: String)? { textView?.model?.linkQuery }
 
     /// After an edit: open or refresh. `open` is false for caret moves,
     /// which only keep an open list in step or close it.
@@ -161,27 +150,12 @@ final class LinkCompletion: NSObject, NSTableViewDataSource, NSTableViewDelegate
         if row >= 0 { accept(row) }
     }
 
-    /// The name replaces the text up to the first `]]`, `|` or `#`, keeping
-    /// an alias or heading and the closing brackets.
+    /// The name replaces the text up to the first `]]`, `|` or `#`.
     func accept(_ row: Int) {
-        guard let tv = textView, let m = tv.model, let start, row < items.count, let (_, _) = query() else { return close() }
+        guard let tv = textView, let m = tv.model, let start, row < items.count, query() != nil else { return close() }
         let word = items[row]
         close()
-        let lineEnd = m.lineRange(m.lineOf(start)).upperBound
-        let rest = m.slice(start..<lineEnd) as NSString
-        var stop: (Int, String)?
-        for token in ["]]", "|", "#"] {
-            let f = rest.range(of: token)
-            if f.location != NSNotFound, stop.map({ f.location < $0.0 }) ?? true { stop = (f.location, token) }
-        }
-        let end = start + (stop?.0 ?? rest.length)
-        let insert = stop == nil ? word + "]]" : word
-        let caret: Int
-        switch stop?.1 {
-        case "|", "#": caret = start + word.utf16.count
-        default: caret = start + word.utf16.count + 2
-        }
-        tv.perform(.edit([TextEdit(start..<end, insert)], selection: .caret(caret), kind: .other))
+        tv.perform(m.acceptLink(word, start: start))
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }

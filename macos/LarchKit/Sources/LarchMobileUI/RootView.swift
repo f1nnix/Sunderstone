@@ -1,7 +1,6 @@
 #if os(iOS)
 // The iOS app's window: the vault picker, or the vault's notes and the open
-// note. (A first shell: the note shows in a plain text view until the Live
-// Preview editor runs on UIKit.)
+// note in the Live Preview editor; the note's title renames it.
 
 public import SwiftUI
 import LarchCore
@@ -83,6 +82,9 @@ struct NotesView: View {
     let vault: Vault
     /// `--open NOTE` (relative to the vault) opens a note at launch.
     @State private var selection: URL?
+    /// The one editor, kept across notes (a rename saves it first).
+    @State private var editor = MobileEditorController()
+    @State private var editing = false
 
     var body: some View {
         NavigationSplitView {
@@ -113,16 +115,54 @@ struct NotesView: View {
             }
         } detail: {
             if let selection {
-                NoteEditor(url: selection, index: model.index) { kind in
+                NoteEditor(editor: editor, url: selection, index: model.index, generation: model.generation) { kind in
                     // A note link opens the note; other files come later.
                     if case let .note(target) = kind, let url = model.index?.resolveNote(target) { self.selection = url }
                 }
-                .navigationTitle(selection.deletingPathExtension().lastPathComponent)
+                .navigationTitle(title(selection))
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarRole(.editor)
+                .toolbarTitleMenu { RenameButton() }
+                .toolbar {
+                    if editing {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "checkmark") { editor.endEditing() }
+                        }
+                    }
+                }
+                .onAppear { editor.onEditingChanged = { editing = $0 } }
                 .ignoresSafeArea(.container, edges: .bottom)
             } else {
                 ContentUnavailableView("No Note", systemImage: "doc.text", description: Text("Choose a note."))
             }
+        }
+        .alert("Couldn’t Rename", isPresented: Binding { model.error != nil } set: { if !$0 { model.clearError() } }) {
+            Button("OK") {}
+        } message: {
+            Text(model.error ?? "")
+        }
+        .task {
+            // Screenshots and checks: `--edit` puts the caret in the open note.
+            guard CommandLine.arguments.contains("--edit") else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            editor.textView?.becomeFirstResponder()
+        }
+    }
+}
+
+extension NotesView {
+    /// The note's name, which renames the file when edited (the title menu's
+    /// Rename).
+    func title(_ url: URL) -> Binding<String> {
+        Binding {
+            url.deletingPathExtension().lastPathComponent
+        } set: { name in
+            // (SwiftUI may commit the same name twice: the second finds it done.)
+            guard let current = selection, name != current.deletingPathExtension().lastPathComponent else { return }
+            editor.saveNow()
+            guard let moved = model.rename(current, to: name) else { return }
+            editor.followMove(to: moved)
+            selection = moved
         }
     }
 }
@@ -133,20 +173,36 @@ extension VaultNode {
 
 /// The open note in the Live Preview editor (LarchEditor's UIKit editor).
 struct NoteEditor: UIViewControllerRepresentable {
+    let editor: MobileEditorController
     let url: URL
     let index: VaultIndex?
+    /// The index's generation: a new index restyles the note's links.
+    let generation: Int
     let open: (LinkTarget.Kind) -> Void
 
+    final class Coordinator {
+        var generation = -1
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIViewController(context: Context) -> MobileEditorController {
-        let editor = MobileEditorController()
-        editor.resolver = index
-        editor.onOpenLink = open
+        update(editor, context.coordinator)
         editor.open(url)
         return editor
     }
 
     func updateUIViewController(_ editor: MobileEditorController, context: Context) {
+        update(editor, context.coordinator)
         if editor.url != url { editor.open(url) }
+    }
+
+    func update(_ editor: MobileEditorController, _ coordinator: Coordinator) {
+        if coordinator.generation != generation {
+            coordinator.generation = generation
+            editor.resolver = index
+            editor.completions = { [index] q in index?.complete(q, limit: 8) ?? [] }
+        }
         editor.onOpenLink = open
     }
 

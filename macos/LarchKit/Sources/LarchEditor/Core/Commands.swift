@@ -480,6 +480,37 @@ extension TextModel {
         return .edit(edits, selection: mapSelection(selection, through: edits), kind: .other)
     }
 
+    /// Bulleted List: the selected lines become list items, or stop being
+    /// ones when they all are.
+    public func toggleList() -> EditPlan {
+        let lines = selectedLines
+        let single = lines.count == 1
+        var allItems = true
+        for li in lines {
+            switch doc.lines[li].kind {
+            case .listItem: continue
+            case .blank where !single: continue
+            default: allItems = false
+            }
+        }
+        var edits: [TextEdit] = []
+        for li in lines {
+            let l = doc.lines[li]
+            switch l.kind {
+            case .listItem where allItems:
+                if let list = l.list { edits.append(TextEdit(list.marker.lowerBound..<list.prefix.upperBound, "")) }
+            case .paragraph where !allItems:
+                edits.append(TextEdit(l.content.lowerBound..<l.content.lowerBound, "- "))
+            case .blank where !allItems && single:
+                edits.append(TextEdit(l.content.lowerBound..<l.content.lowerBound, "- "))
+            default:
+                break
+            }
+        }
+        if edits.isEmpty { return .none }
+        return .edit(edits, selection: mapSelection(selection, through: edits), kind: .other)
+    }
+
     // MARK: - Tasks
 
     /// The edit that checks off or reopens the task on line `li`. Tasks with

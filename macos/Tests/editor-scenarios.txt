@@ -146,16 +146,22 @@ expect:**b|**
 # Vertical moves keep the goal column, as everywhere on the Mac. A caret in
 # a heading reveals its "# ", so the column is measured with it showing.
 name:down visits every line
+# The Mac's own vertical moves (iOS keeps UITextView's).
+platform:mac
 text:# |T\n\nP\n\n## H\n\nZ
 keys:down down down down down down
 expect:# T\n\nP\n\n## H\n\nZ|
 
 name:up visits every line
+# The Mac's own vertical moves (iOS keeps UITextView's).
+platform:mac
 text:# T\n\nP\n\n## H\n\n|Z
 keys:up up up up up up
 expect:# |T\n\nP\n\n## H\n\nZ
 
 name:down one line at a time
+# The Mac's own vertical moves (iOS keeps UITextView's).
+platform:mac
 text:# |T\n\nP\n\n## H\n\nZ
 keys:down down down down
 expect:# T\n\nP\n\n## H|\n\nZ
@@ -199,26 +205,22 @@ type:|
 expect:| a | b |\n| - | - |\n| c\|‸ | d |
 
 name:link completion accepts a note
-platform:mac
 text:See |
 keys:[ [ d e enter
 expect:See [[Demo]]|
 
 # An empty query lists every note, shortest paths first (H, T, Demo, …).
 name:link completion: down then tab
-platform:mac
 text:See |
 keys:[ [ down tab
 expect:See [[T]]|
 
 name:link completion keeps an alias
-platform:mac
 text:See [[x‸|y]]
 keys:backspace d e enter
 expect:See [[Demo‸|y]]
 
 name:link completion closes when the caret leaves
-platform:mac
 text:See |
 keys:[ [ d left left left enter
 expect:See \n|[[d]]

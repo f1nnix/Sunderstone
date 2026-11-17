@@ -13,6 +13,7 @@ extension EditorTextView {
     @objc public func toggleInlineCode(_ sender: Any?) { edit { m, _ in m.inlineCode() } }
     @objc public func insertMarkdownLink(_ sender: Any?) { edit { m, _ in m.insertLink() } }
     @objc public func toggleChecklist(_ sender: Any?) { edit { m, o in m.toggleTask(options: o) } }
+    @objc public func toggleBulletList(_ sender: Any?) { edit { m, _ in m.toggleList() } }
     @objc public func insertMarkdownTable(_ sender: Any?) { edit { m, _ in m.insertTable() } }
     @objc public func tableAddRow(_ sender: Any?) { edit { m, _ in m.tableAddRow() } }
     @objc public func tableDeleteRow(_ sender: Any?) { edit { m, _ in m.tableDeleteRow() } }
@@ -48,7 +49,7 @@ extension EditorTextView {
     static let editingActions: Set<Selector> = [
         #selector(toggleBold(_:)), #selector(toggleItalic(_:)), #selector(toggleStrikethrough(_:)),
         #selector(toggleHighlight(_:)), #selector(toggleInlineCode(_:)), #selector(insertMarkdownLink(_:)),
-        #selector(toggleChecklist(_:)), #selector(insertMarkdownTable(_:)), #selector(setBodyText(_:)),
+        #selector(toggleChecklist(_:)), #selector(toggleBulletList(_:)), #selector(insertMarkdownTable(_:)), #selector(setBodyText(_:)),
         #selector(setHeading1(_:)), #selector(setHeading2(_:)), #selector(setHeading3(_:)),
         #selector(setHeading4(_:)), #selector(setHeading5(_:)), #selector(setHeading6(_:)),
         #selector(moveLineUp(_:)), #selector(moveLineDown(_:)), #selector(duplicateLine(_:)), #selector(deleteLine(_:)),

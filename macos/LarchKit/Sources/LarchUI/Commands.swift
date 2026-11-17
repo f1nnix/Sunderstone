@@ -12,6 +12,7 @@
 
 public import AppKit
 public import LarchCore
+import LarchEditor
 
 /// Where a command was started from (plugins can tell).
 public enum CommandSource: String, Sendable {
@@ -346,23 +347,10 @@ public final class CommandRegistry {
         add("edit.capitalize", "Capitalize", "Edit", #selector(NSTextView.capitalizeWord(_:)), [], ed)
         add("edit.start-speaking", "Start Speaking", "Edit", #selector(NSTextView.startSpeaking(_:)), [], ed)
         add("edit.stop-speaking", "Stop Speaking", "Edit", #selector(NSTextView.stopSpeaking(_:)))
-        add("edit.move-line-up", "Move Line Up", "Edit", Selector(("moveLineUp:")), ["alt-up"], ed)
-        add("edit.move-line-down", "Move Line Down", "Edit", Selector(("moveLineDown:")), ["alt-down"], ed)
-        add("edit.duplicate-line", "Duplicate Line", "Edit", Selector(("duplicateLine:")), ["cmd-shift-d"], ed)
-        add("edit.delete-line", "Delete Line", "Edit", Selector(("deleteLine:")), ["cmd-shift-k"], ed)
+        for c in EditorCommands.edit { add(c.id, c.name, c.category, Selector((c.action)), c.defaults, ed) }
         add("edit.emoji", "Emoji & Symbols", "Edit", #selector(NSApplication.orderFrontCharacterPalette(_:)), ["ctrl-cmd-space"], ed)
-        add("format.bold", "Bold", "Format", Selector(("toggleBold:")), ["cmd-b"], ed)
-        add("format.italic", "Italic", "Format", Selector(("toggleItalic:")), ["cmd-i"], ed)
-        add("format.strikethrough", "Strikethrough", "Format", Selector(("toggleStrikethrough:")), ["cmd-shift-x"], ed)
-        add("format.highlight", "Highlight", "Format", Selector(("toggleHighlight:")), ["cmd-shift-h"], ed)
-        add("format.code", "Inline Code", "Format", Selector(("toggleInlineCode:")), ["cmd-shift-c"], ed)
-        add("format.link", "Link", "Format", Selector(("insertMarkdownLink:")), ["cmd-k"], ed)
-        add("format.toggle-task", "Toggle Checklist", "Format", Selector(("toggleChecklist:")), ["cmd-l", "cmd-enter"], ed)
-        add("format.insert-table", "Insert Table", "Format", Selector(("insertMarkdownTable:")), [], ed)
-        add("format.body", "Body Text", "Format", Selector(("setBodyText:")), [], ed)
-        for n in 1...6 {
-            add("format.heading-\(n)", "Heading \(n)", "Format", Selector(("setHeading\(n):")), ["cmd-\(n)"], ed)
-        }
+        for c in EditorCommands.format { add(c.id, c.name, c.category, Selector((c.action)), c.defaults, ed) }
+        for c in EditorCommands.table { add(c.id, c.name, c.category, Selector((c.action)), c.defaults, ed) }
         add("view.sidebar", "Toggle Sidebar", "View", #selector((any AppActions).toggleVaultSidebar(_:)), ["cmd-\\", "ctrl-cmd-s"])
         add("view.planner", "Planner", "View", #selector((any AppActions).togglePlanner(_:)), ["cmd-t"])
         add("view.reading", "Reading View", "View", #selector((any AppActions).toggleReadingView(_:)), ["cmd-shift-e"])

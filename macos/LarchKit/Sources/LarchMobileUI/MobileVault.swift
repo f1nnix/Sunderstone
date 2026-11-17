@@ -8,7 +8,11 @@ public import LarchCore
 @MainActor @Observable
 public final class MobileVault {
     public private(set) var vault: Vault?
-    public private(set) var index: VaultIndex?
+    public private(set) var index: VaultIndex? {
+        didSet { generation += 1 }
+    }
+    /// Bumped whenever `index` changes (views can tell without comparing).
+    public private(set) var generation = 0
     public private(set) var error: String?
     public private(set) var opening = false
     private var access: VaultAccess?
@@ -73,6 +77,29 @@ public final class MobileVault {
         }
         await open(.path(root.path(percentEncoded: false)))
     }
+
+    /// Rename a note (`name` without the extension), rewriting `[[links]]`
+    /// to it; the new URL, or nil with `error` set.
+    public func rename(_ url: URL, to name: String) -> URL? {
+        guard let vault, let index else { return nil }
+        let oldStem = url.deletingPathExtension().lastPathComponent
+        do {
+            let target = try vault.rename(url, to: name)
+            let newStem = target.deletingPathExtension().lastPathComponent
+            if newStem != oldStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
+            Task { await rescan() }
+            return target
+        } catch Vault.RenameError.exists {
+            error = "A note called “\(name)” is already in this folder."
+        } catch Vault.RenameError.emptyName {
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        return nil
+    }
+
+    public func clearError() { error = nil }
 
     /// Forget the vault (back to the picker).
     public func close() {

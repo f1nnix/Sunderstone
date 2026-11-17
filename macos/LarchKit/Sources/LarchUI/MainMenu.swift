@@ -99,7 +99,7 @@ enum MainMenu {
             item("format.bold"), item("format.italic"), item("format.strikethrough"), item("format.highlight"),
             item("format.code"), item("format.link"),
             .separator(),
-            item("format.toggle-task"), item("format.insert-table"),
+            item("format.toggle-task"), item("format.list"), item("format.insert-table"),
             .separator(),
             item("format.body"),
         ] + (1...6).map { item("format.heading-\($0)") }))

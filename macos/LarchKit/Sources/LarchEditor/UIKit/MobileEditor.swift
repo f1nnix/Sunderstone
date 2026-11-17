@@ -4,6 +4,9 @@
 // and drawing are the Mac's own; Return, Delete and typing go through the
 // same commands (lists continue, pairs close, tables edit by cell), taps on
 // checkboxes, chevrons, links and file cards do what clicks do on the Mac.
+// Keys, the keyboard bar, link completion and wide tables are in the files
+// beside this one. The note is saved as it's edited, and at once when the
+// app goes to the background.
 
 public import UIKit
 public import LarchCore
@@ -14,6 +17,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     EditorSessionHost, NoteTextHost {
     public let session = EditorSession()
     public private(set) var textView: UITextView!
+    /// Note names for `[[` completion (the vault index's `complete`).
+    public var completions: ((String) -> [String])?
     public var resolver: (any LinkResolver)? {
         get { session.resolver }
         set {
@@ -26,6 +31,10 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
     /// A link or a file card was tapped.
     public var onOpenLink: ((LinkTarget.Kind) -> Void)?
+    /// The keyboard came up (true) or went (false): the app shows Done.
+    public var onEditingChanged: ((Bool) -> Void)?
+    /// Done: hide the keyboard, the note back to reading.
+    public func endEditing() { textView.resignFirstResponder() }
     public private(set) var sync: NoteSync?
     public var url: URL? { sync?.url }
     var style = EditorStyle()
@@ -37,10 +46,18 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     var applying = false
     var lastLayoutWidth: CGFloat = 0
     static let topInset: CGFloat = 12
+    lazy var completion = MobileLinkCompletion(editor: self)
+    lazy var bindings: [KeyBinding] = Self.resolveKeys()
+    lazy var editorKeyCommands: [UIKeyCommand] = makeKeyCommands()
+    var undoItem: UIBarButtonItem?
+    var tablePan: UIPanGestureRecognizer?
+    var panTable: EditorLayoutManager.TableExtent?
+    var panStart: CGFloat = 0
 
     public override func loadView() {
         session.host = self
-        let tv = UITextView(frame: .zero, textContainer: session.container)
+        let tv = MobileTextView(frame: .zero, textContainer: session.container)
+        tv.editor = self
         tv.delegate = self
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
@@ -58,13 +75,39 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         // fails at once unless a checkbox, link or card is under the finger.
         for g in tv.gestureRecognizers ?? [] where g !== tap { g.require(toFail: tap) }
         textView = tv
-        view = tv
+        let root = UIView()
+        root.backgroundColor = .systemBackground
+        tv.frame = root.bounds
+        tv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.addSubview(tv)
+        root.addSubview(completion.container)
+        view = root
+        installTableScroll()
+        installKeyboardBar()
         applySettings()
+        let center = NotificationCenter.default
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willResignActiveNotification] {
+            center.addObserver(self, selector: #selector(leavingForeground), name: name, object: nil)
+        }
+    }
+
+    /// The app is going to the background (or another app is coming over it).
+    @objc func leavingForeground() { saveNow() }
+
+    public override var keyCommands: [UIKeyCommand]? { textView.isFirstResponder ? editorKeyCommands : [] }
+
+    public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        switch action {
+        case #selector(completionKey(_:)): completion.isOpen
+        case #selector(keyCommandFired(_:)): textView.isFirstResponder && textView.isEditable
+        default: super.canPerformAction(action, withSender: sender)
+        }
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutColumn()
+        if completion.isOpen { completion.place() }
     }
 
     public override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -106,7 +149,9 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public func open(_ url: URL?) {
         loadViewIfNeeded()
         saveNow()
+        completion.close()
         session.folded.removeAll()
+        session.layout.tableOffsets.removeAll()
         guard let url, let file = try? Disk.readNote(url) else {
             sync = nil
             session.replaceAll("")
@@ -134,6 +179,11 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         saveTimer?.invalidate()
         saveTimer = nil
         sync?.save()
+    }
+
+    /// The open note was renamed or moved.
+    public func followMove(to url: URL) {
+        sync?.url = url
     }
 
     /// Check the file for changes made elsewhere (cheap when unchanged).
@@ -190,9 +240,15 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     /// Return, Delete and typed characters go through the editor's commands.
     public func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard !applying, tv.markedTextRange == nil else { return true }
+        // Return (or Tab) with the note list showing takes the chosen note.
+        if completion.isOpen, text == "\n" || text == "\t" {
+            completion.accept(completion.selected)
+            return false
+        }
         var m = model
         let plan: EditPlan
         let selected = tv.selectedRange
+        var typed = false
         if text == "\n" {
             plan = m.newline(options: options)
         } else if text == "\t" {
@@ -200,29 +256,53 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         } else if text.isEmpty, range.length > 0, selected.length == 0, NSMaxRange(range) == selected.location {
             m.selection = .caret(selected.location)
             plan = m.backspace(options: options)
+            typed = true
         } else if text.utf16.count == 1 || text.count == 1, range == selected {
             plan = m.type(text, options: options)
+            typed = true
         } else {
             return true
         }
         perform(plan)
+        if typed { completion.update(open: true) }
         return false
     }
 
     public func textViewDidChange(_ tv: UITextView) {
         version += 1
         scheduleSave()
+        updateBar()
     }
 
     public func textViewDidChangeSelection(_ tv: UITextView) {
         session.restyleForSelection()
+        guard !applying else { return }
+        revealCaretInTable()
+        completion.update(open: false)
     }
 
-    public func textViewDidBeginEditing(_ tv: UITextView) { session.restyleAll() }
+    public func textViewDidBeginEditing(_ tv: UITextView) {
+        session.restyleAll()
+        onEditingChanged?(true)
+    }
 
     public func textViewDidEndEditing(_ tv: UITextView) {
+        onEditingChanged?(false)
+        completion.close()
         session.restyleAll()
         saveNow()
+    }
+
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if completion.isOpen { completion.place() }
+    }
+
+    /// The edit menu (a long press, a selection) gets the table commands in
+    /// a table.
+    public func textView(_ tv: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard tv.isEditable, model.inTable else { return UIMenu(children: suggestedActions) }
+        let table = EditorCommands.table.map { c in UIAction(title: c.name) { [weak self] _ in self?.run(c.id) } }
+        return UIMenu(children: suggestedActions + [UIMenu(title: "Table", image: UIImage(systemName: "tablecells"), children: table)])
     }
 
     /// Apply a command's plan as one undoable step.
@@ -255,6 +335,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             select(sel)
             version += 1
             scheduleSave()
+            revealCaretInTable()
+            updateBar()
             return true
         }
     }
@@ -294,6 +376,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
 
     public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === tablePan, let pan = g as? UIPanGestureRecognizer { return tablePanShouldBegin(pan) }
         guard g.view === textView, g is UITapGestureRecognizer else { return true }
         return target(at: g.location(in: textView)) != nil
     }

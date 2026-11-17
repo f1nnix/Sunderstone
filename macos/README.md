@@ -50,9 +50,12 @@ Larch.app/Contents/MacOS/Larch Tests/SidebarVault --open n01.md --size 900x420 -
 ```
 
 `script/ios-scenarios.sh [simulator]` builds the iOS app and runs the editor
-scenarios iOS can act out (typing, Return, Delete, Tab) in it on a
-simulator; the rest are skipped (Mac keys, clicks, menus, layout checks, and
-scenarios marked `platform:mac`).
+scenarios iOS can act out (typing, Return, Delete, Tab, arrows, Escape, link
+completion) in it on a simulator; the rest are skipped (⌘ and ⌥ keys, clicks,
+menus, layout checks, and scenarios marked `platform:mac`).
+
+The iOS app opens with `--open-sample` (the sample vault), `--open NOTE`
+(a note in it) and `--edit` (the keyboard up), for checks and screenshots.
 
 `script/scenarios.sh [Larch.app]` runs both on copies of the fixture vaults
 (scenarios edit notes) and fails if any scenario does; CI runs it

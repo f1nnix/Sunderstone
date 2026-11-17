@@ -20,8 +20,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		5AF100000000000000000030 /* Larch */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Larch; sourceTree = "<group>"; };
-		5AF200000000000000000030 /* LarchMobile */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LarchMobile; sourceTree = "<group>"; };
+		5AF100000000000000000030 /* Larch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Larch;
+			sourceTree = "<group>";
+		};
+		5AF200000000000000000030 /* LarchMobile */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LarchMobile;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -165,14 +173,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		5AF200000000000000000071 /* Resources */ = {
+		5AF100000000000000000071 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		5AF100000000000000000071 /* Resources */ = {
+		5AF200000000000000000071 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -182,14 +190,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		5AF200000000000000000070 /* Sources */ = {
+		5AF100000000000000000070 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		5AF100000000000000000070 /* Sources */ = {
+		5AF200000000000000000070 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -298,6 +306,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3YH3YL874B;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Larch;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
@@ -330,6 +339,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3YH3YL874B;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Larch;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";

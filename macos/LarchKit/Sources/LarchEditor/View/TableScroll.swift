@@ -27,6 +27,21 @@ public final class EditorTextContainer: NSTextContainer {
     }
 }
 
+#if os(iOS)
+extension EditorLayoutManager {
+    /// UITextView draws the text shifted right by a negative used rect's x,
+    /// which a scrolled table's rows (shifted left) would give: the used
+    /// rect stays within the column.
+    public override func usedRect(for container: NSTextContainer) -> CGRect {
+        var r = super.usedRect(for: container)
+        let maxX = min(r.maxX, container.size.width)
+        r.origin.x = max(r.origin.x, 0)
+        r.size.width = max(maxX - r.origin.x, 0)
+        return r
+    }
+}
+#endif
+
 extension EditorLayoutManager {
     /// A table: where it is in the text and how wide its columns are.
     struct TableExtent {
