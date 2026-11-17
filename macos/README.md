@@ -1,8 +1,10 @@
-# Safire for macOS (Swift)
+# Larch for macOS (Swift)
 
-The native rewrite of Safire: AppKit and TextKit, macOS 26 and later. It
-replaces the Rust app in the repository root feature for feature and reads
-the same files (settings, keymap, the Reminders links, vault plugins).
+Larch, the native rewrite of the Rust app in the repository root (called
+Safire there): AppKit and TextKit, macOS 26 and later. It replaces that app
+feature for feature, in its file formats; on the first launch it takes over
+the old app's settings, keymap and Reminders links, and it still reads a
+vault's `.safire/` plugins and `safire://` links.
 
 - `docs/architecture.md` — how it is built and where it deliberately differs.
 - `docs/spec-app.md`, `docs/spec-editor.md` — the Rust app's behaviour, the
@@ -11,29 +13,29 @@ the same files (settings, keymap, the Reminders links, vault plugins).
 ## Build
 
 ```sh
-script/bundle.sh            # Release build → macos/build/Safire.app (signed)
+script/bundle.sh            # Release build → macos/build/Larch.app (signed)
 ```
 
-or open `Safire.xcodeproj` in Xcode. All code is in the `SafireKit` package;
+or open `Larch.xcodeproj` in Xcode. All code is in the `LarchKit` package;
 the Xcode project only wraps it into the app.
 
 ## Test
 
 ```sh
-cd SafireKit && swift test          # unit tests of every module
+cd LarchKit && swift test          # unit tests of every module
 ```
 
 Editor behaviour with real key presses (the app runs, ephemeral: it saves no
 settings and never touches Reminders or Calendar):
 
 ```sh
-Safire.app/Contents/MacOS/Safire <vault> --open <note> --script @Tests/editor-scenarios.txt
+Larch.app/Contents/MacOS/Larch <vault> --open <note> --script @Tests/editor-scenarios.txt
 ```
 
 The sidebar and the title, with real clicks (a fixture vault, a short window):
 
 ```sh
-Safire.app/Contents/MacOS/Safire Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
+Larch.app/Contents/MacOS/Larch Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 ```
 
 Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
@@ -44,18 +46,18 @@ Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `mark:`/`unmark` (IME), `undo`/`redo`, and for the sidebar and title
 `sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`/`sbresize:`/`sbwidth:`, `clicktitle` and
 `titleexpect:`; for the planner `plannerselect:`/`plannerdump`, and
-`setting:key=value` (one setting for the run). `SAFIRE_DEBUG_REMINDERS`
+`setting:key=value` (one setting for the run). `LARCH_DEBUG_REMINDERS`
 (debug builds) gives the planner stand-in "other reminders".
 
 ## Modules
 
 | Module | What |
 | --- | --- |
-| SafireMarkdown | Obsidian Markdown model, Tasks format, properties |
-| SafireHighlight | code highlighting, TeX → Unicode |
-| SafireCore | vault, disk I/O, watcher, merge, settings, shortcuts |
-| SafireEditor | the TextKit 1 editor with Live Preview |
-| SafireSync | tasks ↔ Reminders, the task index |
-| SafirePlugins | JavaScript plugins (JavaScriptCore), Daily Notes |
-| SafireDataview | Dataview and DataviewJS |
-| SafireUI | windows, sidebar, palette, planner, settings, menus |
+| LarchMarkdown | Obsidian Markdown model, Tasks format, properties |
+| LarchHighlight | code highlighting, TeX → Unicode |
+| LarchCore | vault, disk I/O, watcher, merge, settings, shortcuts |
+| LarchEditor | the TextKit 1 editor with Live Preview |
+| LarchSync | tasks ↔ Reminders, the task index |
+| LarchPlugins | JavaScript plugins (JavaScriptCore), Daily Notes |
+| LarchDataview | Dataview and DataviewJS |
+| LarchUI | windows, sidebar, palette, planner, settings, menus |

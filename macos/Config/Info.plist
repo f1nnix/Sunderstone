@@ -3,25 +3,26 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Safire</string>
+	<string>Larch</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>app.safire.Safire.task</string>
+			<string>md.larch.Larch.task</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>larch</string>
 				<string>safire</string>
 			</array>
 		</dict>
 	</array>
 	<key>NSRemindersUsageDescription</key>
-	<string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+	<string>Larch keeps the tasks in your notes that have a day in sync with Reminders.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Safire keeps the tasks in your notes that have a day in sync with Reminders.</string>
+	<string>Larch keeps the tasks in your notes that have a day in sync with Reminders.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Safire shows each day's events in the planner.</string>
+	<string>Larch shows each day's events in the planner.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Safire shows each day's events in the planner.</string>
+	<string>Larch shows each day's events in the planner.</string>
 </dict>
 </plist>

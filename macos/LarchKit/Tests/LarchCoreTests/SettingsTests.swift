@@ -1,0 +1,101 @@
+import Foundation
+import Testing
+@testable import LarchCore
+
+@Test func readsTheRustSettingsFile() throws {
+    let json = """
+    {
+      "vault": "/Users/me/Notes",
+      "theme": "dark",
+      "text_scale": 1.1,
+      "readable_line_length": false,
+      "default_view": "reading",
+      "auto_pair": true,
+      "indent": "2",
+      "new_note_location": "root",
+      "attachments_folder": "Files",
+      "reminders_sync": false,
+      "planner_calendar": true
+    }
+    """
+    let s = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+    #expect(s.vault == "/Users/me/Notes")
+    #expect(s.theme == "dark")
+    #expect(s.textScale == 1.1)
+    #expect(!s.readableLineLength)
+    #expect(s.opensInReading)
+    #expect(s.indentUnit == "  ")
+    #expect(s.attachmentsFolder == "Files")
+    #expect(!s.remindersSync)
+}
+
+@Test func missingKeysKeepDefaults() throws {
+    let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"theme": "light"}"#.utf8))
+    #expect(s.theme == "light")
+    #expect(s.vault == nil)
+    #expect(s.autoPair)
+    #expect(s.indentUnit == "\t")
+    #expect(s.attachmentsFolder == "Attachments")
+    #expect(s.plannerShowDone)
+}
+
+@Test func roundTripsWithSnakeCaseKeys() throws {
+    var s = Settings()
+    s.vault = "/v"
+    let data = try JSONEncoder().encode(s)
+    let keys = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
+    #expect(keys.contains("text_scale"))
+    #expect(keys.contains("planner_calendar"))
+    #expect(keys.contains("planner_show_done"))
+    #expect(try JSONDecoder().decode(Settings.self, from: data) == s)
+}
+
+@Test func readsTheRustStateFile() throws {
+    let json = """
+    {"last_vault": "/v", "last_notes": {"/v": "/v/a.md"}, "sidebar_visible": false, "sidebar_width": 300.0, "text_scale": 1.0}
+    """
+    let st = try JSONDecoder().decode(AppState.self, from: Data(json.utf8))
+    #expect(st.lastVault == "/v")
+    #expect(st.lastNote(for: URL(filePath: "/v")) == "/v/a.md")
+    #expect(!st.sidebarVisible)
+    #expect(st.sidebarWidth == 300)
+}
+
+@Test func theFirstLaunchAfterTheRenameCopiesTheOldFolder() throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appending(path: "larch-support-\(getpid())", directoryHint: .isDirectory)
+    try? fm.removeItem(at: base)
+    let legacy = base.appending(path: "Safire"), current = base.appending(path: "Larch")
+    try fm.createDirectory(at: legacy.appending(path: "Reminders"), withIntermediateDirectories: true)
+    try Data(#"{"vault":"/v"}"#.utf8).write(to: legacy.appending(path: "settings.json"))
+    try Data("{}".utf8).write(to: legacy.appending(path: "Reminders/abc.json"))
+    SupportFolder.adoptLegacyFolder(into: current, from: legacy)
+    #expect(try String(contentsOf: current.appending(path: "settings.json"), encoding: .utf8) == #"{"vault":"/v"}"#)
+    #expect(fm.fileExists(atPath: current.appending(path: "Reminders/abc.json").path))
+    #expect(fm.fileExists(atPath: legacy.appending(path: "settings.json").path))
+    // Once the new folder exists, it is left alone.
+    try Data(#"{"vault":"/w"}"#.utf8).write(to: current.appending(path: "settings.json"))
+    SupportFolder.adoptLegacyFolder(into: current, from: legacy)
+    #expect(try String(contentsOf: current.appending(path: "settings.json"), encoding: .utf8) == #"{"vault":"/w"}"#)
+    try? fm.removeItem(at: base)
+}
+
+@Test func theOldPreferencesCarryOverOnce() throws {
+    let suite = "larch.test.defaults.\(getpid())", old = "larch.test.legacy.\(getpid())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.setPersistentDomain([
+        "NSWindow Frame SafireMain": "0 0 800 600", "NSSplitView Subview Frames SafireSplit": ["a"],
+        "SafireSpellChecking": false, "SomethingElse": 1,
+    ], forName: old)
+    defaults.set("kept", forKey: "NSWindow Frame LarchMain")
+    SupportFolder.adoptLegacyDefaults(defaults, from: old)
+    #expect(defaults.string(forKey: "NSWindow Frame LarchMain") == "kept")
+    #expect(defaults.array(forKey: "NSSplitView Subview Frames LarchSplit") as? [String] == ["a"])
+    #expect(defaults.object(forKey: "LarchSpellChecking") as? Bool == false)
+    #expect(defaults.object(forKey: "SomethingElse") == nil)
+    defaults.removeObject(forKey: "LarchSpellChecking")
+    SupportFolder.adoptLegacyDefaults(defaults, from: old)
+    #expect(defaults.object(forKey: "LarchSpellChecking") == nil)
+    defaults.removePersistentDomain(forName: old)
+    defaults.removePersistentDomain(forName: suite)
+}

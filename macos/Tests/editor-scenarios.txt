@@ -1,6 +1,6 @@
 # Editor scenarios: real key presses in the running app.
 defaults
-# Run: SafireDev <vault> --open <note> --script @macos/Tests/editor-scenarios.txt
+# Run: LarchDev <vault> --open <note> --script @macos/Tests/editor-scenarios.txt
 # `|` caret, `«…»` selection, \n newline, \t tab.
 
 name:enter continues a bullet

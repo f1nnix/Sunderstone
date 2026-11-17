@@ -3,4 +3,4 @@ target/
 
 # Swift app builds
 macos/build/
-macos/SafireKit/.build/
+macos/LarchKit/.build/
