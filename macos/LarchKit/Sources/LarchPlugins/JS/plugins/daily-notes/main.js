@@ -3,8 +3,8 @@
 // Daily Notes for Larch: a note for every day.
 //
 //   Go ▸ Today's Note          ⇧⌘↩   open daily/2026-11-13/2026-11-13.md, creating it from the template
-//   Go ▸ Previous Daily Note   ⇧⌘←   the nearest day before the open one
-//   Go ▸ Next Daily Note       ⇧⌘→   …and after it
+//   Go ▸ Previous Daily Note   ⌥⌘←   the nearest day before the open one
+//   Go ▸ Next Daily Note       ⌥⌘→   …and after it
 //   Go ▸ Daily Note…                 choose a day
 //   larch://plugin/daily-notes/today[?day=2026-11-20]
 //
@@ -70,7 +70,7 @@ class DailyNotes extends larch_1.Plugin {
         this.addCommand({
             id: "previous",
             name: "Previous Daily Note",
-            hotkeys: ["cmd-shift-left"],
+            hotkeys: ["alt-cmd-left"],
             menu: go,
             when: "vault",
             run: () => this.step(-1),
@@ -78,7 +78,7 @@ class DailyNotes extends larch_1.Plugin {
         this.addCommand({
             id: "next",
             name: "Next Daily Note",
-            hotkeys: ["cmd-shift-right"],
+            hotkeys: ["alt-cmd-right"],
             menu: go,
             when: "vault",
             run: () => this.step(+1),

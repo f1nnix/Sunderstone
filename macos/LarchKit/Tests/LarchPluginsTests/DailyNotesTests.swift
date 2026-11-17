@@ -45,8 +45,8 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     #expect(today.hotkeys == ["cmd-shift-enter"])
     #expect(today.menus == [PluginMenuPlacement(menu: "Go", group: "daily")])
     #expect(today.when == .vault)
-    #expect(byID["daily-notes.previous"]?.hotkeys == ["cmd-shift-left"])
-    #expect(byID["daily-notes.next"]?.hotkeys == ["cmd-shift-right"])
+    #expect(byID["daily-notes.previous"]?.hotkeys == ["alt-cmd-left"])
+    #expect(byID["daily-notes.next"]?.hotkeys == ["alt-cmd-right"])
     #expect(byID["daily-notes.pick"]?.hotkeys == [])
     #expect(byID["daily-notes.new-block"]?.menus == [PluginMenuPlacement(menu: "File", group: "daily")])
     #expect(byID["daily-notes.new-block"]?.hotkeys == ["cmd-shift-m"])
@@ -67,9 +67,10 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     #expect(settings[2].type == "note")
     #expect(rig.manager.settingValue("daily-notes", "format") == "YYYY-MM-DD/YYYY-MM-DD")
     #expect(rig.manager.settingValue("daily-notes", "folder") == "daily")
-    // ⇧⌘← displaces Text: Select to Line Start, as plugins see it.
+    // ⇧⌘← stays Text: Select to Line Start; the day steps are on ⌥⌘← and ⌥⌘→.
     #expect(await until { rig.manager.mirror.shortcuts.contains { $0.command == "daily-notes.previous" } })
-    #expect(!rig.manager.mirror.shortcuts.contains { $0.command == "text.select-line-start" && $0.keys == "cmd-shift-left" })
+    #expect(rig.manager.mirror.shortcuts.contains { $0.command == "text.select-line-start" && $0.keys == "cmd-shift-left" })
+    #expect(rig.manager.mirror.shortcuts.contains { $0.command == "daily-notes.previous" && $0.keys == "alt-cmd-left" })
     let entry = try #require(rig.manager.entry("daily-notes"))
     #expect(entry.builtin)
     #expect(entry.about == "A note for every day: today’s note from a template, and the one before or after the note you’re on.\nVersion 1.0.0 · built in · can read and change notes")
