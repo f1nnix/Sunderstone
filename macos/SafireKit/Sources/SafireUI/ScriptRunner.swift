@@ -183,7 +183,7 @@ enum ScriptRunner {
                     // Drag the sidebar's edge (the grip in the gap before the card) by DX points.
                     if let first = main.split.splitView.arrangedSubviews.first, let w = main.window, let dx = Double(arg) {
                         let start = main.split.splitView.convert(NSPoint(x: first.frame.maxX + 3, y: first.frame.midY), to: nil)
-                        func post(_ type: NSEvent.EventType, _ x: Double) {
+                        @MainActor func post(_ type: NSEvent.EventType, _ x: Double) {
                             if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: start.x + x, y: start.y), modifierFlags: [],
                                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
                                                           context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {

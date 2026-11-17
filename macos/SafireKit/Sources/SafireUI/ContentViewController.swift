@@ -3,6 +3,7 @@
 
 public import AppKit
 import SafireCore
+import SafireDesign
 public import SafireEditor
 import SwiftUI
 
@@ -103,7 +104,9 @@ public final class ContentViewController: NSViewController {
 
     /// A short message at the bottom: at most three, an identical one moves
     /// to the end with a fresh timeout.
-    public func notice(_ text: String, timeout: TimeInterval = 4) {
+    /// A transient message at the bottom of the card (spec §2.1): at most
+    /// three; the same text again moves to the end with a fresh timeout.
+    public func notice(_ text: String, symbol: String? = nil, timeout: TimeInterval = 4) {
         if let i = noticeViews.firstIndex(where: { $0.0 == text }) {
             noticeViews[i].2.invalidate()
             noticeViews[i].1.removeFromSuperview()
@@ -114,29 +117,10 @@ public final class ContentViewController: NSViewController {
             old.2.invalidate()
             old.1.removeFromSuperview()
         }
-        // A glass capsule, like the system's own transient messages.
-        let capsule = NSGlassEffectView()
-        capsule.cornerRadius = 16
-        let content = NSView()
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .preferredFont(forTextStyle: .body)
-        label.alignment = .center
-        // As wide as the text, wrapping at the notices' width.
-        label.preferredMaxLayoutWidth = 460 - 32
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .vertical)
-        capsule.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        capsule.setContentHuggingPriority(.defaultLow, for: .vertical)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            label.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
-            label.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
-        ])
-        capsule.setFittingContent(content)
+        let capsule = GlassCapsule(message: text, symbol: symbol, centered: symbol == nil, maxTextWidth: 460 - 28)
         notices.addArrangedSubview(capsule)
+        stage.layoutSubtreeIfNeeded()
+        capsule.appear()
         let timer = Timer.scheduledTimer(timeInterval: min(max(timeout, 0.5), 60), target: self, selector: #selector(noticeExpired(_:)),
                                          userInfo: capsule, repeats: false)
         noticeViews.append((text, capsule, timer))
@@ -145,9 +129,15 @@ public final class ContentViewController: NSViewController {
     }
 
     @objc func noticeExpired(_ timer: Timer) {
-        guard let capsule = timer.userInfo as? NSView else { return }
-        capsule.removeFromSuperview()
+        guard let capsule = timer.userInfo as? GlassCapsule else { return }
         noticeViews.removeAll { $0.1 === capsule }
+        capsule.disappear { [weak self] in
+            capsule.removeFromSuperview()
+            guard let self else { return }
+            // The others close the gap smoothly (at once under Reduce Motion).
+            if Animate.reduceMotion { return }
+            Animate.run(Motion.collection, { self.stage.layoutSubtreeIfNeeded() })
+        }
     }
 
     // MARK: - Switcher
@@ -166,13 +156,14 @@ public final class ContentViewController: NSViewController {
         stage.addSubview(s)
         switcher = s
         s.focus()
+        s.present()
     }
 
     public func closeSwitcher() {
         guard let s = switcher else { return }
         switcher = nil
         s.cancel()
-        s.removeFromSuperview()
+        s.dismiss { s.removeFromSuperview() }
         if isShowingPlanner {
             view.window?.makeFirstResponder(plannerView)
         } else {

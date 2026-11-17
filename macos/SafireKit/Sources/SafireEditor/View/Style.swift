@@ -13,10 +13,13 @@ public struct EditorStyle: Sendable {
     public var titleTop: CGFloat = 46
     /// The height a title takes beyond one line (it wraps).
     public var titleExtra: CGFloat = 0
+    /// The title and headings 1–3 in New York (docs/design-crest.md §3.4).
+    public var serifHeadings = true
 
-    public init(scale: CGFloat = 1, titleTop: CGFloat = 46) {
+    public init(scale: CGFloat = 1, titleTop: CGFloat = 46, serifHeadings: Bool = true) {
         self.scale = scale
         self.titleTop = titleTop
+        self.serifHeadings = serifHeadings
     }
 
     // MARK: Sizes
@@ -76,8 +79,9 @@ public struct EditorStyle: Sendable {
     /// From the top of the text view to the first line.
     public var topInset: CGFloat { titleTop + (32 * scale).rounded() + titleExtra + lineHeight }
 
-    /// The text column's width limit with "readable line length".
-    public var readableWidth: CGFloat { (600 * max(scale, 1)).rounded() }
+    /// The text column's width limit with "readable line length": 40 em,
+    /// about 70 characters, so it follows the text size.
+    public var readableWidth: CGFloat { (40 * bodySize).rounded() }
 
     // MARK: Fonts
 
@@ -85,9 +89,24 @@ public struct EditorStyle: Sendable {
     public var monoFont: NSFont { .monospacedSystemFont(ofSize: monoSize, weight: .regular) }
     public var calloutFont: NSFont { .systemFont(ofSize: calloutSize) }
     public var footnoteFont: NSFont { .systemFont(ofSize: footnoteSize) }
-    public func headingFont(_ level: Int) -> NSFont { .systemFont(ofSize: headingSize(level), weight: .bold) }
-    /// The note title: Large Title, bold, scaled with the text size.
-    public var titleFont: NSFont { .systemFont(ofSize: NSFont.style(.largeTitle).pointSize * scale, weight: .bold) }
+    /// Headings 1–3 share the title's voice (New York semibold when serif
+    /// headings are on); 4–6 stay in SF, where a small serif would get lost.
+    public func headingFont(_ level: Int) -> NSFont {
+        serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
+    }
+    /// The note title: Large Title, scaled with the text size.
+    public var titleFont: NSFont {
+        let size = NSFont.style(.largeTitle).pointSize * scale
+        return serifHeadings ? Self.serif(size) : .systemFont(ofSize: size, weight: .bold)
+    }
+
+    /// New York semibold (the system serif; a serif bold is too heavy at
+    /// these sizes).
+    static func serif(_ size: CGFloat) -> NSFont {
+        let sf = NSFont.systemFont(ofSize: size, weight: .semibold)
+        guard let descriptor = sf.fontDescriptor.withDesign(.serif) else { return sf }
+        return NSFont(descriptor: descriptor, size: size) ?? sf
+    }
 }
 
 /// The editor's colours: AppKit's semantic colours, so they follow light and

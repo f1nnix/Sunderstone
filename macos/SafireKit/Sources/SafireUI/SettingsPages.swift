@@ -149,15 +149,49 @@ struct AppearancePage: View {
                     }
                 } label: {
                     Text("Text size")
-                    Text("Also View ▸ Zoom In / Zoom Out (⌘+ / ⌘−).")
                 }
-                Toggle(isOn: store.binding(\.readableLineLength)) {
-                    Text("Readable line length")
-                    Text("Keep lines at a comfortable width instead of filling the window.")
+                Toggle("Readable line length", isOn: store.binding(\.readableLineLength))
+                Toggle("Serif headings", isOn: store.binding(\.serifHeadings))
+            }
+            if let path = AppServices.shared.main?.vault?.root.path(percentEncoded: false) {
+                Section {
+                    Picker(selection: Binding(
+                        get: { VaultColor.of(path, in: store.settings) },
+                        set: { store.settings.vaultColors[VaultColor.key(path)] = $0 == .none ? nil : $0.rawValue })) {
+                        ForEach(VaultColor.allCases) { c in
+                            Label { Text(c.title) } icon: { VaultColorSwatch(color: c.color) }.tag(c)
+                        }
+                    } label: {
+                        Text("Colour")
+                        Text("Tints the sidebar of this vault’s window.")
+                    }
+                } header: {
+                    Text(AppServices.shared.main?.vault?.name ?? "Vault")
                 }
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A colour dot for the vault colour menu (an empty ring for none).
+struct VaultColorSwatch: View {
+    let color: NSColor?
+
+    var body: some View {
+        if let color {
+            Image(nsImage: Self.dot(color))
+        } else {
+            Image(systemName: "circle.slash")
+        }
+    }
+
+    static func dot(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+            color.setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
     }
 }
 
@@ -172,12 +206,8 @@ struct EditorPage: View {
                     Text("Reading view").tag("reading")
                 } label: {
                     Text("Open notes in")
-                    Text("⇧⌘E switches between editing and reading.")
                 }
-                Toggle(isOn: store.binding(\.autoPair)) {
-                    Text("Auto-pair brackets")
-                    Text(verbatim: "Insert the closing ), ], } and ` automatically.")
-                }
+                Toggle("Auto-pair brackets", isOn: store.binding(\.autoPair))
                 Picker("Indent with", selection: store.binding(\.indent)) {
                     Text("Tabs").tag("tab")
                     Text("4 spaces").tag("4")

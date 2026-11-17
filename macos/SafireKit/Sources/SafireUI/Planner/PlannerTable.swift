@@ -3,6 +3,8 @@
 // and drop between them, and the context menu.
 
 import AppKit
+import SafireDesign
+import SafireEditor
 import SafireMarkdown
 import SafireSync
 
@@ -149,7 +151,8 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         let leaving = changes.removed.compactMap { table.rowView(atRow: $0, makeIfNecessary: false) }
         guard !leaving.isEmpty else { return apply(content, changes, selection: selection) }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = PlannerAnimation.fadeOut
+            // Reduce Motion: a short fade, and the rows then close up at once.
+            ctx.duration = Animate.reduceMotion ? Motion.reducedFade : PlannerAnimation.fadeOut
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             for v in leaving { v.animator().alphaValue = 0 }
         }, completionHandler: { [weak self] in
@@ -168,11 +171,12 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
     private func apply(_ content: PlannerColumnContent, _ changes: PlannerRowChanges, selection: PlannerSelection?) {
         self.content = content
         applying = true
+        let reduce = Animate.reduceMotion
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = PlannerAnimation.close
+            ctx.duration = reduce ? 0 : PlannerAnimation.close
             table.beginUpdates()
-            table.removeRows(at: changes.removed, withAnimation: .slideUp)
-            table.insertRows(at: changes.inserted, withAnimation: .effectGap)
+            table.removeRows(at: changes.removed, withAnimation: reduce ? [] : .slideUp)
+            table.insertRows(at: changes.inserted, withAnimation: reduce ? [] : .effectGap)
             table.endUpdates()
             if !changes.resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: changes.resized) }
         }
@@ -180,7 +184,7 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         let arriving = changes.inserted.compactMap { table.rowView(atRow: $0, makeIfNecessary: false) }
         for v in arriving { v.alphaValue = 0 }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = PlannerAnimation.fadeIn
+            ctx.duration = reduce ? Motion.reducedFade : PlannerAnimation.fadeIn
             for v in arriving { v.animator().alphaValue = 1 }
         }
         applying = false

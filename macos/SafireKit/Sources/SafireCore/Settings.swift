@@ -62,6 +62,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var plannerReminders = false
     /// Show tasks and reminders that are done in the planner's days.
     public var plannerShowDone = true
+    /// The note title and headings 1–3 in New York (the system serif).
+    public var serifHeadings = true
+    /// Vault path → its colour (a system colour's name: "blue", "purple"…),
+    /// which tints the sidebar's glass, as Crest's Spaces do.
+    public var vaultColors: [String: String] = [:]
 
     public init() {}
 
@@ -78,6 +83,8 @@ public struct Settings: Codable, Equatable, Sendable {
         case plannerCalendar = "planner_calendar"
         case plannerReminders = "planner_reminders"
         case plannerShowDone = "planner_show_done"
+        case serifHeadings = "serif_headings"
+        case vaultColors = "vault_colors"
     }
 
     /// Missing keys keep their defaults (older files, hand edits).
@@ -97,6 +104,8 @@ public struct Settings: Codable, Equatable, Sendable {
         plannerCalendar = (try? c.decodeIfPresent(Bool.self, forKey: .plannerCalendar)) ?? d.plannerCalendar
         plannerReminders = (try? c.decodeIfPresent(Bool.self, forKey: .plannerReminders)) ?? d.plannerReminders
         plannerShowDone = (try? c.decodeIfPresent(Bool.self, forKey: .plannerShowDone)) ?? d.plannerShowDone
+        serifHeadings = (try? c.decodeIfPresent(Bool.self, forKey: .serifHeadings)) ?? d.serifHeadings
+        vaultColors = (try? c.decodeIfPresent([String: String].self, forKey: .vaultColors)) ?? d.vaultColors
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -115,6 +124,8 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(plannerCalendar, forKey: .plannerCalendar)
         try c.encode(plannerReminders, forKey: .plannerReminders)
         try c.encode(plannerShowDone, forKey: .plannerShowDone)
+        try c.encode(serifHeadings, forKey: .serifHeadings)
+        try c.encode(vaultColors, forKey: .vaultColors)
     }
 
     public static func load() -> Settings {

@@ -164,6 +164,9 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
     // MARK: Showing
 
     func show(_ s: PlannerSnapshot, selection: PlannerSelection?, status: PlannerStatus, animated: Bool = false) {
+        // The note title's voice (New York with serif headings).
+        let titleFont = EditorStyle(serifHeadings: AppServices.shared.settings.serifHeadings).titleFont
+        if titleLabel.font != titleFont { titleLabel.font = titleFont }
         rangeLabel.stringValue = s.range
         nav.setEnabled(s.canGoBack, forSegment: 0)
         statusLabel.stringValue = status.text ?? ""

@@ -12,6 +12,7 @@ import SafirePlugins
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate, AppActions, EditorControllerDelegate, NSToolbarDelegate, NSMenuItemValidation {
     public let split = WorkspaceSplitViewController()
+    lazy var backdrop = BackdropViewController(split)
     public let sidebar = SidebarViewController()
     public let content = ContentViewController()
     public var editor: EditorController { content.editor }
@@ -62,7 +63,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         contentItem.minimumThickness = 320
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
-        let backdrop = BackdropViewController(split)
         window.contentViewController = backdrop
         window.setContentSize(NSSize(width: 1180, height: 780))
         if window.frameAutosaveName.isEmpty || !window.setFrameUsingName("SafireMain") { window.center() }
@@ -81,6 +81,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         window.toolbar = toolbar
         window.toolbarStyle = .unified
 
+        AppServices.shared.onSettingsChanged.append { [weak self] new, old in
+            if new.vaultColors != old.vaultColors { self?.applyVaultColor() }
+        }
         sidebar.onOpen = { [weak self] url in self?.open(url) }
         sidebar.workspace = self
         editor.delegate = self
@@ -115,6 +118,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [Self.sidebarItemID, .flexibleSpace]
+    }
+
+    /// The open vault's colour on the sidebar's glass (Settings ▸ Appearance).
+    func applyVaultColor() {
+        let path = vault?.root.path(percentEncoded: false)
+        backdrop.setTint(VaultColor.of(path, in: AppServices.shared.settings).color)
     }
 
     var sidebarShown: Bool { !(split.splitViewItems.first?.isCollapsed ?? true) }
@@ -160,6 +169,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         AppServices.shared.plugins?.setVault(v.root)
         startWatching()
         startPolling()
+        applyVaultColor()
         sidebar.show(v.tree)
         content.updateEmptyState(hasVault: true, hasNote: false)
         onVaultChanged?(v)
@@ -496,8 +506,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     // MARK: - Notices
 
-    public func notice(_ text: String, timeout: TimeInterval = 4) {
-        content.notice(text, timeout: timeout)
+    public func notice(_ text: String, symbol: String? = nil, timeout: TimeInterval = 4) {
+        content.notice(text, symbol: symbol, timeout: timeout)
     }
 
     // MARK: - Menus

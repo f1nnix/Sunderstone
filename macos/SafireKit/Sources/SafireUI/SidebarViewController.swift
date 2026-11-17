@@ -274,20 +274,21 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         let row = outline.clickedRow
         let item = row >= 0 ? outline.item(atRow: row) as? SidebarItem : nil
         let dir = item.map { $0.isFolder ? $0.url : $0.url.deletingLastPathComponent() }
-        func add(_ title: String, _ action: @escaping () -> Void) {
+        func add(_ title: String, _ symbol: String, _ action: @escaping () -> Void) {
             let mi = NSMenuItem(title: title, action: #selector(runMenuAction(_:)), keyEquivalent: "")
+            mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             mi.target = self
             mi.representedObject = MenuAction(action)
             menu.addItem(mi)
         }
-        add("New Note") { [weak self] in self?.workspace?.createNote(in: dir ?? self?.workspace?.vault?.root) }
-        add("New Folder") { [weak self] in self?.workspace?.createFolder(in: dir ?? self?.workspace?.vault?.root) }
+        add("New Note", "square.and.pencil") { [weak self] in self?.workspace?.createNote(in: dir ?? self?.workspace?.vault?.root) }
+        add("New Folder", "folder.badge.plus") { [weak self] in self?.workspace?.createFolder(in: dir ?? self?.workspace?.vault?.root) }
         guard let item else { return }
         menu.addItem(.separator())
-        add("Rename") { [weak self] in self?.beginRename(item.url) }
-        add("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        add("Rename", "pencil") { [weak self] in self?.beginRename(item.url) }
+        add("Reveal in Finder", "finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         menu.addItem(.separator())
-        add("Move to Trash") { [weak self] in self?.workspace?.trash(item.url) }
+        add("Move to Trash", "trash") { [weak self] in self?.workspace?.trash(item.url) }
     }
 
     @objc func runMenuAction(_ sender: NSMenuItem) {

@@ -3,6 +3,7 @@
 
 public import AppKit
 import SafireCore
+import SafireDesign
 import SafireEditor
 
 @MainActor
@@ -43,17 +44,24 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         var index: Int
     }
 
-    /// Metrics: the system's own where it has them (menus, Spotlight).
+    /// Metrics (docs/design-crest.md §3.6): the field is Spotlight's; notes
+    /// take two lines (name, folder), commands one, like menu items.
     enum Metrics {
         static let width: CGFloat = 600
-        static let cornerRadius: CGFloat = 18
+        static let cornerRadius: CGFloat = 26
         static let fieldHeight: CGFloat = 52
         static let inset: CGFloat = 8
         static let rowHeight: CGFloat = 28
-        /// Concentric with the panel's corner.
-        static let selectionRadius: CGFloat = cornerRadius - inset
+        static let twoLineRowHeight: CGFloat = 44
         static let maxRows = 10
+        static let maxTwoLineRows = 7
     }
+
+    /// Notes show their folder under the name.
+    var twoLine: Bool { if case .notes = kind { true } else { false } }
+    var rowHeight: CGFloat { twoLine ? Metrics.twoLineRowHeight : Metrics.rowHeight }
+    /// Concentric with the panel's corner, at most half a row (Crest's rule).
+    var selectionRadius: CGFloat { RadiusToken.selection(panel: Metrics.cornerRadius, inset: Metrics.inset, rowHeight: rowHeight) }
 
     let kind: Kind
     weak var workspace: MainWindowController?
@@ -76,6 +84,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         self.workspace = workspace
         origin = workspace?.window?.firstResponder
         super.init(frame: .zero)
+        wantsLayer = true
         panel.cornerRadius = Metrics.cornerRadius
         panel.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
@@ -111,7 +120,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         table.addTableColumn(column)
         table.headerView = nil
         table.style = .plain
-        table.rowHeight = Metrics.rowHeight
+        table.rowHeight = rowHeight
         table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .regular
@@ -190,6 +199,55 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         field.currentEditor()?.selectAll(nil)
     }
 
+    /// Being dismissed: it no longer takes clicks while it fades.
+    private var dismissing = false
+
+    /// The note dims (18 %) and the panel grows in from 97 % (only fades
+    /// under Reduce Motion). Typing works at once.
+    func present() {
+        wantsLayer = true
+        layoutSubtreeIfNeeded()
+        let reduce = Animate.reduceMotion
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(reduce ? Motion.reducedFade : Motion.feedback)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        layer?.add(fade, forKey: "present.fade")
+        if !reduce, let p = panel.layer {
+            let grow = CABasicAnimation(keyPath: "transform")
+            grow.fromValue = Self.scaled(Motion.appearScale, p)
+            grow.toValue = CATransform3DIdentity
+            p.add(grow, forKey: "present.grow")
+        }
+        CATransaction.commit()
+    }
+
+    /// Fade out, then `completion` (which removes it).
+    func dismiss(completion: @escaping @MainActor () -> Void) {
+        dismissing = true
+        Animate.run(Animate.reduceMotion ? Motion.reducedFade : Motion.dismissal, curve: .easeIn, {
+            animator().alphaValue = 0
+        }, completion: completion)
+    }
+
+    /// A transform scaling a layer about its centre (AppKit layers anchor
+    /// at their origin).
+    static func scaled(_ s: CGFloat, _ layer: CALayer) -> CATransform3D {
+        let dx = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+        let dy = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+        var t = CATransform3DMakeTranslation(dx, dy, 0)
+        t = CATransform3DScale(t, s, s, 1)
+        return CATransform3DTranslate(t, -dx, -dy, 0)
+    }
+
+    public override func updateLayer() {
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(OpacityToken.scrim).cgColor
+    }
+
+    public override var wantsUpdateLayer: Bool { true }
+
     /// Clicks outside the panel close it.
     public override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -197,6 +255,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
+        if dismissing { return nil }
         let local = convert(point, from: superview)
         return panel.frame.contains(local) ? super.hitTest(point) : self
     }
@@ -276,9 +335,9 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
     func updateHeight() {
         if case .prompt = kind { return }
         let available = (superview?.bounds.height ?? 800) - 40 - Metrics.fieldHeight - 60
-        let fit = max(Int(available / Metrics.rowHeight), 3)
-        let shown = min(rows.count, Metrics.maxRows, fit)
-        listHeight.constant = shown == 0 ? 0 : CGFloat(shown) * Metrics.rowHeight + 2 * Metrics.inset
+        let fit = max(Int(available / rowHeight), 3)
+        let shown = min(rows.count, twoLine ? Metrics.maxTwoLineRows : Metrics.maxRows, fit)
+        listHeight.constant = shown == 0 ? 0 : CGFloat(shown) * rowHeight + 2 * Metrics.inset
         divider.isHidden = shown == 0
         scroll.isHidden = shown == 0
     }
@@ -356,7 +415,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
     public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        MenuSelectionRowView(radius: Metrics.selectionRadius)
+        MenuSelectionRowView(radius: selectionRadius)
     }
 
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -375,12 +434,28 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         var views: [NSView] = []
         if let symbol = r.symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
             let icon = NSImageView(image: image)
-            icon.symbolConfiguration = .init(textStyle: .body, scale: .medium)
+            icon.symbolConfiguration = .init(textStyle: twoLine ? .title3 : .body, scale: .medium)
+            icon.contentTintColor = .secondaryLabelColor
             icon.setContentHuggingPriority(.required, for: .horizontal)
             cell.imageView = icon
             views.append(icon)
         }
-        views.append(title)
+        if twoLine, let detail = r.detail {
+            // The name, and its folder under it.
+            let folder = NSTextField(labelWithString: detail)
+            folder.font = .preferredFont(forTextStyle: .subheadline)
+            folder.textColor = .secondaryLabelColor
+            folder.lineBreakMode = .byTruncatingHead
+            folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let lines = NSStackView(views: [title, folder])
+            lines.orientation = .vertical
+            lines.alignment = .leading
+            lines.spacing = 1
+            lines.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            views.append(lines)
+        } else {
+            views.append(title)
+        }
         if let subtitle = r.subtitle {
             let label = NSTextField(labelWithString: subtitle)
             label.font = body
@@ -389,7 +464,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
             views.append(label)
         }
         views.append(NSView())
-        if let detail = r.detail {
+        if !twoLine, let detail = r.detail {
             let label = NSTextField(labelWithString: detail)
             label.font = body
             label.textColor = .secondaryLabelColor
@@ -399,8 +474,8 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
         }
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
+        stack.spacing = twoLine ? 10 : 6
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: twoLine ? 10 : 8, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(stack)
         NSLayoutConstraint.activate([

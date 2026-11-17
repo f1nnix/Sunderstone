@@ -4,6 +4,7 @@
 public import AppKit
 public import SafireCore
 public import SafireMarkdown
+import SafireDesign
 import SafireDataview
 
 @MainActor
@@ -34,7 +35,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     let storage = NSTextStorage()
     let layout = EditorLayoutManager()
     let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
-    var banner: BannerView?
+    var banner: GlassCapsule?
 
     /// The note's parse, kept in step with the text.
     public private(set) var doc = Markdown.parse("")
@@ -149,7 +150,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
 
     /// Below a toolbar the title sits close under it; in a bare window,
     /// where the Rust app put it.
-    var titleTop: CGFloat { ((scrollView?.contentInsets.top ?? 0) > 0 ? 10 : 46) + bannerSpace }
+    var titleTop: CGFloat { ((scrollView?.contentInsets.top ?? 0) > 0 ? 10 : CardMetrics.titleTopInWindow - CardMetrics.margin) + bannerSpace }
 
     /// Room a banner takes above the title: the note moves down while it shows.
     var bannerSpace: CGFloat = 0 {
@@ -220,7 +221,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         guard let textView else { return }
         let scale = CGFloat(min(max(settings.textScale, 0.5), 2))
         let changed = old == nil || old!.textScale != settings.textScale || old!.readableLineLength != settings.readableLineLength
-        textView.style = EditorStyle(scale: scale, titleTop: titleTop)
+            || old!.serifHeadings != settings.serifHeadings
+        textView.style = EditorStyle(scale: scale, titleTop: titleTop, serifHeadings: settings.serifHeadings)
         textView.readable = settings.readableLineLength
         if changed {
             textView.updateContainerWidth()
@@ -794,7 +796,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         case .deleted: ("trash.fill", .secondaryLabelColor)
         case .readOnly: ("lock.fill", .secondaryLabelColor)
         }
-        let b = BannerView(message: issue.message, symbol: symbol.0, tint: symbol.1, actions: actions)
+        let b = GlassCapsule(message: issue.message, symbol: symbol.0, tint: symbol.1, actions: actions)
         b.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(b)
         NSLayoutConstraint.activate([
@@ -806,67 +808,12 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         banner = b
         view.layoutSubtreeIfNeeded()
         bannerSpace = ceil(b.frame.height) + 8
+        b.appear()
     }
 }
 
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
-}
-
-/// A banner over the top of the note: an icon, a message and its buttons,
-/// on glass like the toolbar it sits under.
-@MainActor
-final class BannerView: NSGlassEffectView {
-    private var handlers: [() -> Void] = []
-
-    init(message: String, symbol: String, tint: NSColor, actions: [(String, () -> Void)]) {
-        super.init(frame: .zero)
-        cornerRadius = 16
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.symbolConfiguration = .init(textStyle: .body, scale: .large)
-        icon.contentTintColor = tint
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        let label = NSTextField(wrappingLabelWithString: message)
-        label.font = .preferredFont(forTextStyle: .body)
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        var views: [NSView] = [icon, label]
-        for (i, (title, action)) in actions.enumerated() {
-            let b = NSButton(title: title, target: self, action: #selector(pressed(_:)))
-            b.tag = i
-            b.bezelStyle = .push
-            b.controlSize = .regular
-            b.setContentHuggingPriority(.required, for: .horizontal)
-            handlers.append(action)
-            views.append(b)
-        }
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        stack.setCustomSpacing(10, after: icon)
-        stack.setCustomSpacing(16, after: label)
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 8)
-        let content = NSView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.heightAnchor.constraint(greaterThanOrEqualToConstant: 2 * cornerRadius),
-        ])
-        setFittingContent(content)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(message)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    @objc func pressed(_ sender: NSButton) {
-        handlers[sender.tag]()
-    }
 }
 
 extension NSGlassEffectView {

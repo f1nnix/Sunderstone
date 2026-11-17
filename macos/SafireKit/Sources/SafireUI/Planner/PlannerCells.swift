@@ -23,6 +23,20 @@ enum PlannerColors {
     static var onAccent: NSColor { .alternateSelectedControlTextColor }
     static var onAccentDetail: NSColor { .alternateSelectedControlTextColor.withAlphaComponent(0.8) }
 
+    /// Late dates: the system red, darkened in light mode so small text
+    /// keeps 4.5:1 on white (system red there is about 3.6:1).
+    static let late = NSColor(name: "PlannerLate") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            ? .systemRed : NSColor(srgbRed: 178 / 255, green: 50 / 255, blue: 37 / 255, alpha: 1)
+    }
+
+    /// Priority marks (!!!): the system orange, darkened in light mode for
+    /// the same reason (about 2.2:1 → 5:1).
+    static let marks = NSColor(name: "PlannerMarks") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            ? .systemOrange : NSColor(srgbRed: 180 / 255, green: 83 / 255, blue: 0, alpha: 1)
+    }
+
     static func color(_ c: SafireSync.RGBColor?) -> NSColor {
         let c = c ?? .grey
         return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
@@ -259,7 +273,7 @@ final class PlannerTaskCell: PlannerCell {
     static let identifier = NSUserInterfaceItemIdentifier("PlannerTask")
 
     let checkbox = PlannerCheckbox()
-    let marks = plannerLabel(PlannerFonts.row, .systemOrange)
+    let marks = plannerLabel(PlannerFonts.row, PlannerColors.marks)
     let title = plannerLabel(PlannerFonts.row)
     let badgeDot = PlannerDot()
     let badge = plannerLabel(PlannerFonts.detail, .secondaryLabelColor)
@@ -324,7 +338,7 @@ final class PlannerTaskCell: PlannerCell {
         let fg: NSColor = emphasized ? PlannerColors.onAccent : row.isOpen ? .labelColor : .secondaryLabelColor
         let detail: NSColor = emphasized ? PlannerColors.onAccentDetail : .secondaryLabelColor
         checkbox.onAccent = emphasized
-        marks.textColor = emphasized ? PlannerColors.onAccent : .systemOrange
+        marks.textColor = emphasized ? PlannerColors.onAccent : PlannerColors.marks
         var attrs: [NSAttributedString.Key: Any] = [.font: PlannerFonts.row, .foregroundColor: fg]
         if !row.isOpen {
             attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
@@ -336,7 +350,7 @@ final class PlannerTaskCell: PlannerCell {
         title.attributedStringValue = NSAttributedString(string: row.title, attributes: attrs)
         badge.textColor = detail
         for (i, d) in row.details.enumerated() where i < details.count {
-            details[i].textColor = d.late && !emphasized ? .systemRed : detail
+            details[i].textColor = d.late && !emphasized ? PlannerColors.late : detail
         }
     }
 

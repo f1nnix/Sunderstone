@@ -102,7 +102,8 @@ public final class PlannerController: NSObject {
             if new.plannerCalendar != old.plannerCalendar { eventsFor = nil }
             if new.plannerReminders != old.plannerReminders { othersFor = nil }
             if new.plannerCalendar != old.plannerCalendar || new.remindersSync != old.remindersSync
-                || new.plannerReminders != old.plannerReminders || new.plannerShowDone != old.plannerShowDone {
+                || new.plannerReminders != old.plannerReminders || new.plannerShowDone != old.plannerShowDone
+                || new.serifHeadings != old.serifHeadings {
                 rebuild()
             }
         }
@@ -407,7 +408,7 @@ public final class PlannerController: NSObject {
             let result = await sync.updateOtherReminder(id, patch)
             guard let self else { return }
             if case .failure(let error) = result {
-                window?.notice("Couldn’t change the reminder: \(error.message)")
+                window?.notice("Couldn’t change the reminder: \(error.message)", symbol: "exclamationmark.triangle.fill")
             }
             othersFor = nil
             rebuild()
