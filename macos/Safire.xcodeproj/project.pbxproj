@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5AF100000000000000000010 /* SafireUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF100000000000000000011 /* SafireUI */; };
+		5AF1000000000000000000A0 /* SafireIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF1000000000000000000A1 /* SafireIntents */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +27,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5AF100000000000000000010 /* SafireUI in Frameworks */,
+				5AF1000000000000000000A0 /* SafireIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -79,6 +81,7 @@
 			name = Safire;
 			packageProductDependencies = (
 				5AF100000000000000000011 /* SafireUI */,
+				5AF1000000000000000000A1 /* SafireIntents */,
 			);
 			productName = Safire;
 			productReference = 5AF100000000000000000020 /* Safire.app */;
@@ -270,6 +273,10 @@
 		5AF100000000000000000011 /* SafireUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = SafireUI;
+		};
+		5AF1000000000000000000A1 /* SafireIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SafireIntents;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

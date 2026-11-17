@@ -14,6 +14,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .library(name: "SafireUI", targets: ["SafireUI"]),
+        .library(name: "SafireIntents", targets: ["SafireIntents"]),
     ],
     targets: [
         // The Obsidian-flavoured Markdown model: parse, tasks, properties. Foundation only.
@@ -30,8 +31,10 @@ let package = Package(
         .target(name: "SafirePlugins", dependencies: ["SafireCore", "SafireMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
         // Dataview and DataviewJS queries (JavaScriptCore).
         .target(name: "SafireDataview", dependencies: ["SafireCore", "SafireMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
+        // App Intents: Safire's actions for Shortcuts, Spotlight and Siri (macOS now, iOS later).
+        .target(name: "SafireIntents", swiftSettings: strict),
         // Windows, sidebar, palette, planner, settings, menus.
-        .target(name: "SafireUI", dependencies: ["SafireCore", "SafireMarkdown", "SafireEditor", "SafireSync", "SafirePlugins", "SafireDataview"], swiftSettings: strict),
+        .target(name: "SafireUI", dependencies: ["SafireCore", "SafireMarkdown", "SafireEditor", "SafireSync", "SafirePlugins", "SafireDataview", "SafireIntents"], swiftSettings: strict),
         .testTarget(name: "SafireMarkdownTests", dependencies: ["SafireMarkdown"]),
         .testTarget(name: "SafireHighlightTests", dependencies: ["SafireHighlight"]),
         .testTarget(name: "SafireCoreTests", dependencies: ["SafireCore"]),

@@ -2,6 +2,7 @@ public import AppKit
 import SafireCore
 import SafireSync
 import SafireEditor
+import SafireIntents
 
 /// Starts the app: the delegate owns windows, menus and services.
 public enum SafireApp {
@@ -9,6 +10,8 @@ public enum SafireApp {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
+        SafireIntents.host = AppIntentHost()
+        SafireIntents.note("launch: main")
         withExtendedLifetime(delegate) {
             app.run()
         }
@@ -56,11 +59,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         if args.script != nil { SupportFolder.ephemeral = true }
+        // PROTOTYPE: how was Safire launched (by the user, a link, an intent)?
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        SafireIntents.note("launch: will finish, apple event \(Self.fourCC(event?.eventClass))/\(Self.fourCC(event?.eventID)), args \(CommandLine.arguments.dropFirst())")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
     }
 
+    static func fourCC(_ code: UInt32?) -> String {
+        guard let code else { return "none" }
+        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let isDefault = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        SafireIntents.note("launch: did finish, default launch \(isDefault.map(String.init) ?? "nil"), apple event \(Self.fourCC(event?.eventClass))/\(Self.fourCC(event?.eventID))")
         if let log = args.selftest {
             // No window, no vault: the test against the real Reminders (a
             // throwaway list it deletes), then quit.
@@ -97,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             main.content.updateEmptyState(hasVault: false, hasNote: false)
         }
         NSApp.activate()
+        SafireIntents.note("launch: vault open, \(CommandRegistry.shared.commands.count) commands")
         if let script = args.script { ScriptRunner.run(script, main: main) }
     }
 
