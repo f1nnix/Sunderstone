@@ -25,11 +25,12 @@ the Xcode project only wraps it into the app.
 cd LarchKit && swift test          # unit tests of every module
 ```
 
-Editor behaviour with real key presses (the app runs, ephemeral: it saves no
-settings and never touches Reminders or Calendar):
+Editor behaviour with real key presses (the app runs from the default
+settings and shortcuts, saves nothing and never touches Reminders or
+Calendar):
 
 ```sh
-Larch.app/Contents/MacOS/Larch <vault> --open <note> --script @Tests/editor-scenarios.txt
+Larch.app/Contents/MacOS/Larch Tests/EditorVault --open Scratch.md --light --script @Tests/editor-scenarios.txt
 ```
 
 The sidebar and the title, with real clicks (a fixture vault, a short window):
@@ -37,6 +38,11 @@ The sidebar and the title, with real clicks (a fixture vault, a short window):
 ```sh
 Larch.app/Contents/MacOS/Larch Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 ```
+
+`script/scenarios.sh [Larch.app]` runs both on copies of the fixture vaults
+(scenarios edit notes) and fails if any scenario does; CI runs it
+(`.github/workflows/ci.yml`, on a self-hosted runner on a Mac: the
+scenarios need a GUI session).
 
 Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `open:`, `caret:`, `keys:` (real key events), `run:<command id>`, `state`,

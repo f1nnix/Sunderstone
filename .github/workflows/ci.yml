@@ -1,0 +1,54 @@
+# Checks the Swift app (macos/) on every push and pull request that touches
+# it: unit tests, the Release build, and the GUI scenarios with real key
+# presses and clicks.
+#
+# Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
+# macOS, ARM64, larch): Xcode 27 is there, and the scenarios need a logged-in
+# GUI session. The scenarios open Larch windows while they run.
+name: CI
+
+on:
+  push:
+    branches: [swift, main]
+    paths: ["macos/**", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["macos/**", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS — tests, build, scenarios
+    runs-on: [self-hosted, macOS, ARM64, larch]
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: macos
+    env:
+      # The scenarios must not hand larch:// links to this build.
+      LSREGISTER: /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode
+        run: xcodebuild -version
+
+      - name: Unit tests
+        working-directory: macos/LarchKit
+        run: swift test
+
+      - name: Build (Release)
+        run: script/bundle.sh
+
+      - name: Scenarios (editor, sidebar)
+        run: script/scenarios.sh build/Larch.app
+
+      - name: Forget this build in Launch Services
+        if: always()
+        run: |
+          for app in build/Larch.app build/DerivedData/Build/Products/Release/Larch.app; do
+            [ -d "$app" ] && "$LSREGISTER" -u "$app" || true
+          done

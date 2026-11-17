@@ -58,7 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     let args = LaunchArguments()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        if args.script != nil { SupportFolder.ephemeral = true }
+        if args.script != nil {
+            // Scripted runs (scenarios, CI) start from the defaults: none of
+            // the user's settings, shortcuts or state, and nothing is saved.
+            SupportFolder.ephemeral = true
+            SupportFolder.root = FileManager.default.temporaryDirectory
+                .appending(path: "larch-script-\(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory)
+        }
         SupportFolder.adoptLegacyFolder()
         SupportFolder.adoptLegacyDefaults()
         // PROTOTYPE: how was Larch launched (by the user, a link, an intent)?

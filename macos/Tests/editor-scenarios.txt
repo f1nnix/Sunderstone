@@ -1,6 +1,6 @@
 # Editor scenarios: real key presses in the running app.
 defaults
-# Run: LarchDev <vault> --open <note> --script @macos/Tests/editor-scenarios.txt
+# Run: script/scenarios.sh (on a copy of Tests/EditorVault, Scratch.md open).
 # `|` caret, `«…»` selection, \n newline, \t tab.
 
 name:enter continues a bullet
