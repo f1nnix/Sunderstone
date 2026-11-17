@@ -362,7 +362,7 @@ public final class CommandRegistry {
         for n in 1...6 {
             add("format.heading-\(n)", "Heading \(n)", "Format", Selector(("setHeading\(n):")), ["cmd-\(n)"], ed)
         }
-        add("view.sidebar", "Toggle Sidebar", "View", #selector(NSSplitViewController.toggleSidebar(_:)), ["cmd-\\", "ctrl-cmd-s"])
+        add("view.sidebar", "Toggle Sidebar", "View", #selector((any AppActions).toggleVaultSidebar(_:)), ["cmd-\\", "ctrl-cmd-s"])
         add("view.planner", "Planner", "View", #selector((any AppActions).togglePlanner(_:)), ["cmd-t"])
         add("view.reading", "Reading View", "View", #selector((any AppActions).toggleReadingView(_:)), ["cmd-shift-e"])
         add("view.actual-size", "Actual Size", "View", #selector((any AppActions).actualSize(_:)), ["cmd-0"])
@@ -440,6 +440,7 @@ public final class CommandRegistry {
     @objc optional func toggleChecklistNote(_ sender: Any?)
     @objc optional func revealInFinder(_ sender: Any?)
     @objc optional func revealInSidebar(_ sender: Any?)
+    @objc optional func toggleVaultSidebar(_ sender: Any?)
     @objc optional func moveNoteToTrash(_ sender: Any?)
     @objc optional func togglePlanner(_ sender: Any?)
     @objc optional func toggleReadingView(_ sender: Any?)

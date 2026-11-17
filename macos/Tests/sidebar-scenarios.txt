@@ -71,5 +71,27 @@ titleexpect:|yes|
 keys:escape
 titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no|
 
+name:the sidebar is 250 pt wide and its edge drags (the grip in the gap before the note)
+sbwidth:250
+sbresize:60
+sbwidth:310
+sbresize:-100
+sbwidth:210
+
+name:dragged far to the left it collapses (as in Finder); Show Sidebar brings back its width
+sbresize:-400
+sbwidth:0
+run:view.sidebar
+wait:600
+sbwidth:210
+
+name:View ▸ Hide Sidebar and Show Sidebar
+run:view.sidebar
+wait:600
+sbwidth:0
+run:view.sidebar
+wait:600
+sbwidth:210
+
 summary
 quit

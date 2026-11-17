@@ -46,13 +46,19 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        // The window's backdrop shows through (MainWindowController); the
+        // first row sits 4 pt under the 44 pt title strip, as in the Rust app.
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: SidebarMetrics.top, left: 0, bottom: SidebarMetrics.bottom, right: 0)
         let column = NSTableColumn(identifier: .init("name"))
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
         outline.headerView = nil
         outline.style = .sourceList
+        outline.backgroundColor = .clear
         outline.rowSizeStyle = .default
+        outline.indentationPerLevel = SidebarMetrics.indent
         outline.floatsGroupRows = false
         outline.autoresizesOutlineColumn = true
         outline.dataSource = self
@@ -207,32 +213,27 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? SidebarItem else { return nil }
         let id = NSUserInterfaceItemIdentifier("cell")
+        // Just the name, as in the Rust app: no icons; folders have the
+        // outline's own disclosure chevron.
         let cell = outlineView.makeView(withIdentifier: id, owner: self) as? NSTableCellView ?? {
             let c = NSTableCellView()
             c.identifier = id
-            let image = NSImageView()
-            image.translatesAutoresizingMaskIntoConstraints = false
             let text = NSTextField(labelWithString: "")
             text.translatesAutoresizingMaskIntoConstraints = false
             text.lineBreakMode = .byTruncatingTail
             text.delegate = self
-            c.addSubview(image)
             c.addSubview(text)
-            c.imageView = image
             c.textField = text
             NSLayoutConstraint.activate([
-                image.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 2),
-                image.centerYAnchor.constraint(equalTo: c.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: 16),
-                text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 6),
-                text.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -2),
+                text.leadingAnchor.constraint(equalTo: c.leadingAnchor),
+                text.trailingAnchor.constraint(equalTo: c.trailingAnchor),
                 text.centerYAnchor.constraint(equalTo: c.centerYAnchor),
             ])
             return c
         }()
         cell.textField?.stringValue = item.name
         cell.textField?.isEditable = false
-        cell.imageView?.image = NSImage(systemSymbolName: item.isFolder ? "folder" : "doc.text", accessibilityDescription: nil)
+        cell.setAccessibilityLabel(item.isFolder ? "\(item.name), folder" : item.name)
         return cell
     }
 
@@ -324,9 +325,45 @@ final class MenuAction: NSObject {
     init(_ run: @escaping () -> Void) { self.run = run }
 }
 
+/// The Rust app's row geometry (docs/spec-app.md §3.2), in points: rows
+/// keep 10 at the left, a level indents 13, the chevron takes 14 and the
+/// name starts 1.5 after it. The selection pill is the system's own (a
+/// source list draws it itself, at its own insets).
+enum SidebarMetrics {
+    static let left: CGFloat = 10
+    static let right: CGFloat = 4
+    static let padding: CGFloat = 2
+    static let indent: CGFloat = 13
+    static let chevron: CGFloat = 14
+    static let gap: CGFloat = 1.5
+    /// The first row's top, from the window's top (under the title strip):
+    /// 48, less the 10 a source list adds above its first row.
+    static let top: CGFloat = 38
+    static let bottom: CGFloat = 10
+}
+
 /// The outline: Return / Enter and ⌘↓ open the selection, as in Finder.
 final class SidebarOutlineView: NSOutlineView {
     var onOpenSelection: (() -> Void)?
+
+    /// Where a row's chevron starts: inside the pill, one indent per level.
+    private func chevronX(_ row: Int) -> CGFloat {
+        SidebarMetrics.left + SidebarMetrics.padding + CGFloat(max(level(forRow: row), 0)) * SidebarMetrics.indent
+    }
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        let frame = super.frameOfOutlineCell(atRow: row)
+        guard !frame.isEmpty else { return frame }
+        let r = rect(ofRow: row)
+        return NSRect(x: chevronX(row), y: r.minY, width: SidebarMetrics.chevron, height: r.height)
+    }
+
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        let r = rect(ofRow: row)
+        let x = chevronX(row) + SidebarMetrics.chevron + SidebarMetrics.gap
+        let right = r.maxX - SidebarMetrics.right - SidebarMetrics.padding
+        return NSRect(x: x, y: r.minY, width: max(right - x, 0), height: r.height)
+    }
 
     /// A click in an inactive window selects at once, as in Finder's sidebar.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

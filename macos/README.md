@@ -42,7 +42,7 @@ Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `«…»` selection), `hidden:`/`shown:` (marks), `rowh:` (line heights),
 `click:`/`clickbox:`/`clickchevron:`/`clickprop:` (mouse), `paste:`,
 `mark:`/`unmark` (IME), `undo`/`redo`, and for the sidebar and title
-`sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`, `clicktitle` and
+`sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`/`sbresize:`/`sbwidth:`, `clicktitle` and
 `titleexpect:`; for the planner `plannerselect:`/`plannerdump`, and
 `setting:key=value` (one setting for the run). `SAFIRE_DEBUG_REMINDERS`
 (debug builds) gives the planner stand-in "other reminders".

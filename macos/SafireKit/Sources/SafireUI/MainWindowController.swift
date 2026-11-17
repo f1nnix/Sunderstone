@@ -11,7 +11,7 @@ import SafirePlugins
 
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate, AppActions, EditorControllerDelegate, NSToolbarDelegate, NSMenuItemValidation {
-    public let split = NSSplitViewController()
+    public let split = WorkspaceSplitViewController()
     public let sidebar = SidebarViewController()
     public let content = ContentViewController()
     public var editor: EditorController { content.editor }
@@ -47,19 +47,33 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         super.init(window: window)
         window.delegate = self
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // The Rust app's layout (docs/spec-app.md §2.1): the sidebar sits on
+        // the window's backdrop and the note is a card beside it. A plain
+        // split item, not a system sidebar (whose own glass panel can't be
+        // turned off); it still collapses, resizes and animates natively.
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.minimumThickness = 180
         sidebarItem.maximumThickness = 460
         sidebarItem.canCollapse = true
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
+        sidebarItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         sidebarItem.isCollapsed = !state.sidebarVisible
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 320
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
-        if !SupportFolder.ephemeral { split.splitView.autosaveName = "SafireSplit" }
-        window.contentViewController = split
+        let backdrop = BackdropViewController(split)
+        window.contentViewController = backdrop
         window.setContentSize(NSSize(width: 1180, height: 780))
         if window.frameAutosaveName.isEmpty || !window.setFrameUsingName("SafireMain") { window.center() }
+        // 250 pt the first time; afterwards the user's width.
+        let autosave = "SafireSplit"
+        let saved = !SupportFolder.ephemeral && UserDefaults.standard.object(forKey: "NSSplitView Subview Frames \(autosave)") != nil
+        if !SupportFolder.ephemeral { split.splitView.autosaveName = autosave }
+        if !saved {
+            split.splitView.layoutSubtreeIfNeeded()
+            split.splitView.setPosition(250, ofDividerAt: 0)
+        }
 
         let toolbar = NSToolbar(identifier: "SafireMain")
         toolbar.delegate = self
@@ -78,23 +92,44 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     // MARK: - Toolbar
 
+    static let sidebarItemID = NSToolbarItem.Identifier("app.safire.sidebar")
+
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace]
+        [Self.sidebarItemID, .flexibleSpace]
     }
 
-    /// Never asked for the system items above, but without it the toolbar
-    /// stays empty.
+    /// The sidebar button stays beside the traffic lights, also while the
+    /// sidebar slides under it, so a second click undoes the first.
     public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        NSToolbarItem(itemIdentifier: id)
+        guard id == Self.sidebarItemID else { return NSToolbarItem(itemIdentifier: id) }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")
+        item.label = "Sidebar"
+        item.paletteLabel = "Sidebar"
+        item.isBordered = true
+        item.action = #selector(toggleVaultSidebar(_:))
+        item.target = self
+        item.toolTip = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
+        return item
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace]
+        [Self.sidebarItemID, .flexibleSpace]
+    }
+
+    var sidebarShown: Bool { !(split.splitViewItems.first?.isCollapsed ?? true) }
+
+    /// View ▸ Show / Hide Sidebar (⌘\, ⌃⌘S) and the sidebar button: the
+    /// split view's own collapse animation.
+    @objc public func toggleVaultSidebar(_ sender: Any?) {
+        guard let item = split.splitViewItems.first else { return }
+        item.animator().isCollapsed = !item.isCollapsed
     }
 
     @objc func sidebarCollapsedChanged() {
         AppServices.shared.pluginsStateChanged()
         let visible = !(split.splitViewItems.first?.isCollapsed ?? false)
+        window?.toolbar?.items.first { $0.itemIdentifier == Self.sidebarItemID }?.toolTip = visible ? "Hide Sidebar" : "Show Sidebar"
         if state.sidebarVisible != visible {
             state.sidebarVisible = visible
             state.save()
@@ -563,6 +598,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleVaultSidebar(_:)):
+            item.title = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
+            return true
         case #selector(goBack(_:)):
             return (0..<max(historyIndex, 0)).contains { FileManager.default.fileExists(atPath: history[$0].path(percentEncoded: false)) }
         case #selector(goForward(_:)):

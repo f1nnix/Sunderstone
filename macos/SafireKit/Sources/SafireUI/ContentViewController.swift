@@ -11,6 +11,10 @@ public final class ContentViewController: NSViewController {
     public let editor = EditorController()
     weak var workspace: MainWindowController?
     let notices = NSStackView()
+    /// The card everything below is shown in (WindowLayout.swift).
+    let surface = SurfaceView()
+    /// The card's inside: the note, the planner, notices, empty states.
+    var stage: NSView { surface.content }
     var noticeViews: [(String, NSView, Timer)] = []
     var emptyState: NSView?
     var switcher: SwitcherView?
@@ -19,16 +23,27 @@ public final class ContentViewController: NSViewController {
             oldValue?.removeFromSuperview()
             if let plannerView {
                 plannerView.isHidden = true
-                plannerView.frame = view.bounds
+                plannerView.frame = stage.bounds
                 plannerView.autoresizingMask = [.width, .height]
-                view.addSubview(plannerView, positioned: .above, relativeTo: editor.view)
+                stage.addSubview(plannerView, positioned: .above, relativeTo: editor.view)
             }
         }
     }
     public var onPlannerShown: ((Bool) -> Void)?
 
     public override func loadView() {
-        let root = NSView()
+        // Transparent around the card, so the window's backdrop shows.
+        let outer = NSView()
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        outer.addSubview(surface)
+        let m = SurfaceView.margin
+        NSLayoutConstraint.activate([
+            surface.leadingAnchor.constraint(equalTo: outer.leadingAnchor, constant: m),
+            surface.trailingAnchor.constraint(equalTo: outer.trailingAnchor, constant: -m),
+            surface.topAnchor.constraint(equalTo: outer.topAnchor, constant: m),
+            surface.bottomAnchor.constraint(equalTo: outer.bottomAnchor, constant: -m),
+        ])
+        let root = stage
         addChild(editor)
         editor.view.frame = root.bounds
         editor.view.autoresizingMask = [.width, .height]
@@ -43,7 +58,7 @@ public final class ContentViewController: NSViewController {
             notices.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -22),
             notices.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
         ])
-        view = root
+        view = outer
     }
 
     // MARK: - Planner
@@ -74,12 +89,12 @@ public final class ContentViewController: NSViewController {
         // It fills the content area; it must not size the window.
         host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(host, positioned: .below, relativeTo: notices)
+        stage.addSubview(host, positioned: .below, relativeTo: notices)
         NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            host.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            host.topAnchor.constraint(equalTo: stage.safeAreaLayoutGuide.topAnchor),
+            host.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
         ])
         emptyState = host
     }
@@ -146,9 +161,9 @@ public final class ContentViewController: NSViewController {
         if case .notes = kind {} else if case .commands = kind {} else { showPlanner(false) }
         let s = SwitcherView(kind: kind, workspace: workspace)
         s.onClose = { [weak self] in self?.closeSwitcher() }
-        s.frame = view.bounds
+        s.frame = stage.bounds
         s.autoresizingMask = [.width, .height]
-        view.addSubview(s)
+        stage.addSubview(s)
         switcher = s
         s.focus()
     }

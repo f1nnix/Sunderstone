@@ -179,6 +179,30 @@ enum ScriptRunner {
                         sv.contentView.scroll(to: NSPoint(x: 0, y: y))
                         sv.reflectScrolledClipView(sv.contentView)
                     }
+                case "sbresize":
+                    // Drag the sidebar's edge (the grip in the gap before the card) by DX points.
+                    if let first = main.split.splitView.arrangedSubviews.first, let w = main.window, let dx = Double(arg) {
+                        let start = main.split.splitView.convert(NSPoint(x: first.frame.maxX + 3, y: first.frame.midY), to: nil)
+                        func post(_ type: NSEvent.EventType, _ x: Double) {
+                            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: start.x + x, y: start.y), modifierFlags: [],
+                                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+                                NSApp.postEvent(e, atStart: false)
+                            }
+                        }
+                        post(.leftMouseDown, 0)
+                        for i in 1...8 { post(.leftMouseDragged, dx * Double(i) / 8) }
+                        post(.leftMouseUp, dx)
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }
+                case "sbwidth":
+                    // The sidebar's width, ±1 pt (0 when it is collapsed).
+                    let item = main.split.splitViewItems.first
+                    let got = item?.isCollapsed == true ? 0 : Double(main.split.splitView.arrangedSubviews.first?.frame.width ?? -1)
+                    if let want = Double(arg), abs(got - want) <= 1 { passed += 1; print("PASS \(scenario) (sidebar width \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario): sidebar width \(got), expected \(arg)")
+                    }
                 case "sbexpect":
                     // SELECTED|OPEN|EXPANDED,FOLDERS|SCROLL — "-" for none; parts may be left out.
                     let ov = main.sidebar.outline
