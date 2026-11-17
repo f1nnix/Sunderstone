@@ -17,6 +17,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     /// Images by URL, loaded by the editor.
     public var image: (URL) -> NSImage? = { _ in nil }
     public var dark = false
+    /// How far each wide table is scrolled sideways, by its first character
+    /// (TableScroll.swift).
+    var tableOffsets: [Int: CGFloat] = [:]
 
     public override init() {
         super.init()
@@ -177,8 +180,12 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     public override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
         var out: [NSRect] = []
         let origin = textViewOrigin
+        // Nothing but a scrolled table reaches past the text column; its
+        // selection stays inside the column too.
+        let column = NSRect(x: origin.x, y: -1e7, width: columnWidth, height: 2e7)
         for i in 0..<count {
-            let r = rects[i]
+            let r = rects[i].intersection(column)
+            guard !r.isNull else { continue }
             var clipped = NSRect.null
             let probe = NSRect(x: r.minX - origin.x, y: r.minY - origin.y, width: max(r.width, 1), height: r.height)
             let glyphs = glyphRange(forBoundingRectWithoutAdditionalLayout: probe, in: textContainers[0])
@@ -228,13 +235,13 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
             NSBezierPath(roundedRect: r.offsetBy(dx: origin.x, dy: origin.y), xRadius: 6, yRadius: 6).fill()
         }
         drawBlocks(gr, origin)
-        drawPills(gr, origin)
+        drawClippingTables(gr, origin) { drawPills($0, origin) }
         drawLineDecorations(gr, origin)
-        super.drawBackground(forGlyphRange: gr, at: origin)
+        drawClippingTables(gr, origin) { super.drawBackground(forGlyphRange: $0, at: origin) }
     }
 
     public override func drawGlyphs(forGlyphRange gr: NSRange, at origin: NSPoint) {
-        super.drawGlyphs(forGlyphRange: gr, at: origin)
+        drawClippingTables(gr, origin) { super.drawGlyphs(forGlyphRange: $0, at: origin) }
         drawReplacements(gr, origin)
         drawGutters(gr, origin)
     }
@@ -328,9 +335,13 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         }
         guard let first = rows.first, let last = rows.last else { return }
         let width = columns.reduce(0, +)
-        let frame = NSRect(x: 0, y: first.minY, width: min(width, max(tc.size.width, width)), height: last.maxY - first.minY)
+        // A wide table's rows start left of the column by its scroll.
+        let frame = NSRect(x: min(first.minX, 0), y: first.minY, width: width, height: last.maxY - first.minY)
             .offsetBy(dx: origin.x, dy: origin.y)
         let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSGraphicsContext.saveGraphicsState()
+        let wide = width > tc.size.width
+        if wide { NSRect(x: origin.x, y: frame.minY - 2, width: tc.size.width, height: frame.height + 4).clip() }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
         if header {
@@ -350,6 +361,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         EditorColors.border.withAlphaComponent(min(1, EditorColors.border.alphaComponent * 1.3)).setStroke()
         path.lineWidth = 1
         path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     /// Rounded backgrounds behind inline code and tags.
@@ -358,7 +370,15 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         let chars = characterRange(forGlyphRange: gr, actualGlyphRange: nil)
         s.enumerateAttribute(.larchPill, in: chars) { value, r, _ in
             guard let color = value as? NSColor else { return }
-            let g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            // Hidden marks (backticks) at either end have no place of their
+            // own: a leading one sits where the previous glyph is, which in a
+            // table is the spacer before the cell.
+            var g = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            while g.length > 0, self.propertyForGlyph(at: g.location) == .null {
+                g = NSRange(location: g.location + 1, length: g.length - 1)
+            }
+            while g.length > 0, self.propertyForGlyph(at: NSMaxRange(g) - 1) == .null { g.length -= 1 }
+            guard g.length > 0 else { return }
             enumerateEnclosingRects(forGlyphRange: g, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { rect, _ in
                 guard rect.width > 0 else { return }
                 let lineFrag = self.lineFragmentUsedRect(forGlyphAt: max(g.location, 0), effectiveRange: nil)

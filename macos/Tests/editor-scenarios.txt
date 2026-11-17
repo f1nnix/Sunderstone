@@ -165,6 +165,22 @@ text:| a | b |\n| - | - |\n| c‸ | d |
 keys:tab
 expect:| a | b |\n| - | - |\n| c | d‸ |
 
+name:a wide table scrolls sideways to the caret, not wrapping
+text:| column 1 | column 2 | column 3 | column 4 | column 5 | column 6 |\n| - | - | - | - | - | - |\n‸| a long cell of text number 1 | a long cell of text number 2 | a long cell of text number 3 | a long cell of text number 4 | a long cell of text number 5 | a long cell of text number 6 |
+tableexpect:0
+keys:cmd-right
+tableexpect:>0
+keys:cmd-left cmd-left
+tableexpect:0
+swipe:-100
+tableexpect:100
+swipe:5000
+tableexpect:0
+
+name:a narrow table doesn't scroll
+text:| a | b |\n| - | - |\n| c‸ | d |
+tableexpect:none
+
 name:table enter goes down a row
 text:| a‸ | b |\n| - | - |\n| c | d |
 keys:enter

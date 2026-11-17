@@ -151,6 +151,8 @@ public final class BlockDecor: NSObject, @unchecked Sendable {
     }
 
     public var kind: Kind
+    /// The block's characters (set for tables, which scroll as one).
+    public var range = NSRange(location: 0, length: 0)
     public init(_ kind: Kind) {
         self.kind = kind
     }

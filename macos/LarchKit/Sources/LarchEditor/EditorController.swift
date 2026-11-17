@@ -35,7 +35,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     public private(set) var titleField: NSTextField!
     let storage = NSTextStorage()
     let layout = EditorLayoutManager()
-    let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
+    let container = EditorTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
     var banner: GlassCapsule?
 
     /// The note's parse, kept in step with the text.

@@ -1039,7 +1039,9 @@ public struct Styler {
                 widths.append([])
             }
         }
-        // Column widths: natural, shrunk proportionally when too wide.
+        // Column widths: natural. A table wider than the text column
+        // scrolls sideways (TableScroll.swift) rather than squeezing cells
+        // that can't wrap.
         let cols = aligns.count
         var col = [CGFloat](repeating: 40, count: cols)
         for row in widths {
@@ -1047,17 +1049,12 @@ public struct Styler {
                 col[i] = max(col[i], w + 2 * EditorStyle.cellPadX + 2)
             }
         }
-        let total = col.reduce(0, +)
-        if total > input.width, cols > 0 {
-            let floor: CGFloat = 56
-            let extra = total - input.width
-            let shrinkable = col.map { max($0 - floor, 0) }.reduce(0, +)
-            if shrinkable > 0 {
-                col = col.map { c in c - extra * max(c - floor, 0) / shrinkable }.map { max($0, floor) }
-            }
-        }
         let decorShared = blockDecor(b, .table(columns: [], header: true))
         decorShared.kind = .table(columns: col, header: true)
+        if let first = b.lines.first, let last = b.lines.last {
+            let start = fullRange(first).location
+            decorShared.range = NSRange(location: start, length: NSMaxRange(fullRange(last)) - start)
+        }
         // Pass 2: column stops.
         for (ri, li) in b.lines.enumerated() {
             let l = doc.lines[li]

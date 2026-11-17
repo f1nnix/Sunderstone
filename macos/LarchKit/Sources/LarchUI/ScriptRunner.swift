@@ -87,6 +87,41 @@ enum ScriptRunner {
                         print("PLANNER \(arg)\n" + lines.prefix(Int(arg) ?? 30).joined(separator: "\n"))
                     }
                 case "caret": tv.setSelectedRange(NSRange(location: Int(arg) ?? 0, length: 0))
+                case "tablescroll":
+                    // `tablescroll:DX`: scroll the wide table at the caret sideways.
+                    let offset = tv.scrollTable(at: tv.selectedRange().location, by: CGFloat(Double(arg) ?? 0))
+                    print("TABLE offset \(offset.map { "\(Int($0))" } ?? "none")")
+                case "tableoffset":
+                    // `tableoffset`: print the scroll of the wide table at the caret.
+                    print("TABLE offset \(tv.scrollTable(at: tv.selectedRange().location, by: 0).map { "\(Int($0))" } ?? "none")")
+                case "swipe":
+                    // `swipe:DX`: a sideways trackpad scroll of DX points over the
+                    // middle of the caret's line, through the text view's scrollWheel.
+                    let top = NSScreen.screens.first?.frame.maxY ?? 0
+                    if let window = tv.window, let lm = tv.layoutManager,
+                       let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(Double(arg) ?? 0), wheel3: 0) {
+                        // Over the middle of the text column, on the caret's line.
+                        let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: tv.selectedRange().location), effectiveRange: nil)
+                        let inView = NSPoint(x: tv.visibleRect.midX, y: line.midY + tv.textContainerOrigin.y)
+                        let onScreen = window.convertPoint(toScreen: tv.convert(inView, to: nil))
+                        cg.location = CGPoint(x: onScreen.x, y: top - onScreen.y)
+                        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                        for field in [91, 92] { if let f = CGEventField(rawValue: UInt32(field)) { cg.setIntegerValueField(f, value: Int64(window.windowNumber)) } }
+                        if let e = NSEvent(cgEvent: cg) { tv.scrollWheel(with: e) }
+                    }
+                case "tableexpect":
+                    // `tableexpect:0`, `tableexpect:>0` or `tableexpect:none`: the
+                    // sideways scroll of the table at the caret (none: not a wide table).
+                    let got = tv.scrollTable(at: tv.selectedRange().location, by: 0)
+                    let ok: Bool = switch arg {
+                    case "none": got == nil
+                    case ">0": (got ?? 0) > 0
+                    default: got.map { abs($0 - CGFloat(Double(arg) ?? -1)) < 1 } ?? false
+                    }
+                    if ok { passed += 1; print("PASS \(scenario) (table \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario)\n  want table offset \(arg)\n  got  \(got.map { "\(Int($0))" } ?? "none")")
+                    }
                 case "select":
                     let p = arg.split(separator: "-").compactMap { Int($0) }
                     if p.count == 2 { tv.setSelectedRange(NSRange(location: min(p[0], p[1]), length: abs(p[1] - p[0]))) }

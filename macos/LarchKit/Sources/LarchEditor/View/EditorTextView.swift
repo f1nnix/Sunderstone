@@ -481,6 +481,45 @@ public final class EditorTextView: NSTextView {
         return !above
     }
 
+    // MARK: - Wide tables (TableScroll.swift)
+
+    /// A sideways swipe (or Shift with a wheel) over a wide table scrolls it.
+    public override func scrollWheel(with event: NSEvent) {
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        if abs(dx) > abs(dy) {
+            // An event without a window carries a screen location.
+            let inWindow = event.window == nil ? (window?.convertPoint(fromScreen: event.locationInWindow) ?? event.locationInWindow) : event.locationInWindow
+            let p = convert(inWindow, from: nil)
+            let inContainer = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
+            if let table = layoutManagerTK.table(atPoint: inContainer), table.width > layoutManagerTK.columnWidth {
+                let lm = layoutManagerTK
+                if lm.setOffset(lm.offset(of: table) - (event.hasPreciseScrollingDeltas ? dx : dx * 12), of: table) { needsDisplay = true }
+                return
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+
+    /// Scroll the wide table holding character `ci` sideways by `dx` points
+    /// (scripts); its new offset, or nil if there is no wide table there.
+    @discardableResult
+    public func scrollTable(at ci: Int, by dx: CGFloat) -> CGFloat? {
+        let lm = layoutManagerTK
+        guard let table = lm.table(at: ci), table.width > lm.columnWidth else { return nil }
+        if lm.setOffset(lm.offset(of: table) + dx, of: table) { needsDisplay = true }
+        return lm.offset(of: table)
+    }
+
+    /// Moving the caret into a cell out of view scrolls its table to show
+    /// it, however the caret got there (keys, Tab between cells, a click).
+    public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        guard !stillSelecting, ranges.count == 1, let caret = ranges.first?.rangeValue, caret.length == 0 else { return }
+        let before = layoutManagerTK.tableOffsets
+        layoutManagerTK.reveal(caret.location)
+        if layoutManagerTK.tableOffsets != before { needsDisplay = true }
+    }
+
     // MARK: - Mouse
 
     public override func mouseDown(with event: NSEvent) {
