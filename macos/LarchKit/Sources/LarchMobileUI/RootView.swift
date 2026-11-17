@@ -122,7 +122,10 @@ struct NotesView: View {
                 .navigationTitle(title(selection))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarRole(.editor)
-                .toolbarTitleMenu { RenameButton() }
+                .toolbarTitleMenu {
+                    RenameButton()
+                    Button("Find in Note") { editor.showFind() }
+                }
                 .toolbar {
                     if editing {
                         ToolbarItem(placement: .confirmationAction) {

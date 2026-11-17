@@ -35,6 +35,14 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public var onEditingChanged: ((Bool) -> Void)?
     /// Done: hide the keyboard, the note back to reading.
     public func endEditing() { textView.resignFirstResponder() }
+    /// Find in Note: the system's find bar (⌘F on a keyboard). From a menu,
+    /// once the menu has gone (a bar asked for while it closes doesn't show).
+    public func showFind(replace: Bool = false) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            self?.textView.findInteraction?.presentFindNavigator(showingReplace: replace)
+        }
+    }
     public private(set) var sync: NoteSync?
     public var url: URL? { sync?.url }
     var style = EditorStyle()
