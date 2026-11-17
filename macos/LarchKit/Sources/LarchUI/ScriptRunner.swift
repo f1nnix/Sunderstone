@@ -359,6 +359,19 @@ enum ScriptRunner {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(arg.replacingOccurrences(of: "\\r", with: "\r").replacingOccurrences(of: "\\n", with: "\n"), forType: .string)
                     tv.paste(nil)
+                case "pastefile":
+                    // `pastefile:PATH`: a file copied in Finder, pasted (PATH
+                    // relative to the working directory).
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([URL(filePath: arg).absoluteURL as NSURL])
+                    tv.paste(nil)
+                case "fileexpect":
+                    // `fileexpect:NAME`: a file of that name is next to the open note.
+                    let there = main.editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
+                    if there { passed += 1; print("PASS \(scenario) (file \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario)\n  want file \(arg) next to the note")
+                    }
                 case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
                 case "quit": NSApp.terminate(nil)
                 default: print("larch script: unknown command \(name)")

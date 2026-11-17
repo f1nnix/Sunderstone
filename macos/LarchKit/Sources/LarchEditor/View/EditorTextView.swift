@@ -538,6 +538,9 @@ public final class EditorTextView: NSTextView {
         let plain = !event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
         if plain, event.clickCount == 1, let hit = layoutManagerTK.hit(at: p) {
             switch hit {
+            case let .open(kind):
+                editor?.openLink(kind)
+                return
             case let .checkbox(box):
                 // Checkboxes work in Reading view too.
                 if var m = model, let o = editor?.editOptions {
@@ -623,7 +626,7 @@ public final class EditorTextView: NSTextView {
 
     static func isPointing(_ hit: EditorLayoutManager.Hit) -> Bool {
         switch hit {
-        case .checkbox, .chevron, .toggleProperty, .dataview: true
+        case .open, .checkbox, .chevron, .toggleProperty, .dataview: true
         case .caret: false
         }
     }
@@ -693,19 +696,68 @@ public final class EditorTextView: NSTextView {
 
     // MARK: - Drop
 
+    /// Files from Finder, files promised by other apps (Photos, Mail, a
+    /// picture dragged out of Safari) and bare image data all drop in as
+    /// attachments, besides the text a plain-text view takes.
+    static let fileDragTypes: [NSPasteboard.PasteboardType] =
+        [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+    public override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        var types = super.acceptableDragTypes
+        for t in Self.fileDragTypes where !types.contains(t) { types.append(t) }
+        return types
+    }
+
+    public override func dragOperation(for dragInfo: any NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+        Self.fileDragTypes.contains(type) ? (editingAllowed ? .copy : []) : super.dragOperation(for: dragInfo, type: type)
+    }
+
     public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let pb = sender.draggingPasteboard
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
-           editingAllowed, var m = model {
-            let p = convert(sender.draggingLocation, from: nil)
-            let at = characterIndexForInsertion(at: p)
-            let text = urls.compactMap(linkText(forFile:)).joined(separator: "\n")
-            guard !text.isEmpty else { return false }
-            m.selection = .caret(at == NSNotFound ? selectedRange().location : at)
-            perform(m.paste(text, plain: true))
+        guard editingAllowed, model != nil else { return super.performDragOperation(sender) }
+        let p = convert(sender.draggingLocation, from: nil)
+        let index = characterIndexForInsertion(at: p)
+        let at = index == NSNotFound ? selectedRange().location : index
+        // Files (Finder).
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return insertLinks(urls.compactMap(linkText(forFile:)), at: at)
+        }
+        // Promised files: written to a temporary folder, then copied in
+        // like any file from outside the vault. A link or text dragged out
+        // of Safari is promised as a .webloc too: that stays text.
+        let isImage = pb.availableType(from: [.png, .tiff]) != nil
+        let isText = pb.availableType(from: [.URL, .string]) != nil
+        if !isText || isImage,
+           let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "larch-drop-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let pending = PromisedFiles(count: promises.count) { [weak self] files in
+                guard let self else { return }
+                self.insertLinks(files.compactMap(self.linkText(forFile:)), at: at)
+                try? FileManager.default.removeItem(at: dir)
+            }
+            for (i, promise) in promises.enumerated() {
+                promise.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: .main) { url, error in
+                    MainActor.assumeIsolated { pending.received(error == nil ? url : nil, order: i) }
+                }
+            }
             return true
         }
+        // Bare image data: saved like a pasted image.
+        if let type = pb.availableType(from: [.png, .tiff]), let data = pb.data(forType: type) {
+            let png = type == .png ? data : (NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) ?? data)
+            if let name = editor?.pasteImage(png, ext: "png") { return insertLinks(["![[\(name)]]"], at: at) }
+        }
         return super.performDragOperation(sender)
+    }
+
+    /// Put `links` (one per line) at `at`; false if there are none.
+    @discardableResult
+    func insertLinks(_ links: [String], at: Int) -> Bool {
+        guard !links.isEmpty, var m = model else { return false }
+        m.selection = .caret(min(at, (string as NSString).length))
+        perform(m.paste(links.joined(separator: "\n"), plain: true))
+        return true
     }
 
     // MARK: - Menu validation
@@ -760,6 +812,26 @@ extension NSWindow {
         case "None": break
         default: performZoom(nil)
         }
+    }
+}
+/// Files promised by a drag, collected as they arrive (in the drag's
+/// order), then handed over together.
+@MainActor
+final class PromisedFiles {
+    private var files: [URL?]
+    private var left: Int
+    private let done: ([URL]) -> Void
+
+    init(count: Int, done: @escaping ([URL]) -> Void) {
+        files = Array(repeating: nil, count: count)
+        left = count
+        self.done = done
+    }
+
+    func received(_ url: URL?, order: Int) {
+        files[order] = url
+        left -= 1
+        if left == 0 { done(files.compactMap { $0 }) }
     }
 }
 #endif

@@ -54,7 +54,7 @@ Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `mark:`/`unmark` (IME), `undo`/`redo`, and for the sidebar and title
 `sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`/`sbresize:`/`sbwidth:`, `clicktitle` and
 `titleexpect:`; for wide tables `swipe:` (a sideways trackpad scroll), `tablescroll:`,
-`tableoffset` and `tableexpect:`; for the planner `plannerselect:`/`plannerdump`, and
+`tableoffset` and `tableexpect:`; for attachments `pastefile:` and `fileexpect:`; for the planner `plannerselect:`/`plannerdump`, and
 `setting:key=value` (one setting for the run). `LARCH_DEBUG_REMINDERS`
 (debug builds) gives the planner stand-in "other reminders".
 

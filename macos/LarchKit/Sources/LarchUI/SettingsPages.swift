@@ -98,19 +98,26 @@ struct GeneralPage: View {
                     Text("In the current folder").tag("current")
                     Text("In the vault root").tag("root")
                 }
-                TextField("Attachments folder", text: Binding(
-                    get: { attachmentsDraft ?? store.settings.attachmentsFolder },
-                    set: {
-                        attachmentsDraft = $0
-                        store.settings.attachmentsFolder = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    }))
-                    .focused($attachmentsFocused)
-                    .onSubmit { attachmentsDraft = nil }
-                    .onChange(of: attachmentsFocused) { if !attachmentsFocused { attachmentsDraft = nil } }
+                Picker("New attachments", selection: store.binding(\.attachmentLocation)) {
+                    Text("Next to the note").tag("note")
+                    Text("In a subfolder next to the note").tag("subfolder")
+                    Text("In a folder of the vault").tag("folder")
+                }
+                if store.settings.attachmentLocation != "note" {
+                    TextField(store.settings.attachmentLocation == "folder" ? "Folder" : "Subfolder", text: Binding(
+                        get: { attachmentsDraft ?? store.settings.attachmentsFolder },
+                        set: {
+                            attachmentsDraft = $0
+                            store.settings.attachmentsFolder = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        }))
+                        .focused($attachmentsFocused)
+                        .onSubmit { attachmentsDraft = nil }
+                        .onChange(of: attachmentsFocused) { if !attachmentsFocused { attachmentsDraft = nil } }
+                }
             } header: {
                 Text("Files")
             } footer: {
-                Text("New notes go where ⌘N puts them; pasted and dropped files go to the attachments folder.")
+                Text("Pasted and dropped images and files are copied there; a name already in the vault gets a random suffix.")
             }
         }
         .formStyle(.grouped)

@@ -36,7 +36,9 @@ public protocol LinkResolver: Sendable {
 /// completion and attachment storage.
 public struct VaultIndex: LinkResolver, Sendable {
     public var root: URL
-    /// Folder (relative to the root) for pasted and dropped files.
+    /// Where pasted and dropped files go (Settings: "note", "folder",
+    /// "subfolder") and the folder for the last two.
+    public var attachmentLocation = "note"
     public var attachmentsFolder = "Attachments"
     public var notes: [NoteEntry] = []
     /// Lowercase file name → file, for every file (notes and attachments).
@@ -103,41 +105,65 @@ public struct VaultIndex: LinkResolver, Sendable {
         notes.lazy.filter { $0.stemLower == note.stemLower }.count > 1 ? note.rel : note.stem
     }
 
-    public var attachmentsURL: URL {
+    /// The folder new attachments of the note at `note` go to (the vault's
+    /// root for "note" without a note).
+    public func attachmentsURL(for note: URL?) -> URL {
         let folder = attachmentsFolder.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return folder.isEmpty ? root : root.appending(path: folder, directoryHint: .isDirectory)
+        let noteDir = note?.deletingLastPathComponent() ?? root
+        switch attachmentLocation {
+        case "folder": return folder.isEmpty ? root : root.appending(path: folder, directoryHint: .isDirectory)
+        case "subfolder": return folder.isEmpty ? noteDir : noteDir.appending(path: folder, directoryHint: .isDirectory)
+        default: return noteDir
+        }
     }
 
-    /// Make a dropped file available in the vault (copying it into the
-    /// attachments folder when it lives outside). Returns its file name.
-    public func importFile(_ url: URL) -> String? {
+    /// Make a dropped or pasted file available to the note at `note`: a file
+    /// already in the vault is linked where it is; one from outside is
+    /// copied to the attachments location. Returns the name to link.
+    public func importFile(_ url: URL, for note: URL?) -> String? {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDir), !isDir.boolValue else { return nil }
-        let name = url.lastPathComponent
-        if url.standardizedFileURL.path(percentEncoded: false).hasPrefix(root.standardizedFileURL.path(percentEncoded: false) + "/") {
-            return name
+        func real(_ u: URL) -> String {
+            var p = u.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+            return p
         }
-        let dir = attachmentsURL
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let ext = url.pathExtension
-        let target = uniqueURL(in: dir, base: url.deletingPathExtension().lastPathComponent, ext: ext.isEmpty ? nil : ext)
-        guard (try? FileManager.default.copyItem(at: url, to: target)) != nil else { return nil }
+        if real(url).hasPrefix(real(root) + "/") {
+            return url.lastPathComponent
+        }
+        guard let target = newAttachmentURL(named: url.lastPathComponent, for: note),
+              (try? FileManager.default.copyItem(at: url, to: target)) != nil else { return nil }
         return target.lastPathComponent
     }
 
-    /// Store pasted image bytes; returns the file name to embed.
-    public func saveAttachment(_ data: Data, ext: String) -> String? {
-        let dir = attachmentsURL
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    /// Store pasted image bytes for the note at `note`; returns the file name
+    /// to embed ("Pasted image 20261117183045.png", as Obsidian names them).
+    public func saveAttachment(_ data: Data, ext: String, for note: URL?) -> String? {
         let stamp = Disk.localTimestamp().filter { !"- .".contains($0) }
-        var name = "Pasted image \(stamp).\(ext)"
-        var n = 1
-        while FileManager.default.fileExists(atPath: dir.appending(path: name).path(percentEncoded: false)) {
-            name = "Pasted image \(stamp) \(n).\(ext)"
-            n += 1
+        guard let target = newAttachmentURL(named: "Pasted image \(stamp).\(ext)", for: note),
+              (try? data.write(to: target, options: .withoutOverwriting)) != nil else { return nil }
+        return target.lastPathComponent
+    }
+
+    /// Where a new attachment called `name` goes, its folder made: `name` as
+    /// is, or with a random suffix ("photo-k3x9qa.jpg") when a file of that
+    /// name is already there or anywhere in the vault, so `![[name]]`
+    /// links to this one and no other.
+    public func newAttachmentURL(named name: String, for note: URL?) -> URL? {
+        let dir = attachmentsURL(for: note)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let ns = name as NSString
+        let stem = ns.deletingPathExtension, ext = ns.pathExtension
+        func taken(_ candidate: String) -> Bool {
+            files[candidate.lowercased()] != nil
+                || FileManager.default.fileExists(atPath: dir.appending(path: candidate).path(percentEncoded: false))
         }
-        guard (try? data.write(to: dir.appending(path: name))) != nil else { return nil }
-        return name
+        var candidate = name
+        for _ in 0..<50 where taken(candidate) {
+            let suffix = String((0..<6).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
+            candidate = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+        }
+        return taken(candidate) ? nil : dir.appending(path: candidate)
     }
 }
 

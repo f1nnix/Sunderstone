@@ -72,19 +72,49 @@ private func makeVault(_ name: String, _ files: [String: String]) -> URL {
     #expect(try vault.createFolder(in: root).lastPathComponent == "Untitled folder")
 }
 
-@Test func attachments() throws {
-    let root = makeVault("attach", ["a.md": ""])
+@Test func attachmentsGoNextToTheNoteByDefault() throws {
+    let root = makeVault("attach", ["Projects/a.md": "", "Elsewhere/photo.jpg": "x"])
     defer { try? FileManager.default.removeItem(at: root) }
-    var (_, index) = try Vault.open(root)
-    index.attachmentsFolder = "Files/"
-    let name = try #require(index.saveAttachment(Data([1, 2, 3]), ext: "png"))
-    #expect(name.hasPrefix("Pasted image "))
-    #expect(FileManager.default.fileExists(atPath: root.appending(path: "Files/\(name)").path))
+    let (_, index) = try Vault.open(root)
+    let note = root.appending(path: "Projects/a.md")
+    #expect(index.attachmentLocation == "note")
+    let name = try #require(index.saveAttachment(Data([1, 2, 3]), ext: "png", for: note))
+    #expect(name.hasPrefix("Pasted image ") && name.hasSuffix(".png"))
+    #expect(FileManager.default.fileExists(atPath: root.appending(path: "Projects/\(name)").path))
+    // A file from outside is copied next to the note under its own name…
     let outside = FileManager.default.temporaryDirectory.appending(path: "larch-outside-\(getpid()).pdf")
     try Data([9]).write(to: outside)
     defer { try? FileManager.default.removeItem(at: outside) }
-    #expect(index.importFile(outside) == outside.lastPathComponent)
-    #expect(index.importFile(outside) == outside.deletingPathExtension().lastPathComponent + " 1.pdf")
+    #expect(index.importFile(outside, for: note) == outside.lastPathComponent)
+    // …and again with a random suffix, the name being taken.
+    let again = try #require(index.importFile(outside, for: note))
+    #expect(again.wholeMatch(of: /larch-outside-\d+-[a-z0-9]{6}\.pdf/) != nil, "\(again)")
+    // A name used anywhere in the vault gets a suffix too, so a link finds one file.
+    let photo = FileManager.default.temporaryDirectory.appending(path: "photo.jpg")
+    try Data([7]).write(to: photo)
+    defer { try? FileManager.default.removeItem(at: photo) }
+    let copied = try #require(index.importFile(photo, for: note))
+    #expect(copied.wholeMatch(of: /photo-[a-z0-9]{6}\.jpg/) != nil, "\(copied)")
+    // A file already in the vault is linked where it is.
+    let inside = root.appending(path: "Elsewhere/photo.jpg")
+    #expect(index.importFile(inside, for: note) == "photo.jpg")
+}
+
+@Test func attachmentsCanGoToAFolderOrASubfolder() throws {
+    let root = makeVault("attach-folders", ["Projects/a.md": ""])
+    defer { try? FileManager.default.removeItem(at: root) }
+    var (_, index) = try Vault.open(root)
+    let note = root.appending(path: "Projects/a.md")
+    index.attachmentLocation = "folder"
+    index.attachmentsFolder = "Files/"
+    let inFolder = try #require(index.saveAttachment(Data([1]), ext: "png", for: note))
+    #expect(FileManager.default.fileExists(atPath: root.appending(path: "Files/\(inFolder)").path))
+    index.attachmentLocation = "subfolder"
+    index.attachmentsFolder = "attachments"
+    #expect(index.attachmentsURL(for: note).path == root.appending(path: "Projects/attachments").path)
+    // Without a note: the vault's root.
+    index.attachmentLocation = "note"
+    #expect(index.attachmentsURL(for: nil).path == root.path)
 }
 
 @Test func aVaultFromBeforeTheRenameKeepsItsFolder() throws {

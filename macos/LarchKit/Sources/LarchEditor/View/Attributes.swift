@@ -4,6 +4,7 @@
 // marks, draw replacements and decorations, and size lines.
 
 public import AppKit
+import UniformTypeIdentifiers
 
 extension NSAttributedString.Key {
     /// `true`: the characters get no glyphs (hidden Markdown marks).
@@ -130,6 +131,8 @@ public final class LineDecor: NSObject, @unchecked Sendable {
     /// An embedded image below the text.
     public var image: URL?
     public var imageSize: CGSize = .zero
+    /// An embedded file (not an image) below the text, drawn as a card.
+    public var file: FileCard?
     /// A click on the line puts the caret here (HR, images, rendered blocks).
     public var clickTarget: Int?
     /// A Dataview block's output, drawn over the line.
@@ -156,5 +159,33 @@ public final class BlockDecor: NSObject, @unchecked Sendable {
     public init(_ kind: Kind) {
         self.kind = kind
     }
+}
+/// A file embedded on a line of its own (`![[report.pdf]]`), shown as a
+/// card: its icon, name, kind and size. A click opens it.
+public struct FileCard: Sendable {
+    public var url: URL
+    public var link: LinkTarget.Kind
+    public var name: String
+    public var detail: String
+    public static let height: CGFloat = 52
+
+    public init(url: URL, link: LinkTarget.Kind) {
+        self.url = url
+        self.link = link
+        name = url.lastPathComponent
+        var parts: [String] = []
+        if let kind = UTType(filenameExtension: url.pathExtension)?.localizedDescription { parts.append(kind.capitalizedFirst) }
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        }
+        detail = parts.joined(separator: " · ")
+    }
+
+    /// The card's width in a column `available` wide.
+    public static func width(in available: CGFloat) -> CGFloat { min(available, 380) }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 #endif

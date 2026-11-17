@@ -112,7 +112,8 @@ public final class AppServices {
         if settings.theme != old.theme { applyTheme() }
         if settings.remindersSync != old.remindersSync { configureSync() }
         main?.editor.settings = settings
-        if settings.attachmentsFolder != old.attachmentsFolder, let idx = main?.index { main?.install(idx) }
+        if settings.attachmentsFolder != old.attachmentsFolder || settings.attachmentLocation != old.attachmentLocation,
+           let idx = main?.index { main?.install(idx) }
         for f in onSettingsChanged { f(settings, old) }
     }
 

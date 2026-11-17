@@ -473,6 +473,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
             if first, let render = d.dataview {
                 MainActor.assumeIsolated { render.draw(at: NSPoint(x: origin.x + frag.minX + used.minX, y: origin.y + frag.minY)) }
             }
+            if last, let card = d.file {
+                self.drawFileCard(card, in: self.fileCardRect(d, frag: frag, used: used).offsetBy(dx: origin.x, dy: origin.y))
+            }
             if last, let url = d.image {
                 let size = d.imageSize
                 let imgTop = (d.fixedHeight != nil ? frag.minY : used.maxY) + origin.y + 6
@@ -487,6 +490,44 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                 }
                 NSGraphicsContext.restoreGraphicsState()
             }
+        }
+    }
+
+    /// Where a line's file card is (text container coordinates): below the
+    /// line's text, or in its place when the line is hidden.
+    func fileCardRect(_ d: LineDecor, frag: NSRect, used: NSRect) -> NSRect {
+        let top = (d.fixedHeight != nil ? frag.minY : used.maxY) + 6
+        let x = max(used.minX, 0)
+        return NSRect(x: x, y: top, width: FileCard.width(in: max((textContainers.first?.size.width ?? 0) - x, 120)), height: FileCard.height)
+    }
+
+    func drawFileCard(_ card: FileCard, in r: NSRect) {
+        let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        EditorColors.codeBackground.setFill()
+        path.fill()
+        EditorColors.border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let icon = NSWorkspace.shared.icon(forFile: card.url.path(percentEncoded: false))
+        let side: CGFloat = 32
+        icon.draw(in: NSRect(x: r.minX + 10, y: r.midY - side / 2, width: side, height: side),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let textX = r.minX + 10 + side + 10
+        let width = max(r.maxX - 12 - textX, 10)
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingMiddle
+        let name = NSAttributedString(string: card.name, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
+            .foregroundColor: EditorColors.text, .paragraphStyle: para,
+        ])
+        let detail = NSAttributedString(string: card.detail, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: EditorColors.faint, .paragraphStyle: para,
+        ])
+        let nameH = ceil(name.size().height), detailH = card.detail.isEmpty ? 0 : ceil(detail.size().height)
+        let top = r.midY - (nameH + detailH + (detailH > 0 ? 1 : 0)) / 2
+        name.draw(with: NSRect(x: textX, y: top, width: width, height: nameH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if detailH > 0 {
+            detail.draw(with: NSRect(x: textX, y: top + nameH + 1, width: width, height: detailH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 
@@ -578,6 +619,8 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     // MARK: - Hit testing
 
     public enum Hit: Equatable {
+        /// An embedded file's card: open the file.
+        case open(LinkTarget.Kind)
         case checkbox(box: Int)
         case chevron(header: Int)
         case toggleProperty(Range<Int>)
@@ -615,6 +658,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
             let loc = location(forGlyphAt: glyphIndexForCharacter(at: replacement(at: ci)!.1.location))
             let box = NSRect(x: frag.minX + loc.x + rep.leading - 3, y: used.minY, width: 20, height: used.height)
             if box.contains(point) { return .toggleProperty(toggles) }
+        }
+        if let card = d.file, fileCardRect(d, frag: frag, used: used).contains(point) {
+            return .open(card.link)
         }
         if let (rep, _) = replacement(at: ci), let target = rep.clickTarget { return .caret(target) }
         if let target = d.clickTarget { return .caret(target) }

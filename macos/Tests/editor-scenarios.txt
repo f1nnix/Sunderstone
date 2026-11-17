@@ -181,6 +181,12 @@ name:a narrow table doesn't scroll
 text:| a | b |\n| - | - |\n| c‸ | d |
 tableexpect:none
 
+name:a file pasted from outside the vault is copied next to the note and embedded
+text:See:\n‸
+pastefile:Tests/Fixtures/attachment.pdf
+expect:See:\n![[attachment.pdf]]‸
+fileexpect:attachment.pdf
+
 name:table enter goes down a row
 text:| a‸ | b |\n| - | - |\n| c | d |
 keys:enter

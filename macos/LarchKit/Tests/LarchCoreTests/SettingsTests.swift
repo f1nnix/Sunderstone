@@ -36,6 +36,7 @@ import Testing
     #expect(s.autoPair)
     #expect(s.indentUnit == "\t")
     #expect(s.attachmentsFolder == "Attachments")
+    #expect(s.attachmentLocation == "note")
     #expect(s.plannerShowDone)
 }
 

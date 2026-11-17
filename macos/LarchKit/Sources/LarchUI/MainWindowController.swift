@@ -187,6 +187,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     func install(_ idx: VaultIndex) {
         var i = idx
+        i.attachmentLocation = AppServices.shared.settings.attachmentLocation
         i.attachmentsFolder = AppServices.shared.settings.attachmentsFolder
         index = i
         editor.resolver = i

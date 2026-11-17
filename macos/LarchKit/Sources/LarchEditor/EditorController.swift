@@ -68,6 +68,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         storage.delegate = self
         tv.isRichText = false
         tv.importsGraphics = false
+        tv.updateDragTypeRegistration()  // with the file types (EditorTextView.acceptableDragTypes)
         tv.allowsUndo = true
         tv.usesFindBar = true
         tv.isIncrementalSearchingEnabled = true
@@ -701,11 +702,11 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     }
 
     public func pasteImage(_ data: Data, ext: String) -> String? {
-        index?.saveAttachment(data, ext: ext)
+        index?.saveAttachment(data, ext: ext, for: url)
     }
 
-    public func importDroppedFile(_ url: URL) -> String? {
-        index?.importFile(url)
+    public func importDroppedFile(_ file: URL) -> String? {
+        index?.importFile(file, for: url)
     }
 
     public func completionHandles(_ selector: Selector) -> Bool {

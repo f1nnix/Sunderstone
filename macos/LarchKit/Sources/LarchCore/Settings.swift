@@ -86,7 +86,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var indent = "tab"
     /// "current" (the open note's folder) | "root"
     public var newNoteLocation = "current"
-    /// Folder (relative to the vault) for pasted and dropped files.
+    /// Where pasted and dropped files go: "note" (the note's own folder),
+    /// "folder" (`attachmentsFolder`, relative to the vault) or "subfolder"
+    /// (`attachmentsFolder` inside the note's folder), as Obsidian offers.
+    public var attachmentLocation = "note"
+    /// The folder for "folder" and "subfolder".
     public var attachmentsFolder = "Attachments"
     /// Mirror tasks that have a day into Apple Reminders, both ways.
     public var remindersSync = true
@@ -112,6 +116,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case autoPair = "auto_pair"
         case indent
         case newNoteLocation = "new_note_location"
+        case attachmentLocation = "attachment_location"
         case attachmentsFolder = "attachments_folder"
         case remindersSync = "reminders_sync"
         case plannerCalendar = "planner_calendar"
@@ -133,6 +138,7 @@ public struct Settings: Codable, Equatable, Sendable {
         autoPair = (try? c.decodeIfPresent(Bool.self, forKey: .autoPair)) ?? d.autoPair
         indent = (try? c.decodeIfPresent(String.self, forKey: .indent)) ?? d.indent
         newNoteLocation = (try? c.decodeIfPresent(String.self, forKey: .newNoteLocation)) ?? d.newNoteLocation
+        attachmentLocation = (try? c.decodeIfPresent(String.self, forKey: .attachmentLocation)) ?? d.attachmentLocation
         attachmentsFolder = (try? c.decodeIfPresent(String.self, forKey: .attachmentsFolder)) ?? d.attachmentsFolder
         remindersSync = (try? c.decodeIfPresent(Bool.self, forKey: .remindersSync)) ?? d.remindersSync
         plannerCalendar = (try? c.decodeIfPresent(Bool.self, forKey: .plannerCalendar)) ?? d.plannerCalendar
@@ -153,6 +159,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(autoPair, forKey: .autoPair)
         try c.encode(indent, forKey: .indent)
         try c.encode(newNoteLocation, forKey: .newNoteLocation)
+        try c.encode(attachmentLocation, forKey: .attachmentLocation)
         try c.encode(attachmentsFolder, forKey: .attachmentsFolder)
         try c.encode(remindersSync, forKey: .remindersSync)
         try c.encode(plannerCalendar, forKey: .plannerCalendar)

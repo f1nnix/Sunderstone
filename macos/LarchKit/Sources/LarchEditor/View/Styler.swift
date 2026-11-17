@@ -178,6 +178,19 @@ public struct Styler {
         }
     }
 
+    /// Whether a link's target exists: a note, or another file of the vault
+    /// (`[[report.pdf]]`).
+    func linkResolves(_ target: String) -> Bool {
+        if noteExists(target) { return true }
+        let ext = (target as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, ext != "md" else { return false }
+        let key = "file:" + target
+        if let v = cache.exists[key] { return v }
+        let v = input.resolver?.resolveFile(target) != nil
+        cache.exists[key] = v
+        return v
+    }
+
     /// Whether a link target is a note (cached for the pass).
     func noteExists(_ target: String) -> Bool {
         var t = target
@@ -968,7 +981,20 @@ public struct Styler {
         para.headIndent = x
         setBase(fullRange(li), font: st.bodyFont, color: EditorColors.text, para: para, decor: decor, into: s)
         guard let url = imageURL(target) else {
-            // Notes and other files render as links.
+            // Another file of the vault: a card. Notes (and files that
+            // aren't there) render as links.
+            let ext = (target as NSString).pathExtension.lowercased()
+            if !ext.isEmpty, ext != "md", !target.contains("://"), let file = input.resolver?.resolveFile(target) {
+                decor.file = FileCard(url: file, link: .note(target))
+                decor.extraBelow = 6 + FileCard.height + 6
+                if touches(l.range) {
+                    color(l.range, EditorColors.mark, s)
+                } else {
+                    hide(l.range, s)
+                    decor.fixedHeight = decor.extraBelow
+                }
+                return
+            }
             inlines(l, within: l.range, s)
             return
         }
@@ -1187,7 +1213,7 @@ public struct Styler {
                 color(inline.range, EditorColors.faint, s)
             }
         case let .wikiLink(target, _, _):
-            let resolved = noteExists(target)
+            let resolved = linkResolves(target)
             color(content, resolved ? EditorColors.link : EditorColors.unresolvedLink, s)
             link(.note(target), inline, revealed: revealed, s)
             addMarks()
@@ -1195,7 +1221,7 @@ public struct Styler {
             let isInternal = !url.contains("://") && !url.hasPrefix("mailto:")
             var stem = url
             while stem.hasSuffix(".md") { stem.removeLast(3) }
-            let resolved = !isInternal || noteExists(stem)
+            let resolved = !isInternal || linkResolves(stem.replacing("%20", with: " "))
             color(content, resolved ? EditorColors.link : EditorColors.unresolvedLink, s)
             link(isInternal ? .note(stem.replacing("%20", with: " ")) : .url(url), inline, revealed: revealed, s)
             addMarks()
