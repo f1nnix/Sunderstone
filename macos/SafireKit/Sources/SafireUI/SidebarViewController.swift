@@ -1,4 +1,9 @@
 // The vault's folders and notes in a source list (docs/spec-app.md §3.2).
+//
+// The tree is the user's: a click only selects (a folder or a note), a
+// double click or Return opens a note or toggles a folder. Opening a note
+// elsewhere selects its row only when the row is already visible — the tree
+// never expands or scrolls by itself; File ▸ Reveal in Sidebar does that.
 
 public import AppKit
 public import SafireCore
@@ -24,17 +29,17 @@ final class SidebarItem: NSObject {
 
 @MainActor
 public final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
-    let outline = NSOutlineView()
+    let outline = SidebarOutlineView()
     var roots: [SidebarItem] = []
     /// Expanded folders, by path; kept across rescans and followed through
     /// renames by file identity.
     var expanded: Set<String> = []
     var expandedIDs: [FileID: String] = [:]
-    var selected: URL?
+    /// The open note (not necessarily the selection).
+    var active: URL?
     var renaming: URL?
     var onOpen: ((URL) -> Void)?
     weak var workspace: MainWindowController?
-    var suppressSelection = false
 
     public override func loadView() {
         let scroll = NSScrollView()
@@ -53,7 +58,8 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
-        outline.action = #selector(clicked)
+        outline.doubleAction = #selector(doubleClicked)
+        outline.onOpenSelection = { [weak self] in self?.openSelection() }
         outline.allowsEmptySelection = true
         let menu = NSMenu()
         menu.delegate = self
@@ -79,12 +85,21 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         }
         walk(items)
         expanded = nextExpanded
+        // Keep the user's selection through the reload (and a rename or move:
+        // by file identity), and where the list was scrolled.
+        let selectedID = selectedItem?.fileID
+        let scroll = outline.enclosingScrollView?.contentView.bounds.origin
         roots = items
-        suppressSelection = true
         outline.reloadData()
         restoreExpansion(roots)
-        reselect()
-        suppressSelection = false
+        if let selectedID, let item = item(withID: selectedID), select(item) {
+        } else if let active, let item = item(for: active) {
+            select(item)
+        }
+        if let scroll, let clip = outline.enclosingScrollView?.contentView {
+            clip.scroll(to: scroll)
+            outline.enclosingScrollView?.reflectScrolledClipView(clip)
+        }
         rememberIDs()
     }
 
@@ -118,20 +133,43 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         return find(roots)
     }
 
-    /// Select (and reveal) the open note; nil clears the selection.
-    public func select(_ url: URL?) {
-        selected = url
-        reselect()
+    func item(withID id: FileID) -> SidebarItem? {
+        func find(_ list: [SidebarItem]) -> SidebarItem? {
+            for i in list {
+                if i.fileID == id { return i }
+                if i.isFolder, let f = find(i.children) { return f }
+            }
+            return nil
+        }
+        return find(roots)
     }
 
-    func reselect() {
-        suppressSelection = true
-        defer { suppressSelection = false }
-        guard let url = selected, let item = item(for: url) else {
-            outline.deselectAll(nil)
-            return
-        }
-        // Expand the ancestors.
+    var selectedItem: SidebarItem? {
+        let row = outline.selectedRow
+        return row >= 0 ? outline.item(atRow: row) as? SidebarItem : nil
+    }
+
+    /// Select `item` if its row is visible (its folders are open); no scrolling.
+    @discardableResult
+    func select(_ item: SidebarItem) -> Bool {
+        let row = outline.row(forItem: item)
+        guard row >= 0 else { return false }
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        return true
+    }
+
+    /// The open note changed. Its row is selected if it is visible; otherwise
+    /// a selected note (which would look open) is deselected, a selected
+    /// folder stays. The tree neither expands nor scrolls.
+    public func setActive(_ url: URL?) {
+        active = url
+        if let url, let item = item(for: url), select(item) { return }
+        if let s = selectedItem, !s.isFolder { outline.deselectAll(nil) }
+    }
+
+    /// Show `url` in the tree: open its folders, select it, scroll it into view.
+    public func reveal(_ url: URL) {
+        guard let item = item(for: url) else { return }
         var chain: [SidebarItem] = []
         func path(_ list: [SidebarItem]) -> Bool {
             for i in list {
@@ -206,26 +244,26 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         if let i = notification.userInfo?["NSObject"] as? SidebarItem { expanded.remove(i.key) }
     }
 
-    // MARK: Clicks
+    // MARK: Opening
 
-    @objc func clicked() {
+    /// A double click: open a note, open or close a folder.
+    @objc func doubleClicked() {
         let row = outline.clickedRow
         guard row >= 0, let item = outline.item(atRow: row) as? SidebarItem else { return }
-        if item.isFolder {
-            if outline.isItemExpanded(item) { outline.collapseItem(item) } else { outline.expandItem(item) }
-            reselect()
-        }
+        open(item)
     }
 
-    public func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !suppressSelection else { return }
-        let row = outline.selectedRow
-        guard row >= 0, let item = outline.item(atRow: row) as? SidebarItem else { return }
+    /// Return or ⌘↓ on the selection.
+    func openSelection() {
+        if let item = selectedItem { open(item) }
+    }
+
+    func open(_ item: SidebarItem) {
         if item.isFolder {
-            reselect()
-            return
+            if outline.isItemExpanded(item) { outline.collapseItem(item) } else { outline.expandItem(item) }
+        } else {
+            onOpen?(item.url)
         }
-        onOpen?(item.url)
     }
 
     // MARK: Context menu
@@ -258,6 +296,7 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
     // MARK: Inline rename
 
     public func beginRename(_ url: URL) {
+        reveal(url)
         guard let item = item(for: url) else { return }
         let row = outline.row(forItem: item)
         guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView, let field = cell.textField else { return }
@@ -283,4 +322,22 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
 final class MenuAction: NSObject {
     let run: () -> Void
     init(_ run: @escaping () -> Void) { self.run = run }
+}
+
+/// The outline: Return / Enter and ⌘↓ open the selection, as in Finder.
+final class SidebarOutlineView: NSOutlineView {
+    var onOpenSelection: (() -> Void)?
+
+    /// A click in an inactive window selects at once, as in Finder's sidebar.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        switch (event.keyCode, mods) {
+        case (36, []), (76, []), (125, [.command]):
+            onOpenSelection?()
+        default:
+            super.keyDown(with: event)
+        }
+    }
 }

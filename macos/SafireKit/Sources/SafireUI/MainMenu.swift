@@ -57,7 +57,7 @@ enum MainMenu {
             .separator(),
             item("file.close-window"), item("file.save"),
             .separator(),
-            item("file.rename"), item("file.mark-checklist"), item("file.reveal-in-finder"), item("file.move-to-trash"),
+            item("file.rename"), item("file.mark-checklist"), item("file.reveal-in-finder"), item("file.reveal-in-sidebar"), item("file.move-to-trash"),
         ]))
 
         // Edit

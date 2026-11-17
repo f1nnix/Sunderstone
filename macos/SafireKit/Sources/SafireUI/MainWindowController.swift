@@ -130,7 +130,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         onVaultChanged?(v)
         let lastPath = state.lastNote(for: v.root).map { URL(filePath: $0) }
         let target = note ?? lastPath.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil } ?? v.firstNote
-        if let target { open(target) } else { closeNote() }
+        if let target {
+            open(target)
+            // Once, when the vault opens, the tree shows where the note is.
+            sidebar.reveal(target)
+        } else {
+            closeNote()
+        }
     }
 
     func install(_ idx: VaultIndex) {
@@ -152,7 +158,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         noteMissing = false
         content.updateEmptyState(hasVault: vault != nil, hasNote: true)
         window?.makeFirstResponder(editor.textView)
-        sidebar.select(url)
+        sidebar.setActive(url)
         if record && !navigating { recordHistory(url) }
         if let v = vault {
             state.setLastNote(url, for: v.root)
@@ -165,7 +171,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     func closeNote() {
         editor.open(nil)
-        sidebar.select(nil)
+        sidebar.setActive(nil)
         content.updateEmptyState(hasVault: vault != nil, hasNote: false)
         refreshMenus()
     }
@@ -306,7 +312,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         if let found {
             editor.followMove(to: found)
             remapHistory(from: url, to: found)
-            sidebar.select(found)
+            sidebar.setActive(found)
             if let v = vault { state.setLastNote(found, for: v.root); state.save() }
             editor.syncWithDisk()
         } else if editor.isDirty {
@@ -382,11 +388,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             let p = open.path(percentEncoded: false)
             if p == o {
                 editor.followMove(to: target)
-                sidebar.select(target)
+                sidebar.setActive(target)
             } else if p.hasPrefix(o + "/") {
                 let moved = URL(filePath: target.path(percentEncoded: false) + p.dropFirst(o.count))
                 editor.followMove(to: moved)
-                sidebar.select(moved)
+                sidebar.setActive(moved)
             }
             editor.syncWithDisk()
         }
@@ -415,11 +421,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             let o = from.path(percentEncoded: false), p = open.path(percentEncoded: false)
             if p == o {
                 editor.followMove(to: to)
-                sidebar.select(to)
+                sidebar.setActive(to)
             } else if p.hasPrefix(o + "/") {
                 let moved = URL(filePath: to.path(percentEncoded: false) + p.dropFirst(o.count))
                 editor.followMove(to: moved)
-                sidebar.select(moved)
+                sidebar.setActive(moved)
             }
             editor.syncWithDisk()
         }
@@ -504,6 +510,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
+    @objc public func revealInSidebar(_ sender: Any?) {
+        guard let url = editor.url else { return }
+        if let item = split.splitViewItems.first, item.isCollapsed { item.animator().isCollapsed = false }
+        sidebar.reveal(url)
+        window?.makeFirstResponder(sidebar.outline)
+    }
+
     @objc public func moveNoteToTrash(_ sender: Any?) {
         guard let url = editor.url else { return }
         trash(url)
@@ -560,7 +573,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         case #selector(toggleChecklistNote(_:)):
             item.state = editor.isChecklist ? .on : .off
             return editor.url != nil
-        case #selector(renameNote(_:)), #selector(revealInFinder(_:)), #selector(moveNoteToTrash(_:)), #selector(saveNote(_:)):
+        case #selector(renameNote(_:)), #selector(revealInFinder(_:)), #selector(revealInSidebar(_:)), #selector(moveNoteToTrash(_:)), #selector(saveNote(_:)):
             return editor.url != nil
         case #selector(newNote(_:)), #selector(newFolder(_:)), #selector(openNote(_:)), #selector(togglePlanner(_:)):
             if item.action == #selector(togglePlanner(_:)) { item.state = content.isShowingPlanner ? .on : .off }

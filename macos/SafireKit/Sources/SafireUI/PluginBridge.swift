@@ -68,7 +68,7 @@ final class PluginBridge: PluginHostApp {
 
     func revealInSidebar(_ url: URL) {
         main?.split.splitViewItems.first?.animator().isCollapsed = false
-        main?.sidebar.select(url)
+        main?.sidebar.reveal(url)
     }
 
     func openVault(_ url: URL) { main?.openVault(url) }

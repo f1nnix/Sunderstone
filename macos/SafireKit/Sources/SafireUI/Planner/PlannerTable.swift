@@ -7,7 +7,7 @@ import SafireMarkdown
 import SafireSync
 
 extension NSPasteboard.PasteboardType {
-    /// A dragged planner task: "<line>\n<path>".
+    /// A dragged planner task: "<line>\n<path>"; a reminder: "reminder\n<identifier>".
     static let plannerTask = NSPasteboard.PasteboardType("app.safire.planner-task")
 }
 
@@ -62,6 +62,16 @@ final class PlannerTableView: NSTableView, PlannerResponder {
         super.draggingExited(sender)
         dropHighlight = nil
     }
+}
+
+/// How rows leave and arrive (`PlannerColumnController.show(animated:)`).
+enum PlannerAnimation {
+    /// A row that leaves becomes transparent…
+    static let fadeOut: TimeInterval = 0.35
+    /// …then the rows below move up into its place.
+    static let close: TimeInterval = 0.25
+    /// A row that arrives (a checked task's new place) appears.
+    static let fadeIn: TimeInterval = 0.25
 }
 
 /// Data source and delegate of one list.
@@ -121,10 +131,58 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
 
     // MARK: Content
 
-    func show(_ content: PlannerColumnContent, selection: PlannerSelection?) {
+    /// Show `content`. `animated`: rows that left fade out first, then the
+    /// rows below move up into their place (and rows that came fade in);
+    /// the rest stay as they are.
+    func show(_ content: PlannerColumnContent, selection: PlannerSelection?, animated: Bool = false) {
+        updates += 1
+        let update = updates
+        guard animated else {
+            self.content = content
+            applying = true
+            table.reloadData()
+            applying = false
+            showSelection(selection, scroll: false)
+            return
+        }
+        let changes = PlannerRowChanges(from: self.content.rows, to: content.rows)
+        let leaving = changes.removed.compactMap { table.rowView(atRow: $0, makeIfNecessary: false) }
+        guard !leaving.isEmpty else { return apply(content, changes, selection: selection) }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = PlannerAnimation.fadeOut
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for v in leaving { v.animator().alphaValue = 0 }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // A newer update (shown meanwhile) has the table now.
+                guard let self, update == self.updates else { return }
+                self.apply(content, changes, selection: selection)
+            }
+        })
+    }
+
+    /// Updates shown so far: a fade that finds a newer one gives way.
+    private var updates = 0
+
+    /// Change the rows that changed (`changes`) and select `selection`.
+    private func apply(_ content: PlannerColumnContent, _ changes: PlannerRowChanges, selection: PlannerSelection?) {
         self.content = content
         applying = true
-        table.reloadData()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = PlannerAnimation.close
+            table.beginUpdates()
+            table.removeRows(at: changes.removed, withAnimation: .slideUp)
+            table.insertRows(at: changes.inserted, withAnimation: .effectGap)
+            table.endUpdates()
+            if !changes.resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: changes.resized) }
+        }
+        if !changes.changed.isEmpty { table.reloadData(forRowIndexes: changes.changed, columnIndexes: [0]) }
+        let arriving = changes.inserted.compactMap { table.rowView(atRow: $0, makeIfNecessary: false) }
+        for v in arriving { v.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = PlannerAnimation.fadeIn
+            for v in arriving { v.animator().alphaValue = 1 }
+        }
         applying = false
         showSelection(selection, scroll: false)
     }
@@ -142,7 +200,7 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         if scroll { table.scrollRowToVisible(row) }
     }
 
-    func key(atRow row: Int) -> PlannerKey? { content.task(atRow: row)?.key }
+    func key(atRow row: Int) -> PlannerKey? { content.key(atRow: row) }
 
     // MARK: NSTableViewDataSource / Delegate
 
@@ -153,7 +211,7 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        content.task(atRow: row) != nil
+        content.key(atRow: row) != nil
     }
 
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { false }
@@ -163,6 +221,9 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         let view = (tableView.makeView(withIdentifier: id, owner: nil) as? PlannerRowView) ?? PlannerRowView()
         view.identifier = id
         view.inset = rowInset
+        // A reused row may be one that faded out.
+        view.layer?.removeAllAnimations()
+        view.alphaValue = 1
         return view
     }
 
@@ -178,6 +239,11 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         case .task(let t):
             let cell = make(PlannerTaskCell.identifier) { PlannerTaskCell(frame: .zero) }
             cell.configure(t)
+            cell.onToggle = { [weak self] key in self?.planner?.toggleDone(key) }
+            return cell
+        case .reminder(let r):
+            let cell = make(PlannerTaskCell.identifier) { PlannerTaskCell(frame: .zero) }
+            cell.configure(r)
             cell.onToggle = { [weak self] key in self?.planner?.toggleDone(key) }
             return cell
         case .dayHeader(let title, let subtitle, let isToday):
@@ -223,15 +289,20 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
     // MARK: Dragging out
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        guard let t = content.task(atRow: row) else { return nil }
         let item = NSPasteboardItem()
-        item.setString("\(t.item.line)\n\(t.key.path)", forType: .plannerTask)
+        if let t = content.task(atRow: row) {
+            item.setString("\(t.item.line)\n\(t.key.path)", forType: .plannerTask)
+        } else if let r = content.reminder(atRow: row) {
+            item.setString("reminder\n\(r.reminder.identifier)", forType: .plannerTask)
+        } else {
+            return nil
+        }
         return item
     }
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
-        guard let row = rowIndexes.first, let t = content.task(atRow: row) else { return }
-        let image = PlannerDragImage.make(t.title, appearance: tableView.effectiveAppearance)
+        guard let row = rowIndexes.first, let title = content.task(atRow: row)?.title ?? content.reminder(atRow: row)?.title else { return }
+        let image = PlannerDragImage.make(title, appearance: tableView.effectiveAppearance)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = .none
         session.enumerateDraggingItems(options: [], for: tableView, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
@@ -249,6 +320,7 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
     static func draggedKey(_ info: any NSDraggingInfo) -> PlannerKey? {
         guard let s = info.draggingPasteboard.string(forType: .plannerTask) else { return nil }
         let parts = s.split(separator: "\n", maxSplits: 1).map(String.init)
+        if parts.count == 2, parts[0] == "reminder" { return PlannerKey(reminder: parts[1]) }
         guard parts.count == 2, let line = Int(parts[0]) else { return nil }
         return PlannerKey(url: URL(filePath: parts[1]), line: line)
     }
@@ -268,10 +340,15 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-        guard Self.draggedKey(info) != nil else { return [] }
+        guard let key = Self.draggedKey(info) else { return [] }
         let op: NSDragOperation = info.draggingSourceOperationMask.contains(.move) ? .move : .copy
         switch column {
         case .unplanned:
+            // A reminder without a day would just disappear from the planner.
+            guard key.reminder == nil else {
+                table.dropHighlight = nil
+                return []
+            }
             table.dropHighlight = table.visibleRect
             tableView.setDropRow(-1, dropOperation: .on)
             return op
@@ -291,12 +368,13 @@ final class PlannerColumnController: NSObject, NSTableViewDataSource, NSTableVie
         guard let key = Self.draggedKey(info), let planner else { return false }
         switch column {
         case .unplanned:
+            guard key.reminder == nil else { return false }
             planner.setDay(key, nil)
             return true
         case .days:
             guard let day = dropSection(info)?.day else { return false }
             // ⌥-drop: choose the Reminders list too (after the drag ends).
-            if NSEvent.modifierFlags.contains(.option) && !planner.lists.isEmpty {
+            if NSEvent.modifierFlags.contains(.option) && !planner.lists.isEmpty && key.reminder == nil {
                 let at = table.convert(info.draggingLocation, from: nil)
                 let table = self.table
                 DispatchQueue.main.async { [weak planner] in

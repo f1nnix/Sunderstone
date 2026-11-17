@@ -45,6 +45,46 @@ enum ScriptRunner {
                     var d = Settings()
                     d.vault = AppServices.shared.settings.vault
                     AppServices.shared.settings = d
+                case "setting":
+                    // One setting for this run (nothing is saved): `setting:planner_reminders=true`,
+                    // the key as in settings.json, the value as JSON.
+                    let kv = arg.split(separator: "=", maxSplits: 1).map(String.init)
+                    if kv.count == 2,
+                       let data = try? JSONEncoder().encode(AppServices.shared.settings),
+                       var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                       let value = try? JSONSerialization.jsonObject(with: Data(kv[1].utf8), options: .fragmentsAllowed) {
+                        dict[kv[0]] = value
+                        if let changed = try? JSONSerialization.data(withJSONObject: dict),
+                           let settings = try? JSONDecoder().decode(SafireCore.Settings.self, from: changed) {
+                            AppServices.shared.settings = settings
+                        }
+                    }
+                case "plannerselect":
+                    // Select the Days row titled ARG and give the lists the keyboard.
+                    if let planner = PlannerController.of(main),
+                       let key = planner.snapshot.days.rows.first(where: { $0.task?.title == arg || $0.reminder?.title == arg })?.key {
+                        planner.userSelected(PlannerSelection(column: .days, key: key))
+                        planner.focusLists()
+                    } else {
+                        print("NO PLANNER ROW \(arg)")
+                    }
+                case "plannerdump":
+                    // The Days column in short, the selection marked with ">", done with "x".
+                    if let planner = PlannerController.of(main) {
+                        let sel = planner.selection?.key
+                        let lines = planner.snapshot.days.rows.compactMap { row -> String? in
+                            let mark = row.key != nil && row.key == sel ? ">" : " "
+                            switch row {
+                            case .dayHeader(let t, _, _): return "= \(t)"
+                            case .task(let t): return "\(mark)- [\(t.isOpen ? " " : "x")] \(t.title)"
+                            case .reminder(let r):
+                                return "\(mark)* (\(r.isOpen ? " " : "x")) \(r.title) [\(r.list?.title ?? "?")] \(r.details.map(\.text).joined(separator: " "))"
+                            case .event(let e): return "  @ \(e.title)"
+                            default: return nil
+                            }
+                        }
+                        print("PLANNER \(arg)\n" + lines.prefix(Int(arg) ?? 30).joined(separator: "\n"))
+                    }
                 case "caret": tv.setSelectedRange(NSRange(location: Int(arg) ?? 0, length: 0))
                 case "select":
                     let p = arg.split(separator: "-").compactMap { Int($0) }
@@ -90,6 +130,74 @@ enum ScriptRunner {
                     print("MENU \(arg) key=\(item?.keyEquivalent.debugDescription ?? "nil") mods=\(item?.keyEquivalentModifierMask.rawValue ?? 0) action=\(item?.action.map(NSStringFromSelector) ?? "nil") target=\(String(describing: NSApp.target(forAction: item?.action ?? #selector(NSResponder.noResponder(for:)), to: nil, from: item)))")
                     print("APP active=\(NSApp.isActive) key=\(NSApp.keyWindow?.title ?? "nil") main=\(NSApp.mainWindow?.title ?? "nil") fr=\(String(describing: main.window?.firstResponder)) responds=\(main.window?.responds(to: Selector(("undo:"))) ?? false)")
                     print("UNDO canUndo=\(main.window?.undoManager?.canUndo ?? false) tv=\(main.editor.textView.undoManager?.canUndo ?? false)")
+                case "sbclick", "sbdouble":
+                    // A real click (or double click) on the sidebar row named ARG.
+                    let ov = main.sidebar.outline
+                    if let row = sidebarRow(ov, arg) {
+                        let r = ov.rect(ofRow: row)
+                        let p = ov.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil)
+                        if let w = ov.window {
+                            MousePoster.post(at: p, window: w, count: 1)
+                            if name == "sbdouble" { MousePoster.post(at: p, window: w, count: 2) }
+                            try? await Task.sleep(for: .milliseconds(250))
+                        }
+                    } else {
+                        print("NO ROW \(arg)")
+                    }
+                case "clicktitle":
+                    // A real click at the end of the title's first line.
+                    let f = main.editor.titleField!
+                    if let w = f.window {
+                        let p = f.convert(NSPoint(x: min(f.bounds.width - 4, 120), y: 18), to: nil)
+                        MousePoster.post(at: p, window: w)
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                case "scrolly":
+                    // Print the note's scroll position (top of the content under the toolbar = 0).
+                    let sv = main.editor.scrollView!
+                    print("SCROLLY \(arg) \(Int((sv.contentView.bounds.origin.y + sv.contentInsets.top).rounded()))")
+                case "titleexpect":
+                    // TEXT|EDITING(yes/no)|LINES
+                    let f = main.editor.titleField!
+                    let editing = f.currentEditor() != nil && f.window?.firstResponder === f.currentEditor()
+                    let text = f.currentEditor()?.string ?? f.stringValue
+                    let lines = Int((f.frame.height / ceil(f.font!.ascender - f.font!.descender + 6)).rounded(.down))
+                    let got = [text, editing ? "yes" : "no", String(lines)]
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var ok = true
+                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
+                    if ok { passed += 1; print("PASS \(scenario) (title \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario)\n  want title \(arg)\n  got  \(got.joined(separator: "|"))")
+                    }
+                case "sbfocus":
+                    main.window?.makeFirstResponder(main.sidebar.outline)
+                case "sbscroll":
+                    // Scroll the sidebar to Y (points from the top).
+                    if let sv = main.sidebar.outline.enclosingScrollView {
+                        let y = (Double(arg) ?? 0) - sv.contentInsets.top
+                        sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                        sv.reflectScrolledClipView(sv.contentView)
+                    }
+                case "sbexpect":
+                    // SELECTED|OPEN|EXPANDED,FOLDERS|SCROLL — "-" for none; parts may be left out.
+                    let ov = main.sidebar.outline
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    let sel = (ov.selectedRow >= 0 ? (ov.item(atRow: ov.selectedRow) as? SidebarItem)?.name : nil) ?? "-"
+                    let open = main.editor.url?.deletingPathExtension().lastPathComponent ?? "-"
+                    var expanded: [String] = []
+                    for row in 0..<ov.numberOfRows {
+                        if let i = ov.item(atRow: row) as? SidebarItem, i.isFolder, ov.isItemExpanded(i) { expanded.append(i.name) }
+                    }
+                    let sv = ov.enclosingScrollView
+                    let y = Int(((sv?.contentView.bounds.origin.y ?? 0) + (sv?.contentInsets.top ?? 0)).rounded())
+                    let got = [sel, open, expanded.isEmpty ? "-" : expanded.joined(separator: ","), String(y)]
+                    var ok = true
+                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
+                    if ok { passed += 1; print("PASS \(scenario) (sidebar \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario)\n  want sidebar \(arg)\n  got  \(got.joined(separator: "|"))")
+                    }
                 case "notice":
                     main.notice(arg, timeout: 30)
                 case "settings":
@@ -287,14 +395,32 @@ func mark(_ text: String, _ r: NSRange, caret: String) -> String {
 /// Synthesised mouse clicks.
 @MainActor
 enum MousePoster {
-    static func click(at point: NSPoint, view: NSView) {
+    /// Down and up through the event queue, as the window server delivers
+    /// them (tables track clicks in `NSWindow.sendEvent`).
+    static func post(at point: NSPoint, window: NSWindow, count: Int = 1) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count,
+                                          pressure: type == .leftMouseDown ? 1 : 0) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+    }
+
+    static func click(at point: NSPoint, view: NSView, count: Int = 1) {
         guard let window = view.window,
               let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1),
               let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 0) else { return }
         // The up event waits in the queue for a text tracking loop, if any.
         NSApp.postEvent(up, atStart: false)
         view.mouseDown(with: down)
     }
+}
+
+/// The first sidebar row whose name is `name` (folders or notes).
+@MainActor
+func sidebarRow(_ ov: NSOutlineView, _ name: String) -> Int? {
+    (0..<ov.numberOfRows).first { (ov.item(atRow: $0) as? SidebarItem)?.name == name }
 }

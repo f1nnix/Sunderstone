@@ -335,6 +335,27 @@ public final class EventKitBridge: RemindersBackend, @unchecked Sendable {
         }
     }
 
+    // ----- the planner's other reminders ------------------------------------
+
+    public func dueReminders(from: LocalDate, to: LocalDate) throws -> [ReminderData] {
+        try call { store in
+            try Self.require(.reminder)
+            guard from <= to, let after = to.adding(days: 1), let since = from.adding(days: -62) else { return [] }
+            let end = Date(timeIntervalSince1970: EventKitHelpers.localMidnight(after))
+            // Open: everything due before the end (overdue ones too).
+            let open = try Self.fetchReminders(
+                store, store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: end, calendars: nil))
+            // Done: completed lately (a done reminder's day is its due day).
+            let done = try Self.fetchReminders(
+                store, store.predicateForCompletedReminders(
+                    withCompletionDateStarting: Date(timeIntervalSince1970: EventKitHelpers.localMidnight(since)),
+                    ending: nil, calendars: nil))
+            var out = open.map(Self.reminderData).filter { $0.day.map { $0 <= to } ?? false }
+            out += done.map(Self.reminderData).filter { d in d.day.map { $0 >= from && $0 <= to } ?? false }
+            return OtherReminders.sorted(out)
+        }
+    }
+
     // ----- helpers (on the queue) ------------------------------------------
 
     /// The reminder calendar with `id`, if it exists.
@@ -360,9 +381,14 @@ public final class EventKitBridge: RemindersBackend, @unchecked Sendable {
 
     /// Every reminder in every list, fetched once.
     static func fetchAllReminders(_ store: EKEventStore) throws -> [EKReminder] {
+        try fetchReminders(store, store.predicateForReminders(in: nil))
+    }
+
+    /// The reminders matching `predicate`, waiting (with a timeout) for EventKit.
+    static func fetchReminders(_ store: EKEventStore, _ predicate: NSPredicate) throws -> [EKReminder] {
         let box = Fetched()
         let done = DispatchSemaphore(value: 0)
-        let request = store.fetchReminders(matching: store.predicateForReminders(in: nil)) { reminders in
+        let request = store.fetchReminders(matching: predicate) { reminders in
             box.reminders = .some(reminders)
             done.signal()
         }

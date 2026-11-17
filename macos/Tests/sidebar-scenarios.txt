@@ -1,0 +1,75 @@
+# The sidebar with real clicks and keys. Run in a short window so it scrolls:
+#   Safire <macos/Tests/SidebarVault> --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
+# sbexpect: SELECTED|OPEN|EXPANDED FOLDERS|SCROLL Y ("-" for none; empty parts are not checked)
+# A note opened elsewhere is selected when its row exists (folders open), even off screen,
+# but the tree never scrolls or expands for it.
+
+wait:600
+
+name:opening the vault shows its note
+sbexpect:n01|n01|-|0
+
+name:a click selects a folder and keeps it selected
+sbclick:Alpha
+sbexpect:Alpha|n01|-
+
+name:a click on a note only selects it
+sbclick:n02
+sbexpect:n02|n01
+
+name:a double click opens a folder
+sbdouble:Alpha
+sbexpect:Alpha|n01|Alpha
+
+name:a double click opens a note
+sbdouble:a1
+sbexpect:a1|a1|Alpha
+
+name:Return opens the selected note
+sbclick:n03
+sbfocus
+keys:enter
+sbexpect:n03|n03
+
+name:a note opened elsewhere is selected when its row shows
+open:Alpha/a2.md
+sbexpect:a2|a2|Alpha
+
+name:a note opened elsewhere in a closed folder: nothing opens, a note selection clears
+open:Beta/b1.md
+sbexpect:-|b1|Alpha
+
+name:a folder selection stays when a note opens elsewhere
+sbclick:Beta
+open:n04.md
+sbexpect:n04|n04
+# (two clicks on one row within the double-click interval are a double click)
+wait:700
+sbclick:Beta
+open:Beta/Gamma/c1.md
+sbexpect:Beta|c1|Alpha
+
+name:the tree does not scroll to the open note
+sbscroll:0
+open:n16.md
+sbexpect:n16|n16|Alpha|0
+
+name:Reveal in Sidebar opens the folders, selects and scrolls
+open:Beta/Gamma/c1.md
+run:file.reveal-in-sidebar
+sbexpect:c1|c1|Alpha,Beta,Gamma
+
+name:a double click closes an open folder
+sbdouble:Gamma
+sbexpect:Gamma|c1|Alpha,Beta
+
+name:a long title wraps, and a click edits it
+open:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window.md
+titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no|
+clicktitle
+titleexpect:|yes|
+keys:escape
+titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no|
+
+summary
+quit

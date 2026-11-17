@@ -79,6 +79,14 @@ final class PlannerCheckbox: NSView {
     var onAccent = false {
         didSet { if onAccent != oldValue { needsDisplay = true } }
     }
+    /// A reminder from Reminders: a circle, filled with its list's colour
+    /// when done (`tint`), as Reminders draws it.
+    var round = false {
+        didSet { if round != oldValue { needsDisplay = true } }
+    }
+    var tint: NSColor? {
+        didSet { if tint != oldValue { needsDisplay = true } }
+    }
     var title = ""
     var onToggle: (() -> Void)?
     private var pressed = false {
@@ -99,6 +107,25 @@ final class PlannerCheckbox: NSView {
             ])
             let m = text.size()
             text.draw(at: NSPoint(x: box.midX - m.width / 2, y: box.midY - m.height / 2))
+        }
+        if round {
+            let fill = tint ?? accent
+            switch status {
+            case .done:
+                (onAccent ? white : fill).setFill()
+                NSBezierPath(ovalIn: box).fill()
+                mark("✓", onAccent ? fill : white)
+            default:
+                let path = NSBezierPath(ovalIn: box.insetBy(dx: 0.75, dy: 0.75))
+                path.lineWidth = 1.5
+                (onAccent ? white : NSColor.tertiaryLabelColor).setStroke()
+                path.stroke()
+            }
+            if pressed {
+                NSColor.labelColor.withAlphaComponent(0.15).setFill()
+                NSBezierPath(ovalIn: box).fill()
+            }
+            return
         }
         switch status {
         case .done:
@@ -190,6 +217,44 @@ final class PlannerRowView: NSTableRowView {
 /// A task: checkbox, priority marks, title, and the details at the right
 /// (list badge, day, due, ↻, note).
 @MainActor
+/// What a task or reminder row shows.
+struct PlannerCellModel {
+    var key: PlannerKey
+    var title: String
+    var marks: String
+    var details: [PlannerDetail]
+    /// A Reminders list (dot and name).
+    var badge: ReminderList?
+    var status: Tasks.Status
+    var isOpen: Bool
+    var accessibilityLabel: String
+    /// From Reminders, not a note: a round box, the list at the far right.
+    var fromReminders = false
+
+    init(_ t: PlannerTaskRow) {
+        key = t.key
+        title = t.title
+        marks = t.marks
+        details = t.details
+        badge = t.badge
+        status = t.status
+        isOpen = t.isOpen
+        accessibilityLabel = t.accessibilityLabel
+    }
+
+    init(_ r: PlannerReminderRow) {
+        key = r.key
+        title = r.title
+        marks = r.marks
+        details = r.details
+        badge = r.list ?? ReminderList(id: r.reminder.listID, title: "Reminders")
+        status = r.reminder.completed ? .done : .todo
+        isOpen = r.isOpen
+        accessibilityLabel = r.accessibilityLabel
+        fromReminders = true
+    }
+}
+
 final class PlannerTaskCell: PlannerCell {
     static let identifier = NSUserInterfaceItemIdentifier("PlannerTask")
 
@@ -199,7 +264,7 @@ final class PlannerTaskCell: PlannerCell {
     let badgeDot = PlannerDot()
     let badge = plannerLabel(PlannerFonts.detail, .secondaryLabelColor)
     var details: [NSTextField] = []
-    private(set) var row: PlannerTaskRow?
+    private(set) var row: PlannerCellModel?
     var onToggle: ((PlannerKey) -> Void)?
 
     override init(frame: NSRect) {
@@ -209,6 +274,8 @@ final class PlannerTaskCell: PlannerCell {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         checkbox.onToggle = { [weak self] in
             guard let self, let key = row?.key else { return }
+            // The box changes at once; the list follows when the note is written.
+            checkbox.status = checkbox.status.isOpen ? .done : .todo
             onToggle?(key)
         }
         textField = title
@@ -216,10 +283,16 @@ final class PlannerTaskCell: PlannerCell {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ row: PlannerTaskRow) {
+    func configure(_ row: PlannerTaskRow) { configure(PlannerCellModel(row)) }
+
+    func configure(_ row: PlannerReminderRow) { configure(PlannerCellModel(row)) }
+
+    func configure(_ row: PlannerCellModel) {
         self.row = row
         checkbox.status = row.status
         checkbox.title = row.title
+        checkbox.round = row.fromReminders
+        checkbox.tint = row.fromReminders ? PlannerColors.color(row.badge?.color) : nil
         marks.stringValue = row.marks
         marks.isHidden = row.marks.isEmpty
         badge.stringValue = row.badge?.title ?? ""
@@ -280,16 +353,12 @@ final class PlannerTaskCell: PlannerCell {
             v.frame = NSRect(x: left, y: ((h - fh) / 2).rounded(), width: width, height: fh)
         }
         // The details, right to left; `edge` is the left edge of what is
-        // placed so far.
+        // placed so far. A reminder's list sits at the far right, where a
+        // task shows its note.
         var edge = bounds.width - pad
         var placed = false
-        for l in details.filter({ !$0.isHidden }).reversed() {
-            let w = ceil(l.fittingSize.width)
-            edge -= (placed ? 6 : 0) + w
-            center(l, w, at: edge)
-            placed = true
-        }
-        if !badge.isHidden {
+        func placeBadge() {
+            guard !badge.isHidden else { return }
             let w = min(ceil(badge.fittingSize.width), 120)
             edge -= (placed ? 6 : 0) + w
             center(badge, w, at: edge)
@@ -297,6 +366,14 @@ final class PlannerTaskCell: PlannerCell {
             badgeDot.frame = NSRect(x: edge, y: ((h - 7) / 2).rounded(), width: 7, height: 7)
             placed = true
         }
+        if row?.fromReminders == true { placeBadge() }
+        for l in details.filter({ !$0.isHidden }).reversed() {
+            let w = ceil(l.fittingSize.width)
+            edge -= (placed ? 6 : 0) + w
+            center(l, w, at: edge)
+            placed = true
+        }
+        if row?.fromReminders != true { placeBadge() }
         if !marks.isHidden {
             let w = ceil(marks.fittingSize.width)
             center(marks, w, at: x)

@@ -23,13 +23,16 @@ private func tasks(_ notes: [(String, String)]) -> [TaskItem] {
 
 private func snapshot(
     _ notes: [(String, String)], anchor: LocalDate = today, query: String = "", checklists: Set<String> = [],
-    showChecklists: Bool = false, events: [CalendarEvent] = [], lists: PlannerLists = .none
+    showChecklists: Bool = false, events: [CalendarEvent] = [], lists: PlannerLists = .none,
+    others: [ReminderData] = [], otherLists: [ReminderList] = [], showDone: Bool = true,
+    lingering: [PlannerKey: Bool] = [:]
 ) -> PlannerSnapshot {
     let checklistURLs = Set(checklists.map { url($0).path(percentEncoded: false) })
     return PlannerSnapshot(
         PlannerInput(
             tasks: tasks(notes), isChecklist: { checklistURLs.contains($0.path(percentEncoded: false)) }, today: today,
-            anchor: anchor, query: query, showChecklists: showChecklists, events: events, lists: lists, calendar: utc))
+            anchor: anchor, query: query, showChecklists: showChecklists, events: events, others: others,
+            otherLists: otherLists, lists: lists, showDone: showDone, lingering: lingering, calendar: utc))
 }
 
 private var utc: Calendar {
@@ -50,6 +53,7 @@ private func outline(_ c: PlannerColumnContent) -> [String] {
         case .noteHeader(let n): "# \(n)"
         case .dayHeader(let t, _, _): "= \(t)"
         case .task(let t): "- \(t.title)"
+        case .reminder(let r): "* \(r.title)"
         case .event(let e): "@ \(e.title)"
         case .empty(let s): "(\(s))"
         case .gap: nil
@@ -62,6 +66,7 @@ private func section(_ s: PlannerSnapshot, _ day: LocalDate) -> [String] {
     return sec.rows.compactMap { i in
         switch s.days.rows[i] {
         case .task(let t): t.title
+        case .reminder(let r): "*" + r.title
         case .event(let e): "@" + e.title
         default: nil
         }
@@ -420,4 +425,174 @@ private func section(_ s: PlannerSnapshot, _ day: LocalDate) -> [String] {
     #expect(snapshot([], anchor: d("2026-11-20")).canGoBack)
     #expect(s.range == "13 November – 26 November")
     #expect(s.unplannedCount == 2)
+}
+
+// MARK: - Other reminders (Settings ▸ Tasks ▸ Other reminders)
+
+private func rem(_ id: String, _ title: String, _ day: String?, time: (Int, Int)? = nil, done: Bool = false,
+                 list: String = "L", priority: Int = 0) -> ReminderData {
+    ReminderData(identifier: id, listID: list, title: title, day: day.map(d), time: time.map { TimeOfDay(hour: $0.0, minute: $0.1) },
+                 completed: done, priority: priority)
+}
+
+@Test func otherRemindersComeFirstInTheirDayAfterEvents() {
+    let notes = [("n", "- [ ] note task ⏳ 2026-11-13")]
+    let others = [
+        rem("b", "Dentist", "2026-11-13", time: (9, 30)),
+        rem("a", "Call mum", "2026-11-13"),
+        rem("c", "Bought it", "2026-11-13", done: true),
+        rem("t", "Tomorrow's", "2026-11-14"),
+    ]
+    let start = utc.date(from: DateComponents(year: 2026, month: 11, day: 13, hour: 9))!
+    let event = CalendarEvent(title: "Standup", start: start, end: start.addingTimeInterval(1800), allDay: false)
+    let s = snapshot(notes, events: [event], others: others, otherLists: [ReminderList(id: "L", title: "Home")])
+    #expect(section(s, today) == ["@Standup", "*Call mum", "*Dentist", "*Bought it", "note task"])
+    #expect(section(s, d("2026-11-14")) == ["*Tomorrow's"])
+    // The arrow keys go through them in that order.
+    let todayKeys = s.days.keys.prefix(4).map { $0.reminder ?? "task" }
+    #expect(todayKeys == ["a", "b", "c", "task"])
+    // A row shows its time; its list is the badge.
+    let dentist = s.days.rows.compactMap(\.reminder).first { $0.reminder.identifier == "b" }!
+    #expect(dentist.details == [PlannerDetail(text: "09:30")])
+    #expect(dentist.list?.title == "Home")
+    #expect(dentist.accessibilityLabel == "Dentist, from Reminders, list Home, 09:30")
+    #expect(s.days.row(of: PlannerKey(reminder: "b")) != nil)
+}
+
+@Test func overdueOtherRemindersLeadTheOverdueSection() {
+    let notes = [("n", "- [ ] late task ⏳ 2026-11-10")]
+    let others = [rem("o", "Late reminder", "2026-11-11"), rem("x", "Done late", "2026-11-11", done: true)]
+    let s = snapshot(notes, others: others)
+    #expect(outline(s.days).prefix(4) == ["= Overdue", "* Late reminder", "- late task", "= Today"])
+    let row = s.days.rows.compactMap(\.reminder).first!
+    #expect(row.details.first == PlannerDetail(text: "11 Nov", late: true))
+    // Only overdue reminders alone still make the section.
+    #expect(snapshot([], others: [rem("o", "Late", "2026-11-11")]).days.sections.first?.day == nil)
+    // Not shown once the anchor is after today.
+    #expect(!outline(snapshot(notes, anchor: d("2026-11-20"), others: others).days).contains("* Late reminder"))
+}
+
+@Test func reminderPriorityMarksAndTitles() {
+    #expect(PlannerText.marks(reminderPriority: 1) == "!!!")
+    #expect(PlannerText.marks(reminderPriority: 5) == "!!")
+    #expect(PlannerText.marks(reminderPriority: 9) == "!")
+    #expect(PlannerText.marks(reminderPriority: 0) == "")
+    let r = PlannerSnapshot.reminderRow(rem("e", "  ", "2026-11-13", priority: 1), list: nil, showDay: false, today: today)
+    #expect(r.title == "New Reminder" && r.marks == "!!!")
+}
+
+@Test func reminderKeysAreNotTaskKeys() {
+    let task = PlannerKey(url: URL(filePath: "/vault/n.md"), line: -1)
+    #expect(PlannerKey(reminder: "a") != task)
+    #expect(PlannerKey(reminder: "a") == PlannerKey(reminder: "a"))
+    #expect(PlannerKey(reminder: "a") != PlannerKey(reminder: "b"))
+}
+
+// MARK: - Completed tasks (Settings ▸ Tasks ▸ Completed tasks) and lingering
+
+/// The key of the task titled `title` in `notes`.
+private func key(_ notes: [(String, String)], _ title: String) -> PlannerKey {
+    PlannerKey(tasks(notes).first { $0.title == title }!)
+}
+
+private let doneNotes = [
+    ("n", "- [ ] A ⏳ 2026-11-13\n- [x] B ⏳ 2026-11-13 ✅ 2026-11-13\n- [ ] C ⏳ 2026-11-13\n- [-] D ⏳ 2026-11-14\n- [ ] E ⏳ 2026-11-14"),
+]
+
+@Test func completedTasksCanBeHidden() {
+    let others = [rem("o", "Open", "2026-11-13"), rem("x", "Closed", "2026-11-13", done: true)]
+    #expect(section(snapshot(doneNotes, others: others), today) == ["*Open", "*Closed", "A", "C", "B"])
+    let hidden = snapshot(doneNotes, others: others, showDone: false)
+    #expect(section(hidden, today) == ["*Open", "A", "C"])
+    // Cancelled ones too; the day stays (a drop target).
+    #expect(section(hidden, d("2026-11-14")) == ["E"])
+    #expect(hidden.days.sections.count == PlannerLayout.dayCount)
+    #expect(!hidden.days.keys.contains(key(doneNotes, "B")))
+}
+
+@Test func justCheckedOffTasksStayInPlaceForAMoment() {
+    // A was checked off here: it stays first, even with done ones hidden.
+    let notes = [("n", "- [x] A ⏳ 2026-11-13 ✅ 2026-11-13\n- [ ] C ⏳ 2026-11-13\n- [x] B ⏳ 2026-11-13 ✅ 2026-11-13")]
+    let a = key(notes, "A")
+    #expect(section(snapshot(notes, showDone: false, lingering: [a: true]), today) == ["A", "C"])
+    #expect(section(snapshot(notes, lingering: [a: true]), today) == ["A", "C", "B"])
+    // Then it goes below the open ones (or away).
+    #expect(section(snapshot(notes), today) == ["C", "A", "B"])
+    #expect(section(snapshot(notes, showDone: false), today) == ["C"])
+    // Reopened here: it stays among the done ones for a moment.
+    let open = [("n", "- [x] B ⏳ 2026-11-13 ✅ 2026-11-13\n- [ ] A ⏳ 2026-11-13\n- [x] C ⏳ 2026-11-13 ✅ 2026-11-13")]
+    #expect(section(snapshot(open, lingering: [key(open, "A"): false]), today) == ["B", "A", "C"])
+    #expect(section(snapshot(open), today) == ["A", "B", "C"])
+}
+
+@Test func justCheckedOffStaysInUnplannedAndOverdue() {
+    let notes = [("n", "- [x] Undated ✅ 2026-11-13\n- [ ] Other\n- [x] Late ⏳ 2026-11-10 ✅ 2026-11-13")]
+    let s = snapshot(notes, lingering: [key(notes, "Undated"): true, key(notes, "Late"): true])
+    #expect(titles(s.unplanned) == ["Undated", "Other"])
+    #expect(s.unplannedCount == 1)
+    #expect(outline(s.days).prefix(3) == ["= Overdue", "- Late", "= Today"])
+    let after = snapshot(notes)
+    #expect(titles(after.unplanned) == ["Other"])
+    #expect(outline(after.days).first == "= Today")
+}
+
+@Test func justCheckedOffRemindersKeepTheirPlace() {
+    let others = [rem("a", "Alpha", "2026-11-13", done: true), rem("b", "Beta", "2026-11-13"), rem("l", "Late", "2026-11-11", done: true)]
+    let s = snapshot([], others: others, showDone: false, lingering: [PlannerKey(reminder: "a"): true, PlannerKey(reminder: "l"): true])
+    #expect(outline(s.days).prefix(5) == ["= Overdue", "* Late", "= Today", "* Alpha", "* Beta"])
+    #expect(section(snapshot([], others: others), today) == ["*Beta", "*Alpha"])
+}
+
+/// Apply `changes` to `old` the way NSTableView does: what comes out is `new`.
+private func applied(_ changes: PlannerRowChanges, _ old: [PlannerRow], _ new: [PlannerRow]) -> [PlannerRow] {
+    var rows = old
+    for i in changes.removed.reversed() { rows.remove(at: i) }
+    for i in changes.inserted { rows.insert(new[i], at: i) }
+    for i in changes.changed { rows[i] = new[i] }
+    return rows
+}
+
+@Test func rowChangesFadeOutOnlyWhatLeft() {
+    let notes = [("n", "- [x] A ⏳ 2026-11-13 ✅ 2026-11-13\n- [ ] C ⏳ 2026-11-13\n- [x] Z ⏳ 2026-11-14 ✅ 2026-11-13")]
+    let before = snapshot(notes, showDone: false, lingering: [key(notes, "A"): true]).days.rows
+    let after = snapshot(notes, showDone: false).days.rows
+    let changes = PlannerRowChanges(from: before, to: after)
+    #expect(changes.removed == IndexSet(integer: before.firstIndex { $0.task?.title == "A" }!))
+    #expect(changes.inserted.isEmpty)
+    #expect(applied(changes, before, after) == after)
+    #expect(changes.resized.isEmpty)
+    // Tomorrow's only task leaves: the section keeps its height, its gap grows.
+    let alone = PlannerRowChanges(
+        from: snapshot(notes, showDone: false, lingering: [key(notes, "Z"): true]).days.rows, to: after)
+    #expect(alone.removed.count == 1 && alone.resized.count == 1 && alone.changed == alone.resized)
+    #expect(PlannerRowChanges(from: after, to: after).isEmpty)
+
+    // With done ones shown, A moves below C.
+    let shownBefore = snapshot(notes, lingering: [key(notes, "A"): true]).days.rows
+    let shownAfter = snapshot(notes).days.rows
+    let moved = PlannerRowChanges(from: shownBefore, to: shownAfter)
+    #expect(moved.removed.count == 1 && moved.inserted.count == 1)
+    #expect(applied(moved, shownBefore, shownAfter) == shownAfter)
+
+    // The last overdue task leaves: the whole section goes.
+    let late = [("n", "- [x] Late ⏳ 2026-11-10 ✅ 2026-11-13\n- [ ] C ⏳ 2026-11-13")]
+    let lb = snapshot(late, lingering: [key(late, "Late"): true]).days.rows
+    let la = snapshot(late).days.rows
+    let gone = PlannerRowChanges(from: lb, to: la)
+    #expect(gone.removed == IndexSet(0..<3))
+    #expect(applied(gone, lb, la) == la)
+}
+
+@Test func selectionMovesToTheTaskThatTookItsPlace() {
+    let notes = [("n", "- [x] A ⏳ 2026-11-13 ✅ 2026-11-13\n- [ ] B ⏳ 2026-11-13\n- [x] C ⏳ 2026-11-13 ✅ 2026-11-13")]
+    let a = key(notes, "A"), b = key(notes, "B"), c = key(notes, "C")
+    let old = snapshot(notes, showDone: false, lingering: [a: true, c: false])
+    let new = snapshot(notes, showDone: false)
+    #expect(PlannerKeyboard.neighbor(of: PlannerSelection(column: .days, key: a), from: old, in: new)?.key == b)
+    // The last one: the one above.
+    #expect(PlannerKeyboard.neighbor(of: PlannerSelection(column: .days, key: c), from: old, in: new)?.key == b)
+    // Still there: unchanged.
+    #expect(PlannerKeyboard.neighbor(of: PlannerSelection(column: .days, key: b), from: old, in: new)?.key == b)
+    // Nothing left.
+    #expect(PlannerKeyboard.neighbor(of: PlannerSelection(column: .days, key: b), from: new, in: snapshot([])) == nil)
 }

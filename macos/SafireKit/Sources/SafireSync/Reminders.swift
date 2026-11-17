@@ -227,4 +227,47 @@ public protocol RemindersBackend: RemindersService, Sendable {
     /// Events overlapping `[from 00:00, to + 1 00:00)` local time in every
     /// calendar, sorted by start, end, title.
     func events(from: LocalDate, to: LocalDate) throws -> [CalendarEvent]
+    /// Reminders with a due day, in every list, for the planner: the open
+    /// ones due on or before `to` (overdue ones too) and the done ones due
+    /// within `from…to`. Sorted by day, time, title.
+    func dueReminders(from: LocalDate, to: LocalDate) throws -> [ReminderData]
+}
+
+/// Reminders that weren't made from notes, for the planner, and every list
+/// (for their names and colours).
+public struct OtherReminders: Sendable, Equatable {
+    public var reminders: [ReminderData]
+    public var lists: [ReminderList]
+
+    public init(reminders: [ReminderData] = [], lists: [ReminderList] = []) {
+        self.reminders = reminders
+        self.lists = lists
+    }
+
+    /// Whether a reminder belongs to a note's task: it links back to one
+    /// (`safire://task/…`) or the sync paired it (`linked`).
+    public static func isFromNote(_ reminder: ReminderData, linked: Set<String>) -> Bool {
+        linked.contains(reminder.identifier) || reminder.url.flatMap(SafireTasks.blockID(fromURL:)) != nil
+    }
+
+    /// Sorted by day, open first, the ones without a time first, time, title.
+    public static func sorted(_ list: [ReminderData]) -> [ReminderData] {
+        list.sorted { a, b in
+            switch (a.day, b.day) {
+            case let (x?, y?) where x != y: return x < y
+            case (nil, _?): return true
+            case (_?, nil): return false
+            default: break
+            }
+            if a.completed != b.completed { return !a.completed }
+            switch (a.time, b.time) {
+            case (nil, _?): return true
+            case (_?, nil): return false
+            case let (x?, y?) where x != y: return (x.hour, x.minute) < (y.hour, y.minute)
+            default: break
+            }
+            if a.title != b.title { return a.title.localizedStandardCompare(b.title) == .orderedAscending }
+            return a.identifier < b.identifier
+        }
+    }
 }

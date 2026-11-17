@@ -114,8 +114,13 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         title.focusRingType = .none
         title.placeholderString = "Untitled"
         title.delegate = self
-        title.lineBreakMode = .byTruncatingTail
-        title.cell?.usesSingleLineMode = true
+        // A long title wraps (and keeps wrapping while it is edited).
+        title.lineBreakMode = .byWordWrapping
+        title.maximumNumberOfLines = 0
+        title.cell?.wraps = true
+        title.cell?.isScrollable = false
+        title.cell?.usesSingleLineMode = false
+        title.setAccessibilityLabel("Title")
         tv.addSubview(title)
 
         scrollView = sv
@@ -179,12 +184,36 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     var lastStyledWidth: CGFloat = 0
     var hasImages: Bool { doc.lines.contains { if case .embed = $0.kind { true } else { false } } }
 
+    func setTitleText(_ text: String) {
+        titleField.stringValue = text
+        layoutTitle()
+    }
+
+    /// The title over the text column, as tall as its wrapped lines; the
+    /// note starts below it.
     func layoutTitle() {
         let col = textView.column
         let st = textView.style
-        titleField.font = st.titleFont
-        let h = ceil(st.titleFont.ascender - st.titleFont.descender + 6)
-        titleField.frame = NSRect(x: col.x - 2, y: st.titleTop, width: col.width + 4, height: h)
+        if titleField.font != st.titleFont { titleField.font = st.titleFont }
+        let width = col.width + 4
+        let oneLine = ceil(st.titleFont.ascender - st.titleFont.descender + 6)
+        var height = oneLine
+        if !titleField.isHidden, let cell = titleField.cell {
+            // While it is edited, measure what is typed (the cell still has the old value).
+            let text = titleField.currentEditor()?.string ?? titleField.stringValue
+            let measure = cell.copy() as? NSCell ?? cell
+            measure.stringValue = text.isEmpty ? (titleField.placeholderString ?? " ") : text
+            let fit = measure.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height
+            height = max(oneLine, ceil(fit))
+        }
+        titleField.frame = NSRect(x: col.x - 2, y: st.titleTop, width: width, height: height)
+        let extra = height - oneLine
+        if textView.style.titleExtra != extra {
+            textView.style.titleExtra = extra
+            textView.updateInsets()
+            textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
+            textView.needsDisplay = true
+        }
     }
 
     func applySettings(old: Settings?) {
@@ -212,7 +241,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         guard let url, let file = try? Disk.readNote(url) else {
             sync = nil
             replaceAll("")
-            titleField.stringValue = ""
+            setTitleText("")
             titleField.isHidden = true
             showBanner(nil)
             return
@@ -229,7 +258,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
         replaceAll(file.text, caret: caret ?? firstBodyOffset)
         textView.undoManager?.removeAllActions()
         titleField.isHidden = false
-        titleField.stringValue = url.deletingPathExtension().lastPathComponent
+        setTitleText(url.deletingPathExtension().lastPathComponent)
         titleField.isEditable = mode == .editing
         restyleForSelection(force: true)
         textView.scrollToBeginningOfDocument(nil)
@@ -583,8 +612,13 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
 
     // MARK: - Title
 
+    public func controlTextDidChange(_ obj: Notification) {
+        layoutTitle()
+    }
+
     public func controlTextDidEndEditing(_ obj: Notification) {
         commitTitle()
+        layoutTitle()
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -597,7 +631,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
             focusBody()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            titleField.stringValue = url?.deletingPathExtension().lastPathComponent ?? ""
+            setTitleText(url?.deletingPathExtension().lastPathComponent ?? "")
             focusBody()
             return true
         default:
@@ -607,19 +641,21 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
 
     func commitTitle() {
         guard let url else { return }
-        let name = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A pasted line break is not part of a file name.
+        let name = titleField.stringValue.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let stem = url.deletingPathExtension().lastPathComponent
         guard !name.isEmpty else {
-            titleField.stringValue = stem
+            setTitleText(stem)
             return
         }
         guard name != stem else { return }
         saveNow()
         if let moved = delegate?.editor(self, rename: url, to: name) {
             sync?.url = moved
-            titleField.stringValue = moved.deletingPathExtension().lastPathComponent
+            setTitleText(moved.deletingPathExtension().lastPathComponent)
         } else {
-            titleField.stringValue = stem
+            setTitleText(stem)
         }
     }
 
@@ -636,7 +672,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate, @prec
     /// The note follows a move or rename done elsewhere.
     public func followMove(to url: URL) {
         sync?.url = url
-        titleField.stringValue = url.deletingPathExtension().lastPathComponent
+        setTitleText(url.deletingPathExtension().lastPathComponent)
     }
 
     // MARK: - EditorTextViewDelegate

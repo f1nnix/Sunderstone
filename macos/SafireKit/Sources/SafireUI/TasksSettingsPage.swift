@@ -48,6 +48,14 @@ struct TasksPage: View {
                     Text("Calendar events")
                     Text("Show each day’s events from Calendar in the planner (View ▸ Planner, ⌘T).")
                 }
+                Toggle(isOn: store.binding(\.plannerReminders)) {
+                    Text("Other reminders")
+                    Text("Also show reminders that weren’t made from notes, at the top of each day, so the planner shows the whole day. You can check them off and move them to another day.")
+                }
+                Toggle(isOn: store.binding(\.plannerShowDone)) {
+                    Text("Completed tasks")
+                    Text("Keep tasks and reminders that are done in their day, below the open ones. When off, a task you check off fades out a moment later.")
+                }
             } header: {
                 Text("Planner")
             }

@@ -19,24 +19,36 @@ struct PlannerKey: Hashable, Sendable, CustomStringConvertible {
     let line: Int
     /// The file path (`URL.path`), what equality compares.
     let path: String
+    /// A reminder that wasn't made from a note (its identifier); then
+    /// `url` and `line` mean nothing.
+    let reminder: String?
 
     init(url: URL, line: Int) {
         self.url = url
         self.line = line
         path = url.standardizedFileURL.path(percentEncoded: false)
+        reminder = nil
     }
 
     init(_ item: TaskItem) {
         self.init(url: item.url, line: item.line)
     }
 
-    static func == (a: PlannerKey, b: PlannerKey) -> Bool { a.line == b.line && a.path == b.path }
+    init(reminder id: String) {
+        url = URL(filePath: "/")
+        line = -1
+        path = ""
+        reminder = id
+    }
+
+    static func == (a: PlannerKey, b: PlannerKey) -> Bool { a.reminder == b.reminder && a.line == b.line && a.path == b.path }
     func hash(into h: inout Hasher) {
+        h.combine(reminder)
         h.combine(path)
         h.combine(line)
     }
 
-    var description: String { "\(path):\(line)" }
+    var description: String { reminder.map { "reminder:\($0)" } ?? "\(path):\(line)" }
 }
 
 enum PlannerColumn: Hashable, Sendable {
@@ -165,6 +177,31 @@ struct PlannerTaskRow: Hashable, Sendable {
     }
 }
 
+/// A reminder that wasn't made from a note (Settings ▸ Tasks ▸ Other
+/// reminders): shown at the top of its day, with its list instead of a note.
+struct PlannerReminderRow: Hashable, Sendable {
+    var reminder: ReminderData
+    /// Its list (name and colour), if it is known.
+    var list: ReminderList?
+    var title: String
+    /// `!!!`, `!!`, `!` or empty, from the reminder's priority.
+    var marks: String
+    var details: [PlannerDetail]
+
+    var key: PlannerKey { PlannerKey(reminder: reminder.identifier) }
+    var isOpen: Bool { !reminder.completed }
+
+    var accessibilityLabel: String {
+        var parts = [title]
+        if reminder.completed { parts.append("done") }
+        if !marks.isEmpty { parts.append(marks == "!!!" ? "high priority" : marks == "!!" ? "medium priority" : "low priority") }
+        parts.append("from Reminders")
+        if let list { parts.append("list \(list.title)") }
+        for d in details { parts.append(d.late ? "\(d.text), overdue" : d.text) }
+        return parts.joined(separator: ", ")
+    }
+}
+
 /// A row of a column's table.
 enum PlannerRow: Hashable, Sendable {
     /// A day ("Today", "Tomorrow", a weekday) or "Overdue".
@@ -172,6 +209,7 @@ enum PlannerRow: Hashable, Sendable {
     /// A note's name above its unplanned tasks.
     case noteHeader(String)
     case task(PlannerTaskRow)
+    case reminder(PlannerReminderRow)
     case event(CalendarEvent)
     /// Empty space (a section's bottom padding).
     case gap(CGFloat)
@@ -182,16 +220,53 @@ enum PlannerRow: Hashable, Sendable {
         switch self {
         case .dayHeader: PlannerLayout.rowHeight
         case .noteHeader: PlannerLayout.noteHeaderHeight
-        case .task: PlannerLayout.rowHeight
+        case .task, .reminder: PlannerLayout.rowHeight
         case .event: PlannerLayout.eventHeight
         case .gap(let h): h
         case .empty: PlannerLayout.emptyHeight
         }
     }
 
+    /// What stays the same when the row's content changes: a row with the
+    /// same identity in the next list is the same row (animated changes).
+    enum Identity: Hashable {
+        case key(PlannerKey)
+        case dayHeader(String, String)
+        case noteHeader(String)
+        case event(CalendarEvent)
+        case gap
+        case empty(String)
+    }
+
+    var identity: Identity {
+        switch self {
+        case .task(let t): .key(t.key)
+        case .reminder(let r): .key(r.key)
+        case .dayHeader(let title, let subtitle, _): .dayHeader(title, subtitle)
+        case .noteHeader(let name): .noteHeader(name)
+        case .event(let e): .event(e)
+        case .gap: .gap
+        case .empty(let text): .empty(text)
+        }
+    }
+
     var task: PlannerTaskRow? {
         if case .task(let t) = self { return t }
         return nil
+    }
+
+    var reminder: PlannerReminderRow? {
+        if case .reminder(let r) = self { return r }
+        return nil
+    }
+
+    /// What selecting the row selects: a task or a reminder.
+    var key: PlannerKey? {
+        switch self {
+        case .task(let t): t.key
+        case .reminder(let r): r.key
+        default: nil
+        }
     }
 }
 
@@ -210,6 +285,9 @@ enum PlannerLayout {
     static let sectionGap: CGFloat = 8
     /// Space after the last row of a column.
     static let bottomGap: CGFloat = 40
+    /// How long a task just checked off stays where it was before it goes
+    /// (fades out, or moves below the open ones), like in Reminders.
+    static let linger: Duration = .seconds(1)
 }
 
 /// A run of rows in the Days column: "Overdue" (no day, not a drop
@@ -227,9 +305,17 @@ struct PlannerColumnContent: Equatable, Sendable {
     /// The tasks in the order the column shows them (for the arrow keys).
     var keys: [PlannerKey] = []
 
-    /// The table row of a task.
+    /// The table row of a task or reminder.
     func row(of key: PlannerKey) -> Int? {
-        rows.firstIndex { $0.task?.key == key }
+        rows.firstIndex { $0.key == key }
+    }
+
+    func key(atRow row: Int) -> PlannerKey? {
+        rows.indices.contains(row) ? rows[row].key : nil
+    }
+
+    func reminder(atRow row: Int) -> PlannerReminderRow? {
+        rows.indices.contains(row) ? rows[row].reminder : nil
     }
 
     func section(atRow row: Int) -> PlannerSection? {
@@ -242,6 +328,42 @@ struct PlannerColumnContent: Equatable, Sendable {
 }
 
 // MARK: - Building the columns
+
+/// How a list's rows changed, for NSTableView's animated updates: remove
+/// `removed` (old indexes), insert `inserted` (new indexes), then reload
+/// `changed` and re-measure `resized` (new indexes, rows that stayed).
+struct PlannerRowChanges: Equatable {
+    var removed = IndexSet()
+    var inserted = IndexSet()
+    var changed = IndexSet()
+    var resized = IndexSet()
+
+    init(from old: [PlannerRow], to new: [PlannerRow]) {
+        for change in new.difference(from: old, by: { $0.identity == $1.identity }) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        var i = 0, j = 0
+        while i < old.count && j < new.count {
+            if removed.contains(i) {
+                i += 1
+            } else if inserted.contains(j) {
+                j += 1
+            } else {
+                if old[i] != new[j] {
+                    changed.insert(j)
+                    if old[i].height != new[j].height { resized.insert(j) }
+                }
+                i += 1
+                j += 1
+            }
+        }
+    }
+
+    var isEmpty: Bool { removed.isEmpty && inserted.isEmpty && changed.isEmpty }
+}
 
 /// What the planner shows is computed from this.
 struct PlannerInput {
@@ -257,7 +379,18 @@ struct PlannerInput {
     /// Also list the boxes of checklist notes as unplanned.
     var showChecklists = false
     var events: [CalendarEvent] = []
+    /// Reminders that weren't made from notes, and every list (for their
+    /// names and colours); empty unless Settings ▸ Tasks ▸ Other reminders.
+    var others: [ReminderData] = []
+    var otherLists: [ReminderList] = []
     var lists = PlannerLists.none
+    /// Show done tasks and reminders in their day (Settings ▸ Tasks ▸
+    /// Completed tasks); open ones are always shown.
+    var showDone = true
+    /// Tasks and reminders just checked off (or reopened) in the planner:
+    /// for a moment they stay where they were, shown even if done ones are
+    /// hidden, then they go to their place (`true`: placed as open).
+    var lingering: [PlannerKey: Bool] = [:]
     /// For the days' bounds and event times.
     var calendar = SafireTasks.calendar
 }
@@ -298,7 +431,12 @@ struct PlannerSnapshot: Equatable, Sendable {
         let query = input.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         filtering = !query.isEmpty
         var groups: [[UInt8]: (url: URL, name: String, tasks: [TaskItem])] = [:]
-        for t in input.tasks where t.isOpen && t.day == nil {
+        let lingering = input.lingering
+        /// Open, or just checked off here.
+        func listed(_ t: TaskItem) -> Bool { t.isOpen || lingering[PlannerKey(t)] != nil }
+        /// Where it goes: with the open ones, or below them.
+        func placedOpen(_ t: TaskItem) -> Bool { lingering[PlannerKey(t)] ?? t.isOpen }
+        for t in input.tasks where t.day == nil && listed(t) {
             let checklist = input.isChecklist(t.url)
             if checklist { checklistCount += 1 }
             if checklist && !input.showChecklists { continue }
@@ -314,7 +452,7 @@ struct PlannerSnapshot: Equatable, Sendable {
                 let row = PlannerSnapshot.taskRow(t, column: .unplanned, showDay: false, today: today, lists: input.lists)
                 unplanned.rows.append(.task(row))
                 unplanned.keys.append(row.key)
-                unplannedCount += 1
+                if t.isOpen { unplannedCount += 1 }
             }
         }
         if unplanned.rows.isEmpty {
@@ -329,13 +467,36 @@ struct PlannerSnapshot: Equatable, Sendable {
         var overdue: [TaskItem] = []
         for t in input.tasks {
             guard let d = t.day else { continue }
-            if d >= input.anchor && d <= last { byDay[d, default: []].append(t) }
-            if t.isOpen && d < today { overdue.append(t) }
+            if d >= input.anchor && d <= last && (input.showDone || listed(t)) { byDay[d, default: []].append(t) }
+            if listed(t) && d < today { overdue.append(t) }
         }
-        if input.anchor <= today && !overdue.isEmpty {
+        // Other reminders go first in their day (and in Overdue); one just
+        // checked off keeps its place among the open ones for a moment.
+        var othersByDay: [LocalDate: [ReminderData]] = [:]
+        var othersOverdue: [ReminderData] = []
+        let original = Dictionary(input.others.map { ($0.identifier, $0) }, uniquingKeysWith: { a, _ in a })
+        let placed = input.others.map { r in
+            var r = r
+            if let open = lingering[PlannerKey(reminder: r.identifier)] { r.completed = !open }
+            return r
+        }
+        for p in OtherReminders.sorted(placed) {
+            guard let r = original[p.identifier], let d = r.day else { continue }
+            let listed = !r.completed || lingering[PlannerKey(reminder: r.identifier)] != nil
+            if d >= input.anchor && d <= last && (input.showDone || listed) { othersByDay[d, default: []].append(r) }
+            if listed && d < today { othersOverdue.append(r) }
+        }
+        let listsByID = Dictionary(input.otherLists.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func appendOther(_ r: ReminderData, showDay: Bool) {
+            let row = PlannerSnapshot.reminderRow(r, list: listsByID[r.listID], showDay: showDay, today: today)
+            days.rows.append(.reminder(row))
+            days.keys.append(row.key)
+        }
+        if input.anchor <= today && (!overdue.isEmpty || !othersOverdue.isEmpty) {
             overdue.sort { a, b in a.day != b.day ? a.day! < b.day! : PlannerOrder.precedes(a, b) }
             let start = days.rows.count
             days.rows.append(.dayHeader(title: "Overdue", subtitle: "", isToday: false))
+            for r in othersOverdue { appendOther(r, showDay: true) }
             for t in overdue {
                 let row = PlannerSnapshot.taskRow(t, column: .days, showDay: true, today: today, lists: input.lists)
                 days.rows.append(.task(row))
@@ -353,8 +514,13 @@ struct PlannerSnapshot: Equatable, Sendable {
                 days.rows.append(.event(e))
                 content += PlannerLayout.eventHeight
             }
+            for r in othersByDay[day] ?? [] {
+                appendOther(r, showDay: false)
+                content += PlannerLayout.rowHeight
+            }
             let tasks = (byDay[day] ?? []).sorted { a, b in
-                a.isOpen != b.isOpen ? a.isOpen : PlannerOrder.precedes(a, b)
+                let oa = placedOpen(a), ob = placedOpen(b)
+                return oa != ob ? oa : PlannerOrder.precedes(a, b)
             }
             for t in tasks {
                 let row = PlannerSnapshot.taskRow(t, column: .days, showDay: false, today: today, lists: input.lists)
@@ -393,6 +559,22 @@ struct PlannerSnapshot: Equatable, Sendable {
         return PlannerTaskRow(
             item: t, column: column, title: t.title.isEmpty ? "Untitled task" : t.title,
             marks: PlannerText.marks(t.task.priority), details: details, badge: lists.badge(for: t))
+    }
+
+    /// A reminder that wasn't made from a note: its day when overdue, its
+    /// time; its list is shown where a task shows its note.
+    static func reminderRow(_ r: ReminderData, list: ReminderList?, showDay: Bool, today: LocalDate) -> PlannerReminderRow {
+        var details: [PlannerDetail] = []
+        if showDay, let d = r.day {
+            details.append(PlannerDetail(text: PlannerDates.shortDate(d, today: today), late: d < today && !r.completed))
+        }
+        if let t = r.time {
+            details.append(PlannerDetail(text: PlannerDates.time(t)))
+        }
+        let title = r.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PlannerReminderRow(
+            reminder: r, list: list, title: title.isEmpty ? "New Reminder" : title,
+            marks: PlannerText.marks(reminderPriority: r.priority), details: details)
     }
 }
 
@@ -433,6 +615,16 @@ enum PlannerText {
         case .none: ""
         }
     }
+
+    /// Reminders' own marks for its priority: 1–4 high, 5 medium, 6–9 low.
+    static func marks(reminderPriority p: Int) -> String {
+        switch p {
+        case 1...4: "!!!"
+        case 5: "!!"
+        case 6...9: "!"
+        default: ""
+        }
+    }
 }
 
 // MARK: - Keyboard
@@ -455,6 +647,18 @@ enum PlannerKeyboard {
             next = delta < 0 ? keys.count - 1 : 0
         }
         return PlannerSelection(column: column, key: keys[next])
+    }
+
+    /// The selected task left the list (it faded out): select the one that
+    /// took its place, else the one above it; `nil` when none is left.
+    static func neighbor(of selection: PlannerSelection, from old: PlannerSnapshot, in new: PlannerSnapshot) -> PlannerSelection? {
+        let content = new.content(selection.column)
+        if content.row(of: selection.key) != nil { return selection }
+        let keys = old.content(selection.column).keys
+        guard let i = keys.firstIndex(of: selection.key) else { return nil }
+        let after = keys[(i + 1)...].first { content.row(of: $0) != nil }
+        let before = keys[..<i].last { content.row(of: $0) != nil }
+        return (after ?? before).map { PlannerSelection(column: selection.column, key: $0) }
     }
 
     /// ← (Unplanned) / → (Days): the column's first task; `nil` (nothing
@@ -628,6 +832,12 @@ enum PlannerDates {
     static func time(_ date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.hour, .minute], from: date)
         let h = c.hour ?? 0, m = c.minute ?? 0
+        return (h < 10 ? "0\(h)" : "\(h)") + ":" + (m < 10 ? "0\(m)" : "\(m)")
+    }
+
+    /// A reminder's time, "09:30" like the events'.
+    static func time(_ t: TimeOfDay) -> String {
+        let h = t.hour, m = t.minute
         return (h < 10 ? "0\(h)" : "\(h)") + ":" + (m < 10 ? "0\(m)" : "\(m)")
     }
 

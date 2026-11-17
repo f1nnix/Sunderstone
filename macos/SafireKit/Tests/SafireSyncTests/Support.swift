@@ -219,6 +219,16 @@ final class Fake: RemindersBackend, @unchecked Sendable {
             return _events
         }
     }
+
+    func dueReminders(from: LocalDate, to: LocalDate) throws -> [ReminderData] {
+        try locked {
+            try enter("dueReminders")
+            return OtherReminders.sorted(_items.filter { r in
+                guard let day = r.day else { return false }
+                return r.completed ? day >= from && day <= to : day <= to
+            })
+        }
+    }
 }
 
 /// A vault in a temporary folder, the fake, and a store in memory (the Rust

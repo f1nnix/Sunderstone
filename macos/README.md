@@ -30,12 +30,22 @@ settings and never touches Reminders or Calendar):
 Safire.app/Contents/MacOS/Safire <vault> --open <note> --script @Tests/editor-scenarios.txt
 ```
 
+The sidebar and the title, with real clicks (a fixture vault, a short window):
+
+```sh
+Safire.app/Contents/MacOS/Safire Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
+```
+
 Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `open:`, `caret:`, `keys:` (real key events), `run:<command id>`, `state`,
 `png:<path>`, `quit`, and for scenarios `text:`/`expect:` (`|` caret,
 `«…»` selection), `hidden:`/`shown:` (marks), `rowh:` (line heights),
 `click:`/`clickbox:`/`clickchevron:`/`clickprop:` (mouse), `paste:`,
-`mark:`/`unmark` (IME) and `undo`/`redo`.
+`mark:`/`unmark` (IME), `undo`/`redo`, and for the sidebar and title
+`sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`, `clicktitle` and
+`titleexpect:`; for the planner `plannerselect:`/`plannerdump`, and
+`setting:key=value` (one setting for the run). `SAFIRE_DEBUG_REMINDERS`
+(debug builds) gives the planner stand-in "other reminders".
 
 ## Modules
 

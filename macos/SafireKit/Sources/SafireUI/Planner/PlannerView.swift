@@ -163,7 +163,7 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
 
     // MARK: Showing
 
-    func show(_ s: PlannerSnapshot, selection: PlannerSelection?, status: PlannerStatus) {
+    func show(_ s: PlannerSnapshot, selection: PlannerSelection?, status: PlannerStatus, animated: Bool = false) {
         rangeLabel.stringValue = s.range
         nav.setEnabled(s.canGoBack, forSegment: 0)
         statusLabel.stringValue = status.text ?? ""
@@ -175,8 +175,8 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
         checklists.isHidden = s.checklistCount == 0
         checklists.state = controller?.showChecklists == true ? .on : .off
         let hadFocus = listsHaveFocus
-        unplanned.show(s.unplanned, selection: selection)
-        days.show(s.days, selection: selection)
+        unplanned.show(s.unplanned, selection: selection, animated: animated)
+        days.show(s.days, selection: selection, animated: animated)
         if hadFocus, let column = selection?.column, s.content(column).row(of: selection!.key) != nil {
             focus(column)
         }

@@ -58,6 +58,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var remindersSync = true
     /// Show calendar events in the planner.
     public var plannerCalendar = true
+    /// Show reminders that weren't made from notes in the planner.
+    public var plannerReminders = false
+    /// Show tasks and reminders that are done in the planner's days.
+    public var plannerShowDone = true
 
     public init() {}
 
@@ -72,6 +76,8 @@ public struct Settings: Codable, Equatable, Sendable {
         case attachmentsFolder = "attachments_folder"
         case remindersSync = "reminders_sync"
         case plannerCalendar = "planner_calendar"
+        case plannerReminders = "planner_reminders"
+        case plannerShowDone = "planner_show_done"
     }
 
     /// Missing keys keep their defaults (older files, hand edits).
@@ -89,6 +95,8 @@ public struct Settings: Codable, Equatable, Sendable {
         attachmentsFolder = (try? c.decodeIfPresent(String.self, forKey: .attachmentsFolder)) ?? d.attachmentsFolder
         remindersSync = (try? c.decodeIfPresent(Bool.self, forKey: .remindersSync)) ?? d.remindersSync
         plannerCalendar = (try? c.decodeIfPresent(Bool.self, forKey: .plannerCalendar)) ?? d.plannerCalendar
+        plannerReminders = (try? c.decodeIfPresent(Bool.self, forKey: .plannerReminders)) ?? d.plannerReminders
+        plannerShowDone = (try? c.decodeIfPresent(Bool.self, forKey: .plannerShowDone)) ?? d.plannerShowDone
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -105,6 +113,8 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(attachmentsFolder, forKey: .attachmentsFolder)
         try c.encode(remindersSync, forKey: .remindersSync)
         try c.encode(plannerCalendar, forKey: .plannerCalendar)
+        try c.encode(plannerReminders, forKey: .plannerReminders)
+        try c.encode(plannerShowDone, forKey: .plannerShowDone)
     }
 
     public static func load() -> Settings {

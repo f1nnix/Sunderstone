@@ -11,6 +11,8 @@ public struct EditorStyle: Sendable {
     /// Where the inline title sits, from the top of the text view (below
     /// any toolbar inset).
     public var titleTop: CGFloat = 46
+    /// The height a title takes beyond one line (it wraps).
+    public var titleExtra: CGFloat = 0
 
     public init(scale: CGFloat = 1, titleTop: CGFloat = 46) {
         self.scale = scale
@@ -72,7 +74,7 @@ public struct EditorStyle: Sendable {
     public static let propertyKeyColumn: CGFloat = 120
 
     /// From the top of the text view to the first line.
-    public var topInset: CGFloat { titleTop + (32 * scale).rounded() + lineHeight }
+    public var topInset: CGFloat { titleTop + (32 * scale).rounded() + titleExtra + lineHeight }
 
     /// The text column's width limit with "readable line length".
     public var readableWidth: CGFloat { (600 * max(scale, 1)).rounded() }

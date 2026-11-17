@@ -36,6 +36,7 @@ import Testing
     #expect(s.autoPair)
     #expect(s.indentUnit == "\t")
     #expect(s.attachmentsFolder == "Attachments")
+    #expect(s.plannerShowDone)
 }
 
 @Test func roundTripsWithSnakeCaseKeys() throws {
@@ -45,6 +46,7 @@ import Testing
     let keys = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
     #expect(keys.contains("text_scale"))
     #expect(keys.contains("planner_calendar"))
+    #expect(keys.contains("planner_show_done"))
     #expect(try JSONDecoder().decode(Settings.self, from: data) == s)
 }
 

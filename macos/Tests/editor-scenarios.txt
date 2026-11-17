@@ -172,7 +172,8 @@ expect:| a | b |\n| - | - |\n| c‸ | d |
 
 name:a pipe in a cell is escaped
 text:| a | b |\n| - | - |\n| c‸ | d |
-keys:shift-\\
+# (typed as a character: the key for | differs between keyboard layouts)
+type:|
 expect:| a | b |\n| - | - |\n| c\|‸ | d |
 
 name:link completion accepts a note

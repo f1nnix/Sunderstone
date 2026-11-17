@@ -38,6 +38,11 @@ public struct SyncState: Sendable, Equatable {
     public var defaultList: String?
     /// Block id → the list its reminder is in (or was planned into).
     public var taskLists: [String: String] = [:]
+    /// The reminders paired with a task (their identifiers).
+    public var linkedReminders: Set<String> = []
+    /// Counts changes to Reminders and Calendar (made anywhere), so views
+    /// showing them know to read them again.
+    public var storeChanges = 0
 
     public init() {}
 
@@ -79,8 +84,11 @@ public final class SyncEngine: Sendable {
     ) {
         let bridge = EventKitBridge()
         self.init(backend: bridge, storeDirectory: SyncStore.defaultDirectory, disabled: disabled, onUpdate: onUpdate)
-        let mailbox = core.mailbox
-        bridge.setOnChange { mailbox.send(.poke) }
+        let core = self.core
+        bridge.setOnChange {
+            core.update { $0.storeChanges &+= 1 }
+            core.mailbox.send(.poke)
+        }
     }
 
     /// An engine on any backend. `storeDirectory` is where the links are
@@ -161,6 +169,59 @@ public final class SyncEngine: Sendable {
                 }
                 let events = access == .full ? ((try? backend.events(from: from, to: to)) ?? []) : []
                 continuation.resume(returning: events)
+            }
+        }
+    }
+
+    /// Reminders that weren't made from notes, for the planner (see
+    /// `RemindersBackend.dueReminders`), and every list. Asks for Reminders
+    /// access first if `askAccess` and it was never asked; `nil` without
+    /// full access, on failure or when disabled.
+    public func otherReminders(from: LocalDate, to: LocalDate, askAccess: Bool) async -> OtherReminders? {
+        guard !core.disabled else { return nil }
+        let backend = core.backend
+        let linked = state.linkedReminders
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var access = backend.remindersAccess()
+                if access == .notDetermined && askAccess {
+                    access = backend.requestRemindersAccess()
+                }
+                guard access == .full, let due = try? backend.dueReminders(from: from, to: to),
+                      let lists = try? backend.lists()
+                else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let other = due.filter { !OtherReminders.isFromNote($0, linked: linked) }
+                continuation.resume(returning: OtherReminders(reminders: other, lists: lists))
+            }
+        }
+    }
+
+    /// Change a reminder that wasn't made from a note (the planner: done,
+    /// another day). Reminders paired with a task are refused: their note
+    /// is where they change.
+    public func updateOtherReminder(_ identifier: String, _ patch: ReminderPatch) async -> Result<ReminderData, SyncError> {
+        guard !core.disabled else { return .failure(SyncError("Reminders can't be changed in a scripted run")) }
+        guard !state.linkedReminders.contains(identifier) else {
+            return .failure(SyncError("This reminder belongs to a task in a note"))
+        }
+        let backend = core.backend
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let current = try backend.get([ReminderKey(identifier: identifier)]).first ?? nil
+                    if let current, OtherReminders.isFromNote(current, linked: []) {
+                        continuation.resume(returning: .failure(SyncError("This reminder belongs to a task in a note")))
+                        return
+                    }
+                    continuation.resume(returning: .success(try backend.update(identifier, patch)))
+                } catch let error as SyncError {
+                    continuation.resume(returning: .failure(error))
+                } catch {
+                    continuation.resume(returning: .failure(SyncError("\(error)")))
+                }
             }
         }
     }
@@ -360,6 +421,7 @@ final class Core: Sendable {
                     s.lists = report.lists
                     s.defaultList = report.defaultList
                     s.taskLists = taskLists
+                    s.linkedReminders = Set(current.links.values.map(\.reminder))
                 }
             case .failure(let err):
                 logError(err.message)
