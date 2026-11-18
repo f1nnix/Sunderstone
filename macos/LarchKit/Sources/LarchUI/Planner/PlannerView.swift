@@ -124,8 +124,8 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
         }
         // Rust layout: the columns sit 12 pt in from the sides, rows pad
         // their text 8 pt, so it lines up with the header's 20 pt. Unplanned
-        // is 300 pt, then 16 pt, the separator, 16 pt and the Days list
-        // (whose rows keep 12 pt at both sides).
+        // is 300 pt (less in a narrow window), then 16 pt, the separator,
+        // 16 pt and the Days list (whose rows keep 12 pt at both sides).
         let colX: CGFloat = Self.sidePad - 8
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
@@ -137,22 +137,25 @@ final class PlannerView: NSView, NSSearchFieldDelegate {
             unplannedTitle.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: 12 + 28 - 4),
             unplannedCount.leadingAnchor.constraint(equalTo: unplannedTitle.trailingAnchor, constant: 6),
             unplannedCount.firstBaselineAnchor.constraint(equalTo: unplannedTitle.firstBaselineAnchor),
-            checklists.trailingAnchor.constraint(equalTo: leadingAnchor, constant: colX + PlannerLayout.unplannedWidth - 4),
+            checklists.trailingAnchor.constraint(equalTo: unplanned.scroll.trailingAnchor, constant: -4),
             checklists.firstBaselineAnchor.constraint(equalTo: unplannedTitle.firstBaselineAnchor),
             unplannedCount.trailingAnchor.constraint(lessThanOrEqualTo: checklists.leadingAnchor, constant: -8),
 
             filter.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12 + 28 + 2),
             filter.leadingAnchor.constraint(equalTo: leadingAnchor, constant: colX + 4),
-            filter.widthAnchor.constraint(equalToConstant: PlannerLayout.unplannedWidth - 8),
+            filter.widthAnchor.constraint(equalTo: unplanned.scroll.widthAnchor, constant: -8),
 
             unplanned.scroll.topAnchor.constraint(equalTo: filter.bottomAnchor, constant: 4),
             unplanned.scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: colX),
-            unplanned.scroll.widthAnchor.constraint(equalToConstant: PlannerLayout.unplannedWidth),
+            unplanned.scroll.widthAnchor.constraint(lessThanOrEqualToConstant: PlannerLayout.unplannedWidth),
+            unplanned.scroll.widthAnchor.constraint(equalToConstant: PlannerLayout.unplannedWidth).withPriority(.defaultLow),
+            // In a narrow window Unplanned gives way, so the days don't vanish.
+            unplanned.scroll.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.42),
             unplanned.scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: colX + PlannerLayout.unplannedWidth + 16),
+            separator.leadingAnchor.constraint(equalTo: unplanned.scroll.trailingAnchor, constant: 16),
             separator.widthAnchor.constraint(equalToConstant: 1),
 
             days.scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),

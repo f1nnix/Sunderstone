@@ -316,7 +316,6 @@ final class PlannerTaskCell: PlannerCell {
         badgeDot.color = PlannerColors.color(row.badge?.color)
         while details.count < row.details.count {
             let l = plannerLabel(PlannerFonts.detail, .secondaryLabelColor)
-            l.lineBreakMode = .byClipping
             addSubview(l)
             details.append(l)
         }
@@ -367,34 +366,71 @@ final class PlannerTaskCell: PlannerCell {
             let fh = v.fittingSize.height
             v.frame = NSRect(x: left, y: ((h - fh) / 2).rounded(), width: width, height: fh)
         }
-        // The details, right to left; `edge` is the left edge of what is
-        // placed so far. A reminder's list sits at the far right, where a
-        // task shows its note.
-        var edge = bounds.width - pad
-        var placed = false
-        func placeBadge() {
-            guard !badge.isHidden else { return }
-            let w = min(ceil(badge.fittingSize.width), 120)
-            edge -= (placed ? 6 : 0) + w
-            center(badge, w, at: edge)
-            edge -= 4 + 7
-            badgeDot.frame = NSRect(x: edge, y: ((h - 7) / 2).rounded(), width: 7, height: 7)
-            placed = true
-        }
-        if row?.fromReminders == true { placeBadge() }
-        for l in details.filter({ !$0.isHidden }).reversed() {
-            let w = ceil(l.fittingSize.width)
-            edge -= (placed ? 6 : 0) + w
-            center(l, w, at: edge)
-            placed = true
-        }
-        if row?.fromReminders != true { placeBadge() }
         if !marks.isHidden {
             let w = ceil(marks.fittingSize.width)
             center(marks, w, at: x)
             x += w + 4
         }
-        center(title, max(0, edge - (placed ? gap : 0) - x), at: x)
+        // The details, right to left. A reminder's list sits at the far
+        // right, where a task shows its note. Short ones (days, times) keep
+        // their width; names (the note, the list) give way first, then the
+        // title, down to a little of it — then the names go, then whatever
+        // still doesn't fit, from the right.
+        struct Part { let view: NSView; let natural: CGFloat; let name: Bool; let lead: CGFloat; var width: CGFloat }
+        var parts: [Part] = []
+        func addBadge() {
+            guard !badge.isHidden else { return }
+            let w = ceil(badge.fittingSize.width)
+            parts.append(Part(view: badge, natural: min(w, 120), name: true, lead: 4 + 7, width: w))
+        }
+        if row?.fromReminders == true { addBadge() }
+        for (l, d) in zip(details, row?.details ?? []).reversed() where !l.isHidden {
+            let w = ceil(l.fittingSize.width)
+            parts.append(Part(view: l, natural: d.name ? min(w, 240) : w, name: d.name, lead: 0, width: w))
+        }
+        if row?.fromReminders != true { addBadge() }
+
+        let right = bounds.width - pad
+        let titleWidth = ceil(title.fittingSize.width)
+        let titleMin = min(titleWidth, 72)
+        let spacing: CGFloat = 6
+        func need(_ ps: [Part]) -> CGFloat {
+            ps.reduce(0) { $0 + $1.width + $1.lead } + spacing * CGFloat(max(0, ps.count - 1)) + (ps.isEmpty ? 0 : gap)
+        }
+        let space = right - x
+        let names = parts.indices.filter { parts[$0].name }
+        let fixed = parts.filter { !$0.name }
+        for i in names { parts[i].width = parts[i].natural }
+        if !names.isEmpty {
+            // What the names may have: all they want if the title fits
+            // whole; else down to 64 each; then whatever leaves the title
+            // its little; below 40 a name isn't worth showing.
+            let named = names.map { parts[$0] }
+            let fixedNeed = need(fixed + named.map { var p = $0; p.width = 0; return p })
+            let natural = named.reduce(0) { $0 + $1.natural }
+            var room = space - fixedNeed - titleWidth
+            if room < natural { room = max(room, named.reduce(0) { $0 + min($1.natural, 64) }) }
+            room = min(room, space - fixedNeed - titleMin, natural)
+            for i in names {
+                let share = natural > 0 ? (room * parts[i].natural / natural).rounded(.down) : 0
+                parts[i].width = share
+            }
+            parts.removeAll { $0.name && $0.width < 40 }
+        }
+        // Too narrow even so: the rightmost go first (the day stays longest).
+        while !parts.isEmpty, need(parts) > space - titleMin { parts.removeFirst() }
+
+        for v in [badge, badgeDot] as [NSView] + details { v.frame.size.width = 0 }
+        var edge = right
+        for (i, p) in parts.enumerated() {
+            edge -= (i > 0 ? spacing : 0) + p.width
+            center(p.view, p.width, at: edge)
+            if p.view === badge {
+                edge -= p.lead
+                badgeDot.frame = NSRect(x: edge, y: ((h - 7) / 2).rounded(), width: 7, height: 7)
+            }
+        }
+        center(title, max(0, edge - (parts.isEmpty ? 0 : gap) - x), at: x)
     }
 }
 

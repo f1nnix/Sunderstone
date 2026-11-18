@@ -134,6 +134,8 @@ struct PlannerDetail: Hashable, Sendable {
     var text: String
     /// Shown in red (overdue), unless on a focused selection.
     var late = false
+    /// A name (the task's note): what gives way first when the row is narrow.
+    var name = false
 }
 
 /// One task in a column.
@@ -555,7 +557,7 @@ struct PlannerSnapshot: Equatable, Sendable {
             details.append(PlannerDetail(text: "↻"))
         }
         if column == .days {
-            details.append(PlannerDetail(text: PlannerText.noteName(t.url)))
+            details.append(PlannerDetail(text: PlannerText.noteName(t.url), name: true))
         }
         return PlannerTaskRow(
             item: t, column: column, title: t.title.isEmpty ? "Untitled task" : t.title,

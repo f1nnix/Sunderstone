@@ -245,7 +245,7 @@ private func section(_ s: PlannerSnapshot, _ day: LocalDate) -> [String] {
     let rows = s.days.rows.compactMap(\.task)
     let report = rows.first { $0.title == "Report" }!
     #expect(report.marks == "!!!")
-    #expect(report.details == [PlannerDetail(text: "Due 12 Nov", late: true), PlannerDetail(text: "Work")])
+    #expect(report.details == [PlannerDetail(text: "Due 12 Nov", late: true), PlannerDetail(text: "Work", name: true)])
     let plants = rows.first { $0.title == "Water plants" }!
     #expect(plants.details.map(\.text) == ["↻", "Work"])
     let untitled = rows.first { $0.title == "Untitled task" }!
