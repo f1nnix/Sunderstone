@@ -60,6 +60,18 @@ import Testing
     #expect(st.lastNote(for: URL(filePath: "/v")) == "/v/a.md")
     #expect(!st.sidebarVisible)
     #expect(st.sidebarWidth == 300)
+    #expect(st.tabs(for: URL(filePath: "/v")).isEmpty)
+}
+
+@Test func aVaultsTabsAreKeptInOrder() throws {
+    var st = AppState()
+    let v = URL(filePath: "/v")
+    st.setTabs([URL(filePath: "/v/b.md"), URL(filePath: "/v/a.md")], for: v)
+    let back = try JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(st))
+    #expect(back.tabs(for: v).map(\.lastPathComponent) == ["b.md", "a.md"])
+    // One tab is just the last note.
+    st.setTabs([URL(filePath: "/v/a.md")], for: v)
+    #expect(st.tabs(for: v).isEmpty)
 }
 
 @Test func theFirstLaunchAfterTheRenameCopiesTheOldFolder() throws {

@@ -563,15 +563,16 @@ public final class PlannerController: NSObject {
     /// open note take the change (undoable), re-read the note, poke the sync.
     private func apply(_ request: TaskEditRequest, to url: URL, reread: (() -> Void)? = nil) async {
         guard let window else { return }
-        let open = window.editor.url.map { Self.path($0) == Self.path(url) } ?? false
-        if open { window.editor.saveNow() }
+        // The note may be open in a tab (any of them).
+        let open = window.editor(for: url)
+        open?.saveNow()
         let result = await Task.detached(priority: .userInitiated) { () -> Result<[Bool], any Error> in
             Result { try TaskFile.edit(url, [request]) }
         }.value
         if case .failure(let error) = result {
             FileHandle.standardError.write(Data("konijn: couldn't change a task in \(url.path(percentEncoded: false)): \(error)\n".utf8))
         }
-        if open { window.editor.syncWithDisk() }
+        open?.syncWithDisk()
         if refreshing { touched.append(url) }
         AppServices.shared.taskIndex.refreshFile(url)
         reread?()

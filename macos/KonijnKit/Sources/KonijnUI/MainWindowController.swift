@@ -28,8 +28,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     var noteMissing = false
     var state = AppState.load()
 
-    // History (Back / Forward), in memory only.
-    var history = NoteHistory()
+    /// The open notes, a tab each (MainWindowController+Tabs.swift); the
+    /// window shows `tabs[active]`.
+    var tabs: [NoteTab] = []
+    var active = 0
+    /// Back / Forward (the chosen tab's), in memory only.
+    var history: NoteHistory {
+        get { tabs[active].history }
+        set { tabs[active].history = newValue }
+    }
     var navigating = false
 
     public var onVaultChanged: ((Vault?) -> Void)?
@@ -84,10 +91,21 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         AppServices.shared.onSettingsChanged.append { [weak self] new, old in
             if new.vaultColors != old.vaultColors { self?.applyVaultColor() }
         }
-        sidebar.onOpen = { [weak self] url in self?.open(url) }
+        sidebar.onOpen = { [weak self] url, newTab in self?.open(url, inNewTab: newTab) }
         sidebar.workspace = self
         editor.delegate = self
         content.workspace = self
+        tabs = [NoteTab(editor: content.editor)]
+        let bar = content.bar
+        bar.onSelect = { [weak self] i in self?.selectTab(i) }
+        bar.onClose = { [weak self] i in self?.closeTab(at: i) }
+        bar.onRename = { [weak self] name in self?.renameOpenNote(to: name) }
+        bar.onRenameEnded = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.editor.textView)
+        }
+        bar.menuForTab = { [weak self] i in self?.tabMenu(i) }
+        bar.obstruction = { [weak self] in self?.titlebarObstruction() ?? 0 }
         NotificationCenter.default.addObserver(self, selector: #selector(sidebarCollapsedChanged), name: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
     }
 
@@ -151,6 +169,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     public func openVault(_ url: URL, note: URL? = nil) {
         guard let (v, idx) = try? Vault.open(url) else { return }
         editor.saveNow()
+        resetTabs()
         history.clear()
         vault = v
         install(idx)
@@ -172,12 +191,22 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         sidebar.show(v.tree)
         content.updateEmptyState(hasVault: true, hasNote: false)
         onVaultChanged?(v)
+        let exists = { (u: URL) in FileManager.default.fileExists(atPath: u.path(percentEncoded: false)) }
         let lastPath = state.lastNote(for: v.root).map { URL(filePath: $0) }
-        let target = note ?? lastPath.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil } ?? v.firstNote
+        let target = note ?? lastPath.flatMap { exists($0) ? $0 : nil } ?? v.firstNote
+        // The tabs of the last launch: the target's comes forward, the
+        // others are made ready in the background.
+        let saved = state.tabs(for: v.root).filter(exists)
+        if saved.count > 1, let target {
+            let chosen = saved.firstIndex { Self.samePath($0, target) } ?? 0
+            tabs = saved.enumerated().map { i, u in i == chosen ? NoteTab(editor: editor) : NoteTab(pending: u) }
+            active = chosen
+        }
         if let target {
             open(target)
             // Once, when the vault opens, the tree shows where the note is.
             sidebar.reveal(target)
+            prepareTabs()
         } else {
             closeNote()
         }
@@ -188,16 +217,27 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         i.attachmentLocation = AppServices.shared.settings.attachmentLocation
         i.attachmentsFolder = AppServices.shared.settings.attachmentsFolder
         index = i
-        editor.resolver = i
+        for e in editors { e.resolver = i }
         PlannerController.of(self)?.notesChanged()
     }
 
     // MARK: - Opening notes
 
-    public func open(_ url: URL, caret: Int? = nil, record: Bool = true) {
-        guard (try? Disk.readNote(url)) != nil else { return }
+    /// Open the note at `url`: in its tab if it has one, else in the chosen
+    /// tab (or a new one beside it).
+    public func open(_ url: URL, caret: Int? = nil, record: Bool = true, inNewTab: Bool = false) {
+        var isDir: ObjCBool = false
+        let path = url.path(percentEncoded: false)
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
+              FileManager.default.isReadableFile(atPath: path) else { return }
+        if let i = tabIndex(of: url), i != active {
+            selectTab(i)
+            guard caret != nil else { return }
+        } else if inNewTab, editor.url != nil, tabIndex(of: url) == nil {
+            openNewTab()
+        }
         content.showPlanner(false)
-        if editor.url != url || caret != nil {
+        if editor.url.map({ !Self.samePath($0, url) }) ?? true || caret != nil {
             editor.open(url, caret: caret)
         }
         noteMissing = false
@@ -209,15 +249,21 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             state.setLastNote(url, for: v.root)
             state.save()
         }
+        saveTabs()
+        updateBar()
         refreshMenus()
         AppServices.shared.noteOpened(url)
         AppServices.shared.pluginsStateChanged()
     }
 
+    /// No note (it was deleted, say): with other tabs, its tab closes.
     func closeNote() {
+        if tabs.count > 1 { return closeTab(at: active) }
         editor.open(nil)
         sidebar.setActive(nil)
         content.updateEmptyState(hasVault: vault != nil, hasNote: false)
+        saveTabs()
+        updateBar()
         refreshMenus()
     }
 
@@ -350,19 +396,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         }
         noteMissing = false
         if let found {
-            editor.followMove(to: found)
-            remapHistory(from: url, to: found)
-            sidebar.setActive(found)
-            if let v = vault { state.setLastNote(found, for: v.root); state.save() }
-            editor.syncWithDisk()
+            tabsFollow(from: url, to: found)
         } else if editor.isDirty {
             editor.sync?.markDeleted()
         } else {
             closeNote()
         }
     }
-
-    func remapHistory(from old: URL, to new: URL) { history.remap(from: old, to: new) }
 
     // MARK: - Files
 
@@ -379,8 +419,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         guard let url = try? vault.createNote(in: dir, base: "Untitled") else { return }
         rescanNow()
         open(url)
-        editor.focusTitle()
-        editor.titleField.currentEditor()?.selectAll(nil)
+        content.bar.beginRename()
     }
 
     public func createFolder(in dir: URL?) {
@@ -394,9 +433,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     @discardableResult
     public func rename(_ url: URL, to name: String) -> URL? {
         guard let vault, let index else { return nil }
-        if let open = editor.url, open == url || open.path(percentEncoded: false).hasPrefix(url.path(percentEncoded: false) + "/") {
-            editor.saveNow()
-        }
+        saveTabs(under: url)
         let isFile = !url.hasDirectoryPath && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
         let oldStem = url.deletingPathExtension().lastPathComponent
         let target: URL
@@ -414,20 +451,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
             if newStem != oldStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
         }
         rescanNow()
-        if let open = editor.url {
-            let o = url.path(percentEncoded: false)
-            let p = open.path(percentEncoded: false)
-            if p == o {
-                editor.followMove(to: target)
-                sidebar.setActive(target)
-            } else if p.hasPrefix(o + "/") {
-                let moved = URL(filePath: target.path(percentEncoded: false) + p.dropFirst(o.count))
-                editor.followMove(to: moved)
-                sidebar.setActive(moved)
-            }
-            editor.syncWithDisk()
-        }
-        remapHistory(from: url, to: target)
+        tabsFollow(from: url, to: target)
         return target
     }
 
@@ -439,53 +463,39 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         guard fm.fileExists(atPath: from.path(percentEncoded: false)) else { throw MoveError("no such file") }
         let caseOnly = from.path(percentEncoded: false).lowercased() == to.path(percentEncoded: false).lowercased()
         if fm.fileExists(atPath: to.path(percentEncoded: false)), !caseOnly { throw MoveError("a file with that name already exists") }
-        if let open = editor.url, open == from || open.path(percentEncoded: false).hasPrefix(from.path(percentEncoded: false) + "/") {
-            editor.saveNow()
-        }
+        saveTabs(under: from)
         try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: from, to: to)
         let isFile = !((try? to.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false)
         let oldStem = from.deletingPathExtension().lastPathComponent, newStem = to.deletingPathExtension().lastPathComponent
         if updateLinks, isFile, oldStem != newStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
         rescanNow()
-        if let open = editor.url {
-            let o = from.path(percentEncoded: false), p = open.path(percentEncoded: false)
-            if p == o {
-                editor.followMove(to: to)
-                sidebar.setActive(to)
-            } else if p.hasPrefix(o + "/") {
-                let moved = URL(filePath: to.path(percentEncoded: false) + p.dropFirst(o.count))
-                editor.followMove(to: moved)
-                sidebar.setActive(moved)
-            }
-            editor.syncWithDisk()
-        }
-        remapHistory(from: from, to: to)
+        tabsFollow(from: from, to: to)
     }
 
     public func trash(_ url: URL) {
         guard let vault else { return }
-        let p = url.path(percentEncoded: false)
-        let affectsOpen = editor.url.map { $0.path(percentEncoded: false) == p || $0.path(percentEncoded: false).hasPrefix(p + "/") } ?? false
-        if affectsOpen { editor.saveNow() }
+        saveTabs(under: url)
         do {
             try vault.trash(url)
         } catch {
             notice("Couldn’t move to the Trash: \(error.localizedDescription)")
             return
         }
-        history.remove(url)
+        for t in tabs { t.history.remove(url) }
         rescanNow()
-        if affectsOpen {
-            if let last = history.current {
-                navigating = true
-                open(last, record: false)
-                navigating = false
-            } else if let first = self.vault?.firstNote {
-                open(first)
-            } else {
-                closeNote()
-            }
+        // Its tabs close (the window keeps one); the one left, if it showed
+        // it, goes back in its history, or to the first note.
+        for i in tabs(under: url).reversed() where tabs.count > 1 { closeTab(at: i) }
+        guard tabs(under: url).contains(active) else { return }
+        if let last = history.current {
+            navigating = true
+            open(last, record: false)
+            navigating = false
+        } else if let first = self.vault?.firstNote {
+            open(first)
+        } else {
+            closeNote()
         }
     }
 
@@ -526,8 +536,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     @objc public func renameNote(_ sender: Any?) {
         guard editor.url != nil else { return }
         content.showPlanner(false)
-        editor.focusTitle()
-        editor.titleField.currentEditor()?.selectAll(nil)
+        content.bar.beginRename()
     }
 
     @objc public func toggleChecklistNote(_ sender: Any?) {
@@ -589,6 +598,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         case #selector(toggleVaultSidebar(_:)):
             item.title = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
             return true
+        case #selector(closeTab(_:)):
+            return true
+        case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
+            return tabs.count > 1
+        case #selector(selectTabNumber(_:)):
+            return tabs.count > 1 && (item.tag == 9 || item.tag <= tabs.count)
         case #selector(goBack(_:)):
             return history.canStep(-1)
         case #selector(goForward(_:)):
@@ -618,7 +633,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        editor.saveNow()
+        saveAll()
         NSApp.terminate(nil)
         return false
     }
@@ -630,10 +645,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         case let .note(target): openLink(target)
         case let .url(s): if let u = URL(string: s) { NSWorkspace.shared.open(u) }
         }
-    }
-
-    public func editor(_ editor: EditorController, rename url: URL, to name: String) -> URL? {
-        rename(url, to: name)
     }
 
     public func editorDidEdit(_ editor: EditorController) {

@@ -76,6 +76,8 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
     var onClose: (() -> Void)?
     var listHeight: NSLayoutConstraint!
     var typed = false
+    /// The note chosen goes in a new tab (⌘↩, ⌘-click).
+    var newTab = false
     /// What had focus when the switcher opened: the palette offers the
     /// commands that work there.
     weak var origin: NSResponder?
@@ -282,7 +284,7 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
             rows = index.search(q, limit: 12).enumerated().map { i, n in
                 let folder = (n.rel as NSString).deletingLastPathComponent
                 return Row(title: n.stem, detail: folder.isEmpty ? nil : folder, symbol: "doc.text",
-                           run: { [weak self] in self?.workspace?.open(n.url) }, index: i)
+                           run: { [weak self] in self?.workspace?.open(n.url, inNewTab: self?.newTab ?? false) }, index: i)
             }
             if rows.isEmpty, index.notes.isEmpty, q.isEmpty {
                 rows = [Row(title: "No Notes", detail: nil, run: {}, index: -1)]
@@ -344,6 +346,8 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
     }
 
     func confirm() {
+        // ⌘↩ (or a ⌘-click) opens the note in a new tab.
+        newTab = NSApp.currentEvent?.modifierFlags.contains(.command) == true
         if case let .prompt(_, _, _, answer) = kind {
             answered = true
             answer(field.stringValue)
@@ -392,6 +396,10 @@ public final class SwitcherView: NSView, NSTextFieldDelegate, NSTableViewDataSou
             select(max(table.selectedRow - 1, 0))
             return true
         case #selector(NSResponder.insertNewline(_:)):
+            confirm()
+            return true
+        case Selector(("noop:")) where [36, 76].contains(NSApp.currentEvent?.keyCode):
+            // ⌘↩ isn't bound to a text command: it confirms too.
             confirm()
             return true
         case #selector(NSResponder.cancelOperation(_:)):

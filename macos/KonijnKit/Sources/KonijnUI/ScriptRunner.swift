@@ -181,24 +181,63 @@ enum ScriptRunner {
                         print("NO ROW \(arg)")
                     }
                 case "clicktitle":
-                    // A real click at the end of the title's first line.
-                    let f = main.editor.titleField!
-                    if let w = f.window {
-                        let p = f.convert(NSPoint(x: min(f.bounds.width - 4, 120), y: 18), to: nil)
+                    // A real click on the note's name in the bar.
+                    let f = main.content.bar.titleField
+                    if let w = f.window, !f.isHidden {
+                        let p = f.convert(NSPoint(x: f.bounds.midX, y: f.bounds.midY), to: nil)
                         MousePoster.post(at: p, window: w)
                         try? await Task.sleep(for: .milliseconds(250))
+                    } else {
+                        print("NO TITLE")
+                    }
+                case "opentab":
+                    // Open a note in a new tab (as ⌘↩ does).
+                    let url = arg.hasPrefix("/") ? URL(filePath: arg) : (main.vault?.root.appending(path: arg) ?? URL(filePath: arg))
+                    main.open(url, inNewTab: true)
+                case "tab":
+                    // Choose tab N (from 1), timed.
+                    let start = Date()
+                    main.selectTab((Int(arg) ?? 1) - 1)
+                    let ms = Date().timeIntervalSince(start) * 1000
+                    print("TAB \(arg) \(String(format: "%.1f", ms)) ms")
+                case "clicktab":
+                    // A real click on tab N (from 1).
+                    let bar = main.content.bar
+                    let i = (Int(arg) ?? 1) - 1
+                    if bar.tabViews.indices.contains(i), let w = bar.window {
+                        let t = bar.tabViews[i]
+                        MousePoster.post(at: t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil), window: w)
+                        try? await Task.sleep(for: .milliseconds(250))
+                    } else {
+                        print("NO TAB \(arg)")
+                    }
+                case "closetab":
+                    main.closeTab(at: arg.isEmpty ? main.active : (Int(arg) ?? 1) - 1)
+                case "barexpect":
+                    // MODE(empty/title/tabs)|NAMES(a,b)|CHOSEN(from 1; none: -)
+                    let bar = main.content.bar
+                    let got: [String] = switch bar.content {
+                    case .empty: ["empty", "", "-"]
+                    case let .title(n): ["title", n, "1"]
+                    case let .tabs(n, a): ["tabs", n.joined(separator: ","), a.map { String($0 + 1) } ?? "-"]
+                    }
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var ok = true
+                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
+                    if ok { passed += 1; print("PASS \(scenario) (bar \(arg))") } else {
+                        failed += 1
+                        print("FAIL \(scenario)\n  want bar \(arg)\n  got  \(got.joined(separator: "|"))")
                     }
                 case "scrolly":
                     // Print the note's scroll position (top of the content under the toolbar = 0).
                     let sv = main.editor.scrollView!
                     print("SCROLLY \(arg) \(Int((sv.contentView.bounds.origin.y + sv.contentInsets.top).rounded()))")
                 case "titleexpect":
-                    // TEXT|EDITING(yes/no)|LINES
-                    let f = main.editor.titleField!
+                    // TEXT|EDITING(yes/no): the note's name in the bar.
+                    let f = main.content.bar.titleField
                     let editing = f.currentEditor() != nil && f.window?.firstResponder === f.currentEditor()
                     let text = f.currentEditor()?.string ?? f.stringValue
-                    let lines = Int((f.frame.height / ceil(f.font!.ascender - f.font!.descender + 6)).rounded(.down))
-                    let got = [text, editing ? "yes" : "no", String(lines)]
+                    let got = [text, editing ? "yes" : "no"]
                     let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
                     var ok = true
                     for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
@@ -272,7 +311,7 @@ enum ScriptRunner {
                 case "debug":
                     let w = main.window!
                     print("DEBUG toolbar items=\(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []) visible=\(w.toolbar?.isVisible ?? false) style=\(w.toolbarStyle.rawValue)")
-                    print("DEBUG insets=\(main.editor.scrollView.contentInsets) titleTop=\(main.editor.textView.style.titleTop)")
+                    print("DEBUG insets=\(main.editor.scrollView.contentInsets) topInset=\(main.editor.textView.style.topInset)")
                 case "name": scenario = arg
                 case "platform": break  // `platform:mac`: not on iOS (yet); runs here
                 case "text":

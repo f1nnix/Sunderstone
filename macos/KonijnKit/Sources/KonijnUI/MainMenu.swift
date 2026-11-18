@@ -56,7 +56,7 @@ enum MainMenu {
             .separator(),
             item("file.open-note"), item("file.command-palette"), item("file.open-folder"),
             .separator(),
-            item("file.close-window"), item("file.save"),
+            item("file.close-tab"), item("file.close-window"), item("file.save"),
             .separator(),
             item("file.rename"), item("file.mark-checklist"), item("file.reveal-in-finder"), item("file.reveal-in-sidebar"), item("file.move-to-trash"),
         ]))
@@ -120,6 +120,8 @@ enum MainMenu {
         // Window
         let window = menu("Window", [
             item("window.minimize"), item("window.zoom"),
+            .separator(),
+            item("window.previous-tab"), item("window.next-tab"),
             .separator(),
             item("window.bring-all-to-front"),
         ])

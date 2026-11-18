@@ -111,7 +111,7 @@ public final class AppServices {
     func applySettings(old: Settings) {
         if settings.theme != old.theme { applyTheme() }
         if settings.remindersSync != old.remindersSync { configureSync() }
-        main?.editor.settings = settings
+        main?.setEditorSettings(settings)
         if settings.attachmentsFolder != old.attachmentsFolder || settings.attachmentLocation != old.attachmentLocation,
            let idx = main?.index { main?.install(idx) }
         for f in onSettingsChanged { f(settings, old) }

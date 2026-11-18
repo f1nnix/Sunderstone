@@ -63,13 +63,14 @@ name:a double click closes an open folder
 sbdouble:Gamma
 sbexpect:Gamma|c1|Alpha,Beta
 
-name:a long title wraps, and a click edits it
+name:the note's name is in the bar over it, and a click edits it
 open:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window.md
-titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no|
+barexpect:title|Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|1
+titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no
 clicktitle
-titleexpect:|yes|
+titleexpect:|yes
 keys:escape
-titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no|
+titleexpect:Zeta, a note whose title is long enough to wrap onto a second line in a narrow window|no
 
 name:the sidebar is 250 pt wide and its edge drags (the grip in the gap before the note)
 sbwidth:250
@@ -92,6 +93,62 @@ sbwidth:0
 run:view.sidebar
 wait:600
 sbwidth:210
+
+# Tabs: one note shows its name over the card; a note opened with ⌘ gets a
+# tab, and from two notes on the bar has a tab each (barexpect:
+# MODE|NAMES|CHOSEN). `tab:N` prints how long the switch took.
+name:one note: its name over it, no tabs
+open:n01.md
+barexpect:title|n01|1
+
+name:a note opened with ⌘ gets a tab beside the chosen one
+opentab:n02.md
+barexpect:tabs|n01,n02|2
+note:n02.md
+opentab:n03.md
+barexpect:tabs|n01,n02,n03|3
+
+name:a note that has a tab opens in it
+open:n01.md
+barexpect:tabs|n01,n02,n03|1
+note:n01.md
+
+name:a click on a tab shows its note
+clicktab:3
+barexpect:tabs||3
+note:n03.md
+tab:2
+note:n02.md
+sbexpect:n02|n02||
+
+name:a note opened plainly takes the chosen tab
+open:n04.md
+barexpect:tabs|n01,n04,n03|2
+
+name:a tab keeps its text and caret while another shows
+text:abc|def
+tab:1
+tab:2
+expect:abc|def
+
+name:renaming from the bar renames the note and its tab
+run:file.rename
+keys:R e n a m e d enter
+note:Renamed.md
+barexpect:tabs|n01,Renamed,n03|2
+run:file.rename
+keys:n 0 4 enter
+note:n04.md
+
+name:Close Tab: the tab to its right comes forward
+closetab
+barexpect:tabs|n01,n03|2
+note:n03.md
+
+name:down to one tab, the bar shows the name again
+closetab:1
+barexpect:title|n03|1
+note:n03.md
 
 summary
 quit

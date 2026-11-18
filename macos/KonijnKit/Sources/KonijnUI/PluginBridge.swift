@@ -58,7 +58,10 @@ final class PluginBridge: PluginHostApp {
     func openNote(_ url: URL) { main?.open(url) }
     func setReadingMode(_ reading: Bool) { editor?.setMode(reading ? .reading : .editing) }
     func revealLine(_ line: Int) { editor?.revealLine(line) }
-    func focusTitle() { editor?.focusTitle() }
+    func focusTitle() {
+        main?.content.showPlanner(false)
+        main?.content.bar.beginRename(selectAll: false)
+    }
     func goBack() { main?.goBack(nil) }
     func goForward() { main?.goForward(nil) }
     func setPlannerVisible(_ visible: Bool) { main?.content.showPlanner(visible) }
@@ -82,6 +85,7 @@ final class PluginBridge: PluginHostApp {
     func trashPath(_ url: URL) { main?.trash(url) }
 
     func pluginChangedFiles(_ urls: [URL]) {
+        for url in urls { main?.editor(for: url)?.syncWithDisk() }
         main?.editor.syncWithDisk()
         main?.requestRescan()
         AppServices.shared.vaultChanged()

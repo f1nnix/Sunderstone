@@ -151,7 +151,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         // The Mac's sizes scaled to iOS's body text (17 pt at the default size).
         let body = UIFont.preferredFont(forTextStyle: .body).pointSize
         let scale = body / 13 * CGFloat(min(max(settings.textScale, 0.5), 2))
-        style = EditorStyle(scale: scale, titleTop: Self.topInset, serifHeadings: settings.serifHeadings)
+        style = EditorStyle(scale: scale, topInset: Self.topInset, serifHeadings: settings.serifHeadings)
         textView.typingAttributes = EditorSession.baseAttributes(style)
         lastLayoutWidth = 0
         layoutColumn()

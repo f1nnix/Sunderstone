@@ -13,15 +13,11 @@ public protocol EditorTextViewDelegate: AnyObject {
     var isReading: Bool { get }
     func openLink(_ target: LinkTarget.Kind)
     func toggleFold(header: Int)
-    /// Up from the first row: focus the title.
-    func moveIntoTitle()
     /// ⌘-click and drops need the vault; pasted images too.
     func pasteImage(_ data: Data, ext: String) -> String?
     func importDroppedFile(_ url: URL) -> String?
     /// The wiki-link completion popup, if open, gets the keys first.
     func completionHandles(_ selector: Selector) -> Bool
-    /// The title-bar strip at the top: window drag and double-click.
-    var dragStripHeight: CGFloat { get }
     /// Edits that work in Reading view too, without scrolling (checkboxes).
     func applyEdits(_ edits: [TextEdit], selection: Selection?)
     /// A checkbox in a Dataview result.
@@ -318,7 +314,6 @@ public final class EditorTextView: NSTextView {
         let r = selectedRange()
         if r.length == 0, isOnFirstRow(r.location) {
             setSelectedRange(NSRange(location: 0, length: 0))
-            editor?.moveIntoTitle()
             return
         }
         super.moveUp(sender)
@@ -524,16 +519,6 @@ public final class EditorTextView: NSTextView {
 
     public override func mouseDown(with event: NSEvent) {
         let pInView = convert(event.locationInWindow, from: nil)
-        // The strip under the title bar drags the window.
-        if let strip = editor?.dragStripHeight, strip > 0, let scroll = enclosingScrollView,
-           convert(event.locationInWindow, from: nil).y - scroll.contentView.bounds.minY < strip {
-            if event.clickCount == 2 {
-                window?.titleBarDoubleClick()
-            } else {
-                window?.performDrag(with: event)
-            }
-            return
-        }
         let p = NSPoint(x: pInView.x - textContainerOrigin.x, y: pInView.y - textContainerOrigin.y)
         let plain = !event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
         if plain, event.clickCount == 1, let hit = layoutManagerTK.hit(at: p) {

@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
         main = MainWindowController()
         services.main = main
-        main.editor.settings = services.settings
+        main.setEditorSettings(services.settings)
         if let size = args.size { main.window?.setContentSize(size) }
         main.showWindow(nil)
         installKeyMonitor()
@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
-        main?.editor.saveNow()
+        main?.saveAll()
         AppServices.shared.plugins?.shutdown()
     }
 

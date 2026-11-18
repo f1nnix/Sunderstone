@@ -8,17 +8,16 @@ public let textScaleSteps: [Double] = [0.75, 0.85, 0.92, 1.0, 1.1, 1.2, 1.35, 1.
 
 public struct EditorStyle: Sendable {
     public var scale: CGFloat
-    /// Where the inline title sits, from the top of the text view (below
-    /// any toolbar inset).
-    public var titleTop: CGFloat = 46
-    /// The height a title takes beyond one line (it wraps).
-    public var titleExtra: CGFloat = 0
-    /// The title and headings 1–3 in New York (docs/design-crest.md §3.4).
+    /// From the top of the text view to the first line (the note's name is
+    /// in the window's bar, not over the text).
+    public var topInset: CGFloat = 30
+    /// Headings 1–3 (and the planner's title) in New York
+    /// (docs/design-crest.md §3.4).
     public var serifHeadings = true
 
-    public init(scale: CGFloat = 1, titleTop: CGFloat = 46, serifHeadings: Bool = true) {
+    public init(scale: CGFloat = 1, topInset: CGFloat = 30, serifHeadings: Bool = true) {
         self.scale = scale
-        self.titleTop = titleTop
+        self.topInset = topInset
         self.serifHeadings = serifHeadings
     }
 
@@ -76,9 +75,6 @@ public struct EditorStyle: Sendable {
     public static let cellPadY: CGFloat = 4
     public static let propertyKeyColumn: CGFloat = 120
 
-    /// From the top of the text view to the first line.
-    public var topInset: CGFloat { titleTop + (32 * scale).rounded() + titleExtra + lineHeight }
-
     /// The text column's width limit with "readable line length": 40 em,
     /// about 70 characters, so it follows the text size.
     public var readableWidth: CGFloat { (40 * bodySize).rounded() }
@@ -89,12 +85,13 @@ public struct EditorStyle: Sendable {
     public var monoFont: NSFont { .monospacedSystemFont(ofSize: monoSize, weight: .regular) }
     public var calloutFont: NSFont { .systemFont(ofSize: calloutSize) }
     public var footnoteFont: NSFont { .systemFont(ofSize: footnoteSize) }
-    /// Headings 1–3 share the title's voice (New York semibold when serif
-    /// headings are on); 4–6 stay in SF, where a small serif would get lost.
+    /// Headings 1–3 in New York semibold when serif headings are on; 4–6
+    /// stay in SF, where a small serif would get lost.
     public func headingFont(_ level: Int) -> NSFont {
         serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
     }
-    /// The note title: Large Title, scaled with the text size.
+    /// A title in the note's voice (the planner's): Large Title, scaled
+    /// with the text size.
     public var titleFont: NSFont {
         let size = NSFont.style(.largeTitle).pointSize * scale
         return serifHeadings ? Self.serif(size) : .systemFont(ofSize: size, weight: .bold)

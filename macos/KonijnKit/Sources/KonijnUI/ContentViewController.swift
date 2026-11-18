@@ -1,6 +1,9 @@
 #if os(macOS)
-// The content area: the note (or the planner), empty states, notices and
-// the Quick Open / Command Palette panel.
+// The content area: the bar with the note's name or its tabs (NoteBar),
+// and the card under it with the note (or the planner), empty states,
+// notices and the Quick Open / Command Palette panel. Each tab has its own
+// editor; the chosen one shows, the others wait hidden in the card, so a
+// switch is instant and every tab keeps its place, selection and undo.
 
 public import AppKit
 import KonijnCore
@@ -10,8 +13,11 @@ import SwiftUI
 
 @MainActor
 public final class ContentViewController: NSViewController {
-    public let editor = EditorController()
+    /// The chosen tab's editor.
+    public private(set) var editor = EditorController()
     weak var workspace: MainWindowController?
+    /// The note's name, or the tabs, over the card.
+    let bar = NoteBar()
     let notices = NSStackView()
     /// The card everything below is shown in (WindowLayout.swift).
     let surface = SurfaceView()
@@ -38,11 +44,18 @@ public final class ContentViewController: NSViewController {
         let outer = NSView()
         surface.translatesAutoresizingMaskIntoConstraints = false
         outer.addSubview(surface)
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        outer.addSubview(bar)
         let m = SurfaceView.margin
         NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: outer.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: outer.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: outer.topAnchor),
+            bar.heightAnchor.constraint(equalToConstant: NoteBar.height),
             surface.leadingAnchor.constraint(equalTo: outer.leadingAnchor, constant: m),
             surface.trailingAnchor.constraint(equalTo: outer.trailingAnchor, constant: -m),
-            surface.topAnchor.constraint(equalTo: outer.topAnchor, constant: m),
+            // The card starts under the title strip, where the bar is.
+            surface.topAnchor.constraint(equalTo: outer.topAnchor, constant: NoteBar.height),
             surface.bottomAnchor.constraint(equalTo: outer.bottomAnchor, constant: -m),
         ])
         let root = stage
@@ -63,6 +76,37 @@ public final class ContentViewController: NSViewController {
         view = outer
     }
 
+    // MARK: - Tabs' editors
+
+    /// A tab's new editor, hidden in the card under the others.
+    func adopt(_ e: EditorController) {
+        addChild(e)
+        e.view.frame = stage.bounds
+        e.view.autoresizingMask = [.width, .height]
+        e.view.isHidden = true
+        stage.addSubview(e.view, positioned: .below, relativeTo: nil)
+    }
+
+    /// Show `e` (a tab was chosen): the other editor hides, nothing reloads.
+    func activate(_ e: EditorController) {
+        guard e !== editor else { return }
+        let old = editor
+        editor = e
+        e.view.isHidden = isShowingPlanner
+        old.view.isHidden = true
+        if let emptyState {
+            emptyState.removeFromSuperview()
+            self.emptyState = nil
+        }
+    }
+
+    /// A closed tab's editor goes.
+    func discard(_ e: EditorController) {
+        guard e !== editor else { return }
+        e.view.removeFromSuperview()
+        e.removeFromParent()
+    }
+
     // MARK: - Planner
 
     public var isShowingPlanner: Bool { plannerView.map { !$0.isHidden } ?? false }
@@ -74,8 +118,9 @@ public final class ContentViewController: NSViewController {
             editor.saveNow()
         }
         plannerView.isHidden = !show
-        editor.view.isHidden = show
+        editor.view.isHidden = show || emptyState != nil
         onPlannerShown?(show)
+        workspace?.updateBar()
         AppServices.shared.pluginsStateChanged()
         if !show { view.window?.makeFirstResponder(editor.textView) }
     }

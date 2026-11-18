@@ -39,7 +39,8 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
     /// The open note (not necessarily the selection).
     var active: URL?
     var renaming: URL?
-    var onOpen: ((URL) -> Void)?
+    /// Open a note (in a new tab: with ⌘, or Open in New Tab).
+    var onOpen: ((URL, Bool) -> Void)?
     weak var workspace: MainWindowController?
 
     public override func loadView() {
@@ -66,7 +67,7 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         outline.delegate = self
         outline.target = self
         outline.doubleAction = #selector(doubleClicked)
-        outline.onOpenSelection = { [weak self] in self?.openSelection() }
+        outline.onOpenSelection = { [weak self] newTab in self?.openSelection(inNewTab: newTab) }
         outline.allowsEmptySelection = true
         let menu = NSMenu()
         menu.delegate = self
@@ -248,23 +249,23 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
 
     // MARK: Opening
 
-    /// A double click: open a note, open or close a folder.
+    /// A double click: open a note (⌘: in a new tab), open or close a folder.
     @objc func doubleClicked() {
         let row = outline.clickedRow
         guard row >= 0, let item = outline.item(atRow: row) as? SidebarItem else { return }
-        open(item)
+        open(item, inNewTab: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
     }
 
-    /// Return or ⌘↓ on the selection.
-    func openSelection() {
-        if let item = selectedItem { open(item) }
+    /// Return or ⌘↓ on the selection (⌘↩: in a new tab).
+    func openSelection(inNewTab: Bool = false) {
+        if let item = selectedItem { open(item, inNewTab: inNewTab) }
     }
 
-    func open(_ item: SidebarItem) {
+    func open(_ item: SidebarItem, inNewTab: Bool = false) {
         if item.isFolder {
             if outline.isItemExpanded(item) { outline.collapseItem(item) } else { outline.expandItem(item) }
         } else {
-            onOpen?(item.url)
+            onOpen?(item.url, inNewTab)
         }
     }
 
@@ -286,6 +287,10 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         add("New Folder", "folder.badge.plus") { [weak self] in self?.workspace?.createFolder(in: dir ?? self?.workspace?.vault?.root) }
         guard let item else { return }
         menu.addItem(.separator())
+        if !item.isFolder {
+            add("Open in New Tab", "plus.square.on.square") { [weak self] in self?.onOpen?(item.url, true) }
+            menu.addItem(.separator())
+        }
         add("Rename", "pencil") { [weak self] in self?.beginRename(item.url) }
         add("Reveal in Finder", "finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         menu.addItem(.separator())
@@ -344,9 +349,10 @@ enum SidebarMetrics {
     static let bottom: CGFloat = 10
 }
 
-/// The outline: Return / Enter and ⌘↓ open the selection, as in Finder.
+/// The outline: Return / Enter and ⌘↓ open the selection, as in Finder
+/// (⌘↩: in a new tab).
 final class SidebarOutlineView: NSOutlineView {
-    var onOpenSelection: (() -> Void)?
+    var onOpenSelection: ((Bool) -> Void)?
 
     /// Where a row's chevron starts: inside the pill, one indent per level.
     private func chevronX(_ row: Int) -> CGFloat {
@@ -374,7 +380,9 @@ final class SidebarOutlineView: NSOutlineView {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         switch (event.keyCode, mods) {
         case (36, []), (76, []), (125, [.command]):
-            onOpenSelection?()
+            onOpenSelection?(false)
+        case (36, [.command]), (76, [.command]):
+            onOpenSelection?(true)
         default:
             super.keyDown(with: event)
         }

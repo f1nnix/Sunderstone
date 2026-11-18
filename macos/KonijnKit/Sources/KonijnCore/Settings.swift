@@ -208,6 +208,8 @@ public struct AppState: Codable, Equatable, Sendable {
     public var lastVault: String?
     /// Vault path → the note last open in it.
     public var lastNotes: [String: String] = [:]
+    /// Vault path → the notes open in its tabs, in order.
+    public var openTabs: [String: [String]] = [:]
     public var sidebarVisible = true
     public var sidebarWidth: Double = 250
     public var textScale: Double = 1.0
@@ -217,6 +219,7 @@ public struct AppState: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case lastVault = "last_vault"
         case lastNotes = "last_notes"
+        case openTabs = "open_tabs"
         case sidebarVisible = "sidebar_visible"
         case sidebarWidth = "sidebar_width"
         case textScale = "text_scale"
@@ -227,6 +230,7 @@ public struct AppState: Codable, Equatable, Sendable {
         let d = AppState()
         lastVault = try? c.decodeIfPresent(String.self, forKey: .lastVault)
         lastNotes = (try? c.decodeIfPresent([String: String].self, forKey: .lastNotes)) ?? d.lastNotes
+        openTabs = (try? c.decodeIfPresent([String: [String]].self, forKey: .openTabs)) ?? d.openTabs
         sidebarVisible = (try? c.decodeIfPresent(Bool.self, forKey: .sidebarVisible)) ?? d.sidebarVisible
         sidebarWidth = (try? c.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? d.sidebarWidth
         textScale = (try? c.decodeIfPresent(Double.self, forKey: .textScale)) ?? d.textScale
@@ -236,6 +240,7 @@ public struct AppState: Codable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(lastVault, forKey: .lastVault)
         try c.encode(lastNotes, forKey: .lastNotes)
+        try c.encode(openTabs, forKey: .openTabs)
         try c.encode(sidebarVisible, forKey: .sidebarVisible)
         try c.encode(sidebarWidth, forKey: .sidebarWidth)
         try c.encode(textScale, forKey: .textScale)
@@ -255,5 +260,16 @@ public struct AppState: Codable, Equatable, Sendable {
 
     public mutating func setLastNote(_ note: URL, for vault: URL) {
         lastNotes[vault.path(percentEncoded: false)] = note.path(percentEncoded: false)
+    }
+
+    /// The notes open in the vault's tabs (none saved: none).
+    public func tabs(for vault: URL) -> [URL] {
+        (openTabs[vault.path(percentEncoded: false)] ?? []).map { URL(filePath: $0) }
+    }
+
+    /// One tab (or none) isn't worth keeping: the last note says it all.
+    public mutating func setTabs(_ notes: [URL], for vault: URL) {
+        let key = vault.path(percentEncoded: false)
+        if notes.count > 1 { openTabs[key] = notes.map { $0.path(percentEncoded: false) } } else { openTabs[key] = nil }
     }
 }

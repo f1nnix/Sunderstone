@@ -1,6 +1,7 @@
 #if os(macOS)
-// The editor: an NSScrollView with the note's text view and its inline
-// title, the parsed document, Live Preview styling, disk sync and autosave.
+// The editor: an NSScrollView with the note's text view, the parsed
+// document, Live Preview styling, disk sync and autosave. (The note's name
+// is the window's: its bar shows it, and renames the note.)
 
 public import AppKit
 public import KonijnCore
@@ -11,9 +12,6 @@ import KonijnDataview
 @MainActor
 public protocol EditorControllerDelegate: AnyObject {
     func editor(_ editor: EditorController, open link: LinkTarget.Kind)
-    /// The title was committed; rename the note. Returns the new URL, or nil
-    /// if the rename failed (the title then resets).
-    func editor(_ editor: EditorController, rename url: URL, to name: String) -> URL?
     func editorDidEdit(_ editor: EditorController)
     func editorDidSave(_ editor: EditorController)
     /// A deleted note's banner ▸ Discard.
@@ -27,12 +25,11 @@ public protocol EditorControllerDelegate: AnyObject {
 public enum EditorMode: Sendable { case editing, reading }
 
 @MainActor
-public final class EditorController: NSViewController, NSTextViewDelegate, NSTextFieldDelegate,
+public final class EditorController: NSViewController, NSTextViewDelegate,
     EditorTextViewDelegate, NoteTextHost, EditorSessionHost {
     public weak var delegate: (any EditorControllerDelegate)?
     public private(set) var scrollView: NSScrollView!
     public private(set) var textView: EditorTextView!
-    public private(set) var titleField: NSTextField!
     /// The note's text, parse and styling (shared with the iOS editor).
     let session = EditorSession()
     var storage: NSTextStorage { session.storage }
@@ -111,24 +108,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         sv.findBarPosition = .aboveContent
         sv.automaticallyAdjustsContentInsets = true
 
-        let title = NSTextField()
-        title.isBordered = false
-        title.drawsBackground = false
-        title.focusRingType = .none
-        title.placeholderString = "Untitled"
-        title.delegate = self
-        // A long title wraps (and keeps wrapping while it is edited).
-        title.lineBreakMode = .byWordWrapping
-        title.maximumNumberOfLines = 0
-        title.cell?.wraps = true
-        title.cell?.isScrollable = false
-        title.cell?.usesSingleLineMode = false
-        title.setAccessibilityLabel("Title")
-        tv.addSubview(title)
-
         scrollView = sv
         textView = tv
-        titleField = title
         // A plain container, so overlays (the banner) can use Auto Layout
         // above the scroll view, which lays out its own subviews by frame.
         let root = NSView()
@@ -146,28 +127,27 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         EditorSession.baseAttributes(textView?.style ?? EditorStyle())
     }
 
-    /// Below a toolbar the title sits close under it; in a bare window,
-    /// where the Rust app put it.
-    var titleTop: CGFloat { ((scrollView?.contentInsets.top ?? 0) > 0 ? 10 : CardMetrics.titleTopInWindow - CardMetrics.margin) + bannerSpace }
+    /// Where the text starts in the card: a little below its top, lower
+    /// while a banner shows above it.
+    var textTop: CGFloat { 30 + bannerSpace }
 
-    /// Room a banner takes above the title: the note moves down while it shows.
+    /// Room a banner takes above the text: the note moves down while it shows.
     var bannerSpace: CGFloat = 0 {
         didSet { if bannerSpace != oldValue { view.needsLayout = true } }
     }
 
     public override func viewDidLayout() {
         super.viewDidLayout()
-        if textView.style.titleTop != titleTop {
-            textView.style.titleTop = titleTop
+        if textView.style.topInset != textTop {
+            textView.style.topInset = textTop
             textView.updateContainerWidth()
-            layoutTitle()
+            textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
         }
         // The overscroll follows the viewport's height.
         textView.updateInsets()
     }
 
     @objc func frameChanged() {
-        layoutTitle()
         textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
         let w = textView.column.width
         if abs(session.lastStyledWidth - w) > 0.5, doc.blocks.contains(where: { if case .table = $0.kind { true } else { false } }) || session.hasImages {
@@ -181,49 +161,16 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
     }
 
 
-    func setTitleText(_ text: String) {
-        titleField.stringValue = text
-        layoutTitle()
-    }
-
-    /// The title over the text column, as tall as its wrapped lines; the
-    /// note starts below it.
-    func layoutTitle() {
-        let col = textView.column
-        let st = textView.style
-        if titleField.font != st.titleFont { titleField.font = st.titleFont }
-        let width = col.width + 4
-        let oneLine = ceil(st.titleFont.ascender - st.titleFont.descender + 6)
-        var height = oneLine
-        if !titleField.isHidden, let cell = titleField.cell {
-            // While it is edited, measure what is typed (the cell still has the old value).
-            let text = titleField.currentEditor()?.string ?? titleField.stringValue
-            let measure = cell.copy() as? NSCell ?? cell
-            measure.stringValue = text.isEmpty ? (titleField.placeholderString ?? " ") : text
-            let fit = measure.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height
-            height = max(oneLine, ceil(fit))
-        }
-        titleField.frame = NSRect(x: col.x - 2, y: st.titleTop, width: width, height: height)
-        let extra = height - oneLine
-        if textView.style.titleExtra != extra {
-            textView.style.titleExtra = extra
-            textView.updateInsets()
-            textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
-            textView.needsDisplay = true
-        }
-    }
-
     func applySettings(old: Settings?) {
         guard let textView else { return }
         let scale = CGFloat(min(max(settings.textScale, 0.5), 2))
         let changed = old == nil || old!.textScale != settings.textScale || old!.readableLineLength != settings.readableLineLength
             || old!.serifHeadings != settings.serifHeadings
-        textView.style = EditorStyle(scale: scale, titleTop: titleTop, serifHeadings: settings.serifHeadings)
+        textView.style = EditorStyle(scale: scale, topInset: textTop, serifHeadings: settings.serifHeadings)
         textView.readable = settings.readableLineLength
         if changed {
             textView.updateContainerWidth()
             textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
-            layoutTitle()
             textView.typingAttributes = baseTypingAttributes
             restyleAll()
         }
@@ -239,8 +186,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         guard let url, let file = try? Disk.readNote(url) else {
             sync = nil
             replaceAll("")
-            setTitleText("")
-            titleField.isHidden = true
             showBanner(nil)
             return
         }
@@ -254,9 +199,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         sync = s
         replaceAll(file.text, caret: caret)
         textView.undoManager?.removeAllActions()
-        titleField.isHidden = false
-        setTitleText(url.deletingPathExtension().lastPathComponent)
-        titleField.isEditable = mode == .editing
         restyleForSelection(force: true)
         textView.scrollToBeginningOfDocument(nil)
         showBanner(s.issue)
@@ -472,74 +414,20 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         mode = m
         textView.isEditable = m == .editing
         textView.isSelectable = true
-        titleField.isEditable = m == .editing
         restyleAll()
         view.window?.makeFirstResponder(textView)
     }
 
-    // MARK: - Title
-
-    public func controlTextDidChange(_ obj: Notification) {
-        layoutTitle()
-    }
-
-    public func controlTextDidEndEditing(_ obj: Notification) {
-        commitTitle()
-        layoutTitle()
-    }
-
-    public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)):
-            commitTitle()
-            focusBody()
-            return true
-        case #selector(NSResponder.moveDown(_:)):
-            focusBody()
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            setTitleText(url?.deletingPathExtension().lastPathComponent ?? "")
-            focusBody()
-            return true
-        default:
-            return false
-        }
-    }
-
-    func commitTitle() {
-        guard let url else { return }
-        // A pasted line break is not part of a file name.
-        let name = titleField.stringValue.components(separatedBy: .newlines).joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let stem = url.deletingPathExtension().lastPathComponent
-        guard !name.isEmpty else {
-            setTitleText(stem)
-            return
-        }
-        guard name != stem else { return }
-        saveNow()
-        if let moved = delegate?.editor(self, rename: url, to: name) {
-            sync?.url = moved
-            setTitleText(moved.deletingPathExtension().lastPathComponent)
-        } else {
-            setTitleText(stem)
-        }
-    }
+    // MARK: - Moving
 
     public func focusBody() {
         view.window?.makeFirstResponder(textView)
         textView.setSelectedRange(NSRange(location: firstBodyOffset, length: 0))
     }
 
-    public func focusTitle() {
-        view.window?.makeFirstResponder(titleField)
-        titleField.currentEditor()?.selectedRange = NSRange(location: titleField.stringValue.utf16.count, length: 0)
-    }
-
     /// The note follows a move or rename done elsewhere.
     public func followMove(to url: URL) {
         sync?.url = url
-        setTitleText(url.deletingPathExtension().lastPathComponent)
     }
 
     // MARK: - EditorTextViewDelegate
@@ -557,11 +445,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
 
     public func openLink(_ target: LinkTarget.Kind) {
         delegate?.editor(self, open: target)
-    }
-
-    public func moveIntoTitle() {
-        guard !titleField.isHidden else { return }
-        focusTitle()
     }
 
     public func pasteImage(_ data: Data, ext: String) -> String? {
@@ -607,9 +490,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate, NSTex
         textView.layoutManagerTK.hoveredRow = nil
         session.restyleDataview()
     }
-
-    /// Without a toolbar, the strip at the top drags the window.
-    public var dragStripHeight: CGFloat { (scrollView?.contentInsets.top ?? 0) > 0 ? 0 : 36 }
 
     // MARK: - Banners
 
