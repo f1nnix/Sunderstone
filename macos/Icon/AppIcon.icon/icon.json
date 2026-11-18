@@ -1,90 +1,90 @@
 {
-  "fill" : {
-    "linear-gradient" : [
-      "extended-srgb:1.00000,0.69804,0.36863,1.00000",
-      "extended-srgb:0.94902,0.47843,0.16863,1.00000"
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.70588,0.86667,0.72549,1.00000",
+      "extended-srgb:0.36863,0.62353,0.45490,1.00000"
     ]
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "fill" : {
-            "solid" : "extended-srgb:0.41961,0.20392,0.07843,1.00000"
+          "fill": {
+            "solid": "extended-srgb:0.18431,0.29020,0.21176,1.00000"
           },
-          "glass" : false,
-          "image-name" : "Eye.svg",
-          "name" : "Eye"
+          "glass": false,
+          "image-name": "Eye.svg",
+          "name": "Eye"
         }
       ],
-      "lighting" : "combined",
-      "name" : "Eye",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0
+      "lighting": "combined",
+      "name": "Eye",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
       },
-      "specular" : false,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "fill" : {
-            "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+          "fill": {
+            "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
           },
-          "glass" : true,
-          "image-name" : "Body.svg",
-          "name" : "Body"
+          "glass": true,
+          "image-name": "Body.svg",
+          "name": "Body"
         },
         {
-          "fill" : {
-            "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+          "fill": {
+            "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
           },
-          "glass" : true,
-          "image-name" : "Tail.svg",
-          "name" : "Tail"
+          "glass": true,
+          "image-name": "Tail.svg",
+          "name": "Tail"
         }
       ],
-      "lighting" : "combined",
-      "name" : "Rabbit",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.35
+      "lighting": "combined",
+      "name": "Rabbit",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
       },
-      "specular" : "inside",
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.2
+      "specular": "inside",
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
       }
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "fill" : {
-            "solid" : "extended-srgb:1.00000,0.87843,0.78039,1.00000"
+          "fill": {
+            "solid": "extended-srgb:0.89412,0.95294,0.90196,1.00000"
           },
-          "glass" : true,
-          "image-name" : "Ear.svg",
-          "name" : "Back Ear"
+          "glass": true,
+          "image-name": "Ear.svg",
+          "name": "Back Ear"
         }
       ],
-      "lighting" : "combined",
-      "name" : "Back Ear",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.25
+      "lighting": "combined",
+      "name": "Back Ear",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.25
       },
-      "specular" : "inside",
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.3
+      "specular": "inside",
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
       }
     }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": "shared"
   }
 }
