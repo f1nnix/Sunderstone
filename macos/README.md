@@ -25,8 +25,10 @@ arguments open the sample vault and a note):
 xcodebuild -project Konijn.xcodeproj -scheme "Konijn iOS" -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath build/ios-DerivedData build
 xcrun simctl install booted build/ios-DerivedData/Build/Products/Debug-iphonesimulator/Konijn.app
 xcrun simctl launch booted app.konijn.Konijn --open-sample
-``` All code is in the `KonijnKit` package;
-the Xcode project only wraps it into the app.
+```
+
+All code is in the `KonijnKit` package; the Xcode project only wraps it
+into the app.
 
 ## Test
 
@@ -58,6 +60,14 @@ menus, layout checks, and scenarios marked `platform:mac`).
 The iOS app opens with `--open-sample` (the sample vault), `--open NOTE`
 (a note in it), `--edit` (the keyboard up) and `--sheet palette|quickOpen|customizeBar|settings`,
 for checks and screenshots.
+
+A simulator has no iCloud account, so it has no iCloud Drive ▸ Konijn.
+`KONIJN_ICLOUD_ROOT` stands in a folder of your choice for it; the folders in
+it are the vaults there:
+
+```sh
+SIMCTL_CHILD_KONIJN_ICLOUD_ROOT=/tmp/konijn-icloud xcrun simctl launch booted app.konijn.Konijn
+```
 
 `script/scenarios.sh [Konijn.app]` runs both on copies of the fixture vaults
 (scenarios edit notes) and fails if any scenario does; CI runs it
