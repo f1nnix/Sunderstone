@@ -11,7 +11,7 @@ import Testing
         const { Plugin } = require("konijn");
         module.exports = class extends Plugin {
           onload() {
-            this.addCommand({ id: "hello", name: "Hello", hotkeys: ["cmd-shift-enter"], run: (ctx) => {
+            this.addCommand({ id: "hello", name: "Hello", icon: "hand.wave", hotkeys: ["cmd-shift-enter"], run: (ctx) => {
               this.app.ui.notice("hi from " + ctx.source + " " + this.app.date.addDays("2026-11-13", 1));
               setTimeout(() => this.app.ui.notice("later"), 10);
             }});
@@ -23,6 +23,7 @@ import Testing
     #expect(register.method == "commands.register")
     #expect(register.args["id"] == "test.hello")
     #expect(register.args["hotkeys"]?[0] == "cmd-shift-enter")
+    #expect(register.args["icon"] == "hand.wave")
     #expect(try await h.outbox.status() == .running)
     h.host.send(.command(plugin: "test", id: "test.hello", source: "palette", args: nil))
     let notice = try await h.outbox.request()

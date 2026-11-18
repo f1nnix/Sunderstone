@@ -38,7 +38,11 @@ public struct RootView: View {
             // Screenshots and checks: `--open-sample` opens the sample vault.
             if CommandLine.arguments.contains("--open-sample") { await model.openSample() } else { await model.reopen() }
         }
-        .onChange(of: phase) { if phase == .active { Task { await model.rescan() } } }
+        .onChange(of: phase) {
+            guard phase == .active else { return }
+            Task { await model.rescan() }
+            workspace.becameActive()
+        }
     }
 }
 
@@ -87,6 +91,7 @@ struct NotesView: View {
     let vault: Vault
     @State private var query = ""
     @State private var newName = ""
+    @State private var promptText = ""
 
     var editor: MobileEditorController { workspace.editor }
 
@@ -141,6 +146,32 @@ struct NotesView: View {
         } message: {
             Text(workspace.vault.notice?.message ?? "")
         }
+        // A plugin asks for a line of text, or a yes or no (the buttons
+        // answer; the alert going is theirs).
+        .alert(workspace.prompting?.title ?? "", isPresented: Binding { workspace.prompting != nil } set: { _ in }) {
+            TextField(workspace.prompting?.placeholder ?? "", text: $promptText)
+            Button("OK") { workspace.answerPrompt(promptText) }
+            Button("Cancel", role: .cancel) { workspace.answerPrompt(nil) }
+        }
+        .onChange(of: workspace.prompting?.id) { promptText = workspace.prompting?.value ?? "" }
+        .alert(workspace.confirming?.confirmation.title ?? "", isPresented: Binding { workspace.confirming != nil } set: { _ in }) {
+            let c = workspace.confirming?.confirmation
+            Button(c?.confirm ?? "OK", role: c?.destructive == true ? .destructive : nil) { workspace.answerConfirm(true) }
+            Button(c?.cancel ?? "Cancel", role: .cancel) { workspace.answerConfirm(false) }
+        } message: {
+            if let message = workspace.confirming?.confirmation.message { Text(message) }
+        }
+        // A plugin's notice.
+        .overlay(alignment: .top) {
+            if let toast = workspace.toast {
+                // Under the navigation bar, clear of the title.
+                ToastView(text: toast)
+                    .padding(.top, 60)
+                    .onTapGesture { workspace.toast = nil }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth, value: workspace.toast)
         .task {
             if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
                 workspace.open(vault.root.appending(path: CommandLine.arguments[i + 1]))
@@ -263,6 +294,21 @@ struct NotesView: View {
     }
 }
 
+/// A short message over the notes (a plugin's notice); a tap puts it away.
+struct ToastView: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, 24)
+    }
+}
+
 extension VaultNode {
     var childrenIfFolder: [VaultNode]? { isFolder ? children : nil }
 }
@@ -284,7 +330,9 @@ struct NoteEditor: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> MobileEditorController {
         update(editor, context.coordinator)
-        editor.open(url)
+        // The workspace opened it already (where a plugin may have put the
+        // caret); a note shown again may have changed on disk meanwhile.
+        if editor.url != url { editor.open(url) } else { editor.syncWithDisk() }
         return editor
     }
 

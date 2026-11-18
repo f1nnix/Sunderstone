@@ -1,12 +1,14 @@
 #if os(iOS)
 // The iOS app's state: the vault, the open note, Back and Forward, the one
-// editor, and what the app's commands do — from the palette, the lists'
-// menus, keyboard shortcuts and the iPad menu bar alike.
+// editor, the plugins, and what the app's commands do — from the palette,
+// the bar under the notes, the lists' menus, keyboard shortcuts and the
+// iPad menu bar alike.
 
 public import Foundation
 public import Observation
 public import KonijnCore
 public import KonijnEditor
+import KonijnPlugins
 import UIKit
 
 @MainActor @Observable
@@ -16,6 +18,10 @@ public final class MobileWorkspace {
     public var selection: URL? {
         didSet {
             if let selection, !navigating { history.record(selection) }
+            // Open in the editor at once, so a plugin that opened a note
+            // finds it there (the view comes on screen a moment later).
+            if let selection, editor.url != selection { editor.open(selection) }
+            plugins?.scheduleSync()
         }
     }
     @ObservationIgnored public let editor = MobileEditorController()
@@ -23,7 +29,7 @@ public final class MobileWorkspace {
     public internal(set) var editing = false
 
     public enum Sheet: String, Identifiable {
-        case palette, quickOpen, customizeBar
+        case palette, quickOpen, customizeBar, pick
         public var id: String { rawValue }
     }
     public var sheet: Sheet?
@@ -43,8 +49,31 @@ public final class MobileWorkspace {
     /// the editor's commands too.
     private(set) var paletteFromEditor = false
 
+    /// The vault's plugins (started when the first vault opens).
+    @ObservationIgnored private(set) var plugins: PluginManager?
+    @ObservationIgnored private var pluginBridge: MobilePluginBridge?
+    /// The commands plugins registered, in order (the bar and the palette
+    /// show them).
+    var pluginCommands: [PluginCommand] = []
+    /// A plugin's notice, shown over the notes for a while.
+    public internal(set) var toast: String?
+    @ObservationIgnored var toastTask: Task<Void, Never>?
+    /// What a plugin is asking: a choice from a list (the `pick` sheet), a
+    /// line of text, a yes or no.
+    var picking: PickRequest?
+    var prompting: PromptRequest?
+    var confirming: ConfirmRequest?
+
     public init() {
         editor.onEditingChanged = { [weak self] in self?.editing = $0 }
+        editor.onStateChanged = { [weak self] in self?.plugins?.scheduleSync() }
+        editor.onSaved = { [weak self] in
+            self?.plugins?.noteSaved()
+            self?.plugins?.vaultChanged()
+        }
+        editor.onAppearanceChanged = { [weak self] in self?.plugins?.appearanceChanged() }
+        vault.onOpen = { [weak self] root in self?.vaultOpened(root) }
+        vault.onRescan = { [weak self] in self?.plugins?.vaultChanged() }
     }
 
     // MARK: Notes
@@ -75,10 +104,7 @@ public final class MobileWorkspace {
     public func newNote(in folder: URL? = nil) {
         guard let dir = folder ?? newItemFolder(), let url = vault.createNote(in: dir) else { return }
         selection = url
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            editor.textView?.becomeFirstResponder()
-        }
+        editor.focus()
     }
 
     /// A new folder, its name up for editing.
@@ -92,6 +118,12 @@ public final class MobileWorkspace {
         guard name != url.deletingPathExtension().lastPathComponent else { return }
         if let open = selection, affects(url, open) { editor.saveNow() }
         guard let moved = vault.rename(url, to: name) else { return }
+        followMove(from: url, to: moved)
+    }
+
+    /// A note or folder moved: Back and Forward follow, and the open note
+    /// if it was the one or in it.
+    func followMove(from url: URL, to moved: URL) {
         history.remap(from: url, to: moved)
         guard let open = selection, affects(url, open) else { return }
         let o = url.standardizedFileURL.path(percentEncoded: false)
@@ -111,6 +143,7 @@ public final class MobileWorkspace {
         guard vault.trash(url) else { return }
         history.remove(url)
         if open {
+            if history.current == nil { editor.open(nil) }
             navigating = true
             selection = history.current
             navigating = false
@@ -150,10 +183,10 @@ public final class MobileWorkspace {
         return PaletteCommand(id: id, name: s.name, category: s.category, shortcut: key, icon: s.icon, enabled: enabled, run: run)
     }
 
-    /// What the palette offers now.
-    func paletteCommands() -> [PaletteCommand] {
+    /// The app's own commands, available now or not.
+    func appPaletteCommands() -> [PaletteCommand] {
         let note = selection
-        var out: [PaletteCommand] = [
+        return [
             appCommand("file.new-note") { [weak self] in self?.newNote() },
             appCommand("file.new-folder") { [weak self] in self?.newFolder() },
             appCommand("file.open-note") { [weak self] in self?.showQuickOpen() },
@@ -162,7 +195,15 @@ public final class MobileWorkspace {
             appCommand("edit.find", enabled: note != nil) { [weak self] in self?.editor.showFind() },
             appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
             appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
-        ].compactMap { $0 }.filter(\.enabled)
+        ].compactMap { $0 }
+    }
+
+    /// What the palette offers now: the app's commands, the plugins', and
+    /// the editor's when it was opened from the note.
+    func paletteCommands() -> [PaletteCommand] {
+        let note = selection
+        var out = appPaletteCommands().filter(\.enabled)
+        out += pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .palette) }.filter(\.enabled)
         if note != nil, paletteFromEditor {
             let inTable = editor.model.inTable
             for c in EditorCommands.all where !c.inTable || inTable {
@@ -177,7 +218,8 @@ public final class MobileWorkspace {
 
     // MARK: The bar under the notes
 
-    /// Everything the bar can hold, available now or not. (Commands about
+    /// Everything the bar can hold, available now or not: the app's
+    /// commands and the plugins' that don't need a note. (Commands about
     /// the open note stay with the note: its title menu, the palette.) New
     /// notes and folders from here go in the vault's root.
     public func barActions() -> [PaletteCommand] {
@@ -192,7 +234,9 @@ public final class MobileWorkspace {
             appCommand("file.command-palette") { [weak self] in self?.showPalette() },
             appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
             appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
-        ].compactMap { $0 }
+        ].compactMap { $0 } + pluginCommands.filter { !$0.hidden && [.always, .vault].contains($0.when) }.map {
+            pluginPaletteCommand($0, source: .menu)
+        }
     }
 
     func rankedCommands(_ query: String) -> [PaletteCommand] {
@@ -208,12 +252,30 @@ public final class MobileWorkspace {
         recent.removeAll { $0 == c.id }
         recent.insert(c.id, at: 0)
         if recent.count > 8 { recent.removeLast() }
+        plugins?.commandRan(c.id, source: .palette)
         afterSheet = c.run
         sheet = nil
     }
 
+    /// Show `kind` once the sheet that is up has gone.
+    func replaceSheet(with kind: Sheet) {
+        let next = afterSheet
+        afterSheet = { [weak self] in
+            next?()
+            self?.sheet = kind
+        }
+        sheet = nil
+    }
+
+    func setPlugins(_ manager: PluginManager, bridge: MobilePluginBridge) {
+        plugins = manager
+        pluginBridge = bridge
+    }
+
     /// The sheet has gone (its onDismiss).
     func sheetDismissed() {
+        // A plugin's list closed without a choice.
+        if picking?.shown == true { answerPick(nil) }
         let next = afterSheet
         afterSheet = nil
         next?()

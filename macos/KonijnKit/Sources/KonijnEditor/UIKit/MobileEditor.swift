@@ -34,7 +34,10 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     /// The keyboard came up (true) or went (false): the app shows Done.
     public var onEditingChanged: ((Bool) -> Void)?
     /// Done: hide the keyboard, the note back to reading.
-    public func endEditing() { textView.resignFirstResponder() }
+    public func endEditing() {
+        focusWhenShown = false
+        if isViewLoaded { textView.resignFirstResponder() }
+    }
     /// Find in Note: the system's find bar (⌘F on a keyboard). From a menu,
     /// once the menu has gone (a bar asked for while it closes doesn't show).
     public func showFind(replace: Bool = false) {
@@ -45,8 +48,18 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
     public private(set) var sync: NoteSync?
     public var url: URL? { sync?.url }
+    /// The text, the selection, the focus or the note changed (plugins
+    /// see the editor through it).
+    public var onStateChanged: (() -> Void)?
+    /// The open note was saved.
+    public var onSaved: (() -> Void)?
+    /// Light ↔ dark.
+    public var onAppearanceChanged: (() -> Void)?
+    /// The keyboard was asked for before the note was on screen.
+    var focusWhenShown = false
     var style = EditorStyle()
-    var version = 0
+    /// Changes whenever the text does.
+    public internal(set) var version = 0
     var savedVersion = 0
     var saveTimer: Timer?
     var pendingSelection: Selection?
@@ -112,6 +125,14 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         }
     }
 
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if focusWhenShown {
+            focusWhenShown = false
+            textView.becomeFirstResponder()
+        }
+    }
+
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutColumn()
@@ -120,7 +141,10 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     public override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { session.restyleAll() }
+        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            session.restyleAll()
+            onAppearanceChanged?()
+        }
     }
 
     func applySettings() {
@@ -174,6 +198,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         textView.undoManager?.removeAllActions()
         version += 1
         savedVersion = version
+        onStateChanged?()
     }
 
     func scheduleSave() {
@@ -202,7 +227,10 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     public var noteText: String { session.storage.string }
     public var isDirty: Bool { version != savedVersion }
-    public func markSaved() { savedVersion = version }
+    public func markSaved() {
+        savedVersion = version
+        onSaved?()
+    }
 
     public func applyExternal(_ text: String) {
         let edits = Merge.edits(from: session.storage.string, to: text).map { TextEdit($0.range, $0.text) }
@@ -280,10 +308,12 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         version += 1
         scheduleSave()
         updateBar()
+        onStateChanged?()
     }
 
     public func textViewDidChangeSelection(_ tv: UITextView) {
         session.restyleForSelection()
+        onStateChanged?()
         guard !applying else { return }
         revealCaretInTable()
         completion.update(open: false)
@@ -292,6 +322,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public func textViewDidBeginEditing(_ tv: UITextView) {
         session.restyleAll()
         onEditingChanged?(true)
+        onStateChanged?()
     }
 
     public func textViewDidEndEditing(_ tv: UITextView) {
@@ -299,6 +330,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         completion.close()
         session.restyleAll()
         saveNow()
+        onStateChanged?()
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -345,6 +377,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             scheduleSave()
             revealCaretInTable()
             updateBar()
+            onStateChanged?()
             return true
         }
     }

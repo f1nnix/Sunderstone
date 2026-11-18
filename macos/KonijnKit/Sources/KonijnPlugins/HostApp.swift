@@ -117,12 +117,14 @@ public struct PluginCommand: Sendable, Equatable {
     public var menus: [PluginMenuPlacement]
     /// Not in the palette (menus and shortcuts only).
     public var hidden: Bool
+    /// An SF Symbol for it where commands show as buttons (the iOS bar).
+    public var icon: String?
     public var enabled = true
     /// A checkmark in its menu items.
     public var checked = false
 
     public init(plugin: String, pluginName: String, id: String, name: String, hotkeys: [String] = [], when: PluginWhen = .always,
-                menus: [PluginMenuPlacement] = [], hidden: Bool = false, enabled: Bool = true, checked: Bool = false) {
+                menus: [PluginMenuPlacement] = [], hidden: Bool = false, icon: String? = nil, enabled: Bool = true, checked: Bool = false) {
         self.plugin = plugin
         self.pluginName = pluginName
         self.id = id
@@ -131,6 +133,7 @@ public struct PluginCommand: Sendable, Equatable {
         self.when = when
         self.menus = menus
         self.hidden = hidden
+        self.icon = icon
         self.enabled = enabled
         self.checked = checked
     }

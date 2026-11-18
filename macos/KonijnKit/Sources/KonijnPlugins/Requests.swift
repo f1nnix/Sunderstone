@@ -35,7 +35,7 @@ extension PluginManager {
             let c = PluginCommand(plugin: plugin, pluginName: pluginName(plugin), id: id, name: arg("name"),
                                   hotkeys: (args["hotkeys"]?.array ?? []).compactMap(\.string),
                                   when: PluginWhen(rawValue: arg("when")) ?? .always, menus: menus,
-                                  hidden: args["hidden"]?.bool ?? false)
+                                  hidden: args["hidden"]?.bool ?? false, icon: args["icon"]?.string)
             commands.removeAll { $0.id == id }
             commands.append(c)
             app.addPluginCommand(c)

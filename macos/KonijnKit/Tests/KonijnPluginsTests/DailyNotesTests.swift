@@ -60,6 +60,10 @@ private func run(_ rig: Rig, _ command: String, until condition: () -> Bool) asy
     #expect(byID["daily-notes.schedule-today"]?.menus == [PluginMenuPlacement(menu: "Format", group: "schedule")])
     #expect(byID["daily-notes.push-day"]?.when == .editor)
     #expect(rig.app.commands.allSatisfy { !$0.hidden && $0.enabled && !$0.checked })
+    // Each has an icon for the iOS bar.
+    #expect(today.icon == "calendar")
+    #expect(byID["daily-notes.new-block"]?.icon == "note.text.badge.plus")
+    #expect(rig.app.commands.allSatisfy { $0.icon != nil })
     // Its settings, declared in order.
     let settings = rig.manager.settings(of: "daily-notes")
     #expect(settings.map(\.key) == ["folder", "format", "template"])

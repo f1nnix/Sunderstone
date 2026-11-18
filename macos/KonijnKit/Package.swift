@@ -41,8 +41,8 @@ let package = Package(
         .target(name: "KonijnDataview", dependencies: ["KonijnCore", "KonijnMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
         // App Intents: Konijn's actions for Shortcuts, Spotlight and Siri (macOS now, iOS later).
         .target(name: "KonijnIntents", swiftSettings: strict),
-        // The iOS app: vault picker, notes, the open note (iOS).
-        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign"], swiftSettings: strict),
+        // The iOS app: vault picker, notes, the open note, plugins (iOS).
+        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins"], swiftSettings: strict),
         // Windows, sidebar, palette, planner, settings, menus (macOS).
         .target(name: "KonijnUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnSync", "KonijnPlugins", "KonijnDataview", "KonijnIntents", "KonijnDesign"], swiftSettings: strict),
         .testTarget(name: "KonijnMarkdownTests", dependencies: ["KonijnMarkdown"]),

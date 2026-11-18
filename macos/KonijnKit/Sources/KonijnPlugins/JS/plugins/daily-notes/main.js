@@ -62,6 +62,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "today",
             name: "Today’s Note",
+            icon: "calendar",
             hotkeys: ["cmd-shift-enter"],
             menu: go,
             when: "vault",
@@ -70,6 +71,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "previous",
             name: "Previous Daily Note",
+            icon: "calendar.day.timeline.left",
             hotkeys: ["alt-cmd-left"],
             menu: go,
             when: "vault",
@@ -78,6 +80,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "next",
             name: "Next Daily Note",
+            icon: "calendar.day.timeline.right",
             hotkeys: ["alt-cmd-right"],
             menu: go,
             when: "vault",
@@ -86,6 +89,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "pick",
             name: "Daily Note…",
+            icon: "calendar.circle",
             menu: go,
             when: "vault",
             run: () => this.pick(),
@@ -95,6 +99,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "new-block",
             name: "New Block",
+            icon: "note.text.badge.plus",
             hotkeys: ["cmd-shift-m"],
             menu: { menu: "File", group: "daily" },
             when: "vault",
@@ -103,6 +108,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "resume-block",
             name: "Resume Last Block",
+            icon: "text.append",
             hotkeys: ["cmd-shift-j"],
             menu: { menu: "Go", group: "blocks" },
             when: "vault",
@@ -111,6 +117,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "previous-block",
             name: "Previous Block",
+            icon: "arrow.up.doc",
             menu: { menu: "Go", group: "blocks" },
             when: "note",
             run: () => this.stepBlock(-1),
@@ -118,6 +125,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "next-block",
             name: "Next Block",
+            icon: "arrow.down.doc",
             menu: { menu: "Go", group: "blocks" },
             when: "note",
             run: () => this.stepBlock(+1),
@@ -125,6 +133,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "extract-block",
             name: "Extract to Block",
+            icon: "scissors",
             hotkeys: ["alt-cmd-x"],
             menu: { menu: "Edit", group: "daily" },
             when: "editor",
@@ -133,6 +142,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "schedule-today",
             name: "Schedule Today",
+            icon: "hourglass",
             menu: { menu: "Format", group: "schedule" },
             when: "editor",
             run: () => this.schedule("today"),
@@ -140,6 +150,7 @@ class DailyNotes extends konijn_1.Plugin {
         this.addCommand({
             id: "push-day",
             name: "Push One Day",
+            icon: "calendar.badge.plus",
             menu: { menu: "Format", group: "schedule" },
             when: "editor",
             run: () => this.schedule("push"),

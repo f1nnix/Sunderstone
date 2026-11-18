@@ -23,6 +23,10 @@ public final class MobileVault {
     public private(set) var opening = false
     private var access: VaultAccess?
     private var monitor: (any VaultMonitor)?
+    /// A vault opened (its root) or closed (nil): plugins follow.
+    @ObservationIgnored public var onOpen: ((URL?) -> Void)?
+    /// The vault was looked at again (files may have changed).
+    @ObservationIgnored public var onRescan: (() -> Void)?
 
     static let locationKey = "vaultLocation"
 
@@ -56,6 +60,7 @@ public final class MobileVault {
             monitor = VaultMonitors.start(root: opened.1.root) { [weak self] signals in
                 if signals.contains(where: { $0 != .changed(structure: false) }) { Task { await self?.rescan() } }
             }
+            onOpen?(opened.1.root)
         } catch {
             self.error = error.localizedDescription
         }
@@ -151,6 +156,7 @@ public final class MobileVault {
         index = nil
         access = nil
         UserDefaults.standard.removeObject(forKey: Self.locationKey)
+        onOpen?(nil)
     }
 
     /// Look at the folder again (a change on disk, the app returning to the
@@ -160,6 +166,7 @@ public final class MobileVault {
         if let (tree, index) = try? await Task.detached(priority: .utility, operation: { try Vault.scan(root) }).value {
             vault?.tree = tree
             self.index = index
+            onRescan?()
         }
     }
 }

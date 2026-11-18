@@ -664,6 +664,7 @@
         when: command.when || "always",
         menus: menus.map((m) => ({ menu: m.menu || "Plugins", group: m.group === undefined ? null : String(m.group) })),
         hidden: !!command.hidden,
+        icon: command.icon == null ? null : String(command.icon),
       });
       const handle = {
         id: fullId,
