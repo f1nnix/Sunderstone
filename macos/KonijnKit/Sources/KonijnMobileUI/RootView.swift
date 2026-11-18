@@ -34,6 +34,7 @@ public struct RootView: View {
                 VaultPicker(model: model)
             }
         }
+        .onAppear { workspace.applyTheme() }
         .task {
             // Screenshots and checks: `--open-sample` opens the sample vault.
             if CommandLine.arguments.contains("--open-sample") { await model.openSample() } else { await model.reopen() }
@@ -129,6 +130,7 @@ struct NotesView: View {
         .sheet(item: $workspace.sheet, onDismiss: workspace.sheetDismissed) { kind in
             switch kind {
             case .customizeBar: BarEditor(workspace: workspace)
+            case .settings: MobileSettingsView(workspace: workspace)
             default: SwitcherSheet(workspace: workspace, kind: kind).id(kind)
             }
         }
@@ -225,6 +227,7 @@ struct NotesView: View {
                     Button("New Folder", systemImage: "folder.badge.plus") { workspace.newFolder(in: vault.root) }
                     Button("Commands", systemImage: "command") { workspace.showPalette() }
                     Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { workspace.sheet = .customizeBar }
+                    Button("Settings…", systemImage: "gearshape") { workspace.sheet = .settings }
                     Divider()
                     Button("Other Vault…", systemImage: "folder") { workspace.selection = nil; workspace.vault.close() }
                 } label: {

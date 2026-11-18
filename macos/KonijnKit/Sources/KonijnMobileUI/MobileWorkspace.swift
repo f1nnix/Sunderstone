@@ -29,7 +29,7 @@ public final class MobileWorkspace {
     public internal(set) var editing = false
 
     public enum Sheet: String, Identifiable {
-        case palette, quickOpen, customizeBar, pick
+        case palette, quickOpen, customizeBar, pick, settings
         public var id: String { rawValue }
     }
     public var sheet: Sheet?
@@ -39,6 +39,17 @@ public final class MobileWorkspace {
     public var bar = ActionBar.load() {
         didSet { bar.save() }
     }
+    /// The settings on this device (Settings): the editor follows them.
+    public var settings = Settings.load() {
+        didSet {
+            guard settings != oldValue else { return }
+            settings.save()
+            editor.settings = settings
+            if settings.theme != oldValue.theme { applyTheme() }
+        }
+    }
+    /// Bumped when the plugins' list or states change (Settings ▸ Plugins).
+    var pluginsVersion = 0
     /// A note or folder being renamed from a list or the palette.
     public var renaming: URL?
     /// Commands run lately, most recent first (the palette shows them first).
@@ -65,6 +76,7 @@ public final class MobileWorkspace {
     var confirming: ConfirmRequest?
 
     public init() {
+        editor.settings = settings
         editor.onEditingChanged = { [weak self] in self?.editing = $0 }
         editor.onStateChanged = { [weak self] in self?.plugins?.scheduleSync() }
         editor.onSaved = { [weak self] in
@@ -96,7 +108,7 @@ public final class MobileWorkspace {
     /// New notes ▸ current), else the vault's root.
     func newItemFolder() -> URL? {
         guard let root = vault.vault?.root else { return nil }
-        if Settings.load().newNoteLocation == "current", let note = selection { return note.deletingLastPathComponent() }
+        if settings.newNoteLocation == "current", let note = selection { return note.deletingLastPathComponent() }
         return root
     }
 
@@ -270,6 +282,20 @@ public final class MobileWorkspace {
     func setPlugins(_ manager: PluginManager, bridge: MobilePluginBridge) {
         plugins = manager
         pluginBridge = bridge
+        manager.onChange = { [weak self] in self?.pluginsVersion += 1 }
+    }
+
+    /// Settings ▸ Theme on every window of the app (the system's, unless
+    /// light or dark is chosen).
+    public func applyTheme() {
+        let style: UIUserInterfaceStyle = switch settings.theme {
+        case "light": .light
+        case "dark": .dark
+        default: .unspecified
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.overrideUserInterfaceStyle = style }
+        }
     }
 
     /// The sheet has gone (its onDismiss).

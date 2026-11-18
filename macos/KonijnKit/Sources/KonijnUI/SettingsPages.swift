@@ -5,6 +5,7 @@ public import AppKit
 import SwiftUI
 import KonijnCore
 import KonijnEditor
+import KonijnSettingsUI
 
 @MainActor
 struct SettingsPage {
@@ -94,10 +95,7 @@ struct GeneralPage: View {
                 Text("The folder of notes Konijn opens at launch.")
             }
             Section {
-                Picker("New notes", selection: store.binding(\.newNoteLocation)) {
-                    Text("In the current folder").tag("current")
-                    Text("In the vault root").tag("root")
-                }
+                NewNotesPicker(settings: store.binding(\.self))
                 Picker("New attachments", selection: store.binding(\.attachmentLocation)) {
                     Text("Next to the note").tag("note")
                     Text("In a subfolder next to the note").tag("subfolder")
@@ -146,20 +144,7 @@ struct AppearancePage: View {
     var body: some View {
         Form {
             Section {
-                Picker("Theme", selection: store.binding(\.theme)) {
-                    Text("Match System").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
-                Picker(selection: store.binding(\.textScale)) {
-                    ForEach(textScaleSteps, id: \.self) { s in
-                        Text("\(Int((s * 100).rounded()))%").tag(s)
-                    }
-                } label: {
-                    Text("Text size")
-                }
-                Toggle("Readable line length", isOn: store.binding(\.readableLineLength))
-                Toggle("Serif headings", isOn: store.binding(\.serifHeadings))
+                AppearanceOptions(settings: store.binding(\.self))
             }
             if let path = AppServices.shared.main?.vault?.root.path(percentEncoded: false) {
                 Section {
@@ -215,12 +200,7 @@ struct EditorPage: View {
                 } label: {
                     Text("Open notes in")
                 }
-                Toggle("Auto-pair brackets", isOn: store.binding(\.autoPair))
-                Picker("Indent with", selection: store.binding(\.indent)) {
-                    Text("Tabs").tag("tab")
-                    Text("4 spaces").tag("4")
-                    Text("2 spaces").tag("2")
-                }
+                EditingOptions(settings: store.binding(\.self))
             }
         }
         .formStyle(.grouped)

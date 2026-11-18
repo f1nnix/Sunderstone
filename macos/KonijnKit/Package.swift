@@ -41,10 +41,12 @@ let package = Package(
         .target(name: "KonijnDataview", dependencies: ["KonijnCore", "KonijnMarkdown"], resources: [.copy("JS")], swiftSettings: strict),
         // App Intents: Konijn's actions for Shortcuts, Spotlight and Siri (macOS now, iOS later).
         .target(name: "KonijnIntents", swiftSettings: strict),
-        // The iOS app: vault picker, notes, the open note, plugins (iOS).
-        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins"], swiftSettings: strict),
+        // Settings rows both apps show (SwiftUI): appearance, editing, plugins' settings.
+        .target(name: "KonijnSettingsUI", dependencies: ["KonijnCore", "KonijnEditor", "KonijnPlugins"], swiftSettings: strict),
+        // The iOS app: vault picker, notes, the open note, plugins, settings (iOS).
+        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins", "KonijnSettingsUI"], swiftSettings: strict),
         // Windows, sidebar, palette, planner, settings, menus (macOS).
-        .target(name: "KonijnUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnSync", "KonijnPlugins", "KonijnDataview", "KonijnIntents", "KonijnDesign"], swiftSettings: strict),
+        .target(name: "KonijnUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnSync", "KonijnPlugins", "KonijnDataview", "KonijnIntents", "KonijnDesign", "KonijnSettingsUI"], swiftSettings: strict),
         .testTarget(name: "KonijnMarkdownTests", dependencies: ["KonijnMarkdown"]),
         .testTarget(name: "KonijnHighlightTests", dependencies: ["KonijnHighlight"]),
         .testTarget(name: "KonijnCoreTests", dependencies: ["KonijnCore"]),

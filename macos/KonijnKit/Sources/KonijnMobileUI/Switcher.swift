@@ -40,7 +40,7 @@ struct SwitcherSheet: View {
                             }
                         }
                         if notes.isEmpty { Text(query.isEmpty ? "No Notes" : "No Matches").foregroundStyle(.secondary) }
-                    case .palette, .customizeBar:
+                    case .palette, .customizeBar, .settings:
                         let commands = workspace.rankedCommands(query)
                         ForEach(commands) { c in
                             Button { workspace.run(c) } label: { CommandRow(command: c) }
@@ -90,7 +90,7 @@ struct SwitcherSheet: View {
             guard let note = workspace.searchNotes(query, limit: 1).first else { return }
             workspace.sheet = nil
             workspace.open(note.url)
-        case .palette, .customizeBar:
+        case .palette, .customizeBar, .settings:
             if let c = workspace.rankedCommands(query).first { workspace.run(c) }
         case .pick:
             if let first = pickRows().first { choose(first.offset) }
@@ -99,7 +99,7 @@ struct SwitcherSheet: View {
 
     var title: String {
         switch kind {
-        case .palette, .customizeBar: "Commands"
+        case .palette, .customizeBar, .settings: "Commands"
         case .quickOpen: "Open Note"
         case .pick: ""
         }
@@ -107,7 +107,7 @@ struct SwitcherSheet: View {
 
     var prompt: String {
         switch kind {
-        case .palette, .customizeBar: "Commands"
+        case .palette, .customizeBar, .settings: "Commands"
         case .quickOpen: "Notes"
         case .pick: pick?.placeholder ?? ""
         }

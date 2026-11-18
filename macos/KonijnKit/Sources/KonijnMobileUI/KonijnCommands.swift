@@ -18,6 +18,10 @@ public struct KonijnCommands: Commands {
     }
 
     public var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { workspace.sheet = .settings }
+                .keyboardShortcut(",")
+        }
         CommandGroup(replacing: .newItem) {
             item("file.new-note") { workspace.newNote() }
             item("file.new-folder") { workspace.newFolder() }
