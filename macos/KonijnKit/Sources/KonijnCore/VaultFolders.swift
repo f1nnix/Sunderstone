@@ -83,7 +83,22 @@ public enum VaultFolders {
         if parts.count >= documents.count, Array(parts.prefix(documents.count)) == documents {
             return (["On My \(device)", "Konijn"] + parts.dropFirst(documents.count)).joined(separator: " ▸ ")
         }
+        // In another app's folder there (or the folder itself), or in this
+        // app's before an install moved it: which app can't be told.
+        if localName(ofPath: path + "/x") != nil { return "On My \(device)" }
         return "Files"
+    }
+
+    /// The vault (its path under the folder) in an app's Documents folder
+    /// that `path` names, nil if it isn't in one. Older builds remembered
+    /// vaults there by path, which goes stale: the app's folder moves
+    /// between installs.
+    public static func localName(ofPath path: String) -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard let i = parts.firstIndex(of: "Application"), i >= 2,
+              parts[i - 2] == "Containers", parts[i - 1] == "Data",
+              i + 2 < parts.count, parts[i + 2] == "Documents", i + 3 < parts.count else { return nil }
+        return parts[(i + 3)...].joined(separator: "/")
     }
 
     /// "iCloud~md~obsidian" → "Obsidian".

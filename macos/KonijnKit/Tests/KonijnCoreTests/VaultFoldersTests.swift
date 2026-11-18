@@ -45,6 +45,19 @@ private func folder(_ name: String) throws -> URL {
     #expect(place("\(local)/Sample") == "On My iPhone ▸ Konijn")
     #expect(place("\(local)/Folder/Vault", "iPad") == "On My iPad ▸ Konijn ▸ Folder")
     #expect(place("/private/var/mobile/Containers/Shared/AppGroup/XYZ/File Provider Storage/Vault") == "Files")
+    // Another app's folder On My iPhone, or this app's before an install
+    // moved it.
+    #expect(place("/private/var/mobile/Containers/Data/Application/OTHER/Documents/Vault") == "On My iPhone")
+    #expect(place("/private/var/mobile/Containers/Data/Application/OTHER/Documents/Folder/Vault") == "On My iPhone")
+}
+
+@Test func aVaultRememberedInsideTheAppsFolderIsFoundByName() {
+    let documents = "/private/var/mobile/Containers/Data/Application/ABC-123/Documents"
+    #expect(VaultFolders.localName(ofPath: "\(documents)/Sample") == "Sample")
+    #expect(VaultFolders.localName(ofPath: "\(documents)/Work/Notes/") == "Work/Notes")
+    #expect(VaultFolders.localName(ofPath: documents) == nil)
+    #expect(VaultFolders.localName(ofPath: "/Users/me/Notes") == nil)
+    #expect(VaultFolders.localName(ofPath: "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Notes") == nil)
 }
 
 @Test func aFolderThatKeepsNotesPassesTheCheck() throws {

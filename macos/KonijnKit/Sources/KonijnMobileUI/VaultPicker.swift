@@ -12,6 +12,7 @@ struct VaultPicker: View {
     let model: MobileVault
     @State private var picking = false
     @State private var creating = false
+    @State private var width: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -71,8 +72,10 @@ struct VaultPicker: View {
                     }
                 }
             }
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            // No wider than 640 on an iPad, the background full width (and
+            // the system's own margins where it's narrower).
+            .contentMargins(.horizontal, width > 700 ? (width - 640) / 2 : nil, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .disabled(model.opening || model.checking != nil)
             .overlay {
                 if let name = model.checking {

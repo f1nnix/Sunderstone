@@ -67,9 +67,14 @@ public final class MobileVault {
     public func reopen() async {
         guard vault == nil, !opening,
               let data = UserDefaults.standard.data(forKey: Self.locationKey),
-              let location = try? JSONDecoder().decode(VaultLocation.self, from: data) else { return }
-        await open(location)
+              var location = try? JSONDecoder().decode(VaultLocation.self, from: data) else { return }
+        // Remembered by path by an older build: by name from now on.
+        if case .path(let path) = location, let name = VaultFolders.localName(ofPath: path) { location = .local(name) }
+        await open(location, recent: location != Self.sample)
     }
+
+    /// The sample vault (never among the recent ones: the picker offers it).
+    static let sample = VaultLocation.local("Sample")
 
     /// Open the vault at `location` and remember it (for the next launch,
     /// and among the recent ones if `recent`).
@@ -134,6 +139,9 @@ public final class MobileVault {
     public func open(_ recent: RecentVault) async {
         error = nil
         await open(recent.location)
+        // Found elsewhere (a renewed bookmark, the app's folder moved by an
+        // install): the new entry stands for it.
+        if let root = vault?.root.path(percentEncoded: false), root != recent.path { recents.remove(recent.id) }
     }
 
     /// Off the recent list.
@@ -180,7 +188,7 @@ public final class MobileVault {
                 try? Data(text.utf8).write(to: root.appending(path: name))
             }
         }
-        await open(.local("Sample"), recent: false)
+        await open(Self.sample, recent: false)
     }
 
     /// Ask iCloud (or the folder's provider) for the vault's notes that are
