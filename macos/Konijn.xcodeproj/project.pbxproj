@@ -16,6 +16,8 @@
 		5AF100000000000000000020 /* Konijn.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Konijn.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5AF100000000000000000021 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5AF100000000000000000022 /* Konijn.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Konijn.entitlements; sourceTree = "<group>"; };
+		5AF200000000000000000021 /* KonijnMobile-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "KonijnMobile-Info.plist"; sourceTree = "<group>"; };
+		5AF200000000000000000022 /* KonijnMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KonijnMobile.entitlements; sourceTree = "<group>"; };
 		5AF200000000000000000020 /* Konijn.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Konijn.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -83,6 +85,8 @@
 			children = (
 				5AF100000000000000000021 /* Info.plist */,
 				5AF100000000000000000022 /* Konijn.entitlements */,
+				5AF200000000000000000021 /* KonijnMobile-Info.plist */,
+				5AF200000000000000000022 /* KonijnMobile.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -313,16 +317,17 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/KonijnMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 3YH3YL874B;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KonijnMobile-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Konijn;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UIFileSharingEnabled = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -347,16 +352,17 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/KonijnMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 3YH3YL874B;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KonijnMobile-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Konijn;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UIFileSharingEnabled = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

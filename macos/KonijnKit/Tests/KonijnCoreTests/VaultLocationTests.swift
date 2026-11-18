@@ -37,7 +37,15 @@ private func folder(_ name: String) throws -> URL {
 
 @Test func theICloudContainerNeedsICloud() {
     // Test runs have no iCloud entitlement, so the container is unavailable.
-    #expect(throws: VaultLocationError.iCloudUnavailable) { try VaultLocation.iCloudContainer.open() }
+    #expect(throws: VaultLocationError.iCloudUnavailable) { try VaultLocation.iCloud("Notes").open() }
+}
+
+@Test func theAppsOwnVaultsAreRememberedByName() throws {
+    // (The app's folder moves between installs; the name stays.)
+    for location in [VaultLocation.local("Sample"), .iCloud("Notes")] {
+        #expect(try JSONDecoder().decode(VaultLocation.self, from: JSONEncoder().encode(location)) == location)
+    }
+    #expect(throws: VaultLocationError.self) { try VaultLocation.local("konijn-no-such-vault-\(getpid())").open() }
 }
 
 /// Coordinated writes reach presenters of the folder (the Files app, a

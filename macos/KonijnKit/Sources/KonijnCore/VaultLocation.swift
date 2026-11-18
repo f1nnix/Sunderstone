@@ -3,9 +3,10 @@
 // macOS opens any folder by its path. iOS can't: a folder outside the app
 // comes from the Files picker (iCloud Drive, On My iPhone, a File Provider
 // such as OpenCloud) and is remembered as a bookmark, which survives renames
-// and relaunches and carries the permission to open it. The app's own
-// iCloud container ("Konijn" in iCloud Drive, a plain folder on a Mac too)
-// needs neither.
+// and relaunches and carries the permission to open it. The vaults the app
+// makes itself, in its own folder (On My iPhone ▸ Konijn) or its iCloud
+// container (iCloud Drive ▸ Konijn, a plain folder on a Mac too), are
+// remembered by name: those folders' paths change between installs.
 
 public import Foundation
 
@@ -14,8 +15,12 @@ public enum VaultLocation: Codable, Hashable, Sendable {
     case path(String)
     /// A folder picked in Files: its bookmark.
     case bookmark(Data)
-    /// The Documents folder of the app's own iCloud container.
-    case iCloudContainer
+    /// A vault (its folder's name) in the app's own folder, On My iPhone ▸
+    /// Konijn.
+    case local(String)
+    /// A vault (its folder's name) in the app's iCloud container, iCloud
+    /// Drive ▸ Konijn.
+    case iCloud(String)
 
     /// How to remember the folder at `url`: its path on macOS, a bookmark
     /// elsewhere (`url` comes from the Files picker, with access granted).
@@ -58,13 +63,11 @@ public enum VaultLocation: Codable, Hashable, Sendable {
                 if scoped { url.stopAccessingSecurityScopedResource() }
                 throw error
             }
-        case .iCloudContainer:
-            guard let container = FileManager.default.url(forUbiquityContainerIdentifier: nil) else {
-                throw VaultLocationError.iCloudUnavailable
-            }
-            let documents = container.appending(path: "Documents", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
-            return try VaultAccess(folder: documents, location: self, scoped: false)
+        case .local(let name):
+            return try VaultAccess(folder: VaultFolders.local.appending(path: name, directoryHint: .isDirectory), location: self, scoped: false)
+        case .iCloud(let name):
+            guard let documents = VaultFolders.iCloud() else { throw VaultLocationError.iCloudUnavailable }
+            return try VaultAccess(folder: documents.appending(path: name, directoryHint: .isDirectory), location: self, scoped: false)
         }
     }
 }

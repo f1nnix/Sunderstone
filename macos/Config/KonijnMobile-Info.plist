@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- On My iPhone ▸ Konijn in Files: the app's Documents folder, where its
+	     own vaults are. (Set here: INFOPLIST_KEY_UIFileSharingEnabled didn't
+	     reach the built Info.plist.) -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<!-- The iCloud container shows in iCloud Drive (on the Mac too) as "Konijn". -->
+	<key>NSUbiquitousContainers</key>
+	<dict>
+		<key>iCloud.app.konijn.Konijn</key>
+		<dict>
+			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
+			<true/>
+			<key>NSUbiquitousContainerName</key>
+			<string>Konijn</string>
+			<key>NSUbiquitousContainerSupportedFolderLevels</key>
+			<string>Any</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

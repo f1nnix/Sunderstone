@@ -22,7 +22,7 @@ struct MobileSettingsView: View {
                 if let vault = workspace.vault.vault {
                     Section {
                         LabeledContent("Name", value: vault.name)
-                        LabeledContent("Location", value: Self.place(of: vault.root))
+                        LabeledContent("Location", value: VaultFolders.place(of: vault.root))
                         Button("Show in Files", systemImage: "folder") { Self.showInFiles(vault.root) }
                         Button("Open Another Vault…", systemImage: "arrow.left.arrow.right") {
                             dismiss()
@@ -72,16 +72,6 @@ struct MobileSettingsView: View {
                 }
             }
         }
-    }
-
-    /// Where the vault's folder is, as Files names it.
-    static func place(of root: URL) -> String {
-        let path = root.resolvingSymlinksInPath().path(percentEncoded: false)
-        if path.contains("/Mobile Documents/") { return "iCloud Drive" }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .resolvingSymlinksInPath().path(percentEncoded: false)
-        if path.hasPrefix(documents) { return UIDevice.current.userInterfaceIdiom == .pad ? "On My iPad" : "On My iPhone" }
-        return "Files"
     }
 
     /// The Files app at the vault's folder.

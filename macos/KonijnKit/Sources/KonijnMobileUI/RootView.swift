@@ -1,5 +1,5 @@
 #if os(iOS)
-// The iOS app's window: the vault picker, or the vault's notes and the open
+// The iOS app's window: the vault picker (VaultPicker), or the vault's notes and the open
 // note in the Live Preview editor. The list searches (Quick Open by touch),
 // makes notes and folders, renames, shares and trashes them; the note's
 // title renames it and finds in it; Commands opens the palette.
@@ -42,47 +42,8 @@ public struct RootView: View {
         .onChange(of: phase) {
             guard phase == .active else { return }
             Task { await model.rescan() }
+            model.fetchMissing()
             workspace.becameActive()
-        }
-    }
-}
-
-struct VaultPicker: View {
-    let model: MobileVault
-    @State private var picking = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                Spacer()
-                Text("Konijn").font(.largeTitle.weight(.semibold)).fontDesign(.serif)
-                Text("Markdown notes in a folder of your own.")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    picking = true
-                } label: {
-                    Label("Open a Folder…", systemImage: "folder").frame(maxWidth: 320)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                Button {
-                    Task { await model.openSample() }
-                } label: {
-                    Text("Try the Sample Vault").frame(maxWidth: 320)
-                }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-                if let error = model.error {
-                    Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
-                }
-                Spacer().frame(height: 24)
-            }
-            .padding()
-            .disabled(model.opening)
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-                if case let .success(url) = result { Task { await model.open(folder: url) } }
-            }
         }
     }
 }
@@ -194,6 +155,11 @@ struct NotesView: View {
 
     var sidebar: some View {
         List(selection: $workspace.selection) {
+            if workspace.vault.downloading > 0 {
+                // A vault new to this device: iCloud is still sending notes.
+                Label("Downloading ^[\(workspace.vault.downloading) note](inflect: true)…", systemImage: "icloud.and.arrow.down")
+                    .foregroundStyle(.secondary)
+            }
             if query.isEmpty {
                 OutlineGroup(vault.tree, children: \.childrenIfFolder) { node in
                     if node.isFolder {
@@ -212,6 +178,19 @@ struct NotesView: View {
                         .tag(note.url)
                         .contextMenu { noteMenu(note.url) }
                         .swipeActions { trashButton(note.url) }
+                }
+            }
+        }
+        .overlay {
+            if !query.isEmpty, workspace.searchNotes(query).isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if query.isEmpty, vault.tree.isEmpty, workspace.vault.downloading == 0 {
+                ContentUnavailableView {
+                    Label("No Notes", systemImage: "doc.text")
+                } description: {
+                    Text("This vault is empty.")
+                } actions: {
+                    Button("New Note") { workspace.newNote(in: vault.root) }
                 }
             }
         }
