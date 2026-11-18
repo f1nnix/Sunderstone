@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NAME=${1:-iPhone 17 Pro}
-DERIVED=${LARCH_IOS_DERIVED_DATA:-build/ios-DerivedData}
+DERIVED=${KONIJN_IOS_DERIVED_DATA:-build/ios-DerivedData}
 mkdir -p build
 # The newest runtime's simulator of that name.
 UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -22,7 +22,7 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
 print(best[1] if best else "")
 ' "$NAME")
 [[ -n "$UDID" ]] || { echo "no simulator called $NAME"; exit 1; }
-if ! xcodebuild -project Larch.xcodeproj -scheme "Larch iOS" -destination "platform=iOS Simulator,id=$UDID" \
+if ! xcodebuild -project Konijn.xcodeproj -scheme "Konijn iOS" -destination "platform=iOS Simulator,id=$UDID" \
      -derivedDataPath "$DERIVED" build > build/ios-xcodebuild.log 2>&1; then
   grep -E "error:" build/ios-xcodebuild.log | sort -u || true
   echo "build failed (see macos/build/ios-xcodebuild.log)"
@@ -30,12 +30,12 @@ if ! xcodebuild -project Larch.xcodeproj -scheme "Larch iOS" -destination "platf
 fi
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b > /dev/null
-xcrun simctl install "$UDID" "$DERIVED/Build/Products/Debug-iphonesimulator/Larch.app"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/larch-ios-scenarios.XXXXXX")
+xcrun simctl install "$UDID" "$DERIVED/Build/Products/Debug-iphonesimulator/Konijn.app"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/konijn-ios-scenarios.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cp -R Tests/EditorVault "$WORK/"
 LOG="$WORK/ios.log"
-xcrun simctl launch --console --terminate-running-process "$UDID" md.larch.Larch \
+xcrun simctl launch --console --terminate-running-process "$UDID" app.konijn.Konijn \
   --script "$PWD/Tests/editor-scenarios.txt" --vault "$WORK/EditorVault" > "$LOG" 2>&1 || true
 grep -E -A2 '^FAIL' "$LOG" || true
 SUMMARY=$(grep -E '^SUMMARY' "$LOG" | tail -1 || true)

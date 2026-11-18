@@ -1,37 +1,37 @@
 #!/bin/zsh
-# Build Larch.app (Release) from the Swift sources into macos/build/Larch.app.
+# Build Konijn.app (Release) from the Swift sources into macos/build/Konijn.app.
 #
 # Signed with the first "Apple Development" identity when there is one, so
 # macOS remembers Reminders/Calendar access across rebuilds (an ad-hoc
-# signature changes with every build). LARCH_SIGN picks another identity;
+# signature changes with every build). KONIJN_SIGN picks another identity;
 # "-" forces ad-hoc. Without an identity, or if signing fails, the build is
-# signed ad-hoc and says why; LARCH_REQUIRE_SIGNATURE=1 makes that an error.
+# signed ad-hoc and says why; KONIJN_REQUIRE_SIGNATURE=1 makes that an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-DERIVED=${LARCH_DERIVED_DATA:-build/DerivedData}
+DERIVED=${KONIJN_DERIVED_DATA:-build/DerivedData}
 mkdir -p build
 LOG=build/xcodebuild.log
 # A failed build must not package the previous build's app.
-if ! xcodebuild -project Larch.xcodeproj -scheme Larch -configuration Release -derivedDataPath "$DERIVED" build >"$LOG" 2>&1; then
+if ! xcodebuild -project Konijn.xcodeproj -scheme Konijn -configuration Release -derivedDataPath "$DERIVED" build >"$LOG" 2>&1; then
   grep -E "error:" "$LOG" | sort -u || true
   echo "build failed (see macos/$LOG)"
   exit 1
 fi
 grep -E "BUILD" "$LOG" || true
-SRC="$DERIVED/Build/Products/Release/Larch.app"
+SRC="$DERIVED/Build/Products/Release/Konijn.app"
 [ -d "$SRC" ] || { echo "build failed: no $SRC"; exit 1; }
-APP=build/Larch.app
+APP=build/Konijn.app
 rm -rf "$APP"
 ditto "$SRC" "$APP"
-# Help ▸ Larch Help opens the README.
+# Help ▸ Konijn Help opens the README.
 cp ../README.md "$APP/Contents/Resources/README.md"
-IDENTITY=${LARCH_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}
+IDENTITY=${KONIJN_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}
 WHY=""
 if [[ "$IDENTITY" == "-" ]]; then
-  WHY="ad-hoc requested (LARCH_SIGN=-)"
+  WHY="ad-hoc requested (KONIJN_SIGN=-)"
 elif [[ -z "$IDENTITY" ]]; then
   WHY="no Apple Development identity in the keychains ($(security list-keychains | tr -d ' "' | tr '\n' ' '))"
-elif OUT=$(codesign --force --deep --options runtime --entitlements Config/Larch.entitlements --sign "$IDENTITY" "$APP" 2>&1); then
+elif OUT=$(codesign --force --deep --options runtime --entitlements Config/Konijn.entitlements --sign "$IDENTITY" "$APP" 2>&1); then
   echo "Signed with $IDENTITY"
 else
   WHY="signing with $IDENTITY failed: $OUT"
@@ -39,8 +39,8 @@ fi
 if [[ -n "$WHY" ]]; then
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
   echo "Signed ad-hoc: $WHY"
-  if [[ "${LARCH_REQUIRE_SIGNATURE:-0}" == 1 && "$IDENTITY" != "-" ]]; then
-    echo "error: LARCH_REQUIRE_SIGNATURE is set"
+  if [[ "${KONIJN_REQUIRE_SIGNATURE:-0}" == 1 && "$IDENTITY" != "-" ]]; then
+    echo "error: KONIJN_REQUIRE_SIGNATURE is set"
     exit 1
   fi
 fi

@@ -3,6 +3,6 @@ target/
 
 # Swift app builds
 macos/build/
-macos/LarchKit/.build/
+macos/KonijnKit/.build/
 xcuserdata/
-macos/LarchKit/.swiftpm/
+macos/KonijnKit/.swiftpm/

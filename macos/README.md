@@ -1,10 +1,11 @@
-# Larch for macOS (Swift)
+# Konijn for macOS (Swift)
 
-Larch, the native rewrite of the Rust app in the repository root (called
+Konijn, the native rewrite of the Rust app in the repository root (called
 Safire there): AppKit and TextKit, macOS 26 and later. It replaces that app
 feature for feature, in its file formats; on the first launch it takes over
-the old app's settings, keymap and Reminders links, and it still reads a
-vault's `.safire/` plugins and `safire://` links.
+the settings, keymap and Reminders links of the app under its older names
+(Larch, then Safire), and it still reads a vault's `.larch/` or `.safire/`
+plugins and `larch://` and `safire://` links.
 
 - `docs/architecture.md` — how it is built and where it deliberately differs.
 - `docs/spec-app.md`, `docs/spec-editor.md` — the Rust app's behaviour, the
@@ -13,26 +14,26 @@ vault's `.safire/` plugins and `safire://` links.
 ## Build
 
 ```sh
-script/bundle.sh            # Release build → macos/build/Larch.app (signed)
+script/bundle.sh            # Release build → macos/build/Konijn.app (signed)
 ```
 
-or open `Larch.xcodeproj` in Xcode. The iOS app is the scheme "Larch iOS"
+or open `Konijn.xcodeproj` in Xcode. The iOS app is the scheme "Konijn iOS"
 (run it on a simulator with ⌘R; `--open-sample` and `--open NOTE` as launch
 arguments open the sample vault and a note):
 
 ```sh
-xcodebuild -project Larch.xcodeproj -scheme "Larch iOS" -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath build/ios-DerivedData build
-xcrun simctl install booted build/ios-DerivedData/Build/Products/Debug-iphonesimulator/Larch.app
-xcrun simctl launch booted md.larch.Larch --open-sample
-``` All code is in the `LarchKit` package;
+xcodebuild -project Konijn.xcodeproj -scheme "Konijn iOS" -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath build/ios-DerivedData build
+xcrun simctl install booted build/ios-DerivedData/Build/Products/Debug-iphonesimulator/Konijn.app
+xcrun simctl launch booted app.konijn.Konijn --open-sample
+``` All code is in the `KonijnKit` package;
 the Xcode project only wraps it into the app.
 
 ## Test
 
 ```sh
-cd LarchKit && swift test          # unit tests of every module
-# the same on iOS (LarchUI and the editor's AppKit view build empty there):
-cd LarchKit && xcodebuild test -scheme LarchKit-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
+cd KonijnKit && swift test          # unit tests of every module
+# the same on iOS (KonijnUI and the editor's AppKit view build empty there):
+cd KonijnKit && xcodebuild test -scheme KonijnKit-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
 ```
 
 Editor behaviour with real key presses (the app runs from the default
@@ -40,13 +41,13 @@ settings and shortcuts, saves nothing and never touches Reminders or
 Calendar):
 
 ```sh
-Larch.app/Contents/MacOS/Larch Tests/EditorVault --open Scratch.md --light --script @Tests/editor-scenarios.txt
+Konijn.app/Contents/MacOS/Konijn Tests/EditorVault --open Scratch.md --light --script @Tests/editor-scenarios.txt
 ```
 
 The sidebar and the title, with real clicks (a fixture vault, a short window):
 
 ```sh
-Larch.app/Contents/MacOS/Larch Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
+Konijn.app/Contents/MacOS/Konijn Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 ```
 
 `script/ios-scenarios.sh [simulator]` builds the iOS app and runs the editor
@@ -58,7 +59,7 @@ The iOS app opens with `--open-sample` (the sample vault), `--open NOTE`
 (a note in it), `--edit` (the keyboard up) and `--sheet palette|quickOpen|customizeBar`,
 for checks and screenshots.
 
-`script/scenarios.sh [Larch.app]` runs both on copies of the fixture vaults
+`script/scenarios.sh [Konijn.app]` runs both on copies of the fixture vaults
 (scenarios edit notes) and fails if any scenario does; CI runs it
 (`.github/workflows/ci.yml`, on a self-hosted runner on a Mac: the
 scenarios need a GUI session).
@@ -72,18 +73,18 @@ Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`/`sbresize:`/`sbwidth:`, `clicktitle` and
 `titleexpect:`; for wide tables `swipe:` (a sideways trackpad scroll), `tablescroll:`,
 `tableoffset` and `tableexpect:`; for attachments `pastefile:` and `fileexpect:`; for the planner `plannerselect:`/`plannerdump`, and
-`setting:key=value` (one setting for the run). `LARCH_DEBUG_REMINDERS`
+`setting:key=value` (one setting for the run). `KONIJN_DEBUG_REMINDERS`
 (debug builds) gives the planner stand-in "other reminders".
 
 ## Modules
 
 | Module | What |
 | --- | --- |
-| LarchMarkdown | Obsidian Markdown model, Tasks format, properties |
-| LarchHighlight | code highlighting, TeX → Unicode |
-| LarchCore | vault, disk I/O, watcher, merge, settings, shortcuts |
-| LarchEditor | the TextKit 1 editor with Live Preview |
-| LarchSync | tasks ↔ Reminders, the task index |
-| LarchPlugins | JavaScript plugins (JavaScriptCore), Daily Notes |
-| LarchDataview | Dataview and DataviewJS |
-| LarchUI | windows, sidebar, palette, planner, settings, menus |
+| KonijnMarkdown | Obsidian Markdown model, Tasks format, properties |
+| KonijnHighlight | code highlighting, TeX → Unicode |
+| KonijnCore | vault, disk I/O, watcher, merge, settings, shortcuts |
+| KonijnEditor | the TextKit 1 editor with Live Preview |
+| KonijnSync | tasks ↔ Reminders, the task index |
+| KonijnPlugins | JavaScript plugins (JavaScriptCore), Daily Notes |
+| KonijnDataview | Dataview and DataviewJS |
+| KonijnUI | windows, sidebar, palette, planner, settings, menus |

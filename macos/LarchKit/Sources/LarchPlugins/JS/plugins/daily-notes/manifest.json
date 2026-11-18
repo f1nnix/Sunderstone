@@ -1,8 +1,0 @@
-{
-  "id": "daily-notes",
-  "name": "Daily Notes",
-  "version": "1.0.0",
-  "description": "A note for every day: today’s note from a template, and the one before or after the note you’re on.",
-  "author": "Larch",
-  "permissions": ["vault"]
-}

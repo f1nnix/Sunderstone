@@ -1,14 +1,14 @@
 #!/bin/zsh
-# Run the GUI scenarios (editor, sidebar) against a built Larch.app, on
+# Run the GUI scenarios (editor, sidebar) against a built Konijn.app, on
 # copies of the fixture vaults (scenarios edit notes). Exits 1 if any fails.
 #
-#   script/scenarios.sh [path/to/Larch.app]     (default build/Larch.app)
+#   script/scenarios.sh [path/to/Konijn.app]     (default build/Konijn.app)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-APP=${1:-build/Larch.app}
-BIN="$APP/Contents/MacOS/Larch"
+APP=${1:-build/Konijn.app}
+BIN="$APP/Contents/MacOS/Konijn"
 [[ -x "$BIN" ]] || { echo "no $BIN (run script/bundle.sh)"; exit 1; }
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/larch-scenarios.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/konijn-scenarios.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cp -R Tests/EditorVault Tests/SidebarVault "$WORK/"
 

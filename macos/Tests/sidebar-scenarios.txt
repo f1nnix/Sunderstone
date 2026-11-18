@@ -1,5 +1,5 @@
 # The sidebar with real clicks and keys. Run in a short window so it scrolls:
-#   Larch <macos/Tests/SidebarVault> --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
+#   Konijn <macos/Tests/SidebarVault> --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 # sbexpect: SELECTED|OPEN|EXPANDED FOLDERS|SCROLL Y ("-" for none; empty parts are not checked)
 # A note opened elsewhere is selected when its row exists (folders open), even off screen,
 # but the tree never scrolls or expands for it.

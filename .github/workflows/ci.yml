@@ -4,8 +4,8 @@
 # Mac's GUI scenarios with real key presses and clicks.
 #
 # Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
-# macOS, ARM64, larch): Xcode 27 is there, and the scenarios need a logged-in
-# GUI session. The scenarios open Larch windows while they run.
+# macOS, ARM64, konijn): Xcode 27 is there, and the scenarios need a logged-in
+# GUI session. The scenarios open Konijn windows while they run.
 #
 # The runner's LaunchAgent (~/Library/LaunchAgents/actions.runner.*.plist)
 # must not have SessionCreate: in a session of its own the login keychain is
@@ -28,13 +28,13 @@ concurrency:
 jobs:
   macos:
     name: tests (macOS, iOS), build, scenarios
-    runs-on: [self-hosted, macOS, ARM64, larch]
+    runs-on: [self-hosted, macOS, ARM64, konijn]
     timeout-minutes: 45
     defaults:
       run:
         working-directory: macos
     env:
-      # The scenarios must not hand larch:// links to this build.
+      # The scenarios must not hand konijn:// links to this build.
       LSREGISTER: /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     steps:
       - uses: actions/checkout@v7
@@ -43,32 +43,32 @@ jobs:
         run: xcodebuild -version
 
       - name: Unit tests (macOS)
-        working-directory: macos/LarchKit
+        working-directory: macos/KonijnKit
         run: swift test
 
       - name: Unit tests (iOS simulator)
-        working-directory: macos/LarchKit
+        working-directory: macos/KonijnKit
         run: >
-          xcodebuild test -scheme LarchKit-Package
+          xcodebuild test -scheme KonijnKit-Package
           -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
-          -derivedDataPath "$HOME/Library/Caches/larch-ci/ios-DerivedData"
+          -derivedDataPath "$HOME/Library/Caches/konijn-ci/ios-DerivedData"
 
       - name: The iOS app, editor scenarios on a simulator
         run: script/ios-scenarios.sh "iPhone 17 Pro"
         env:
-          LARCH_IOS_DERIVED_DATA: ${{ runner.temp }}/ios-app-DerivedData
+          KONIJN_IOS_DERIVED_DATA: ${{ runner.temp }}/ios-app-DerivedData
 
       - name: Build (Release)
         run: script/bundle.sh
         env:
-          LARCH_REQUIRE_SIGNATURE: "1"
+          KONIJN_REQUIRE_SIGNATURE: "1"
 
       - name: Scenarios (editor, sidebar)
-        run: script/scenarios.sh build/Larch.app
+        run: script/scenarios.sh build/Konijn.app
 
       - name: Forget this build in Launch Services
         if: always()
         run: |
-          for app in build/Larch.app build/DerivedData/Build/Products/Release/Larch.app; do
+          for app in build/Konijn.app build/DerivedData/Build/Products/Release/Konijn.app; do
             [ -d "$app" ] && "$LSREGISTER" -u "$app" || true
           done
