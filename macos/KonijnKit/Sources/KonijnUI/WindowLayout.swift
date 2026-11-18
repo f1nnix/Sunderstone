@@ -24,6 +24,10 @@ final class BackdropViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private var backdrop: NSView?
+    /// Show / Hide Sidebar, a plain icon right of the traffic lights, on
+    /// their middle line. It stays there while the sidebar slides, so a
+    /// second click undoes the first.
+    let sidebarButton = NSButton()
     /// Under the vibrancy fallback, the tint is a layer over it.
     private let tintLayer = CALayer()
 
@@ -56,7 +60,34 @@ final class BackdropViewController: NSViewController {
         split.view.frame = root.bounds
         split.view.autoresizingMask = [.width, .height]
         root.addSubview(split.view)
+        sidebarButton.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        sidebarButton.isBordered = false
+        sidebarButton.imagePosition = .imageOnly
+        sidebarButton.contentTintColor = .secondaryLabelColor
+        sidebarButton.setAccessibilityLabel("Sidebar")
+        root.addSubview(sidebarButton)
         view = root
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        placeSidebarButton()
+    }
+
+    /// Right of the zoom button, centred on its middle line (at the window's
+    /// edge in full screen, where the traffic lights are elsewhere).
+    func placeSidebarButton() {
+        let size: CGFloat = 28
+        var x: CGFloat = 12
+        var midY = view.bounds.height - CardMetrics.titleStrip / 2
+        if let zoom = view.window?.standardWindowButton(.zoomButton), zoom.window === view.window, !zoom.isHidden, let sv = zoom.superview {
+            let f = view.convert(sv.convert(zoom.frame, to: nil), from: nil)
+            x = f.maxX + 6
+            midY = f.midY
+        }
+        let frame = NSRect(x: x.rounded(), y: (midY - size / 2).rounded(), width: size, height: size)
+        if sidebarButton.frame != frame { sidebarButton.frame = frame }
     }
 
     override func viewDidAppear() {

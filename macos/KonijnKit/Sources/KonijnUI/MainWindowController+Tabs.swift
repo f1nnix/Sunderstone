@@ -263,10 +263,9 @@ extension MainWindowController {
     /// How far the traffic lights and the sidebar button reach from the
     /// window's left edge.
     func titlebarObstruction() -> CGFloat {
-        guard let window, let zoom = window.standardWindowButton(.zoomButton), zoom.window === window,
-              !zoom.isHidden, let superview = zoom.superview else { return 0 }
-        // The sidebar button sits right of the zoom button.
-        return superview.convert(zoom.frame, to: nil).maxX + 52
+        let button = backdrop.sidebarButton
+        guard button.superview != nil else { return 0 }
+        return button.convert(button.bounds, to: nil).maxX + 4
     }
 
     @objc func runTabMenuItem(_ sender: NSMenuItem) {

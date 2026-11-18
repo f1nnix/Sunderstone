@@ -10,14 +10,15 @@
 // assignments: no Auto Layout pass, no animation to wait for.
 
 import AppKit
+import KonijnDesign
 import KonijnEditor
 
 @MainActor
 final class NoteBar: NSView, NSTextFieldDelegate {
-    /// The title strip's height (the toolbar's, beside the traffic lights).
-    static let height: CGFloat = 52
-    /// As tall as the sidebar button beside the traffic lights.
-    static let tabHeight: CGFloat = 32
+    /// The title strip's height (a compact toolbar's): everything in it is
+    /// centred on the traffic lights' middle line.
+    static let height: CGFloat = CardMetrics.titleStrip
+    static let tabHeight: CGFloat = 28
     static let spacing: CGFloat = 6
     /// The card's inset from the bar's sides.
     static let margin: CGFloat = SurfaceView.margin

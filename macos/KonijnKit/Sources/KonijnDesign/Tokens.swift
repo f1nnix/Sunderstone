@@ -78,7 +78,8 @@ public enum CardMetrics {
     /// The window's corner radius where AppKit can't tell (macOS 26); the
     /// card's radius is concentric with it.
     public static let fallbackWindowRadius: CGFloat = 16
-    /// The note title's top, from the window's top (the Rust app's 52 pt,
-    /// level with the sidebar's first rows).
-    public static let titleTopInWindow: CGFloat = 52
+    /// The title strip's height: a compact toolbar's, with the traffic
+    /// lights on its middle line. The note's bar fills it, the card and the
+    /// sidebar's first row start under it.
+    public static let titleStrip: CGFloat = 40
 }

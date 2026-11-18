@@ -8,6 +8,7 @@
 
 public import AppKit
 public import KonijnCore
+import KonijnDesign
 
 /// An outline item (NSOutlineView needs reference identity).
 final class SidebarItem: NSObject {
@@ -343,9 +344,9 @@ enum SidebarMetrics {
     static let indent: CGFloat = 13
     static let chevron: CGFloat = 14
     static let gap: CGFloat = 1.5
-    /// The first row's top, from the window's top (under the title strip):
-    /// 48, less the 10 a source list adds above its first row.
-    static let top: CGFloat = 38
+    /// The first row's top, level with the card's, under the title strip
+    /// (less the 10 a source list adds above its first row).
+    static let top: CGFloat = CardMetrics.titleStrip - 10
     static let bottom: CGFloat = 10
 }
 

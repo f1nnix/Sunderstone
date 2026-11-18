@@ -86,7 +86,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
-        window.toolbarStyle = .unified
+        // Compact: a 40 pt strip, the traffic lights on its middle line.
+        window.toolbarStyle = .unifiedCompact
+        backdrop.sidebarButton.target = self
+        backdrop.sidebarButton.action = #selector(toggleVaultSidebar(_:))
+        backdrop.sidebarButton.toolTip = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
 
         AppServices.shared.onSettingsChanged.append { [weak self] new, old in
             if new.vaultColors != old.vaultColors { self?.applyVaultColor() }
@@ -113,29 +117,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
 
     // MARK: - Toolbar
 
-    static let sidebarItemID = NSToolbarItem.Identifier("app.konijn.sidebar")
-
+    /// The toolbar is empty: it only makes the title strip (the sidebar
+    /// button and the note's bar are the window's own views in it).
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarItemID, .flexibleSpace]
+        [.flexibleSpace]
     }
 
-    /// The sidebar button stays beside the traffic lights, also while the
-    /// sidebar slides under it, so a second click undoes the first.
     public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard id == Self.sidebarItemID else { return NSToolbarItem(itemIdentifier: id) }
-        let item = NSToolbarItem(itemIdentifier: id)
-        item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")
-        item.label = "Sidebar"
-        item.paletteLabel = "Sidebar"
-        item.isBordered = true
-        item.action = #selector(toggleVaultSidebar(_:))
-        item.target = self
-        item.toolTip = sidebarShown ? "Hide Sidebar" : "Show Sidebar"
-        return item
+        NSToolbarItem(itemIdentifier: id)
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarItemID, .flexibleSpace]
+        [.flexibleSpace]
     }
 
     /// The open vault's colour on the sidebar's glass (Settings ▸ Appearance).
@@ -156,7 +149,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     @objc func sidebarCollapsedChanged() {
         AppServices.shared.pluginsStateChanged()
         let visible = !(split.splitViewItems.first?.isCollapsed ?? false)
-        window?.toolbar?.items.first { $0.itemIdentifier == Self.sidebarItemID }?.toolTip = visible ? "Hide Sidebar" : "Show Sidebar"
+        backdrop.sidebarButton.toolTip = visible ? "Hide Sidebar" : "Show Sidebar"
         if state.sidebarVisible != visible {
             state.sidebarVisible = visible
             state.save()
