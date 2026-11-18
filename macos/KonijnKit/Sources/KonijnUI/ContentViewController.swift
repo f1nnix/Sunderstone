@@ -58,6 +58,9 @@ public final class ContentViewController: NSViewController {
             surface.topAnchor.constraint(equalTo: outer.topAnchor, constant: NoteBar.height),
             surface.bottomAnchor.constraint(equalTo: outer.bottomAnchor, constant: -m),
         ])
+        // The tabs' corners are the card's.
+        bar.tabRadius = surface.cornerRadius
+        surface.onRadiusChange = { [weak self] r in self?.bar.tabRadius = r }
         let root = stage
         addChild(editor)
         editor.view.frame = root.bounds

@@ -4,6 +4,7 @@
 // caret on a line, the keyboard.
 
 public import UIKit
+import KonijnDataview
 
 extension MobileEditorController {
     /// The note can't be edited (NoteSync found it read-only).
@@ -38,6 +39,15 @@ extension MobileEditorController {
         guard url != nil, !readOnly else { return false }
         let sel = mapSelection(selection, through: edits)
         return perform(.edit(edits, selection: sel, kind: .other))
+    }
+
+    /// A checkbox in a Dataview result: the task in its own note, through
+    /// the file (this note's edits saved first, the change merged back).
+    public func toggleDataviewTask(path: String, line: Int, raw: String) {
+        saveNow()
+        _ = try? DataviewService.shared.toggleTask(path: path, line: line, raw: raw)
+        syncWithDisk()
+        onToggledElsewhere?()
     }
 
     /// Replace the whole text as one undo step that keeps the caret nearby.

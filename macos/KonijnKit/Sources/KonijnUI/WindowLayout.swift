@@ -155,7 +155,12 @@ final class SurfaceView: NSView {
 
     let content = NSView()
     private let lift = CALayer()
-    private var radius = RadiusToken.concentric(CardMetrics.fallbackWindowRadius, inset: CardMetrics.margin)
+    private var radius = RadiusToken.concentric(CardMetrics.fallbackWindowRadius, inset: CardMetrics.margin) {
+        didSet { if radius != oldValue { onRadiusChange?(radius) } }
+    }
+    /// The card's corner radius, as it is now (the tabs over it take it).
+    var cornerRadius: CGFloat { radius }
+    var onRadiusChange: ((CGFloat) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)

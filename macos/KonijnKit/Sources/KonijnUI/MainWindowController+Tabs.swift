@@ -294,7 +294,7 @@ extension MainWindowController {
         selectTab((active + tabs.count - 1) % tabs.count)
     }
 
-    /// ⌘1–⌘8: that tab; ⌘9: the last.
+    /// ⌥⌘1–⌥⌘8: that tab; ⌥⌘9: the last.
     @objc public func selectTabNumber(_ sender: Any?) {
         guard let n = (sender as? NSMenuItem)?.tag, n > 0 else { return }
         selectTab(n == 9 ? tabs.count - 1 : n - 1)

@@ -371,7 +371,8 @@ public final class CommandRegistry {
         add("window.previous-tab", "Show Previous Tab", "Window", #selector((any AppActions).selectPreviousTab(_:)), ["cmd-shift-[", "ctrl-shift-tab"])
         add("window.next-tab", "Show Next Tab", "Window", #selector((any AppActions).selectNextTab(_:)), ["cmd-shift-]", "ctrl-tab"])
         for n in 1...9 {
-            add("window.tab-\(n)", n == 9 ? "Show Last Tab" : "Show Tab \(n)", "Window", #selector((any AppActions).selectTabNumber(_:)), ["cmd-\(n)"], tag: n, quiet: true)
+            // (⌘1–⌘6 are the headings.)
+            add("window.tab-\(n)", n == 9 ? "Show Last Tab" : "Show Tab \(n)", "Window", #selector((any AppActions).selectTabNumber(_:)), ["alt-cmd-\(n)"], tag: n, quiet: true)
         }
         add("window.bring-all-to-front", "Bring All to Front", "Window", #selector(NSApplication.arrangeInFront(_:)))
         add("help.konijn-help", "Konijn Help", "Help", #selector((any AppActions).showKonijnHelp(_:)))

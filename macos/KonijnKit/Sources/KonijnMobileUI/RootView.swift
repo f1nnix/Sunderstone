@@ -82,6 +82,9 @@ struct NotesView: View {
                                 .buttonStyle(.glassProminent)
                         }
                     }
+                    // On iPhone the note has the bar too (the list is
+                    // off screen); on iPad it is under the list beside it.
+                    if phone, !workspace.editing { bar(inNote: true) }
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
             } else {
@@ -161,17 +164,7 @@ struct NotesView: View {
                     .foregroundStyle(.secondary)
             }
             if query.isEmpty {
-                OutlineGroup(vault.tree, children: \.childrenIfFolder) { node in
-                    if node.isFolder {
-                        Label(node.name, systemImage: "folder")
-                            .contextMenu { folderMenu(node.url) }
-                    } else {
-                        Text(node.name)
-                            .tag(node.url)
-                            .contextMenu { noteMenu(node.url) }
-                            .swipeActions { trashButton(node.url) }
-                    }
-                }
+                tree(vault.tree)
             } else {
                 ForEach(workspace.searchNotes(query), id: \.url) { note in
                     NoteRow(note: note)
@@ -213,19 +206,69 @@ struct NotesView: View {
                     Label("More", systemImage: "ellipsis")
                 }
             }
-            bar
+            bar(inNote: false)
         }
         .refreshable { await workspace.vault.rescan() }
     }
 
     var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
+    /// The vault's tree. A folder opens and closes where it is, with a tap
+    /// on its row: it is never selected, so never opened as a note.
+    func tree(_ nodes: [VaultNode]) -> AnyView {
+        AnyView(ForEach(nodes) { node in
+            if node.isFolder {
+                DisclosureGroup(isExpanded: expanded(node.url)) {
+                    tree(node.children)
+                } label: {
+                    Label(node.name, systemImage: "folder")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture { withAnimation(.snappy) { toggle(node.url) } }
+                        .selectionDisabled()
+                        .contextMenu { folderMenu(node.url) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(workspace.expandedFolders.contains(node.url) ? "Closes the folder" : "Opens the folder")
+                }
+            } else {
+                Text(node.name)
+                    .tag(node.url)
+                    .contextMenu { noteMenu(node.url) }
+                    .swipeActions { trashButton(node.url) }
+            }
+        })
+    }
+
+    func expanded(_ url: URL) -> Binding<Bool> {
+        Binding {
+            workspace.expandedFolders.contains(url)
+        } set: { open in
+            if open { workspace.expandedFolders.insert(url) } else { workspace.expandedFolders.remove(url) }
+        }
+    }
+
+    func toggle(_ url: URL) {
+        if workspace.expandedFolders.contains(url) { workspace.expandedFolders.remove(url) } else { workspace.expandedFolders.insert(url) }
+    }
+
     /// The actions under the notes, the user's own (Customize Toolbar…).
     /// On iPhone the search is one of them, a button that opens the field
-    /// there; on iPad the field stays at the top of the list.
-    @ToolbarContentBuilder var bar: some ToolbarContent {
-        let actions = workspace.bar.shown(workspace.barActions(), id: \.id)
-        let search = phone ? actions.firstIndex { $0.id == "list.search" } : nil
+    /// there (in a note: back to the list, searching); on iPad the field
+    /// stays at the top of the list.
+    @ToolbarContentBuilder func bar(inNote: Bool) -> some ToolbarContent {
+        let actions = workspace.bar.shown(workspace.barActions(), id: \.id).map { a -> MobileWorkspace.PaletteCommand in
+            guard inNote, a.id == "list.search" else { return a }
+            var back = a
+            back.run = { [workspace] in
+                workspace.selection = nil
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    workspace.searching = true
+                }
+            }
+            return back
+        }
+        let search = phone && !inNote ? actions.firstIndex { $0.id == "list.search" } : nil
         let before = search.map { Array(actions[..<$0]) } ?? actions
         let after = search.map { Array(actions[($0 + 1)...]) } ?? []
         ToolbarItemGroup(placement: .bottomBar) {
@@ -239,9 +282,21 @@ struct NotesView: View {
         }
     }
 
+    /// A tap runs it; a long press offers to take it off, or to choose
+    /// what's there (a bar button's menu, as iOS's own have).
     func barButton(_ action: MobileWorkspace.PaletteCommand) -> some View {
-        Button(action.name, systemImage: action.icon ?? "bolt", action: action.run)
-            .disabled(!action.enabled)
+        Menu {
+            Button("Remove from Toolbar", systemImage: "minus.circle", role: .destructive) {
+                withAnimation { workspace.bar.remove(action.id) }
+            }
+            Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { workspace.show(.customizeBar) }
+        } label: {
+            Label(action.name, systemImage: action.icon ?? "bolt")
+        } primaryAction: {
+            if action.enabled { action.run() }
+        }
+        .foregroundStyle(action.enabled ? Color.primary : Color.secondary)
+        .accessibilityHint(action.enabled ? "" : "Not available now")
     }
 
     @ViewBuilder func noteMenu(_ url: URL) -> some View {
@@ -292,7 +347,6 @@ struct ToastView: View {
 }
 
 extension VaultNode {
-    var childrenIfFolder: [VaultNode]? { isFolder ? children : nil }
 }
 
 /// The open note in the Live Preview editor (KonijnEditor's UIKit editor).

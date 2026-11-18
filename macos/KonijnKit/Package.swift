@@ -44,7 +44,7 @@ let package = Package(
         // Settings rows both apps show (SwiftUI): appearance, editing, plugins' settings.
         .target(name: "KonijnSettingsUI", dependencies: ["KonijnCore", "KonijnEditor", "KonijnPlugins"], swiftSettings: strict),
         // The iOS app: vault picker, notes, the open note, plugins, settings (iOS).
-        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins", "KonijnSettingsUI"], swiftSettings: strict),
+        .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins", "KonijnDataview", "KonijnSettingsUI"], swiftSettings: strict),
         // Windows, sidebar, palette, planner, settings, menus (macOS).
         .target(name: "KonijnUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnSync", "KonijnPlugins", "KonijnDataview", "KonijnIntents", "KonijnDesign", "KonijnSettingsUI"], swiftSettings: strict),
         .testTarget(name: "KonijnMarkdownTests", dependencies: ["KonijnMarkdown"]),

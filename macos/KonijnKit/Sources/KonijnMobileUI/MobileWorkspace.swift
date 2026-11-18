@@ -9,6 +9,7 @@ public import Observation
 public import KonijnCore
 public import KonijnEditor
 import KonijnPlugins
+import KonijnDataview
 import UIKit
 
 @MainActor @Observable
@@ -17,6 +18,11 @@ public final class MobileWorkspace {
     /// The open note.
     public var selection: URL? {
         didSet {
+            // A folder is never the selection (the list opens it in place).
+            if let selection, (try? selection.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                self.selection = oldValue
+                return
+            }
             if let selection, !navigating { history.record(selection) }
             // Open in the editor at once, so a plugin that opened a note
             // finds it there (the view comes on screen a moment later).
@@ -67,6 +73,8 @@ public final class MobileWorkspace {
     /// show them).
     var pluginCommands: [PluginCommand] = []
     /// A plugin's notice, shown over the notes for a while.
+    /// The list's open folders.
+    public var expandedFolders: Set<URL> = []
     public internal(set) var toast: String?
     @ObservationIgnored var toastTask: Task<Void, Never>?
     /// What a plugin is asking: a choice from a list (the `pick` sheet), a
@@ -82,10 +90,18 @@ public final class MobileWorkspace {
         editor.onSaved = { [weak self] in
             self?.plugins?.noteSaved()
             self?.plugins?.vaultChanged()
+            DataviewService.shared.vaultChanged()
+        }
+        editor.onToggledElsewhere = { [weak self] in
+            DataviewService.shared.vaultChanged()
+            Task { await self?.vault.rescan() }
         }
         editor.onAppearanceChanged = { [weak self] in self?.plugins?.appearanceChanged() }
         vault.onOpen = { [weak self] root in self?.vaultOpened(root) }
-        vault.onRescan = { [weak self] in self?.plugins?.vaultChanged() }
+        vault.onRescan = { [weak self] in
+            self?.plugins?.vaultChanged()
+            DataviewService.shared.vaultChanged()
+        }
     }
 
     // MARK: Notes
@@ -195,7 +211,8 @@ public final class MobileWorkspace {
         return PaletteCommand(id: id, name: s.name, category: s.category, shortcut: key, icon: s.icon, enabled: enabled, run: run)
     }
 
-    /// The app's own commands, available now or not.
+    /// The app's own commands, available now or not: the ones both
+    /// platforms have, and iOS's (the sheets the ⋯ menu opens).
     func appPaletteCommands() -> [PaletteCommand] {
         let note = selection
         return [
@@ -207,8 +224,48 @@ public final class MobileWorkspace {
             appCommand("edit.find", enabled: note != nil) { [weak self] in self?.editor.showFind() },
             appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
             appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
-        ].compactMap { $0 }
+        ].compactMap { $0 } + [
+            PaletteCommand(id: "app.settings", name: "Settings…", category: "App", icon: "gearshape") { [weak self] in
+                self?.show(.settings)
+            },
+            PaletteCommand(id: "view.customize-toolbar", name: "Customize Toolbar…", category: "View", icon: "slider.horizontal.3") { [weak self] in
+                self?.show(.customizeBar)
+            },
+            PaletteCommand(id: "file.other-vault", name: "Other Vault…", category: "File", icon: "folder") { [weak self] in
+                self?.selection = nil
+                self?.vault.close()
+            },
+        ]
     }
+
+    /// The editor's commands, for the open note (the palette offers them
+    /// when it was opened from the note; the bar, when a note shows).
+    func editorPaletteCommands(withIcons: Bool) -> [PaletteCommand] {
+        let inTable = selection != nil && editor.model.inTable
+        return EditorCommands.all.filter { !$0.inTable || inTable }.map { c in
+            PaletteCommand(id: c.id, name: c.name, category: c.category, shortcut: editor.shortcut(c.id),
+                           icon: withIcons ? Self.editorIcons[c.id] ?? "textformat" : nil, enabled: selection != nil) { [weak self] in
+                self?.editor.textView?.becomeFirstResponder()
+                self?.editor.run(c.id)
+            }
+        }
+    }
+
+    /// The editor's commands as buttons.
+    static let editorIcons: [String: String] = {
+        var icons = [
+            "edit.move-line-up": "arrow.up.to.line", "edit.move-line-down": "arrow.down.to.line",
+            "edit.duplicate-line": "plus.square.on.square", "edit.delete-line": "delete.left",
+            "format.bold": "bold", "format.italic": "italic", "format.strikethrough": "strikethrough",
+            "format.highlight": "highlighter", "format.code": "chevron.left.forwardslash.chevron.right",
+            "format.link": "link", "format.toggle-task": "checklist", "format.list": "list.bullet",
+            "format.insert-table": "tablecells", "format.body": "text.alignleft",
+            "table.add-row": "rectangle.split.1x2", "table.delete-row": "minus.rectangle",
+            "table.add-column": "rectangle.split.2x1", "table.delete-column": "minus.rectangle",
+        ]
+        for n in 1...6 { icons["format.heading-\(n)"] = "\(n).square" }
+        return icons
+    }()
 
     /// What the palette offers now: the app's commands, the plugins', and
     /// the editor's when it was opened from the note.
@@ -216,39 +273,31 @@ public final class MobileWorkspace {
         let note = selection
         var out = appPaletteCommands().filter(\.enabled)
         out += pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .palette) }.filter(\.enabled)
-        if note != nil, paletteFromEditor {
-            let inTable = editor.model.inTable
-            for c in EditorCommands.all where !c.inTable || inTable {
-                out.append(PaletteCommand(id: c.id, name: c.name, category: c.category, shortcut: editor.shortcut(c.id)) { [weak self] in
-                    self?.editor.textView?.becomeFirstResponder()
-                    self?.editor.run(c.id)
-                })
-            }
-        }
+        if note != nil, paletteFromEditor { out += editorPaletteCommands(withIcons: false) }
         return out
     }
 
     // MARK: The bar under the notes
 
-    /// Everything the bar can hold, available now or not: the app's
-    /// commands and the plugins' that don't need a note. (Commands about
-    /// the open note stay with the note: its title menu, the palette.) New
-    /// notes and folders from here go in the vault's root.
+    /// Everything the bar can hold, available now or not: Search, and
+    /// every command the palette has (the app's, the plugins', the
+    /// editor's, which act on the note that shows). New notes and folders
+    /// from here go in the vault's root.
     public func barActions() -> [PaletteCommand] {
         let root = vault.vault?.root
         let search = PaletteCommand(id: "list.search", name: "Search", category: "List", icon: "magnifyingglass") { [weak self] in
             self?.searching = true
         }
-        return [search] + [
-            appCommand("file.new-note") { [weak self] in self?.newNote(in: root) },
-            appCommand("file.new-folder") { [weak self] in self?.newFolder(in: root) },
-            appCommand("file.open-note") { [weak self] in self?.showQuickOpen() },
-            appCommand("file.command-palette") { [weak self] in self?.showPalette() },
-            appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
-            appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
-        ].compactMap { $0 } + pluginCommands.filter { !$0.hidden && [.always, .vault].contains($0.when) }.map {
-            pluginPaletteCommand($0, source: .menu)
+        let palette = appCommand("file.command-palette") { [weak self] in self?.showPalette() }
+        let app = appPaletteCommands().map { c -> PaletteCommand in
+            switch c.id {
+            case "file.new-note": var n = c; n.run = { [weak self] in self?.newNote(in: root) }; return n
+            case "file.new-folder": var n = c; n.run = { [weak self] in self?.newFolder(in: root) }; return n
+            default: return c
+            }
         }
+        let plugins = pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .menu) }
+        return [search] + [palette].compactMap { $0 } + app + plugins + editorPaletteCommands(withIcons: true)
     }
 
     func rankedCommands(_ query: String) -> [PaletteCommand] {
@@ -270,6 +319,11 @@ public final class MobileWorkspace {
     }
 
     /// Show `kind` once the sheet that is up has gone.
+    /// Show `kind` now, or once the sheet that is up has gone.
+    func show(_ kind: Sheet) {
+        if sheet == nil { sheet = kind } else { replaceSheet(with: kind) }
+    }
+
     func replaceSheet(with kind: Sheet) {
         let next = afterSheet
         afterSheet = { [weak self] in

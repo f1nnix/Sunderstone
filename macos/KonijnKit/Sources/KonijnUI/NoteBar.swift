@@ -1,8 +1,8 @@
 #if os(macOS)
 // The bar over the note, in the window's title strip (docs/spec-app.md
 // §2.1). One note open: its name, centred over the card; a click on it
-// renames the note. Two or more: a tab each, glass capsules from the card's
-// left edge; a click shows that note at once (every tab keeps its own
+// renames the note. Two or more: a tab each, glass with the card's corners,
+// from the card's left edge; a click shows that note at once (every tab keeps its own
 // editor), × or a middle click closes it, a double click renames it. With
 // the planner showing, the tabs stay and none is chosen.
 //
@@ -39,6 +39,10 @@ final class NoteBar: NSView, NSTextFieldDelegate {
     /// How far right of the window's left edge the traffic lights and the
     /// sidebar button reach (the bar keeps clear of them).
     var obstruction: (() -> CGFloat)?
+    /// The tabs' corner radius: the card's under them.
+    var tabRadius: CGFloat = 10 {
+        didSet { for t in tabViews { t.glass.cornerRadius = tabRadius } }
+    }
 
     /// The name, editable: the title, or over the chosen tab while it is
     /// renamed.
@@ -102,6 +106,7 @@ final class NoteBar: NSView, NSTextFieldDelegate {
         while tabViews.count < names.count {
             let t = NoteTabView()
             t.bar = self
+            t.glass.cornerRadius = tabRadius
             addSubview(t, positioned: .below, relativeTo: titleField)
             tabViews.append(t)
         }
@@ -257,7 +262,7 @@ final class NoteBar: NSView, NSTextFieldDelegate {
     fileprivate func tabMenu(_ tab: NoteTabView) -> NSMenu? { menuForTab?(tab.index) }
 }
 
-/// A tab: a glass capsule with the note's name, × on hover.
+/// A tab: glass with the card's corners, the note's name, × on hover.
 @MainActor
 final class NoteTabView: NSView {
     static let minWidth: CGFloat = 96
@@ -297,7 +302,6 @@ final class NoteTabView: NSView {
 
     init() {
         super.init(frame: .zero)
-        glass.cornerRadius = NoteBar.tabHeight / 2
         glass.frame = bounds
         glass.autoresizingMask = [.width, .height]
         addSubview(glass)

@@ -11,6 +11,7 @@
 public import UIKit
 public import KonijnCore
 public import KonijnMarkdown
+import KonijnDataview
 
 @MainActor
 public final class MobileEditorController: UIViewController, UITextViewDelegate, UIGestureRecognizerDelegate,
@@ -53,6 +54,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public var onStateChanged: (() -> Void)?
     /// The open note was saved.
     public var onSaved: (() -> Void)?
+    /// A task in another note changed from here (a Dataview checkbox).
+    public var onToggledElsewhere: (() -> Void)?
     /// Light ↔ dark.
     public var onAppearanceChanged: (() -> Void)?
     /// The keyboard was asked for before the note was on screen.
@@ -110,6 +113,13 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willResignActiveNotification] {
             center.addObserver(self, selector: #selector(leavingForeground), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(dataviewChanged), name: DataviewService.outputDidChange, object: nil)
+    }
+
+    /// The Dataview blocks' results changed (the vault did): redraw them.
+    @objc func dataviewChanged() {
+        guard url != nil else { return }
+        session.restyleDataview()
     }
 
     /// The app is going to the background (or another app is coming over it).
@@ -184,21 +194,40 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         completion.close()
         session.folded.removeAll()
         session.layout.tableOffsets.removeAll()
-        guard let url, let file = try? Disk.readNote(url) else {
+        // (A folder is not a note: nothing opens.)
+        let isFolder = url.map { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true } ?? false
+        guard let url, !isFolder, let file = try? Disk.readNote(url) else {
             sync = nil
-            session.replaceAll("")
+            swapText("", caret: 0)
             return
         }
         let s = NoteSync(url: url, file: file)
         s.host = self
         sync = s
-        let at = session.replaceAll(file.text, caret: nil)
-        textView.selectedRange = NSRange(location: at, length: 0)
+        swapText(file.text, caret: nil)
         session.restyleForSelection(force: true)
         textView.undoManager?.removeAllActions()
         version += 1
         savedVersion = version
         onStateChanged?()
+    }
+
+    /// Swap the whole text, the caret at `caret` (nil: after the
+    /// properties). The keyboard is told, and the selection never points
+    /// past the end meanwhile: UIKit asks for the selected text from its own
+    /// queue (candidates, dictation) and throws on a range that is gone.
+    @discardableResult
+    func swapText(_ text: String, caret: Int?) -> Int {
+        let input = textView.inputDelegate
+        input?.selectionWillChange(textView)
+        input?.textWillChange(textView)
+        textView.unmarkText()
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        let at = session.replaceAll(text, caret: caret)
+        textView.selectedRange = NSRange(location: at, length: 0)
+        input?.textDidChange(textView)
+        input?.selectionDidChange(textView)
+        return at
     }
 
     func scheduleSave() {
@@ -262,7 +291,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     /// Tests: replace the note's text (no undo, unsaved) and set the selection.
     public func loadForTest(_ text: String, selection: NSRange) {
         loadViewIfNeeded()
-        session.replaceAll(text, caret: selection.location)
+        swapText(text, caret: selection.location)
         textView.selectedRange = selection
         textView.undoManager?.removeAllActions()
         session.restyleForSelection(force: true)
@@ -441,7 +470,9 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             perform(.edit([TextEdit(r, v)], selection: Selection(sel.location, NSMaxRange(sel)), kind: .other))
         case let .hit(.dataview(.link(kind))):
             onOpenLink?(kind)
-        case .hit(.dataview(.toggleTask)), .hit(.caret):
+        case let .hit(.dataview(.toggleTask(path, line, raw))):
+            toggleDataviewTask(path: path, line: line, raw: raw)
+        case .hit(.caret):
             break
         }
     }

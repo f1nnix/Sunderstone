@@ -8,6 +8,7 @@ import UIKit
 import KonijnCore
 import KonijnEditor
 import KonijnPlugins
+import KonijnDataview
 
 /// Resumes a waiting plugin once, whichever way the question ends.
 @MainActor
@@ -55,6 +56,9 @@ extension MobileWorkspace {
     func vaultOpened(_ root: URL?) {
         if plugins == nil, root != nil, RootView.argument("--script") == nil { startPlugins() }
         plugins?.setVault(root)
+        // Dataview blocks query this vault.
+        DataviewService.shared.setVault(root)
+        expandedFolders = []
     }
 
     private func startPlugins() {
