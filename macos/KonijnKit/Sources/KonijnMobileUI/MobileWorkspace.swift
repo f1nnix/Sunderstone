@@ -300,6 +300,14 @@ public final class MobileWorkspace {
         return [search] + [palette].compactMap { $0 } + app + plugins + editorPaletteCommands(withIcons: true)
     }
 
+    /// What Shortcuts can run (Run Command): every command the palette
+    /// has, whether it can run now or not.
+    func intentCommands() -> [PaletteCommand] {
+        let plugins = pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .api) }
+        return appPaletteCommands() + [appCommand("file.command-palette") { [weak self] in self?.showPalette() }].compactMap { $0 }
+            + plugins + editorPaletteCommands(withIcons: false)
+    }
+
     func rankedCommands(_ query: String) -> [PaletteCommand] {
         rankCommands(paletteCommands(), query: query, recent: recent, id: \.id, name: \.name, title: \.title)
     }

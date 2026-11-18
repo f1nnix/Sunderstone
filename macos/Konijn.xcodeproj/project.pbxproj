@@ -10,6 +10,7 @@
 		5AF100000000000000000010 /* KonijnUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF100000000000000000011 /* KonijnUI */; };
 		5AF1000000000000000000A0 /* KonijnIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF1000000000000000000A1 /* KonijnIntents */; };
 		5AF200000000000000000010 /* KonijnMobileUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF200000000000000000011 /* KonijnMobileUI */; };
+		5AF2000000000000000000A0 /* KonijnIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 5AF2000000000000000000A1 /* KonijnIntents */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +55,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5AF200000000000000000010 /* KonijnMobileUI in Frameworks */,
+				5AF2000000000000000000A0 /* KonijnIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -138,6 +140,7 @@
 			name = "Konijn iOS";
 			packageProductDependencies = (
 				5AF200000000000000000011 /* KonijnMobileUI */,
+				5AF2000000000000000000A1 /* KonijnIntents */,
 			);
 			productName = Konijn;
 			productReference = 5AF200000000000000000020 /* Konijn.app */;
@@ -434,6 +437,10 @@
 		5AF200000000000000000011 /* KonijnMobileUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KonijnMobileUI;
+		};
+		5AF2000000000000000000A1 /* KonijnIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KonijnIntents;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

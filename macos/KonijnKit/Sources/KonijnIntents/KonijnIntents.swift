@@ -1,7 +1,6 @@
-// Konijn's actions for Shortcuts, Spotlight and Siri (docs/intents-plan.md).
-// PROTOTYPE (branch intents-prototype): three intents to learn how App Intents
-// from a package behave on macOS 26: whether they show up, how a cold launch
-// for an intent goes, and what a background intent does to the app.
+// Konijn's actions for Shortcuts, Spotlight and Siri (docs/intents-plan.md),
+// on the Mac and on iOS: Run Command (any command the palette has), Open
+// Today's Note, Get Current Vault.
 //
 // The intents run in the app's process. The app sets `KonijnIntents.host`
 // at launch; an intent waits for it (and for the vault) before it acts.
@@ -10,7 +9,8 @@ public import AppIntents
 import Darwin
 import os
 
-/// What the intents need from the app (KonijnUI implements it on macOS).
+/// What the intents need from the app (KonijnUI implements it on macOS,
+/// KonijnMobileUI on iOS).
 @MainActor
 public protocol KonijnIntentHost: AnyObject {
     /// Wait (up to a few seconds) until a vault is open and, if given, the

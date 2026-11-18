@@ -1,6 +1,6 @@
 #if os(macOS)
 // The app's side of the App Intents (KonijnIntents): readiness, the command
-// list, running a command. PROTOTYPE (branch intents-prototype).
+// list, running a command.
 
 import AppKit
 import KonijnIntents
