@@ -8,12 +8,15 @@ public struct CommandSpec: Sendable {
     public var name: String
     public var category: String
     public var defaults: [String]
+    /// Its SF Symbol, for buttons (iOS's toolbar).
+    public var icon: String?
 
-    public init(_ id: String, _ name: String, _ category: String, _ defaults: [String] = []) {
+    public init(_ id: String, _ name: String, _ category: String, _ defaults: [String] = [], icon: String? = nil) {
         self.id = id
         self.name = name
         self.category = category
         self.defaults = defaults
+        self.icon = icon
     }
 
     /// "File: New Note", as the palette lists it.
@@ -22,15 +25,15 @@ public struct CommandSpec: Sendable {
 
 public enum AppCommands {
     public static let all: [CommandSpec] = [
-        CommandSpec("file.new-note", "New Note", "File", ["cmd-n"]),
-        CommandSpec("file.new-folder", "New Folder", "File", ["cmd-shift-n"]),
-        CommandSpec("file.open-note", "Open Note…", "File", ["cmd-o"]),
-        CommandSpec("file.command-palette", "Command Palette…", "File", ["cmd-p", "cmd-shift-p"]),
-        CommandSpec("file.rename", "Rename…", "File", ["f2"]),
-        CommandSpec("file.move-to-trash", "Move to Trash", "File"),
-        CommandSpec("edit.find", "Find…", "Edit", ["cmd-f"]),
-        CommandSpec("go.back", "Back", "Go", ["cmd-["]),
-        CommandSpec("go.forward", "Forward", "Go", ["cmd-]"]),
+        CommandSpec("file.new-note", "New Note", "File", ["cmd-n"], icon: "square.and.pencil"),
+        CommandSpec("file.new-folder", "New Folder", "File", ["cmd-shift-n"], icon: "folder.badge.plus"),
+        CommandSpec("file.open-note", "Open Note…", "File", ["cmd-o"], icon: "doc.text.magnifyingglass"),
+        CommandSpec("file.command-palette", "Command Palette…", "File", ["cmd-p", "cmd-shift-p"], icon: "command"),
+        CommandSpec("file.rename", "Rename…", "File", ["f2"], icon: "pencil"),
+        CommandSpec("file.move-to-trash", "Move to Trash", "File", icon: "trash"),
+        CommandSpec("edit.find", "Find…", "Edit", ["cmd-f"], icon: "text.magnifyingglass"),
+        CommandSpec("go.back", "Back", "Go", ["cmd-["], icon: "chevron.backward"),
+        CommandSpec("go.forward", "Forward", "Go", ["cmd-]"], icon: "chevron.forward"),
     ]
 
     public static func spec(_ id: String) -> CommandSpec? { all.first { $0.id == id } }

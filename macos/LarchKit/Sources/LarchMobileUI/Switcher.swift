@@ -28,7 +28,7 @@ struct SwitcherSheet: View {
                         }
                     }
                     if notes.isEmpty { Text(query.isEmpty ? "No Notes" : "No Matches").foregroundStyle(.secondary) }
-                case .palette:
+                case .palette, .customizeBar:
                     let commands = workspace.rankedCommands(query)
                     ForEach(commands) { c in
                         Button { workspace.run(c) } label: { CommandRow(command: c) }
@@ -64,7 +64,7 @@ struct SwitcherSheet: View {
             guard let note = workspace.searchNotes(query, limit: 1).first else { return }
             workspace.sheet = nil
             workspace.open(note.url)
-        case .palette:
+        case .palette, .customizeBar:
             if let c = workspace.rankedCommands(query).first { workspace.run(c) }
         }
     }

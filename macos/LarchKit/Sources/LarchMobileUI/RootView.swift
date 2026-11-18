@@ -86,7 +86,6 @@ struct NotesView: View {
     @Bindable var workspace: MobileWorkspace
     let vault: Vault
     @State private var query = ""
-    @State private var searching = false
     @State private var newName = ""
 
     var editor: MobileEditorController { workspace.editor }
@@ -123,7 +122,10 @@ struct NotesView: View {
             }
         }
         .sheet(item: $workspace.sheet, onDismiss: workspace.sheetDismissed) { kind in
-            SwitcherSheet(workspace: workspace, kind: kind).id(kind)
+            switch kind {
+            case .customizeBar: BarEditor(workspace: workspace)
+            default: SwitcherSheet(workspace: workspace, kind: kind).id(kind)
+            }
         }
         .alert("Rename", isPresented: Binding { workspace.renaming != nil } set: { if !$0 { workspace.renaming = nil } }) {
             TextField("Name", text: $newName)
@@ -132,7 +134,7 @@ struct NotesView: View {
         }
         // A note opened from the search ends it (an open search would keep
         // sheets such as the palette from showing).
-        .onChange(of: workspace.selection) { if workspace.selection != nil { searching = false } }
+        .onChange(of: workspace.selection) { if workspace.selection != nil { workspace.searching = false } }
         .onChange(of: workspace.renaming) { newName = workspace.renaming?.deletingPathExtension().lastPathComponent ?? "" }
         .alert(workspace.vault.notice?.title ?? "", isPresented: Binding { workspace.vault.notice != nil } set: { if !$0 { workspace.vault.notice = nil } }) {
             Button("OK") {}
@@ -180,8 +182,9 @@ struct NotesView: View {
                 }
             }
         }
-        .searchable(text: $query, isPresented: $searching,
-                    placement: UIDevice.current.userInterfaceIdiom == .phone ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: "Notes")
+        .searchable(text: $query, isPresented: $workspace.searching,
+                    placement: phone ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: "Notes")
+        .searchToolbarBehavior(.minimize)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .navigationTitle(vault.name)
@@ -190,23 +193,42 @@ struct NotesView: View {
                 Menu {
                     Button("New Folder", systemImage: "folder.badge.plus") { workspace.newFolder(in: vault.root) }
                     Button("Commands", systemImage: "command") { workspace.showPalette() }
+                    Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { workspace.sheet = .customizeBar }
                     Divider()
                     Button("Other Vault…", systemImage: "folder") { workspace.selection = nil; workspace.vault.close() }
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
             }
-            // On iPhone the search sits by New Note at the bottom, as in Notes;
-            // on iPad it stays at the top of the list.
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button("New Note", systemImage: "square.and.pencil") { workspace.newNote() }
-            }
+            bar
         }
         .refreshable { await workspace.vault.rescan() }
+    }
+
+    var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// The actions under the notes, the user's own (Customize Toolbar…).
+    /// On iPhone the search is one of them, a button that opens the field
+    /// there; on iPad the field stays at the top of the list.
+    @ToolbarContentBuilder var bar: some ToolbarContent {
+        let actions = workspace.bar.shown(workspace.barActions(), id: \.id)
+        let search = phone ? actions.firstIndex { $0.id == "list.search" } : nil
+        let before = search.map { Array(actions[..<$0]) } ?? actions
+        let after = search.map { Array(actions[($0 + 1)...]) } ?? []
+        ToolbarItemGroup(placement: .bottomBar) {
+            ForEach(before) { barButton($0) }
+        }
+        if search != nil {
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+        }
+        ToolbarItemGroup(placement: .bottomBar) {
+            ForEach(after) { barButton($0) }
+        }
+    }
+
+    func barButton(_ action: MobileWorkspace.PaletteCommand) -> some View {
+        Button(action.name, systemImage: action.icon ?? "bolt", action: action.run)
+            .disabled(!action.enabled)
     }
 
     @ViewBuilder func noteMenu(_ url: URL) -> some View {

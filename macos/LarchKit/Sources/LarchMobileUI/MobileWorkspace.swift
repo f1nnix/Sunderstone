@@ -23,10 +23,16 @@ public final class MobileWorkspace {
     public internal(set) var editing = false
 
     public enum Sheet: String, Identifiable {
-        case palette, quickOpen
+        case palette, quickOpen, customizeBar
         public var id: String { rawValue }
     }
     public var sheet: Sheet?
+    /// The list's search is open.
+    public var searching = false
+    /// The bar under the notes (kept per device).
+    public var bar = ActionBar.load() {
+        didSet { bar.save() }
+    }
     /// A note or folder being renamed from a list or the palette.
     public var renaming: URL?
     /// Commands run lately, most recent first (the palette shows them first).
@@ -132,27 +138,31 @@ public final class MobileWorkspace {
         public var name: String
         public var category: String
         public var shortcut: String?
+        public var icon: String?
+        public var enabled = true
         var run: () -> Void
         public var title: String { "\(category): \(name)" }
     }
 
+    func appCommand(_ id: String, enabled: Bool = true, _ run: @escaping () -> Void) -> PaletteCommand? {
+        guard let s = AppCommands.spec(id) else { return nil }
+        let key = s.defaults.first.flatMap { KeyStroke(parsing: $0)?.display }
+        return PaletteCommand(id: id, name: s.name, category: s.category, shortcut: key, icon: s.icon, enabled: enabled, run: run)
+    }
+
     /// What the palette offers now.
     func paletteCommands() -> [PaletteCommand] {
-        var out: [PaletteCommand] = []
         let note = selection
-        func app(_ id: String, when: Bool = true, _ run: @escaping () -> Void) {
-            guard when, let s = AppCommands.spec(id) else { return }
-            let key = s.defaults.first.flatMap { KeyStroke(parsing: $0)?.display }
-            out.append(PaletteCommand(id: id, name: s.name, category: s.category, shortcut: key, run: run))
-        }
-        app("file.new-note") { [weak self] in self?.newNote() }
-        app("file.new-folder") { [weak self] in self?.newFolder() }
-        app("file.open-note") { [weak self] in self?.showQuickOpen() }
-        app("file.rename", when: note != nil) { [weak self] in self?.renaming = note }
-        app("file.move-to-trash", when: note != nil) { [weak self] in if let note { self?.trash(note) } }
-        app("edit.find", when: note != nil) { [weak self] in self?.editor.showFind() }
-        app("go.back", when: canGoBack) { [weak self] in self?.goBack() }
-        app("go.forward", when: canGoForward) { [weak self] in self?.goForward() }
+        var out: [PaletteCommand] = [
+            appCommand("file.new-note") { [weak self] in self?.newNote() },
+            appCommand("file.new-folder") { [weak self] in self?.newFolder() },
+            appCommand("file.open-note") { [weak self] in self?.showQuickOpen() },
+            appCommand("file.rename", enabled: note != nil) { [weak self] in self?.renaming = note },
+            appCommand("file.move-to-trash", enabled: note != nil) { [weak self] in if let note { self?.trash(note) } },
+            appCommand("edit.find", enabled: note != nil) { [weak self] in self?.editor.showFind() },
+            appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
+            appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
+        ].compactMap { $0 }.filter(\.enabled)
         if note != nil, paletteFromEditor {
             let inTable = editor.model.inTable
             for c in EditorCommands.all where !c.inTable || inTable {
@@ -163,6 +173,26 @@ public final class MobileWorkspace {
             }
         }
         return out
+    }
+
+    // MARK: The bar under the notes
+
+    /// Everything the bar can hold, available now or not. (Commands about
+    /// the open note stay with the note: its title menu, the palette.) New
+    /// notes and folders from here go in the vault's root.
+    public func barActions() -> [PaletteCommand] {
+        let root = vault.vault?.root
+        let search = PaletteCommand(id: "list.search", name: "Search", category: "List", icon: "magnifyingglass") { [weak self] in
+            self?.searching = true
+        }
+        return [search] + [
+            appCommand("file.new-note") { [weak self] in self?.newNote(in: root) },
+            appCommand("file.new-folder") { [weak self] in self?.newFolder(in: root) },
+            appCommand("file.open-note") { [weak self] in self?.showQuickOpen() },
+            appCommand("file.command-palette") { [weak self] in self?.showPalette() },
+            appCommand("go.back", enabled: canGoBack) { [weak self] in self?.goBack() },
+            appCommand("go.forward", enabled: canGoForward) { [weak self] in self?.goForward() },
+        ].compactMap { $0 }
     }
 
     func rankedCommands(_ query: String) -> [PaletteCommand] {

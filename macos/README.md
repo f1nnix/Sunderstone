@@ -55,7 +55,8 @@ completion) in it on a simulator; the rest are skipped (⌘ and ⌥ keys, clicks
 menus, layout checks, and scenarios marked `platform:mac`).
 
 The iOS app opens with `--open-sample` (the sample vault), `--open NOTE`
-(a note in it) and `--edit` (the keyboard up), for checks and screenshots.
+(a note in it), `--edit` (the keyboard up) and `--sheet palette|quickOpen|customizeBar`,
+for checks and screenshots.
 
 `script/scenarios.sh [Larch.app]` runs both on copies of the fixture vaults
 (scenarios edit notes) and fails if any scenario does; CI runs it
