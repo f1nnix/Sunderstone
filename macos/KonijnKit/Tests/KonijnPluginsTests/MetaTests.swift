@@ -133,6 +133,9 @@ private func file(_ path: String) -> FileEntry { FileEntry(path: path) }
     #expect(path("a//b/./c.md") == "/v/a/b/c.md")
     #expect(path("") == nil)
     #expect(path("/") == nil)
+    #expect(path(".konijn/plugins/other/data.json") == nil)
+    #expect(path("notes/.git/config") == nil)
+    #expect(path("notes/.hidden.md") == nil)
     #expect(path("a/../b") == nil)
     #expect(path("..") == nil)
     #expect(path("./a") == nil)
@@ -303,13 +306,13 @@ private func file(_ path: String) -> FileEntry { FileEntry(path: path) }
 }
 
 @Test func entryDescriptions() {
-    var e = PluginEntry(manifest: Manifest(id: "x", name: "X", version: "1.2", description: "Does things.", author: "Me", permissions: ["vault", "clipboard", "custom"]),
+    var e = PluginEntry(manifest: Manifest(id: "x", name: "X", version: "1.2", description: "Does things.", author: "Me", permissions: ["vault", "clipboard", "network", "custom"]),
                         builtin: false, dir: URL(fileURLWithPath: "/v"), enabled: true, status: .off, settings: JSONObject())
-    #expect(e.about == "Does things.\nVersion 1.2 · by Me · can read and change notes, use the clipboard, custom")
+    #expect(e.about == "Does things.\nVersion 1.2 · by Me · can read and change notes, use the clipboard")
     #expect(e.statusText == nil)
     e.builtin = true
     e.manifest.description = ""
-    #expect(e.about == "Version 1.2 · built in · can read and change notes, use the clipboard, custom")
+    #expect(e.about == "Version 1.2 · built in · can read and change notes, use the clipboard")
     e.status = .failed("boom")
     #expect(e.statusText == "Stopped: boom")
     e.status = .starting

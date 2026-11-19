@@ -1,7 +1,7 @@
-// JavaScript plugins (docs/plugins): finding them, turning them on and off,
-// keeping their view of Konijn up to date, and carrying out what they ask
-// for on the main thread, the way the user's own actions are carried out
-// (src/plugins/mod.rs).
+// JavaScript plugins (docs/plugins-guide.md): finding them, turning them on
+// and off, keeping their view of Konijn up to date, and carrying out what
+// they ask for on the main thread, the way the user's own actions are
+// carried out.
 //
 // Plugins live in the vault, in `.konijn/plugins/<id>/` (with their
 // settings and data); built-in ones ship inside Konijn. Their code runs on
@@ -16,8 +16,8 @@
 //   keymapChanged()           the command registry applied a change
 //   vaultChanged()            files may have changed (save, rescan, watcher)
 //   noteSaved(), windowFocused(), appearanceChanged()
-//   commandRan(id, source)    the palette ran a command by id
-//   runPluginCommand(id, …)   the registry runs a plugin command (menu, key, palette)
+//   commandRan(id, source)    a built-in command is about to run (palette, menu, key, bar, Shortcuts)
+//   runPluginCommand(id, …)   run a plugin command (menu, key, palette, bar, Shortcuts)
 //   whenHolds(when)           the registry asks whether a plugin command applies
 //   openURL(url)              a `konijn://` URL arrived (false: not a plugin link)
 //   shutdown()                the app quits
@@ -47,6 +47,15 @@ public final class PluginManager {
     var syncPending = false
     /// Plugin commands, in the order they were added.
     var commands: [PluginCommand] = []
+    /// The running load of each plugin (`LoadSpec.generation`).
+    var generations: [String: Int] = [:]
+    var lastGeneration = 0
+    /// Loads being unloaded, and the vault each ran in: what their
+    /// `onunload` asks for is still carried out in that vault.
+    var unloading: [Int: String] = [:]
+    /// Links for plugins still starting (a link that launched the app),
+    /// handed over once they run.
+    var pendingLinks: [String: [(path: String, params: JSONObject)]] = [:]
     nonisolated(unsafe) private var reloadTimer: (any DispatchSourceTimer)?
 
     /// Start the plugin thread. Plugins load when a vault opens (`setVault`).
@@ -159,6 +168,7 @@ public final class PluginManager {
     }
 
     /// The vault changed (or closed): turn off its plugins and start the new one's.
+    /// Each plugin hears `workspace:vault-open` once its `onload` is done.
     public func setVault(_ root: URL?) {
         for id in entries.map(\.id) { stop(id) }
         entries = root.map(discover) ?? []
@@ -187,18 +197,28 @@ public final class PluginManager {
         guard let root, let i = entries.firstIndex(where: { $0.id == id }) else { return }
         let e = entries[i]
         guard let code = code(of: e) else {
-            entries[i].status = .failed("can’t read \(e.codeURL.path(percentEncoded: false))")
+            let message = "can’t read \(e.manifest.mainFile)"
+            entries[i].status = .failed(message)
+            notice("\(e.manifest.name) stopped: \(message)")
+            onChange?()
             return
         }
         entries[i].codeStamp = e.builtin ? nil : PluginManager.modified(e.codeURL)
         entries[i].status = .starting
         entries[i].schema = []
-        host.send(.load(LoadSpec(manifest: e.manifest, code: code, dataDir: PluginManager.pluginsDir(root).appending(path: id), settings: e.settings)))
+        lastGeneration += 1
+        generations[id] = lastGeneration
+        host.send(.load(LoadSpec(manifest: e.manifest, code: code, dataDir: PluginManager.pluginsDir(root).appending(path: id),
+                                 settings: e.settings, generation: lastGeneration)))
         onChange?()
     }
 
     func stop(_ id: String) {
+        if let g = generations.removeValue(forKey: id) {
+            unloading[g] = root.map { $0.standardizedFileURL.path(percentEncoded: false) } ?? ""
+        }
         host.send(.unload(plugin: id))
+        pendingLinks[id] = nil
         removeCommands(ofPlugin: id)
         if let i = entries.firstIndex(where: { $0.id == id }) { entries[i].status = .off }
     }
@@ -326,8 +346,8 @@ public final class PluginManager {
         mirror.editor = EditorMirror(note: noteRef, text: text, version: s.version, anchor: s.anchor, head: s.head, focused: s.focused, dirty: s.dirty)
         seen = s
         host.send(.state(mirror))
-        // Events, after the state they describe.
-        if s.root != previous.root && s.root != nil { emit("workspace:vault-open", [vaultInfo]) }
+        // Events, after the state they describe. (`workspace:vault-open`
+        // goes to each plugin once it has loaded: `onStatus`.)
         if s.note != previous.note {
             emit("workspace:note-open", [noteRef])
         } else if s.version != previous.version {
@@ -340,8 +360,8 @@ public final class PluginManager {
         }
     }
 
-    func emit(_ name: String, _ args: JSONValue) {
-        host.send(.event(name: name, args: args))
+    func emit(_ name: String, _ args: JSONValue, to plugin: String? = nil) {
+        host.send(.event(name: name, args: args, plugin: plugin))
     }
 
     /// Commands or shortcuts changed (call from the registry's change
@@ -378,9 +398,11 @@ public final class PluginManager {
         emit("system:appearance-change", [.bool(mirror.dark)])
     }
 
-    /// A command was run by id (the palette, `app.commands.run`): plugins
-    /// listening to `app.commands.on("run")` hear of it. Call it before
-    /// running the command.
+    /// A built-in command is about to run (from the palette, a menu, a
+    /// shortcut, a bar button, Shortcuts or `app.commands.run`): plugins
+    /// listening to `app.commands.on("run")` hear of it. Call it once per
+    /// run, only when the command does run, and not for plugin commands
+    /// (`runPluginCommand` tells of those).
     public func commandRan(_ id: String, source: PluginCommandSource) {
         if running { emit("commands:run", [["id": .string(id), "source": .string(source.rawValue)]]) }
     }
@@ -404,16 +426,25 @@ public final class PluginManager {
     /// The plugin commands registered now.
     public var pluginCommands: [PluginCommand] { commands }
 
-    /// Run a plugin command (palette, menu, shortcut, API). False if there
-    /// is no such command, it is disabled, or its `when` doesn't hold.
+    /// Run a plugin command (palette, menu, shortcut, bar, Shortcuts, API),
+    /// announced to plugins as `commands:run` first. False if there is no
+    /// such command, it is disabled, or its `when` doesn't hold.
     @discardableResult
     public func runPluginCommand(_ id: String, source: PluginCommandSource, args: JSONValue? = nil) -> Bool {
         // The plugin sees the state the command was run in, even if the
         // deferred sync of the last change hasn't happened yet.
         syncNow()
         guard let c = commands.first(where: { $0.id == id }), c.enabled, whenHolds(c.when) else { return false }
+        commandRan(id, source: source)
         host.send(.command(plugin: c.plugin, id: id, source: source.rawValue, args: args))
         return true
+    }
+
+    /// Whether a plugin command can run now (it exists, is enabled and its
+    /// `when` holds): menus grey out the others.
+    public func canRunPluginCommand(_ id: String) -> Bool {
+        guard let c = commands.first(where: { $0.id == id }) else { return false }
+        return c.enabled && whenHolds(c.when)
     }
 
     func removeCommands(ofPlugin plugin: String) {
@@ -424,8 +455,8 @@ public final class PluginManager {
     // MARK: - Links
 
     /// `konijn://plugin/<id>/<path>?<query>`: to the plugin's handler for
-    /// `path` if it is running (dropped otherwise). False if `url` isn't
-    /// one of these links.
+    /// `path` if it is running, or once it is if it is starting (dropped
+    /// otherwise). False if `url` isn't one of these links.
     @discardableResult
     public func openURL(_ url: String) -> Bool {
         // `larch://`, `safire://`: links made under the app's older names.
@@ -438,12 +469,16 @@ public final class PluginManager {
             let (k, v) = PluginManager.split(String(part), at: "=")
             params[Support.percentDecode(k)] = Support.percentDecode(v)
         }
-        let isRunning = entries.contains { $0.id == id && $0.status == .running }
-        if isRunning {
+        let sorted = params.sorted { byteOrder($0.key, $1.key) }.map { ($0.key, JSONValue.string($0.value)) }
+        let trimmed = Support.percentDecode(path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        switch entries.first(where: { $0.id == id })?.status {
+        case .running?:
             syncNow()
-            let sorted = params.sorted { byteOrder($0.key, $1.key) }.map { ($0.key, JSONValue.string($0.value)) }
-            let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            host.send(.uri(plugin: id, path: Support.percentDecode(trimmed), params: JSONObject(sorted)))
+            host.send(.uri(plugin: id, path: trimmed, params: JSONObject(sorted)))
+        case .starting?:
+            pendingLinks[id, default: []].append((trimmed, JSONObject(sorted)))
+        default:
+            break
         }
         return true
     }
@@ -461,12 +496,22 @@ public final class PluginManager {
 
     func handle(_ message: FromHost) {
         switch message {
-        case .status(let plugin, let status):
+        case .status(let plugin, let generation, let status):
+            if status == .stopped {
+                unloading[generation] = nil
+                return
+            }
+            // A load that has since been replaced or turned off.
+            guard generations[plugin] == generation else { return }
             onStatus(plugin, status)
-        case .request(let plugin, let call, let method, let args):
-            guard entries.contains(where: { $0.id == plugin && $0.status.isActive }) else { return }
-            if let result = request(plugin, call, method, args) {
-                reply(plugin, call, result)
+        case .request(let plugin, let generation, let call, let method, let args):
+            let current = generations[plugin] == generation && entries.contains { $0.id == plugin && $0.status.isActive }
+            // What `onunload` asks for, in the vault it ran in (not one
+            // opened since).
+            let finishing = unloading[generation].map { $0 == (root.map { $0.standardizedFileURL.path(percentEncoded: false) } ?? "") } ?? false
+            guard current || finishing else { return }
+            if let result = request(plugin, generation, call, method, args) {
+                reply(plugin, generation, call, result)
             }
         }
     }
@@ -479,8 +524,16 @@ public final class PluginManager {
             if entries[i].status == .starting { entries[i].status = .running }
             syncNow()
             keymapChanged()
+            // The vault is open: the plugin has just loaded in it.
+            if let info = mirror.workspace["vault"], !info.isNull {
+                emit("workspace:vault-open", [info], to: plugin)
+            }
+            for link in pendingLinks.removeValue(forKey: plugin) ?? [] {
+                host.send(.uri(plugin: plugin, path: link.path, params: link.params))
+            }
         case .failed(let message):
             entries[i].status = .failed(message)
+            pendingLinks[plugin] = nil
             removeCommands(ofPlugin: plugin)
             notice("\(name) stopped: \(message)")
         case .stopped:
@@ -494,8 +547,8 @@ public final class PluginManager {
     }
 
     /// Answer a request (after updating what plugins see, so a resolved
-    /// promise always finds the state it caused).
-    func reply(_ plugin: String, _ call: UInt64, _ result: Result<JSONValue, PluginAPIError>) {
+    /// promise always finds the state it caused), to the load that asked.
+    func reply(_ plugin: String, _ generation: Int, _ call: UInt64, _ result: Result<JSONValue, PluginAPIError>) {
         if call == 0 {
             if case .failure(let e) = result {
                 let text = switch e {
@@ -507,7 +560,7 @@ public final class PluginManager {
             return
         }
         syncNow()
-        host.send(.reply(plugin: plugin, call: call, result: result))
+        host.send(.reply(plugin: plugin, generation: generation, call: call, result: result))
     }
 
     /// A short message at the bottom of the main window (4 s by default).

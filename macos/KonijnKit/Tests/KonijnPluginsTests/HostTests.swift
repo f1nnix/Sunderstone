@@ -171,11 +171,11 @@ import Testing
     var messages: [String] = []
     while true {
         let m = try await h.outbox.next()
-        if case .status(_, let s) = m {
+        if case .status(_, _, let s) = m {
             #expect(s == .stopped)
             break
         }
-        if case .request(_, _, _, let args) = m, let text = args["message"]?.string, text != "tick" { messages.append(text) }
+        if case .request(_, _, _, _, let args) = m, let text = args["message"]?.string, text != "tick" { messages.append(text) }
     }
     // onunload, then the disposers in reverse order.
     #expect(messages == ["unload", "second", "first"])
@@ -213,7 +213,7 @@ import Testing
     var messages: [String] = []
     while messages.count < 7 {
         let m = try await h.outbox.next()
-        if case .request(_, _, let method, let args) = m {
+        if case .request(_, _, _, let method, let args) = m {
             messages.append(method == "ui.error" ? "error: " + (args["message"]?.string ?? "") : args["message"]?.string ?? "")
         }
     }
@@ -478,7 +478,7 @@ import Testing
     let runtime = HostRuntime(options: testOptions(tempDir()), mailbox: Mailbox(), outbox: { _ in })
     guard case .failure(let e) = runtime.syncCall(1, "app.info", .null) else { Issue.record("expected a failure"); return }
     #expect(e == .failed("unknown plugin"))
-    runtime.infos[1] = PluginInfo(id: "p", permissions: [], dataDir: tempDir(), log: nil)
+    runtime.infos[1] = PluginInfo(id: "p", generation: 1, permissions: [], dataDir: tempDir(), log: nil)
     guard case .failure(let u) = runtime.syncCall(1, "app.nope", .null) else { Issue.record("expected a failure"); return }
     #expect(u == .failed("unknown call app.nope"))
     // Without a vault, listings are empty and lookups find nothing.
@@ -488,6 +488,10 @@ import Testing
     #expect(exists == false)
     guard case .success(.json(let props)) = runtime.syncCall(1, "metadata.properties", ["path": "a.md"]) else { Issue.record("props"); return }
     #expect(props == .null)
+    guard case .success(.json(let headings)) = runtime.syncCall(1, "metadata.headings", ["path": "a.md"]) else { Issue.record("headings"); return }
+    #expect(headings == [])
+    guard case .success(.json(let info)) = runtime.syncCall(1, "app.info", .null) else { Issue.record("info"); return }
+    #expect(info["platform"] == "macos")
     guard case .failure(let p) = runtime.syncCall(1, "metadata.allTags", .null) else { Issue.record("allTags"); return }
     #expect(p == .permission("vault"))
 }
@@ -504,9 +508,47 @@ import Testing
     var seen: [String] = []
     while let m = try? await outbox.next(timeout: 0.3) {
         switch m {
-        case .request(_, _, _, let args): seen.append(args["message"]?.string ?? "")
-        case .status(let p, let s): seen.append("\(p) \(s)")
+        case .request(_, _, _, _, let args): seen.append(args["message"]?.string ?? "")
+        case .status(let p, _, let s): seen.append("\(p) \(s)")
         }
     }
     #expect(seen == ["bye a", "a stopped", "bye b", "b stopped"])
+}
+
+@Test func settingsNamesAndEvents() async throws {
+    let h = HostHarness()
+    h.load("s", plugin(#"""
+          onload() {
+            const n = (s) => this.app.ui.notice(String(s));
+            try { this.settings({ on: { type: "switch", default: true } }); } catch (e) { n(e.message); }
+            const v = this.settings({ name: { type: "text", default: "x" } });
+            try { v.on("changed", () => {}); } catch (e) { n(e.message); }
+            n(v.name);
+            this.saveData(undefined).then(() => n("saved"), (e) => n("save failed"));
+          }
+        """#))
+    #expect(try await h.outbox.request().args["message"] == #"a setting can't be called "on": the values object has a method of that name"#)
+    _ = try await h.outbox.request() // settings.schema
+    #expect(try await h.outbox.request().args["message"] == #"settings have no "changed" event (only "change")"#)
+    #expect(try await h.outbox.request().args["message"] == "x")
+    #expect(try await h.outbox.request().args["message"] == "saved")
+}
+
+@Test func aFailedOnloadCleansUpAndGoes() async throws {
+    let h = HostHarness()
+    h.load("f", plugin(#"""
+          async onload() {
+            setInterval(() => this.app.ui.notice("tick"), 20);
+            this.register(() => this.app.ui.notice("cleanup"));
+            await null;
+            throw new Error("boom");
+          }
+          onunload() { this.app.ui.notice("unload"); }
+        """#))
+    #expect(try await h.outbox.request().args["message"] == "unload")
+    #expect(try await h.outbox.request().args["message"] == "cleanup")
+    #expect(try await h.outbox.status() == .failed("boom"))
+    // Its timer died with it, and events no longer reach it.
+    h.host.send(.event(name: "workspace:note-open", args: [.null]))
+    #expect(try await h.outbox.isQuiet(for: 0.2))
 }

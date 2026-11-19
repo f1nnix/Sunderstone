@@ -72,6 +72,11 @@ public final class MobileWorkspace {
     /// The commands plugins registered, in order (the bar and the palette
     /// show them).
     var pluginCommands: [PluginCommand] = []
+    /// Every command's shortcuts, resolved as on the Mac (`refreshKeyBindings`).
+    var keyBindings: [KeyBinding] = []
+    @ObservationIgnored var keymapPending = false
+    /// A link that came before the vault was open (`openURL`).
+    @ObservationIgnored var pendingURL: URL?
     /// A plugin's notice, shown over the notes for a while.
     /// The list's open folders.
     public var expandedFolders: Set<URL> = []
@@ -97,6 +102,7 @@ public final class MobileWorkspace {
             Task { await self?.vault.rescan() }
         }
         editor.onAppearanceChanged = { [weak self] in self?.plugins?.appearanceChanged() }
+        editor.onKeyCommand = { [weak self] id in self?.plugins?.commandRan(id, source: .hotkey) }
         vault.onOpen = { [weak self] root in self?.vaultOpened(root) }
         vault.onRescan = { [weak self] in
             self?.plugins?.vaultChanged()
@@ -166,9 +172,18 @@ public final class MobileWorkspace {
     /// Move a note or folder to the Trash; the open note, if it went, gives
     /// way to the one before it.
     public func trash(_ url: URL) {
+        do {
+            try moveToTrash(url)
+        } catch {
+            vault.notice = MobileVault.Notice(title: "Couldn’t Move to the Trash", message: error.localizedDescription)
+        }
+    }
+
+    /// `trash`, failing with the error (plugins get it, `vault.trash`).
+    func moveToTrash(_ url: URL) throws {
         let open = selection.map { affects(url, $0) } ?? false
         if open { editor.saveNow() }
-        guard vault.trash(url) else { return }
+        try vault.moveToTrash(url)
         history.remove(url)
         if open {
             if history.current == nil { editor.open(nil) }
@@ -297,15 +312,17 @@ public final class MobileWorkspace {
             }
         }
         let plugins = pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .menu) }
-        return [search] + [palette].compactMap { $0 } + app + plugins + editorPaletteCommands(withIcons: true)
+        let builtins = ([palette].compactMap { $0 } + app + editorPaletteCommands(withIcons: true)).map { announced($0, .menu) }
+        return [search] + builtins + plugins
     }
 
     /// What Shortcuts can run (Run Command): every command the palette
     /// has, whether it can run now or not.
     func intentCommands() -> [PaletteCommand] {
         let plugins = pluginCommands.filter { !$0.hidden }.map { pluginPaletteCommand($0, source: .api) }
-        return appPaletteCommands() + [appCommand("file.command-palette") { [weak self] in self?.showPalette() }].compactMap { $0 }
-            + plugins + editorPaletteCommands(withIcons: false)
+        let builtins = appPaletteCommands() + [appCommand("file.command-palette") { [weak self] in self?.showPalette() }].compactMap { $0 }
+            + editorPaletteCommands(withIcons: false)
+        return builtins.map { announced($0, .api) } + plugins
     }
 
     func rankedCommands(_ query: String) -> [PaletteCommand] {
@@ -321,7 +338,8 @@ public final class MobileWorkspace {
         recent.removeAll { $0 == c.id }
         recent.insert(c.id, at: 0)
         if recent.count > 8 { recent.removeLast() }
-        plugins?.commandRan(c.id, source: .palette)
+        // Plugin commands announce themselves as they run.
+        if !pluginCommands.contains(where: { $0.id == c.id }) { plugins?.commandRan(c.id, source: .palette) }
         afterSheet = c.run
         sheet = nil
     }

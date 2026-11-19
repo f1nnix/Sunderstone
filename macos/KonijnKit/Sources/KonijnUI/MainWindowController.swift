@@ -467,14 +467,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, A
     }
 
     public func trash(_ url: URL) {
-        guard let vault else { return }
-        saveTabs(under: url)
         do {
-            try vault.trash(url)
+            try moveToTrash(url)
         } catch {
             notice("Couldn’t move to the Trash: \(error.localizedDescription)")
-            return
         }
+    }
+
+    /// `trash`, failing with the error (plugins get it, `vault.trash`).
+    func moveToTrash(_ url: URL) throws {
+        guard let vault else { throw PluginAppError("no vault is open") }
+        saveTabs(under: url)
+        try vault.trash(url)
         for t in tabs { t.history.remove(url) }
         rescanNow()
         // Its tabs close (the window keeps one); the one left, if it showed

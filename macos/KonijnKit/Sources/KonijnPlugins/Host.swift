@@ -1,4 +1,4 @@
-// The plugin thread (src/plugins/host.rs). Every plugin's JavaScript runs
+// The plugin thread. Every plugin's JavaScript runs
 // here, each plugin in its own JavaScriptCore context on its own virtual
 // machine, so a slow or stuck plugin never holds up the app.
 //
@@ -76,6 +76,9 @@ struct LoadSpec: Sendable {
     /// The plugin's folder in the vault (`.konijn/plugins/<id>`): its data and settings.
     var dataDir: URL
     var settings: JSONObject
+    /// Tells this load of the plugin from earlier ones: its requests, status
+    /// and replies carry it.
+    var generation = 0
 }
 
 /// What the editor shows, as plugins see it. Offsets are UTF-16.
@@ -124,10 +127,11 @@ struct Mirror: Sendable {
 enum ToHost: Sendable {
     case load(LoadSpec)
     case unload(plugin: String)
-    case reply(plugin: String, call: UInt64, result: Result<JSONValue, PluginAPIError>)
+    /// To the load of the plugin that asked (dropped if it has gone).
+    case reply(plugin: String, generation: Int = 0, call: UInt64, result: Result<JSONValue, PluginAPIError>)
     case state(Mirror)
-    /// To every plugin.
-    case event(name: String, args: JSONValue)
+    /// To every plugin, or to one.
+    case event(name: String, args: JSONValue, plugin: String? = nil)
     case command(plugin: String, id: String, source: String, args: JSONValue?)
     case uri(plugin: String, path: String, params: JSONObject)
     case setting(plugin: String, key: String, value: JSONValue)
@@ -142,9 +146,9 @@ enum HostStatus: Sendable, Equatable {
 }
 
 enum FromHost: Sendable {
-    /// `call` 0 wants no reply.
-    case request(plugin: String, call: UInt64, method: String, args: JSONValue)
-    case status(plugin: String, status: HostStatus)
+    /// `call` 0 wants no reply. `generation`: the load that asked (`LoadSpec`).
+    case request(plugin: String, generation: Int, call: UInt64, method: String, args: JSONValue)
+    case status(plugin: String, generation: Int, status: HostStatus)
 }
 
 /// A queue of messages for the plugin thread.
@@ -238,12 +242,14 @@ final class PluginHost: Sendable {
 /// What the native functions know about a loaded plugin.
 final class PluginInfo {
     let id: String
+    let generation: Int
     let permissions: [String]
     let dataDir: URL
     let log: FileHandle?
 
-    init(id: String, permissions: [String], dataDir: URL, log: FileHandle?) {
+    init(id: String, generation: Int, permissions: [String], dataDir: URL, log: FileHandle?) {
         self.id = id
+        self.generation = generation
         self.permissions = permissions
         self.dataDir = dataDir
         self.log = log
@@ -257,6 +263,8 @@ struct Loaded {
     var id: String
     /// Tells two loads of the same plugin apart (timers, watchers).
     var serial: Int
+    /// The manager's number for this load (`LoadSpec.generation`).
+    var generation: Int
     var script: ScriptContext
     /// The prelude's `{ receive, start, unhandled }`.
     var api: JSValue
@@ -286,6 +294,11 @@ final class HostRuntime: @unchecked Sendable {
     var files: VaultFiles?
     /// Plugins listening for file changes: diff the vault when it changes.
     var watchers: [Int] = []
+    /// The listing watchers last heard of, which the next one is diffed
+    /// against (kept apart from `files`, which a change throws away).
+    var watched: VaultFiles?
+    /// Loads whose `onload` failed: dropped once their code has returned.
+    var failedLoads: Set<Int> = []
     var meta = MetaCache()
     /// When to list the vault again (changes come in bursts).
     var vaultDue: Date?
@@ -338,7 +351,7 @@ final class HostRuntime: @unchecked Sendable {
                 let l = loaded.remove(at: ix)
                 unload(l, status: .stopped)
             }
-        case .reply(let plugin, let call, let result):
+        case .reply(let plugin, let generation, let call, let result):
             let payload: JSONValue
             switch result {
             case .success(let value): payload = ["id": .number(Double(call)), "ok": true, "value": value]
@@ -346,18 +359,20 @@ final class HostRuntime: @unchecked Sendable {
                 payload = ["id": .number(Double(call)), "ok": false, "error": .string(PluginAPIError.permission(p).message), "permission": .string(p)]
             case .failure(.failed(let e)): payload = ["id": .number(Double(call)), "ok": false, "error": .string(e)]
             }
+            guard loaded.contains(where: { $0.id == plugin && $0.generation == generation }) else { return }
             deliver(plugin, "reply", payload)
         case .state(let new):
             let rootChanged = mirror.root?.standardizedFileURL != new.root?.standardizedFileURL
             mirror = new
             if rootChanged {
                 files = nil
+                watched = nil
                 meta = MetaCache()
                 vaultDue = nil
             }
-        case .event(let name, let args):
+        case .event(let name, let args, let plugin):
             let payload: JSONValue = ["name": .string(name), "args": args]
-            for id in loaded.map(\.id) { deliver(id, "event", payload) }
+            for id in loaded.map(\.id) where plugin == nil || plugin == id { deliver(id, "event", payload) }
         case .command(let plugin, let id, let source, let args):
             let prefix = "\(plugin)."
             let short = id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
@@ -367,9 +382,9 @@ final class HostRuntime: @unchecked Sendable {
         case .setting(let plugin, let key, let value):
             deliver(plugin, "setting", ["key": .string(key), "value": value])
         case .vaultChanged:
-            if watchers.isEmpty {
-                files = nil
-            } else if vaultDue == nil {
+            // Reads list again; watchers hear of the change a moment later.
+            files = nil
+            if !watchers.isEmpty, vaultDue == nil {
                 vaultDue = Date().addingTimeInterval(options.vaultChangeDelay)
             }
         }
@@ -386,11 +401,12 @@ final class HostRuntime: @unchecked Sendable {
         let script = ScriptContext(name: "Konijn plugin: \(spec.manifest.name)", timeLimit: options.timeLimit, inspectable: options.inspectable)
         let serial = nextSerial
         nextSerial += 1
-        infos[serial] = PluginInfo(id: id, permissions: spec.manifest.permissions, dataDir: spec.dataDir, log: openLog(id))
+        infos[serial] = PluginInfo(id: id, generation: spec.generation, permissions: spec.manifest.permissions,
+                                   dataDir: spec.dataDir, log: openLog(id))
         func fail(_ message: String) {
             if let p = infos[serial] { writeLog(p, "error", message) }
             infos[serial] = nil
-            outbox(.status(plugin: id, status: .failed(ScriptError(text: message).firstLine)))
+            outbox(.status(plugin: id, generation: spec.generation, status: .failed(ScriptError(text: message).firstLine)))
         }
         // The natives, then the prelude.
         let native = installNatives(script.context, serial: serial)
@@ -416,12 +432,12 @@ final class HostRuntime: @unchecked Sendable {
         let source = "(function (module, exports, require) {\n\(spec.code)\n})"
         let factory: JSValue
         switch script.eval(source, url: "konijn-plugin://\(id)/\(spec.manifest.mainFile)") {
-        case .failure(let e): return fail("main.js: \(e.text)")
+        case .failure(let e): return fail("\(spec.manifest.mainFile): \(e.text)")
         case .success(let f): factory = f
         }
         let manifest = spec.manifest.json.serialized()
         let settings = JSONValue.object(spec.settings).serialized(sortedKeys: true)
-        loaded.append(Loaded(id: id, serial: serial, script: script, api: api, receive: receive))
+        loaded.append(Loaded(id: id, serial: serial, generation: spec.generation, script: script, api: api, receive: receive))
         if case .failure(let e) = script.call(start, [factory, manifest, settings]) {
             log(id, "error", e.text)
         }
@@ -432,14 +448,16 @@ final class HostRuntime: @unchecked Sendable {
         _ = l.script.call(l.receive, ["unload", l.script.json("{}")])
         checkStopped()
         forget(l.serial)
-        outbox(.status(plugin: l.id, status: status))
+        outbox(.status(plugin: l.id, generation: l.generation, status: status))
         l.script.collectGarbage()
     }
 
     /// Drop what the thread keeps for one load of a plugin.
     func forget(_ serial: Int) {
         infos[serial] = nil
+        failedLoads.remove(serial)
         watchers.removeAll { $0 == serial }
+        if watchers.isEmpty { watched = nil }
         timers.removeAll { $0.serial == serial }
     }
 
@@ -452,15 +470,23 @@ final class HostRuntime: @unchecked Sendable {
         checkStopped()
     }
 
-    /// A plugin ran past the time limit: it is stopped and turned off, without
-    /// `onunload` (its code can't be trusted to return).
+    /// A plugin ran past the time limit: it is stopped, without `onunload`
+    /// (its code can't be trusted to return), and shows as stopped in
+    /// Settings ▸ Plugins; it stays on, so it starts again with the next
+    /// reload or launch. A plugin whose `onload` failed (it has already
+    /// cleaned up and reported it) is dropped too.
     func checkStopped() {
         while let ix = loaded.firstIndex(where: { $0.script.stopped.take() }) {
             let l = loaded.remove(at: ix)
             let message = "stopped: its code ran for more than \(JSONValue.format(options.timeLimit)) seconds"
             log(l.id, "error", message)
             forget(l.serial)
-            outbox(.status(plugin: l.id, status: .failed(message)))
+            outbox(.status(plugin: l.id, generation: l.generation, status: .failed(message)))
+        }
+        while let ix = loaded.firstIndex(where: { failedLoads.contains($0.serial) }) {
+            let l = loaded.remove(at: ix)
+            forget(l.serial)
+            l.script.collectGarbage()
         }
     }
 
@@ -493,8 +519,9 @@ final class HostRuntime: @unchecked Sendable {
     func relistVault() {
         guard let root = mirror.root else { return }
         let new = listVault(root)
-        let old = files
+        let old = watched
         files = new
+        watched = new
         guard let old else { return }
         for (name, args) in diffListings(old.files, new.files) {
             let payload: JSONValue = ["name": .string(name), "args": args]
@@ -529,7 +556,7 @@ final class HostRuntime: @unchecked Sendable {
 
 extension HostRuntime {
     /// `native.call`, `native.send`, `native.log` and `native.timer`
-    /// (prelude.js:1-11), for the load numbered `serial`.
+    /// (the top of prelude.js), for the load numbered `serial`.
     func installNatives(_ context: JSContext, serial: Int) -> JSValue {
         let native = JSValue(newObjectIn: context)!
         let call: @convention(block) (JSValue?, JSValue?) -> JSValue? = { [unowned self] method, params in
@@ -555,7 +582,7 @@ extension HostRuntime {
             let n = id?.toDouble() ?? 0
             let callID: UInt64 = n.isFinite && n > 0 ? UInt64(min(n, 1.8e19)) : 0
             guard let info = self.infos[serial] else { return }
-            self.outbox(.request(plugin: info.id, call: callID, method: HostRuntime.text(method),
+            self.outbox(.request(plugin: info.id, generation: info.generation, call: callID, method: HostRuntime.text(method),
                                  args: JSONValue.parse(HostRuntime.text(params)) ?? .null))
         }
         let log: @convention(block) (JSValue?, JSValue?) -> Void = { [unowned self] level, text in
@@ -605,7 +632,7 @@ extension HostRuntime {
         func json(_ v: JSONValue) -> Result<Answer, PluginAPIError> { .success(.json(v)) }
         switch method {
         case "app.info":
-            return json(["version": .string(m.version), "locale": .string(m.locale), "dark": .bool(m.dark)])
+            return json(["version": .string(m.version), "locale": .string(m.locale), "dark": .bool(m.dark), "platform": .string(HostRuntime.platform)])
         case "workspace.state":
             return json(m.workspace)
         case "editor.state":
@@ -654,7 +681,7 @@ extension HostRuntime {
             guard let root else { return json(.null) }
             return json(.string(Meta.linkTo(listing(root).files, arg("path"))))
         case "metadata.properties", "metadata.headings", "metadata.links", "metadata.tags":
-            guard let root else { return json(.null) }
+            guard let root else { return json(method == "metadata.properties" ? .null : []) }
             let path = trimmedPath(arg("path"))
             if let e = needsVault(path) { return .failure(e) }
             let text: String?
@@ -690,17 +717,27 @@ extension HostRuntime {
             }
             return json(.null)
         case "plugin.status":
-            let status: HostStatus = arg("status") == "running" ? .running : .failed(arg("message"))
-            outbox(.status(plugin: plugin.id, status: status))
+            let running = arg("status") == "running"
+            // A failed onload has cleaned up after itself (prelude.js
+            // `start`): the load goes once its code returns.
+            if !running { failedLoads.insert(serial) }
+            outbox(.status(plugin: plugin.id, generation: plugin.generation, status: running ? .running : .failed(arg("message"))))
             return json(.null)
         case "events.watchVault":
             if !watchers.contains(serial) { watchers.append(serial) }
-            if let root { _ = listing(root) }
+            if let root, watched == nil { watched = listing(root) }
             return json(.null)
         default:
             return .failure(.failed("unknown call \(method)"))
         }
     }
+
+    /// `app.system.platform`.
+    #if os(iOS)
+    static let platform = "ios"
+    #else
+    static let platform = "macos"
+    #endif
 
     /// `cmd-shift-d` and `shift-cmd-d` are the same shortcut (strokes that
     /// don't parse are dropped).

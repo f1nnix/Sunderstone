@@ -1,4 +1,7 @@
-// Built from src/main.ts by plugins/build.sh: edit that instead.
+// Konijn's built-in Daily Notes: this file is its source (edit it here).
+// It began as the Rust app's plugin, compiled from TypeScript
+// (plugins/daily-notes/src/main.ts in the repository root, which is now
+// older than this and not built into Konijn).
 "use strict";
 // Daily Notes for Konijn: a note for every day.
 //
@@ -25,7 +28,7 @@
 // most recently changed note. With a plain pattern such as "YYYY-MM-DD",
 // daily notes are single files: daily/2026-11-13.md (and there are no blocks).
 //
-// Build: plugins/build.sh (tsc to CommonJS, with the types in docs/plugins/safire.d.ts).
+// The API it uses: macos/docs/plugins-guide.md.
 Object.defineProperty(exports, "__esModule", { value: true });
 const konijn_1 = require("konijn");
 /** What a new block starts as: an empty `tags` property, a blank line, the body. */

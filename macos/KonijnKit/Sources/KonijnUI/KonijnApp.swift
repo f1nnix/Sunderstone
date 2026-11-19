@@ -52,10 +52,12 @@ struct LaunchArguments {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, AppActions {
     var main: MainWindowController!
     var settingsWindow: SettingsWindowController?
     var keyMonitor: Any?
+    /// The first stroke of a multi-stroke shortcut, waiting for the second.
+    var pendingChord: (first: String, at: Date)?
     let args = LaunchArguments()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -172,12 +174,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             return false
         }
         let keys = KeyStroke.candidates(event)
-        let found = CommandRegistry.shared.command(for: keys, contexts: contexts)
+        let registry = CommandRegistry.shared
+        // The second stroke of a multi-stroke shortcut (`cmd-k cmd-d`):
+        // its command, or nothing (the stroke is used up either way).
+        if let chord = pendingChord {
+            pendingChord = nil
+            if Date().timeIntervalSince(chord.at) < 2 {
+                if let c = registry.command(for: keys.map { "\(chord.first) \($0)" }, contexts: contexts) {
+                    return registry.run(c.id, source: .hotkey)
+                }
+                NSSound.beep()
+                return true
+            }
+        }
+        let found = registry.command(for: keys, contexts: contexts)
+        // The first stroke of one, when no shortcut of its own takes it.
+        if found == nil, let first = registry.chordStart(keys, contexts: contexts) {
+            pendingChord = (first, Date())
+            return true
+        }
         if ProcessInfo.processInfo.environment["KONIJN_KEY_DEBUG"] != nil {
             print("KEY \(keys) contexts=\(contexts.sorted()) -> \(found?.id ?? "none") active=\(keys.map { k in CommandRegistry.shared.bindings.filter { b in b.keys == k }.map { b in "\(b.command):\(b.active)" } })")
         }
         guard let c = found else { return false }
-        return CommandRegistry.shared.run(c.id, source: .hotkey)
+        return registry.run(c.id, source: .hotkey)
     }
 
     // MARK: - Actions
@@ -205,7 +225,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         main?.openFolder(sender)
     }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { true }
+    /// Plugin commands grey out while they can't run (disabled, or their
+    /// `when` doesn't hold) and show their checkmark.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(runPluginCommand(_:)), let id = item.representedObject as? String else { return true }
+        let registry = CommandRegistry.shared
+        guard let c = registry.command(id) else { return false }
+        item.state = c.checked ? .on : .off
+        return c.enabled && registry.whenHolds(c.when)
+    }
 }
 
 /// Marks the editor's text view for key contexts.

@@ -1,14 +1,15 @@
-// Carrying out what plugins ask for (src/plugins/mod.rs:636-1234): every
-// asynchronous call of the API (`native.send`) lands here, on the main
-// actor, and is done through `PluginHostApp` the way a user action is.
+// Carrying out what plugins ask for: every asynchronous call of the API
+// (`native.send`) lands here, on the main actor, and is done through
+// `PluginHostApp` the way a user action is.
 
 import Foundation
 import KonijnCore
 import KonijnMarkdown
 
 extension PluginManager {
-    /// Carry out a request; nil if it answers later by itself.
-    func request(_ plugin: String, _ call: UInt64, _ method: String, _ args: JSONValue) -> Result<JSONValue, PluginAPIError>? {
+    /// Carry out a request of a plugin's load `generation`; nil if it
+    /// answers later by itself.
+    func request(_ plugin: String, _ generation: Int, _ call: UInt64, _ method: String, _ args: JSONValue) -> Result<JSONValue, PluginAPIError>? {
         guard let app else { return .failure(.failed("no window")) }
         let entry = entry(plugin)
         func may(_ permission: String) -> Bool { entry?.manifest.may(permission) ?? false }
@@ -58,16 +59,13 @@ extension PluginManager {
             }
             return ok
         case "commands.run":
+            // Announced once, as `commands:run`: by `runPluginCommand`, or
+            // by the app for a built-in one (`runBuiltinCommand`).
             let id = arg("id")
             if commands.contains(where: { $0.id == id }) {
-                commandRan(id, source: .api)
-                return runPluginCommand(id, source: .api, args: args["args"]) ? ok : failed("no command \(id)")
+                return runPluginCommand(id, source: .api, args: args["args"]) ? ok : failed("\(id) can’t run now")
             }
-            let known = mirror.commands.contains { $0["id"]?.string == id }
-            if known { commandRan(id, source: .api) }
-            guard app.runBuiltinCommand(id) else { return failed("no command \(id)") }
-            if !known { commandRan(id, source: .api) }
-            return ok
+            return app.runBuiltinCommand(id) ? ok : failed("no command \(id)")
 
         // -- Settings --
         case "settings.schema":
@@ -98,7 +96,7 @@ extension PluginManager {
             let selected = args["selected"]?.int ?? 0
             Task { @MainActor [weak self, weak app] in
                 let chosen = await app?.pick(items, placeholder: placeholder, selected: selected)
-                self?.reply(plugin, call, .success(chosen.map(JSONValue.int) ?? .null))
+                self?.reply(plugin, generation, call, .success(chosen.map(JSONValue.int) ?? .null))
             }
             return nil
         case "ui.prompt":
@@ -107,7 +105,7 @@ extension PluginManager {
             let value = args["value"]?.string
             Task { @MainActor [weak self, weak app] in
                 let text = await app?.prompt(title: title, placeholder: placeholder, value: value)
-                self?.reply(plugin, call, .success(.string(text)))
+                self?.reply(plugin, generation, call, .success(.string(text)))
             }
             return nil
         case "ui.confirm":
@@ -116,7 +114,7 @@ extension PluginManager {
                                                   destructive: args["destructive"]?.bool ?? false)
             Task { @MainActor [weak self, weak app] in
                 let yes = await app?.confirm(confirmation) ?? false
-                self?.reply(plugin, call, .success(.bool(yes)))
+                self?.reply(plugin, generation, call, .success(.bool(yes)))
             }
             return nil
 
@@ -153,8 +151,17 @@ extension PluginManager {
         case "workspace.setMode":
             app.setReadingMode(arg("mode") == "reading")
             return ok
-        case "workspace.showPlanner", "planner.show":
+        case "workspace.showPlanner":
             app.setPlannerVisible(args["show"]?.bool ?? true)
+            return ok
+        case "planner.show":
+            guard let value = args["day"], !value.isNull else {
+                app.setPlannerVisible(true)
+                return ok
+            }
+            guard let day = value.string else { return failed("not a day: \(value.serialized())") }
+            guard LocalDate(day) != nil else { return failed("not a day: \(day)") }
+            app.showPlanner(day: day)
             return ok
         case "workspace.setSidebarVisible":
             app.setSidebarVisible(args["visible"]?.bool ?? true)
@@ -324,7 +331,11 @@ extension PluginManager {
             case .failure(let e): return .failure(e)
             case .success(let url):
                 guard Support.exists(url) else { return failed("no such file") }
-                app.trashPath(url)
+                do {
+                    try app.trashPath(url)
+                } catch {
+                    return failed(PluginManager.describe(error))
+                }
                 changed([url])
                 return ok
             }

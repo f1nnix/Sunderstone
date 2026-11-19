@@ -168,6 +168,13 @@ final class FakeApp: PluginHostApp {
         notify()
     }
 
+    var plannerDays: [String] = []
+
+    func showPlanner(day: String) {
+        plannerDays.append(day)
+        setPlannerVisible(true)
+    }
+
     func setSidebarVisible(_ v: Bool) {
         sidebarVisible = v
         notify()
@@ -188,7 +195,8 @@ final class FakeApp: PluginHostApp {
         notify()
     }
 
-    func trashPath(_ url: URL) {
+    func trashPath(_ url: URL) throws {
+        if url.lastPathComponent == "Locked.md" { throw PluginAppError("Locked.md is locked") }
         try? FileManager.default.removeItem(at: url)
         if note == url {
             note = nil
@@ -313,6 +321,7 @@ final class FakeApp: PluginHostApp {
 
     func runBuiltinCommand(_ id: String) -> Bool {
         guard builtins.contains(where: { $0.0 == id }) else { return false }
+        manager?.commandRan(id, source: .api)
         ranBuiltins.append(id)
         return true
     }

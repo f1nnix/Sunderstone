@@ -156,15 +156,16 @@ public enum PluginAPIError: Error, Sendable, Equatable {
 }
 
 /// A vault path from a plugin, checked to stay inside the vault: leading
-/// slashes are dropped; empty paths, `..` and a leading `.` are refused
-/// (Rust's `Path::components` rules).
+/// slashes are dropped (`/A.md` is the vault's `A.md`); empty paths, `..`, a
+/// leading `.` and hidden names (`.konijn`, `.git`: not part of the vault
+/// plugins see, and where other plugins keep their data) are refused.
 func vaultPath(_ root: URL, _ rel: String) -> Result<URL, PluginAPIError> {
     let trimmed = String(rel.drop { $0 == "/" })
     var parts: [Substring] = []
     var bad = trimmed.isEmpty
     for (i, part) in trimmed.split(separator: "/", omittingEmptySubsequences: false).enumerated() {
         if part.isEmpty { continue }
-        if part == ".." || (part == "." && i == 0) {
+        if part == ".." || (part == "." && i == 0) || (part.hasPrefix(".") && part != ".") {
             bad = true
             break
         }

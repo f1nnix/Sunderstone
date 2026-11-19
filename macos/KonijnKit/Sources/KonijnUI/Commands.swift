@@ -93,9 +93,9 @@ public final class CommandRegistry {
     public private(set) var recent: [String] = []
     /// Called after shortcuts or commands change (menus rebuild).
     public var onChange: (() -> Void)?
-    /// Runs a plugin command.
+    /// Runs a plugin command (and announces it to plugins).
     public var runPlugin: ((String, CommandSource) -> Void)?
-    /// Every run is announced (plugins hear `commands:run`).
+    /// Every run of a built-in command is announced (plugins hear `commands:run`).
     public var onRun: ((String, CommandSource) -> Void)?
     /// Whether a plugin command's `when` holds now.
     public var whenHolds: ((CommandWhen) -> Bool) = { _ in true }
@@ -180,17 +180,15 @@ public final class CommandRegistry {
     @discardableResult
     public func run(_ id: String, source: CommandSource = .api, sender: Any? = nil) -> Bool {
         guard let c = command(id) else { return false }
-        onRun?(id, source)
-        recent.removeAll { $0 == id }
-        recent.insert(id, at: 0)
-        if recent.count > 8 { recent.removeLast() }
-        if let plugin = c.plugin {
-            _ = plugin
+        if c.isPlugin {
             guard c.enabled, whenHolds(c.when) else { return false }
+            noteRecent(id)
             runPlugin?(id, source)
             return true
         }
         guard let action = c.action else { return false }
+        noteRecent(id)
+        onRun?(id, source)
         let item = NSMenuItem()
         item.tag = c.tag
         if NSApp.sendAction(action, to: nil, from: sender ?? item) { return true }
@@ -201,6 +199,12 @@ public final class CommandRegistry {
         if let w = window, w.tryToPerform(action, with: sender ?? item) { return true }
         if let wc = window?.windowController, wc.tryToPerform(action, with: sender ?? item) { return true }
         return NSApp.tryToPerform(action, with: sender ?? item)
+    }
+
+    func noteRecent(_ id: String) {
+        recent.removeAll { $0 == id }
+        recent.insert(id, at: 0)
+        if recent.count > 8 { recent.removeLast() }
     }
 
     // MARK: Palette
@@ -271,16 +275,30 @@ public final class CommandRegistry {
         for k in keys {
             guard let candidates = keyTable[k] else { continue }
             // Deepest context first: Editor/Planner before Workspace before global.
-            let ranked = candidates.filter { c in
-                guard let ctx = c.context else { return true }
-                return ctx.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { contexts.contains(String($0)) }
-            }.sorted { depth($0.context) > depth($1.context) }
+            let ranked = candidates.filter { applies($0, in: contexts) }.sorted { depth($0.context) > depth($1.context) }
             guard let c = ranked.first else { continue }
             // A menu item's own key equivalent: the menu bar handles it.
             if c.action != nil, hasMenuItem(c.id), hotkeys(c.id).first == k { return nil }
             // Text commands on their standard keys: the text system's own.
             if c.id.hasPrefix("text."), c.defaults.compactMap(Shortcut.normalize).contains(k), !isCustomized(c.id) { return nil }
             return c
+        }
+        return nil
+    }
+
+    func applies(_ c: Command, in contexts: Set<String>) -> Bool {
+        guard let ctx = c.context else { return true }
+        return ctx.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { contexts.contains(String($0)) }
+    }
+
+    /// The first stroke of a multi-stroke shortcut active in `contexts`
+    /// (`cmd-k` of `cmd-k cmd-d`): the one of `keys` it is, else nil. Nil
+    /// too when a shortcut of one stroke (a menu item's too) takes the key.
+    func chordStart(_ keys: [String], contexts: Set<String>) -> String? {
+        for k in keys where keyTable[k]?.contains(where: { applies($0, in: contexts) }) == true { return nil }
+        for (binding, commands) in keyTable where binding.contains(" ") {
+            let first = String(binding.prefix { $0 != " " })
+            if keys.contains(first), commands.contains(where: { applies($0, in: contexts) }) { return first }
         }
         return nil
     }
@@ -332,7 +350,7 @@ public final class CommandRegistry {
         shared("file.rename", #selector((any AppActions).renameNote(_:)))
         add("file.mark-checklist", "Mark as Checklist", "File", #selector((any AppActions).toggleChecklistNote(_:)))
         add("file.reveal-in-finder", "Reveal in Finder", "File", #selector((any AppActions).revealInFinder(_:)))
-        add("file.reveal-in-sidebar", "Reveal in Sidebar", "File", #selector((any AppActions).revealInSidebar(_:)), ["cmd-shift-j"])
+        add("file.reveal-in-sidebar", "Reveal in Sidebar", "File", #selector((any AppActions).revealInSidebar(_:)), ["alt-cmd-j"])
         shared("file.move-to-trash", #selector((any AppActions).moveNoteToTrash(_:)))
         add("edit.undo", "Undo", "Edit", Selector(("undo:")), ["cmd-z"], ed)
         add("edit.redo", "Redo", "Edit", Selector(("redo:")), ["cmd-shift-z"], ed)
@@ -516,12 +534,17 @@ extension KeyStroke {
             115: "home", 119: "end", 116: "pageup", 121: "pagedown",
             123: "left", 124: "right", 125: "down", 126: "up",
             122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
+            105: "f13", 107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18", 80: "f19", 90: "f20",
         ]
         if let n = named[event.keyCode] {
+            // These keys carry the function flag of their own: fn isn't
+            // told apart on them.
             var k = base
             k.key = n
             return [k.description]
         }
+        // fn (or 🌐) held with a character key.
+        base.function = f.contains(.function)
         var out: [String] = []
         if let plain = event.characters(byApplyingModifiers: [])?.lowercased(), plain.count == 1 {
             var k = base

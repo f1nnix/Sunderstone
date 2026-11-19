@@ -35,6 +35,7 @@ public final class AppServices {
     public private(set) var plugins: PluginManager?
     var pluginBridge: PluginBridge?
     var appearanceObservation: NSKeyValueObservation?
+    var menuActionObserver: (any NSObjectProtocol)?
 
     /// Start plugins: commands into the registry, events out to them.
     func startPlugins(main: MainWindowController) {
@@ -54,6 +55,16 @@ public final class AppServices {
         onNoteSaved.append { _ in manager.noteSaved() }
         onWindowFocused.append { manager.windowFocused() }
         URLRouter.shared.pluginHandler = { url in manager.openURL(url) }
+        // Built-in commands run from the menu bar (a click or the item's key
+        // equivalent) don't go through the registry: announce them here.
+        menuActionObserver = NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { note in
+            guard let item = note.userInfo?["MenuItem"] as? NSMenuItem, let id = item.representedObject as? String else { return }
+            MainActor.assumeIsolated {
+                guard registry.hasMenuItem(id), let c = registry.command(id), !c.isPlugin else { return }
+                let source: PluginCommandSource = NSApp.currentEvent?.type == .keyDown ? .hotkey : .menu
+                manager.commandRan(id, source: source)
+            }
+        }
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { _, _ in
             MainActor.assumeIsolated { manager.appearanceChanged() }
         }

@@ -7,6 +7,7 @@
 public import Foundation
 public import Observation
 public import KonijnCore
+import KonijnPlugins
 
 @MainActor @Observable
 public final class MobileVault {
@@ -266,15 +267,20 @@ public final class MobileVault {
 
     /// Move a note or folder to the Trash (Recently Deleted in Files).
     public func trash(_ url: URL) -> Bool {
-        guard let vault else { return false }
         do {
-            try vault.trash(url)
-            Task { await rescan() }
+            try moveToTrash(url)
             return true
         } catch {
             notice = Notice(title: "Couldn’t Move to the Trash", message: error.localizedDescription)
             return false
         }
+    }
+
+    /// `trash`, failing with the error instead of telling the user.
+    func moveToTrash(_ url: URL) throws {
+        guard let vault else { throw PluginAppError("no vault is open") }
+        try vault.trash(url)
+        Task { await rescan() }
     }
 
     /// Forget the vault (back to the picker; it stays among the recent ones).

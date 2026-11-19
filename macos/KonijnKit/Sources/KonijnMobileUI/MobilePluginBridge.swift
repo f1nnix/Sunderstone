@@ -79,6 +79,8 @@ final class MobilePluginBridge: PluginHostApp {
     func goBack() { workspace?.goBack() }
     func goForward() { workspace?.goForward() }
     func setPlannerVisible(_ visible: Bool) {}
+    /// No planner on iOS yet.
+    func showPlanner(day: String) {}
     func setSidebarVisible(_ visible: Bool) {}
     func revealInSidebar(_ url: URL) {}
 
@@ -91,7 +93,16 @@ final class MobilePluginBridge: PluginHostApp {
         try workspace.move(from, to: to, updateLinks: updateLinks)
     }
 
-    func trashPath(_ url: URL) { workspace?.trash(url) }
+    func trashPath(_ url: URL) throws {
+        guard let workspace else { throw PluginAppError("no vault is open") }
+        do {
+            try workspace.moveToTrash(url)
+        } catch let e as PluginAppError {
+            throw e
+        } catch {
+            throw PluginAppError("couldn’t move to the Trash: \(error.localizedDescription)")
+        }
+    }
 
     func pluginChangedFiles(_ urls: [URL]) {
         if editor?.url != nil { editor?.syncWithDisk() }
@@ -151,6 +162,7 @@ final class MobilePluginBridge: PluginHostApp {
     /// any of these is called).
     func commandsChanged() {
         workspace?.pluginCommands = workspace?.plugins?.pluginCommands ?? []
+        workspace?.refreshKeyBindings()
     }
 
     func addPluginCommand(_ command: PluginCommand) { commandsChanged() }
@@ -164,18 +176,20 @@ final class MobilePluginBridge: PluginHostApp {
 
     var commandInfos: [PluginCommandInfo] {
         guard let workspace else { return [] }
-        let builtin = workspace.builtinKeys().map { PluginCommandInfo(id: $0.id, name: $0.name, owner: "konijn", hotkeys: $0.keys) }
+        let builtin = workspace.builtinKeys().map { c in
+            PluginCommandInfo(id: c.id, name: c.name, owner: "konijn", hotkeys: workspace.activeHotkeys(c.id))
+        }
         let plugin = workspace.pluginCommands.map { c in
-            PluginCommandInfo(id: c.id, name: c.name, owner: c.plugin, hotkeys: c.hotkeys, when: c.when.rawValue)
+            PluginCommandInfo(id: c.id, name: c.name, owner: c.plugin, hotkeys: workspace.activeHotkeys(c.id), when: c.when.rawValue)
         }
         return builtin + plugin
     }
 
     var activeShortcuts: [PluginShortcut] {
         guard let workspace else { return [] }
-        let builtin = workspace.builtinKeys().flatMap { c in c.keys.map { PluginShortcut(keys: $0, command: c.id, context: c.context) } }
-        let plugin = workspace.pluginCommands.flatMap { c in c.hotkeys.map { PluginShortcut(keys: $0, command: c.id, context: c.when.context) } }
-        return builtin + plugin
+        let contexts = Dictionary(workspace.builtinKeys().map { ($0.id, $0.context) }, uniquingKeysWith: { a, _ in a })
+            .merging(workspace.pluginCommands.map { ($0.id, $0.when.context) }, uniquingKeysWith: { a, _ in a })
+        return workspace.keyBindings.filter(\.active).map { PluginShortcut(keys: $0.keys, command: $0.command, context: contexts[$0.command] ?? "") }
     }
 
     // MARK: System

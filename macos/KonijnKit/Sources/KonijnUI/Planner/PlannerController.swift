@@ -430,6 +430,16 @@ public final class PlannerController: NSObject {
 
     // MARK: - Navigation
 
+    /// Show `day` among the days (`app.planner.show(day)`): the two weeks
+    /// shown start at it when it is outside them (today, for a past day).
+    func show(day: LocalDate) {
+        let moved = PlannerRules.anchor(anchor, showing: day, today: KonijnTasks.today())
+        guard moved != anchor else { return }
+        anchor = moved
+        rebuild()
+        view.scrollDaysToTop()
+    }
+
     func shiftAnchor(_ days: Int) {
         anchor = PlannerRules.shiftedAnchor(anchor, by: days, today: KonijnTasks.today())
         rebuild()

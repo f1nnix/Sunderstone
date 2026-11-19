@@ -5,6 +5,7 @@
 import AppKit
 import KonijnCore
 import KonijnEditor
+import KonijnMarkdown
 import KonijnPlugins
 import KonijnSync
 
@@ -66,6 +67,12 @@ final class PluginBridge: PluginHostApp {
     func goForward() { main?.goForward(nil) }
     func setPlannerVisible(_ visible: Bool) { main?.content.showPlanner(visible) }
 
+    func showPlanner(day: String) {
+        guard let main, let d = LocalDate(day) else { return }
+        main.content.showPlanner(true)
+        PlannerController.of(main)?.show(day: d)
+    }
+
     func setSidebarVisible(_ visible: Bool) {
         main?.split.splitViewItems.first?.animator().isCollapsed = !visible
     }
@@ -82,7 +89,16 @@ final class PluginBridge: PluginHostApp {
         try main.move(from, to: to, updateLinks: updateLinks)
     }
 
-    func trashPath(_ url: URL) { main?.trash(url) }
+    func trashPath(_ url: URL) throws {
+        guard let main else { throw PluginAppError("no vault is open") }
+        do {
+            try main.moveToTrash(url)
+        } catch let e as PluginAppError {
+            throw e
+        } catch {
+            throw PluginAppError("couldn’t move to the Trash: \(error.localizedDescription)")
+        }
+    }
 
     func pluginChangedFiles(_ urls: [URL]) {
         for url in urls { main?.editor(for: url)?.syncWithDisk() }

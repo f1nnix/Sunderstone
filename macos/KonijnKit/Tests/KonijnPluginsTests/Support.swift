@@ -50,13 +50,13 @@ final class Outbox: @unchecked Sendable {
     /// The next request (method and args), failing on anything else.
     func request(timeout: Double = 5 * timeScale) async throws -> (call: UInt64, method: String, args: JSONValue) {
         let m = try await next(timeout: timeout)
-        guard case .request(_, let call, let method, let args) = m else { throw TestFailure("expected a request, got \(m)") }
+        guard case .request(_, _, let call, let method, let args) = m else { throw TestFailure("expected a request, got \(m)") }
         return (call, method, args)
     }
 
     func status(timeout: Double = 5 * timeScale) async throws -> HostStatus {
         let m = try await next(timeout: timeout)
-        guard case .status(_, let status) = m else { throw TestFailure("expected a status, got \(m)") }
+        guard case .status(_, _, let status) = m else { throw TestFailure("expected a status, got \(m)") }
         return status
     }
 

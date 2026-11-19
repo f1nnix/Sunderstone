@@ -166,8 +166,11 @@ public struct PluginEntry: Sendable {
         } else if !manifest.author.isEmpty {
             line.append("by \(manifest.author)")
         }
-        if !manifest.permissions.isEmpty {
-            line.append("can " + manifest.permissions.map(PluginEntry.permissionText).joined(separator: ", "))
+        // Only what a permission grants now: `network`, `reminders` and
+        // `calendar` are accepted, but no API uses them yet.
+        let granted = manifest.permissions.filter(PluginEntry.grantingPermissions.contains)
+        if !granted.isEmpty {
+            line.append("can " + granted.map(PluginEntry.permissionText).joined(separator: ", "))
         }
         if !line.isEmpty { parts.append(line.joined(separator: " · ")) }
         return parts.joined(separator: "\n")
@@ -181,6 +184,9 @@ public struct PluginEntry: Sendable {
         default: nil
         }
     }
+
+    /// The permissions some API needs.
+    public static let grantingPermissions: Set = ["vault", "clipboard"]
 
     public static func permissionText(_ p: String) -> String {
         switch p {

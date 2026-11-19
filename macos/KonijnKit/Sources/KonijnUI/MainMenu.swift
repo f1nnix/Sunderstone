@@ -137,10 +137,20 @@ enum MainMenu {
         return main
     }
 
+    /// The menus plugin commands can ask for by name ("Konijn" is the app menu).
+    static let pluginMenus: Set = ["Konijn", "File", "Edit", "Format", "View", "Go", "Window", "Help"]
+
+    /// Whether a plugin command goes in the Plugins menu: it asks for it,
+    /// for a menu there is none of, or for no menu at all (as on the iPad).
+    static func inPluginsMenu(_ c: Command) -> Bool {
+        c.menus.isEmpty || c.menus.contains { !pluginMenus.contains($0.menu) }
+    }
+
     /// Plugin commands placed in `menu`, after a separator per group change.
+    /// (Hidden ones too: `hidden` keeps a command out of the palette only.)
     static func appendPluginItems(to m: NSMenu, menu: String, registry: CommandRegistry, ids: inout Set<String>) {
         var lastGroup: String??
-        for c in registry.commands where c.isPlugin && !c.hidden {
+        for c in registry.commands where c.isPlugin {
             for p in c.menus where p.menu == menu {
                 if lastGroup == nil || lastGroup! != p.group { m.addItem(.separator()) }
                 lastGroup = .some(p.group)
@@ -161,13 +171,11 @@ enum MainMenu {
         return mi
     }
 
-    /// The Plugins menu: a submenu per plugin for commands with no placement
-    /// or only "Plugins" placements.
+    /// The Plugins menu: a submenu per plugin (`inPluginsMenu`).
     static func pluginsMenu(registry: CommandRegistry, ids: inout Set<String>) -> NSMenuItem? {
         var byPlugin: [(String, [Command])] = []
-        for c in registry.commands where c.isPlugin && !c.hidden {
-            let placed = c.menus.contains { $0.menu != "Plugins" }
-            guard !placed else { continue }
+        for c in registry.commands where c.isPlugin {
+            guard inPluginsMenu(c) else { continue }
             if let i = byPlugin.firstIndex(where: { $0.0 == c.category }) {
                 byPlugin[i].1.append(c)
             } else {

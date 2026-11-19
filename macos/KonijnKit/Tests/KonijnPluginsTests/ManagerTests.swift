@@ -60,7 +60,8 @@ import Testing
     let m = rig.manager
     #expect(await until { m.entry("fails")?.status == .failed("boom") })
     #expect(await rig.notice { $0 == "Fails stopped: boom" } != nil)
-    #expect(m.entry("nocode")?.status == .failed("can’t read \(rig.url(".konijn/plugins/nocode/main.js").path)"))
+    #expect(m.entry("nocode")?.status == .failed("can’t read main.js"))
+    #expect(rig.app.notices.contains("No Code stopped: can’t read main.js"))
     #expect(await until { m.entry("syntax")?.status.isActive == false })
     guard case .failed(let s)? = m.entry("syntax")?.status else { throw TestFailure("syntax") }
     #expect(s.hasPrefix("main.js: SyntaxError"))
@@ -268,7 +269,7 @@ import Testing
         "no command nope",
         "go.back:konijn,file.save:konijn,text.select-line-start:konijn,t.x:t",
         "X always true",
-        "no command t.x",
+        "t.x can’t run now",
         "no command t.x",
     ])
     #expect(rig.app.ranBuiltins == ["go.back"])
@@ -395,8 +396,9 @@ import Testing
                             { selection: { anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }, reveal: true }));
             n(JSON.stringify(ed.text) + " " + JSON.stringify(ed.selection.head) + " " + (ed.version > v) + " " + ed.dirty);
             n(await ed.edit([{ range: { from: { line: 0, ch: 0 }, to: { line: 0, ch: 1 } }, text: "x" }], { baseVersion: v }));
-            // Inside a surrogate pair; overlapping edits.
-            n(await ed.edit([{ range: { from: { line: 1, ch: 5 }, to: { line: 1, ch: 5 } }, text: "x" }]));
+            // Inside a surrogate pair (rounds up to the character's end, as
+            // workspace.open's select does); overlapping edits.
+            n(ed.offsetAt({ line: 1, ch: 5 }) + " " + ed.offsetAt({ line: 1, ch: 4 }) + " " + ed.get({ from: { line: 1, ch: 3 }, to: { line: 1, ch: 5 } }));
             n(await ed.edit([{ range: { from: { line: 0, ch: 0 }, to: { line: 0, ch: 2 } }, text: "a" },
                              { range: { from: { line: 0, ch: 1 }, to: { line: 0, ch: 3 } }, text: "b" }]));
             // Several edits at once, given out of order.
@@ -427,7 +429,7 @@ import Testing
         "true",
         #""ONE\ntwo 🎉\nthree" {"line":0,"ch":3} true true"#,
         "false",
-        "false",
+        "10 8  🎉",
         "false",
         "true",
         #""1\ntwo 🎉\n3""#,
@@ -650,15 +652,42 @@ import Testing
     let rig = Rig()
     rig.addPlugin("u", code: plugin("onload() {}"))
     try await rig.start("u")
-    guard case .failure(let e)? = rig.manager.request("u", 1, "foo.bar", .null) else { throw TestFailure("expected a failure") }
+    let gen = try #require(rig.manager.generations["u"])
+    guard case .failure(let e)? = rig.manager.request("u", gen, 1, "foo.bar", .null) else { throw TestFailure("expected a failure") }
     #expect(e == .failed("foo.bar is not available in this version of Konijn"))
-    guard case .failure(let bad)? = rig.manager.request("u", 0, "commands.register", ["id": "other.x"]) else { throw TestFailure("bad id") }
+    guard case .failure(let bad)? = rig.manager.request("u", gen, 0, "commands.register", ["id": "other.x"]) else { throw TestFailure("bad id") }
     #expect(bad == .failed("bad command id"))
-    // Requests from a plugin that isn't running are dropped.
+    // Requests from a plugin that isn't running are dropped (once it has
+    // finished unloading), and from an earlier load of a running one.
     rig.manager.setEnabled("u", false)
-    rig.manager.handle(.request(plugin: "u", call: 0, method: "ui.notice", args: ["message": "ghost"]))
-    rig.manager.handle(.request(plugin: "nobody", call: 0, method: "ui.notice", args: ["message": "ghost"]))
+    #expect(await until { rig.manager.unloading.isEmpty })
+    rig.manager.handle(.request(plugin: "u", generation: gen, call: 0, method: "ui.notice", args: ["message": "ghost"]))
+    rig.manager.handle(.request(plugin: "nobody", generation: gen, call: 0, method: "ui.notice", args: ["message": "ghost"]))
+    rig.manager.setEnabled("u", true)
+    #expect(await until { rig.manager.entry("u")?.status == .running })
+    rig.manager.handle(.request(plugin: "u", generation: gen, call: 0, method: "ui.notice", args: ["message": "old load"]))
     #expect(rig.app.notices.isEmpty)
+}
+
+@MainActor @Test func onunloadRequestsAreCarriedOutInTheirVault() async throws {
+    let rig = Rig()
+    rig.addPlugin("bye", permissions: ["vault"],
+                  code: plugin(#"onunload() { this.app.ui.notice("bye"); this.app.vault.write("Bye.md", "written on unload"); }"#))
+    write("", to: rig.url("Bye.md"))
+    try await rig.start("bye")
+    rig.manager.setEnabled("bye", false)
+    #expect(await until { rig.app.notices == ["bye"] })
+    #expect(await until { read(rig.url("Bye.md")) == "written on unload" })
+    // Turned on again, then the vault closes: what onunload asks is
+    // dropped, as the vault it ran in has gone.
+    rig.manager.setEnabled("bye", true)
+    #expect(await until { rig.manager.entry("bye")?.status == .running })
+    rig.app.notices = []
+    write("", to: rig.url("Bye.md"))
+    rig.manager.setVault(nil)
+    #expect(await until { rig.manager.unloading.isEmpty })
+    #expect(rig.app.notices.isEmpty)
+    #expect(read(rig.url("Bye.md")) == "")
 }
 
 @MainActor @Test func shutdownRunsOnunload() async throws {
@@ -683,4 +712,47 @@ import Testing
     rig.manager.scheduleSync()
     await settle()
     #expect(rig.app.notices.count == 1)
+}
+
+@MainActor @Test func vaultOpenPlannerTrashAndRunEvents() async throws {
+    let rig = Rig()
+    write("x", to: rig.url("Locked.md"))
+    write("x", to: rig.url("Gone.md"))
+    rig.addPlugin("w", permissions: ["vault"], code: plugin(#"""
+          onload() {
+            const a = this.app, n = (s) => a.ui.notice(String(s));
+            a.workspace.on("vault-open", (v) => n("vault " + (v.path === a.workspace.vault.path)));
+            a.commands.on("run", (e) => n("run " + e.id + " " + e.source));
+            this.addCommand({ id: "x", name: "X", run: () => n("ran x") });
+            this.registerUriHandler("hi", (p) => n("link " + p.who));
+            this.addCommand({ id: "go", name: "Go", run: async () => {
+              await a.planner.show("2026-12-24");
+              try { await a.planner.show("someday"); } catch (e) { n(e.message); }
+              try { await a.vault.trash("Locked.md"); } catch (e) { n(e.message); }
+              await a.vault.trash("Gone.md");
+              await a.commands.run("w.x");
+              await a.commands.run("go.back");
+              n("done");
+            } });
+          }
+        """#))
+    // A link that arrives while the plugin starts waits for it.
+    rig.manager.setVault(rig.root)
+    #expect(rig.manager.entry("w")?.status == .starting)
+    #expect(rig.manager.openURL("konijn://plugin/w/hi?who=me"))
+    #expect(await until { rig.manager.entry("w")?.status == .running })
+    #expect(await until { rig.app.notices.count == 2 })
+    #expect(rig.app.notices == ["vault true", "link me"])
+    rig.app.notices = []
+    #expect(rig.manager.runPluginCommand("w.go", source: .menu))
+    #expect(try await rig.results() == [
+        "run w.go menu",
+        "not a day: someday",
+        "Locked.md is locked",
+        "run w.x api", "ran x",
+        "run go.back api",
+    ])
+    #expect(rig.app.plannerDays == ["2026-12-24"])
+    #expect(rig.app.plannerVisible)
+    #expect(read(rig.url("Gone.md")) == nil)
 }

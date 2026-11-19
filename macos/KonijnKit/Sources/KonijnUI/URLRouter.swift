@@ -9,19 +9,36 @@ public final class URLRouter {
     public static let shared = URLRouter()
 
     /// `konijn://plugin/<id>/<path>?query`: the plugin manager's handler.
-    public var pluginHandler: ((URL) -> Bool)?
+    public var pluginHandler: ((URL) -> Bool)? {
+        didSet { replay() }
+    }
     /// `konijn://task/<blockId>`: show the task in its note.
-    public var taskHandler: ((String) -> Void)?
+    public var taskHandler: ((String) -> Void)? {
+        didSet { replay() }
+    }
+    /// Links that came before their handler was set (a link that launched
+    /// the app arrives before the window and plugins exist).
+    private var waiting: [URL] = []
 
     public func handle(_ url: URL) {
         // `larch://`, `safire://`: links made under the app's older names
         // (reminders made then carry them).
         guard let scheme = url.scheme?.lowercased(), ["konijn", "larch", "safire"].contains(scheme) else { return }
         let host = url.host(percentEncoded: false)?.lowercased()
-        if host == "plugin", pluginHandler?(url) == true { return }
-        if host == "task", let id = URLRouter.blockID(url) {
-            taskHandler?(id)
+        if host == "plugin" {
+            guard let pluginHandler else { return waiting.append(url) }
+            if pluginHandler(url) { return }
         }
+        if host == "task", let id = URLRouter.blockID(url) {
+            guard let taskHandler else { return waiting.append(url) }
+            taskHandler(id)
+        }
+    }
+
+    private func replay() {
+        let links = waiting
+        waiting = []
+        links.forEach(handle)
     }
 
     /// The block id of `konijn://task/<id>`: ASCII letters, digits and "-".

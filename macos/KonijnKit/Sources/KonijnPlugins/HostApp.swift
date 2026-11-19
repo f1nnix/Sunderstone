@@ -115,7 +115,8 @@ public struct PluginCommand: Sendable, Equatable {
     public var hotkeys: [String]
     public var when: PluginWhen
     public var menus: [PluginMenuPlacement]
-    /// Not in the palette (menus and shortcuts only).
+    /// Not in the palette or on the iOS bar, nor offered to Shortcuts: its
+    /// menu items and shortcuts only.
     public var hidden: Bool
     /// An SF Symbol for it where commands show as buttons (the iOS bar).
     public var icon: String?
@@ -242,6 +243,9 @@ public protocol PluginHostApp: AnyObject {
     func goBack()
     func goForward()
     func setPlannerVisible(_ visible: Bool)
+    /// Show the planner with `day` (`YYYY-MM-DD`, valid) among the days it
+    /// shows (`app.planner.show(day)`); nothing where there is no planner.
+    func showPlanner(day: String)
     func setSidebarVisible(_ visible: Bool)
     /// Select the note or folder in the sidebar, expanding folders above it.
     func revealInSidebar(_ url: URL)
@@ -254,8 +258,9 @@ public protocol PluginHostApp: AnyObject {
     /// already exists").
     func movePath(_ from: URL, to: URL, updateLinks: Bool) throws
     /// Move to the Trash the way File ▸ Move to Trash does (an open note is
-    /// saved, closed and the next one shown).
-    func trashPath(_ url: URL)
+    /// saved, closed and the next one shown). Throw `PluginAppError` with
+    /// the message for the plugin if it can't be moved.
+    func trashPath(_ url: URL) throws
     /// A plugin wrote, created, renamed or trashed these files: refresh the
     /// planner, poke the Reminders sync, tell Dataview, as after a save.
     func pluginChangedFiles(_ urls: [URL])
@@ -304,8 +309,9 @@ public protocol PluginHostApp: AnyObject {
     func removePluginCommand(_ id: String)
     /// Remove every command of a plugin (it stopped).
     func removePluginCommands(plugin: String)
-    /// Run a built-in command by id (as the palette does). False if there
-    /// is no such command.
+    /// Run a built-in command by id (as the palette does), announcing it
+    /// with `PluginManager.commandRan(id, source: .api)` if it runs. False
+    /// if there is no such command.
     func runBuiltinCommand(_ id: String) -> Bool
     /// Every command of the registry, built-in and plugin, with its active shortcuts.
     var commandInfos: [PluginCommandInfo] { get }

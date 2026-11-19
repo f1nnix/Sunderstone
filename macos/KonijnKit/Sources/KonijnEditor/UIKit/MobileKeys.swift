@@ -76,6 +76,7 @@ extension MobileEditorController {
 
     @objc func keyCommandFired(_ sender: UIKeyCommand) {
         guard let id = sender.propertyList as? String else { return }
+        onKeyCommand?(id)
         run(id)
     }
 

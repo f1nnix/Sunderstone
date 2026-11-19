@@ -58,6 +58,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public var onToggledElsewhere: (() -> Void)?
     /// Light ↔ dark.
     public var onAppearanceChanged: (() -> Void)?
+    /// A hardware-keyboard shortcut is about to run an editor command (by id).
+    public var onKeyCommand: ((String) -> Void)?
     /// The keyboard was asked for before the note was on screen.
     var focusWhenShown = false
     var style = EditorStyle()
@@ -71,8 +73,17 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     var lastLayoutWidth: CGFloat = 0
     static let topInset: CGFloat = 12
     lazy var completion = MobileLinkCompletion(editor: self)
-    lazy var bindings: [KeyBinding] = Self.resolveKeys()
+    lazy var bindings: [KeyBinding] = Self.resolveKeys().filter { !takenKeys.contains($0.keys) }
     lazy var editorKeyCommands: [UIKeyCommand] = makeKeyCommands()
+    /// Keys that commands outside the editor (plugins') have taken from its
+    /// commands, as the app's keymap resolves them.
+    public var takenKeys: Set<String> = [] {
+        didSet {
+            guard takenKeys != oldValue else { return }
+            bindings = Self.resolveKeys().filter { !takenKeys.contains($0.keys) }
+            editorKeyCommands = makeKeyCommands()
+        }
+    }
     var undoItem: UIBarButtonItem?
     var tablePan: UIPanGestureRecognizer?
     var panTable: EditorLayoutManager.TableExtent?

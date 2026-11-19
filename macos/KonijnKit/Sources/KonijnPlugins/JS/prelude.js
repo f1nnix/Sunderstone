@@ -1,5 +1,5 @@
 // The `konijn` module and the globals every plugin gets, built on a few
-// native functions of the plugin host (src/plugins/host.rs):
+// native functions of the plugin host (Host.swift, `installNatives`):
 //
 //   native.call(method, json)       synchronous: reads Konijn's mirrored state
 //   native.send(method, json, id)   asynchronous: Konijn answers with receive("reply")
@@ -8,7 +8,7 @@
 //
 // The host calls the function this script evaluates to with `receive(kind,
 // payload)` for replies, events, commands, links, timers and unloading.
-// Keep it in step with docs/plugins/safire.d.ts.
+// Keep it in step with docs/plugins-guide.md, the API's description.
 (function (native) {
   "use strict";
 
@@ -151,10 +151,18 @@
     return starts;
   }
 
+  // A position inside a character (between the halves of an emoji) rounds
+  // up to the next one, as `workspace.open`'s `select` does.
   function offsetAt(text, starts, pos) {
     const line = Math.max(0, Math.min(pos.line, starts.length - 1));
     const end = line + 1 < starts.length ? starts[line + 1] - 1 : text.length;
-    return Math.min(starts[line] + Math.max(0, pos.ch), end);
+    let o = Math.min(starts[line] + Math.max(0, pos.ch), end);
+    if (o > 0 && o < text.length) {
+      const c = text.charCodeAt(o);
+      const before = text.charCodeAt(o - 1);
+      if (c >= 0xdc00 && c <= 0xdfff && before >= 0xd800 && before <= 0xdbff) o += 1;
+    }
+    return o;
   }
 
   function positionAt(starts, offset) {
@@ -598,7 +606,7 @@
   const info = () => call("app.info", null);
 
   const system = {
-    platform: "macos",
+    get platform() { return info().platform; },
     get locale() { return info().locale; },
     get dark() { return info().dark; },
     openUrl: (url) => send("system.openUrl", { url }),
@@ -681,6 +689,9 @@
 
     settings(schema) {
       if (settingsState.schema) throw new Error("settings() can only be called once");
+      for (const key of Object.keys(schema)) {
+        if (key === "set" || key === "on") throw new Error(`a setting can't be called "${key}": the values object has a method of that name`);
+      }
       settingsState.schema = schema;
       for (const [key, s] of Object.entries(schema)) {
         settingsState.values[key] = key in initialSettings ? initialSettings[key] : s.default;
@@ -689,6 +700,8 @@
       const values = {
         set: (key, value) => send("settings.set", { key, value }),
         on: (event, handler) => {
+          if (event !== "change") throw new TypeError(`settings have no "${event}" event (only "change")`);
+          if (typeof handler !== "function") throw new TypeError("handler must be a function");
           settingsState.listeners.add(handler);
           return { dispose: () => settingsState.listeners.delete(handler) };
         },
@@ -699,13 +712,13 @@
       return values;
     }
 
-    loadData() {
+    async loadData() {
       const data = call("data.load", null);
-      return Promise.resolve(data === null ? undefined : data);
+      return data === null ? undefined : data;
     }
 
-    saveData(data) {
-      return Promise.resolve(call("data.save", { data })).then(() => undefined);
+    async saveData(data) {
+      call("data.save", { data });
     }
 
     registerUriHandler(path, handler) {
@@ -747,12 +760,15 @@
       const module = { exports: {} };
       factory(module, module.exports, requireModule);
       const exported = module.exports && module.exports.default ? module.exports.default : module.exports;
-      if (typeof exported !== "function") throw new Error("main.js must export a Plugin class (module.exports or export default)");
+      if (typeof exported !== "function") throw new Error(`${manifest.main || "main.js"} must export a Plugin class (module.exports or export default)`);
       plugin = new exported(app, manifest);
       await plugin.onload();
       call("plugin.status", { status: "running" });
     } catch (e) {
       console.error("Failed to load:", e);
+      // Undo what onload got to (its timers, events, cleanups) before the
+      // host drops this context.
+      unload();
       call("plugin.status", { status: "failed", message: e && e.message ? e.message : String(e) });
     }
   }

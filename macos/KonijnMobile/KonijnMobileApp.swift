@@ -19,6 +19,8 @@ struct KonijnMobileApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(workspace: workspace)
+                // konijn://plugin/… links (Config/KonijnMobile-Info.plist).
+                .onOpenURL { workspace.openURL($0) }
         }
         .commands { KonijnCommands(workspace: workspace) }
     }
