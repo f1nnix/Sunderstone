@@ -1,11 +1,11 @@
-// Konijn's actions for Shortcuts, Spotlight and Siri (docs/intents-plan.md),
-// on the Mac and on iOS: Run Command (any command the palette has), Open
-// Today's Note, Get Current Vault.
-//
-// The intents run in the app's process. The app sets `KonijnIntents.host`
-// at launch; an intent waits for it (and for the vault) before it acts.
+// What Konijn's actions for Shortcuts, Spotlight and Siri act through, on the
+// Mac and on iOS. The actions themselves are in the apps (macos/Intents,
+// compiled into both app targets), so the system reads them from the app's
+// own metadata. They run in the app's process: the app sets
+// `KonijnIntents.host` at launch, and an action waits for it (and for the
+// vault) before it acts.
 
-public import AppIntents
+public import Foundation
 import Darwin
 import os
 
@@ -31,7 +31,7 @@ public enum KonijnIntents {
 
     /// The host, once the app has set it and is ready.
     @MainActor
-    static func readyHost(command: String? = nil, _ intent: String) async throws -> any KonijnIntentHost {
+    public static func readyHost(command: String? = nil, _ intent: String) async throws -> any KonijnIntentHost {
         log.notice("\(intent, privacy: .public) perform: start at +\(processAge(), format: .fixed(precision: 3), privacy: .public)s")
         var waited = 0
         while host == nil && waited < 200 {
@@ -62,112 +62,9 @@ public enum KonijnIntents {
     }
 }
 
-/// Lets the app list this package's intents in its own `AppIntentsPackage`.
-public struct KonijnIntentsPackage: AppIntentsPackage {}
-
-struct KonijnIntentError: Error, CustomLocalizedStringResourceConvertible {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var localizedStringResource: LocalizedStringResource { "\(message)" }
-}
-
-// MARK: - Open Today’s Note
-
-public struct OpenDailyNoteIntent: AppIntent {
-    public static let title: LocalizedStringResource = "Open Today’s Note"
-    public static let description = IntentDescription("Opens today’s daily note in Konijn, made from the template if it doesn’t exist yet.")
-    public static let supportedModes: IntentModes = .foreground(.immediate)
-
-    public init() {}
-
-    @MainActor
-    public func perform() async throws -> some IntentResult {
-        let id = "daily-notes.today"
-        let host = try await KonijnIntents.readyHost(command: id, "OpenDailyNote")
-        guard host.run(command: id) else { throw KonijnIntentError("Turn on the Daily Notes plugin in Konijn.") }
-        KonijnIntents.note("OpenDailyNote perform: done")
-        return .result()
-    }
-}
-
-// MARK: - Run Command
-
-/// A command from Konijn's command palette (built-in, plugin or script).
-public struct CommandEntity: AppEntity {
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation { "Konijn Command" }
-    public static let defaultQuery = CommandQuery()
-
-    public let id: String
-    public let title: String
-
-    public init(id: String, title: String) {
-        self.id = id
-        self.title = title
-    }
-
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
-}
-
-public struct CommandQuery: EntityStringQuery {
-    public init() {}
-
-    @MainActor
-    func all() async throws -> [CommandEntity] {
-        let host = try await KonijnIntents.readyHost("CommandQuery")
-        return host.commands().map { CommandEntity(id: $0.id, title: $0.title) }
-    }
-
-    public func entities(for identifiers: [String]) async throws -> [CommandEntity] {
-        let wanted = Set(identifiers)
-        return try await all().filter { wanted.contains($0.id) }
-    }
-
-    public func entities(matching string: String) async throws -> [CommandEntity] {
-        try await all().filter { $0.title.localizedStandardContains(string) || $0.id.localizedStandardContains(string) }
-    }
-
-    public func suggestedEntities() async throws -> [CommandEntity] {
-        try await all()
-    }
-}
-
-public struct RunCommandIntent: AppIntent {
-    public static let title: LocalizedStringResource = "Run Command"
-    public static let description = IntentDescription("Runs a command of Konijn’s command palette, as if chosen there.")
-    public static let supportedModes: IntentModes = .foreground(.immediate)
-
-    @Parameter(title: "Command")
-    public var command: CommandEntity
-
-    public static var parameterSummary: some ParameterSummary {
-        Summary("Run \(\.$command)")
-    }
-
-    public init() {}
-
-    @MainActor
-    public func perform() async throws -> some IntentResult {
-        let host = try await KonijnIntents.readyHost(command: command.id, "RunCommand")
-        guard host.run(command: command.id) else { throw KonijnIntentError("Konijn can’t run “\(command.title)” now.") }
-        KonijnIntents.note("RunCommand perform: done")
-        return .result()
-    }
-}
-
-// MARK: - Get Current Vault (background)
-
-public struct GetVaultIntent: AppIntent {
-    public static let title: LocalizedStringResource = "Get Current Vault"
-    public static let description = IntentDescription("The folder of the vault open in Konijn.")
-    public static let supportedModes: IntentModes = .background
-
-    public init() {}
-
-    @MainActor
-    public func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let host = try await KonijnIntents.readyHost("GetVault")
-        guard let path = host.vaultPath else { throw KonijnIntentError("Open a vault in Konijn first.") }
-        KonijnIntents.note("GetVault perform: done")
-        return .result(value: path)
-    }
+/// An action's failure, as Shortcuts shows it.
+public struct KonijnIntentError: Error, CustomLocalizedStringResourceConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var localizedStringResource: LocalizedStringResource { "\(message)" }
 }
