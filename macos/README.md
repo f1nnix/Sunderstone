@@ -30,6 +30,22 @@ xcrun simctl launch booted app.konijn.Konijn --open-sample
 All code is in the `KonijnKit` package; the Xcode project only wraps it
 into the app.
 
+A notarized Mac app to hand out, built here:
+
+```sh
+script/release-mac.sh       # → macos/build/release/Konijn.app and Konijn-<version>-<build>.zip
+```
+
+It archives with the "Developer ID Application" certificate, sends the app
+to Apple's notary service through the Apple ID signed in to Xcode (Xcode ▸
+Settings ▸ Accounts; no notarytool credentials needed), staples the ticket
+and checks it with Gatekeeper (`source=Notarized Developer ID`). The build
+number is the commit count. If signing fails with "timestamps differ", it
+was Apple's timestamp service: run it again.
+
+Plugins: `docs/plugins-guide.md` describes the plugin API, what is
+supported and how to write one.
+
 ## Test
 
 ```sh
