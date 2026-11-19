@@ -268,7 +268,7 @@ import Testing
     #expect(out["version"] == "0.2.0")
     #expect(out["locale"] == "de-DE")
     #expect(out["dark"] == true)
-    #expect(out["platform"] == "macos")
+    #expect(out["platform"]?.string == HostRuntime.platform)
     #expect(out["mode"] == "editing")
     #expect(out["vault"] == "V")
     #expect(out["note"] == "One")
@@ -491,7 +491,7 @@ import Testing
     guard case .success(.json(let headings)) = runtime.syncCall(1, "metadata.headings", ["path": "a.md"]) else { Issue.record("headings"); return }
     #expect(headings == [])
     guard case .success(.json(let info)) = runtime.syncCall(1, "app.info", .null) else { Issue.record("info"); return }
-    #expect(info["platform"] == "macos")
+    #expect(info["platform"]?.string == HostRuntime.platform)
     guard case .failure(let p) = runtime.syncCall(1, "metadata.allTags", .null) else { Issue.record("allTags"); return }
     #expect(p == .permission("vault"))
 }
