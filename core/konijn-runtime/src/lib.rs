@@ -21,9 +21,10 @@
 //! How each operation is carried out:
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
 //!   same path run one after another in the order they were asked for.
-//! * `WatchOp::Start`: a recursive `notify` watcher; batches resolve the
-//!   stream until `Stop` with its generation, a newer `Start`, or the core
-//!   dropping the stream.
+//! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, and
+//!   the `.konijn/panes` folders' files); batches resolve the stream until
+//!   `Stop` with its generation, a newer `Start`, or the core dropping the
+//!   stream.
 //! * `StoreOp`: on the store thread, in order; a save that changes nothing
 //!   writes nothing.
 //! * `TimeOp::Now` at once (the user's time zone), `Sleep` on the timer.
@@ -724,6 +725,7 @@ fn lane(op: &FsOp) -> Option<String> {
         }
         FsOp::Rename { from, .. } => Some(from.clone()),
         FsOp::Scan { .. }
+        | FsOp::ScanPanes { .. }
         | FsOp::Create { .. }
         | FsOp::CreateFolder { .. }
         | FsOp::CopyIn { .. }

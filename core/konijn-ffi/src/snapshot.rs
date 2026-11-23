@@ -7,7 +7,12 @@
 //! `version` moves, the sidebar's tree and rows, the switcher's rows, the
 //! commands, the key table, the settings and the notices when their
 //! `*_version` moves. One-shot requests (focus, rename, reveal, the shell's
-//! own commands) are counters: the shell acts when one grows.
+//! own commands, agent runs) are counters: the shell acts when one grows.
+//!
+//! Panes (the inspector): `Snapshot.panes_version` moves when any pane
+//! changed (`Core::panes`: titles, icons, order, versions); each window
+//! lists the panes it shows (`WindowSnapshot.panes`, in order); a pane's
+//! document comes from `Core::pane_document` when its `version` moves.
 
 use konijn_app as app;
 use konijn_app::view::ViewModel;
@@ -51,6 +56,87 @@ pub struct Snapshot {
     pub run_request: Option<RunRequest>,
     /// Saving before the app ends.
     pub quitting: bool,
+    /// How many panes the vault has (`Core::panes`).
+    pub pane_count: u32,
+    /// Moves when a pane came, went, or changed (its frontmatter, its
+    /// collapsed state, its document's version).
+    pub panes_version: u64,
+    /// The last agent run a `konijn://agent` link asked for. Agents don't
+    /// run in the app yet: say so once per `serial`.
+    pub agent_request: Option<AgentRequest>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AgentRequest {
+    /// The link as clicked.
+    pub url: String,
+    pub skill: Option<String>,
+    pub prompt: Option<String>,
+    /// Grows with every request.
+    pub serial: u64,
+}
+
+/// A pane of the inspector (`Core::panes`, in order: the pinned by their
+/// order, then the others, the newest first).
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct PaneItem {
+    pub id: u64,
+    /// Vault-relative path of its file (`.konijn/panes/Today.md`,
+    /// `job/.konijn/panes/run.md`).
+    pub path: String,
+    pub abs_path: String,
+    /// The folder it belongs to: `""` for the vault's panes (every window
+    /// shows them), else a folder (windows whose note is in it or below).
+    pub scope: String,
+    /// Its frontmatter's `title`, else its file's name.
+    pub title: String,
+    /// An SF Symbol name (frontmatter `icon`).
+    pub icon: Option<String>,
+    pub pinned: bool,
+    pub order: Option<f64>,
+    /// Shown collapsed (`PaneInput::SetCollapsed`; kept by the core).
+    pub collapsed: bool,
+    /// Its file isn't UTF-8 text: shown, not editable.
+    pub read_only: bool,
+    /// The document's version: fetch `Core::pane_document` when it moves.
+    /// It also moves when an edit was turned down: take the document again.
+    pub version: u64,
+    /// The document is there (`false` while the notes it embeds are read).
+    pub ready: bool,
+}
+
+/// A pane's document (`Core::pane_document`): its text after the
+/// frontmatter, with each embed line (`![[note#^id]]`, `![[note#Heading]]`,
+/// `![[note]]`) replaced by what it embeds, read live from the note.
+/// Render it with Live Preview like a note (`parse_markdown_packed`); the
+/// embeds' ranges say which parts come from notes.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct PaneDocument {
+    pub version: u64,
+    pub text: String,
+    /// In order, not overlapping.
+    pub embeds: Vec<PaneEmbed>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct PaneEmbed {
+    /// Its range in the document's text (UTF-16).
+    pub start: u32,
+    pub end: u32,
+    /// What is between `![[` and `]]` (`daily/2026-11-23#^a1b2`).
+    pub link: String,
+    /// The note it shows (vault-relative), if there is one.
+    pub source_path: Option<String>,
+    /// The line (1-based) of that note where what it shows starts: open it
+    /// there with `konijn://open?path=…&line=…` (`Input::OpenUrl`).
+    pub source_line: Option<u32>,
+    /// The note's name, else the link's target.
+    pub source_title: String,
+    /// No such note, or no such part of it: the range holds the embed as
+    /// written; show it as not found.
+    pub missing: bool,
+    /// The note isn't UTF-8 text: not editable.
+    pub read_only: bool,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -82,6 +168,9 @@ pub struct WindowSnapshot {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
+    /// The panes its inspector shows (ids of `Core::panes`), in order: the
+    /// vault's, and those of the folders its note is in.
+    pub panes: Vec<u64>,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -343,6 +432,7 @@ pub(crate) struct Trackers {
     commands: Tracker<usize>,
     keys: Tracker<usize>,
     settings: Tracker<usize>,
+    panes: Tracker<usize>,
 }
 
 pub(crate) fn u32_of(n: usize) -> u32 {
@@ -383,6 +473,14 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         settings_version: t.settings.version(addr(&view.settings)),
         run_request: view.run_request.as_ref().map(|(c, n)| RunRequest { command: c.clone(), serial: *n }),
         quitting: view.quitting,
+        pane_count: u32_of(view.panes.len()),
+        panes_version: t.panes.version(list_key(&view.panes)),
+        agent_request: view.agent_request.as_ref().map(|a| AgentRequest {
+            url: a.url.clone(),
+            skill: a.skill.clone(),
+            prompt: a.prompt.clone(),
+            serial: a.serial,
+        }),
     }
 }
 
@@ -397,6 +495,7 @@ fn window(w: &app::view::WindowView) -> WindowSnapshot {
         reading: w.reading,
         rename_requests: w.rename_requests,
         focus_requests: w.focus_requests,
+        panes: w.panes.iter().map(|p| p.0).collect(),
     }
 }
 
@@ -428,6 +527,45 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
         unsaved: n.unsaved,
         attached: n.attached.iter().map(|a| AttachedLinks { request: a.request, text: a.text.clone() }).collect(),
     }
+}
+
+pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
+    PaneItem {
+        id: p.id.0,
+        path: p.path.clone(),
+        abs_path: p.abs_path.clone(),
+        scope: p.scope.clone(),
+        title: p.title.clone(),
+        icon: p.icon.clone(),
+        pinned: p.pinned,
+        order: p.order,
+        collapsed: p.collapsed,
+        read_only: p.read_only,
+        version: p.version,
+        ready: p.text.is_some(),
+    }
+}
+
+pub(crate) fn pane_document(p: &app::view::PaneView) -> Option<PaneDocument> {
+    let text = p.text.as_ref()?;
+    Some(PaneDocument {
+        version: p.version,
+        text: text.as_str().to_string(),
+        embeds: p
+            .embeds
+            .iter()
+            .map(|e| PaneEmbed {
+                start: e.start,
+                end: e.end,
+                link: e.link.clone(),
+                source_path: e.source.clone(),
+                source_line: e.source_line,
+                source_title: e.title.clone(),
+                missing: e.missing,
+                read_only: e.read_only,
+            })
+            .collect(),
+    })
 }
 
 /// The note `id` in any window of `view`.

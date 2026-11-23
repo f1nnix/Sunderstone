@@ -6,7 +6,9 @@
 //! Paths may be vault-relative or absolute (inside the vault).
 
 use konijn_app as app;
-use konijn_app::{NoteId, NoticeId, WindowId};
+use konijn_app::{NoteId, NoticeId, PaneId, WindowId};
+
+use crate::snapshot::NoteEdit;
 
 /// Everything the UI tells the core.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq)]
@@ -43,7 +45,11 @@ pub enum Input {
     Switcher { input: SwitcherInput },
     Settings { edit: SettingsEdit },
     Keys { edit: KeysEdit },
-    /// A `konijn://` link opened the app.
+    /// A pane of the inspector, by its id in `Core::panes`.
+    Pane { pane: u64, input: PaneInput },
+    /// A `konijn://` link opened the app (or was clicked in a pane:
+    /// `konijn://open?path=…&line=…` opens a note at a line,
+    /// `konijn://agent?…` sets `Snapshot.agent_request`).
     OpenUrl { url: String },
     /// A notice's close button.
     DismissNotice { id: u64 },
@@ -68,6 +74,7 @@ impl From<Input> for app::Event {
             Input::Switcher { input } => E::Switcher(input.into()),
             Input::Settings { edit } => E::Settings(edit.into()),
             Input::Keys { edit } => E::Keys(edit.into()),
+            Input::Pane { pane, input } => E::Pane(PaneId(pane), input.into()),
             Input::OpenUrl { url } => E::OpenUrl(url),
             Input::DismissNotice { id } => E::DismissNotice(NoticeId(id)),
         }
@@ -261,6 +268,61 @@ impl From<app::BannerAction> for BannerAction {
             B::SaveAgain => BannerAction::SaveAgain,
             B::Discard => BannerAction::Discard,
             B::Retry => BannerAction::Retry,
+        }
+    }
+}
+
+// ----- panes -----------------------------------------------------------------------
+
+/// From the inspector, about one pane. Editing: the inspector shows
+/// `Core::pane_document`'s text and sends what the user changes, saying
+/// which `PaneDocument.version` it was made on; the core writes each change
+/// into the file it is from (an embedded note: through its editor if a
+/// window has it, else on disk, merged with what changed meanwhile; else
+/// the pane's file) and the pane's version moves. When it does, fetch the
+/// document: if its text is the inspector's, nothing to do; if not, and
+/// the inspector has nothing unsent, take it (an edit that couldn't be
+/// made comes back that way: one spanning an embed's edge (with a beep),
+/// or one that met a change of the same lines (with a notice)); otherwise
+/// send the inspector's text with the version it started from.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum PaneInput {
+    /// Exact edits of the document of version `seen` (UTF-16 ranges of its
+    /// text, in order, not overlapping), e.g. a ticked box: `[ ]` → `[x]`
+    /// is `{start: box + 1, end: box + 2, text: "x"}`. Send at once.
+    Edit { seen: u64, edits: Vec<NoteEdit> },
+    /// The inspector's whole text of the pane, derived from version `seen`
+    /// (typing, debounced like the editor's autosave). An insertion on an
+    /// embed's last line goes into the note; new lines after it, into the
+    /// pane.
+    TextChanged { text: String, seen: u64 },
+    /// Pin (last among the pinned, unless it has an `order`) or unpin: the
+    /// pane's frontmatter is rewritten.
+    Pin { pinned: bool },
+    /// Dragged before (or `after`) pane `target`: next to a pinned one, it
+    /// is pinned there (the pinned panes' `order` numbered again); next to
+    /// an unpinned one, it is unpinned.
+    Move { target: u64, after: bool },
+    /// The close button of an unpinned pane: its file goes to the Trash
+    /// (pinned ones beep).
+    Close,
+    /// Open its file as a note.
+    Open { new_window: bool },
+    SetCollapsed { collapsed: bool },
+}
+
+impl From<PaneInput> for app::PaneInput {
+    fn from(i: PaneInput) -> Self {
+        use app::PaneInput as P;
+        let edit = |e: NoteEdit| app::merge::TextEdit { start: e.start, end: e.end, text: e.text };
+        match i {
+            PaneInput::Edit { seen, edits } => P::Edit { seen, edits: edits.into_iter().map(edit).collect() },
+            PaneInput::TextChanged { text, seen } => P::TextChanged { text, seen },
+            PaneInput::Pin { pinned } => P::Pin(pinned),
+            PaneInput::Move { target, after } => P::Move { target: PaneId(target), after },
+            PaneInput::Close => P::Close,
+            PaneInput::Open { new_window } => P::Open { new_window },
+            PaneInput::SetCollapsed { collapsed } => P::SetCollapsed(collapsed),
         }
     }
 }

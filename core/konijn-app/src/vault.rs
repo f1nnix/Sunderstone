@@ -15,7 +15,7 @@ use crate::capabilities::*;
 use crate::index::VaultIndex;
 use crate::model::{Model, Reply};
 use crate::paths::{self, display_name, file_name, has_hidden_component, is_note, parent};
-use crate::{Out, files, notes, sidebar, switcher, windows};
+use crate::{Out, files, notes, panes, sidebar, switcher, windows};
 
 /// The open note is checked this often; every tenth tick rescans.
 pub const POLL_MS: u64 = 1000;
@@ -283,6 +283,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     crate::settings::set(model, next, out);
     start_watching(model, out);
     start_polling(model, out);
+    panes::reset(model, out);
 
     let Some(vault) = model.vault.as_ref() else { return };
     let exists = |p: &str| vault.index.note(p).is_some();
@@ -354,6 +355,7 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
                 start_watching(model, out);
             }
             notes::resolve_missing(model, out);
+            panes::rescan(model, out);
         }
         FsOutput::NotFound => {
             // The root went missing: an empty tree, no watcher, and the
@@ -365,6 +367,7 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
             out.watch_stop(stop);
             sidebar::tree_changed(model, &old_tree);
             notes::root_missing(model, out);
+            panes::removed(model, "");
         }
         _ => {}
     }
@@ -394,10 +397,16 @@ fn watched(model: &mut Model, generation: u64, event: WatchEvent, out: &mut Out)
             let changed: Vec<String> = paths.iter().filter_map(|p| paths::to_rel(&root, p)).collect();
             // Atomic saves (ours and others') land as renames onto the
             // note: the tree is the same. A note that went is found by its
-            // own check, which rescans.
+            // own check, which rescans. Panes and the notes they show
+            // aren't the tree's: their own checks follow them.
             let only_open_notes = !changed.is_empty()
-                && changed.iter().all(|p| vault.index.has_file(p) && model.notes.iter().any(|n| n.root == root && n.path == *p));
+                && changed.iter().all(|p| {
+                    (vault.index.has_file(p) && model.notes.iter().any(|n| n.root == root && n.path == *p))
+                        || panes::is_pane_path(p)
+                        || (vault.index.has_file(p) && model.panes.knows(p))
+                });
             notes::check_paths(model, &changed, out);
+            panes::watched(model, &changed, out);
             if structure && !only_open_notes {
                 rescan(model, out);
             }
@@ -405,6 +414,7 @@ fn watched(model: &mut Model, generation: u64, event: WatchEvent, out: &mut Out)
         WatchEvent::Resync => {
             start_watching(model, out);
             notes::check_all(model, out);
+            panes::resync(model, out);
             rescan(model, out);
         }
     }

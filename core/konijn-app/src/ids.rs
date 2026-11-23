@@ -29,6 +29,11 @@ id!(
     /// A background job rewriting links after a rename.
     JobId
 );
+id!(
+    /// An agent pane: a Markdown file in a `.konijn/panes` folder, for as
+    /// long as it is at its path.
+    PaneId
+);
 
 /// Hands out ids in order. The seed (from `Event::Start`) is for anything
 /// that must differ between runs (random file name suffixes).
@@ -69,6 +74,10 @@ impl Ids {
 
     pub fn job(&mut self) -> JobId {
         JobId(self.bump())
+    }
+
+    pub fn pane(&mut self) -> PaneId {
+        PaneId(self.bump())
     }
 
     /// Six characters of `[a-z0-9]`, from the seed and the counter (Swift's

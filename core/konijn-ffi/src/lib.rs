@@ -9,7 +9,8 @@
 //! [`Core::send`] (never blocks), and when the host hears `changed()` takes
 //! a [`Core::snapshot`]. The snapshot is small whatever the vault holds;
 //! big data (a note's text and edits, the sidebar's tree and rows, the
-//! switcher's rows, commands, keys, settings, notices) comes from fetches
+//! switcher's rows, commands, keys, settings, notices, panes and their
+//! documents) comes from fetches
 //! on `Core`, called again only when its version in the snapshot moves.
 //! Fetches read the view the last snapshot was built from, so they always
 //! agree with the snapshot the shell holds.
@@ -45,7 +46,8 @@ use crate::host::{Host, HostUi};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
 use crate::snapshot::{
-    CommandItem, NoteEdit, NoticeItem, SettingsSnapshot, SidebarRow, Snapshot, SwitcherRow, Trackers, TreeNode,
+    CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow, Snapshot, SwitcherRow, Trackers,
+    TreeNode,
 };
 
 /// Where the core keeps settings.json, state.json and keymap.json.
@@ -207,6 +209,19 @@ impl Core {
 
     pub fn notices(&self) -> Vec<NoticeItem> {
         self.view().notices.iter().map(snapshot::notice).collect()
+    }
+
+    /// The vault's panes, in the inspector's order (`Snapshot.panes_version`;
+    /// a window shows those its `WindowSnapshot.panes` lists).
+    pub fn panes(&self) -> Vec<PaneItem> {
+        self.view().panes.iter().map(snapshot::pane).collect()
+    }
+
+    /// Pane `pane`'s document (when its `PaneItem.version` moves); `None`
+    /// for an unknown pane or one whose document isn't ready.
+    pub fn pane_document(&self, pane: u64) -> Option<PaneDocument> {
+        let view = self.view();
+        view.panes.iter().find(|p| p.id.0 == pane).and_then(snapshot::pane_document)
     }
 
     /// Tells the core the app quits, waits for the last saves (up to ~20 s)

@@ -129,11 +129,14 @@ pub struct OpenHow {
     /// Its name goes up for editing once it shows (a new note).
     pub rename: bool,
     pub caret: Option<u32>,
+    /// The caret goes to the start of this line (1-based), also when the
+    /// note is open already (`konijn://open?…&line=`).
+    pub line: Option<u32>,
 }
 
 impl Default for OpenHow {
     fn default() -> Self {
-        OpenHow { record: true, new_window: false, rename: false, caret: None }
+        OpenHow { record: true, new_window: false, rename: false, caret: None, line: None }
     }
 }
 
@@ -465,7 +468,7 @@ pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: 
         if shown == target {
             shown_here(model, target, path, how, out);
         }
-        return;
+        return put_line(model, shown, how.line, out);
     }
     let mut target = target;
     if how.new_window && model.windows.iter().any(|w| w.id == target && w.note.is_some()) {
@@ -483,13 +486,56 @@ pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: 
             note.reload();
         }
         attach_existing(model, target, id, out);
-        return shown_here(model, target, path, how, out);
+        shown_here(model, target, path, how, out);
+        return put_line(model, target, how.line, out);
     }
     let generation = model.ids.serial();
     let Some(w) = get_mut(model, target) else { return };
     w.pending = Some(PendingOpen { generation, path: path.to_string(), how });
     let abs = paths::join(&root, path);
     out.fs(FsOp::Read { path: abs }, move |o| Reply::Opened { window: target, generation, out: o });
+}
+
+/// `konijn://open?path=…&line=…`: the note at `path` (vault-relative or
+/// absolute, `.md` optional, or a note's name as a link has it) in the
+/// active window, the caret at the start of `line` (1-based).
+pub fn open_location(model: &mut Model, path: &str, line: Option<u32>, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    let Some(rel) = vault.rel(path.trim()) else { return };
+    let rel = if vault.index.has_file(&rel) || model.panes.knows(&rel) {
+        rel
+    } else if let Some(n) = vault.index.resolve_note(&rel) {
+        n.path.clone()
+    } else if paths::is_note(paths::file_name(&rel)) {
+        // Not known yet: the read says.
+        rel
+    } else {
+        return;
+    };
+    let w = ensure_window(model);
+    open(model, w, &rel, OpenHow { line, ..OpenHow::default() }, out);
+}
+
+/// The UTF-16 offset where line `line` (1-based) starts; past the last
+/// line, the end.
+pub fn line_offset(text: &str, line: u32) -> u32 {
+    let mut at = 0usize;
+    for (i, l) in text.split('\n').enumerate() {
+        if i + 1 >= line as usize {
+            return u32::try_from(at).unwrap_or(u32::MAX);
+        }
+        at += paths::utf16_len(l) + 1;
+    }
+    u32::try_from(paths::utf16_len(text)).unwrap_or(u32::MAX)
+}
+
+/// The caret of window `window`'s note to the start of `line`.
+fn put_line(model: &mut Model, window: WindowId, line: Option<u32>, out: &mut Out) {
+    let Some(line) = line else { return };
+    let Some(id) = model.windows.iter().find(|w| w.id == window).and_then(|w| w.note) else { return };
+    let Some(text) = notes::find(model, id).map(|n| (*n.text).clone()) else { return };
+    let caret = line_offset(&text, line);
+    notes::edit(model, id, text, Some(caret), out);
 }
 
 /// The read for an open came back.
@@ -507,7 +553,8 @@ pub fn opened(model: &mut Model, window: WindowId, generation: u64, answer: FsOu
         return activate(model, shown, out);
     }
     let id = model.ids.note();
-    model.notes.push(Note::new(id, &root, &pending.path, file, pending.how.caret));
+    let caret = pending.how.caret.or_else(|| pending.how.line.map(|l| line_offset(&file.text, l)));
+    model.notes.push(Note::new(id, &root, &pending.path, file, caret));
     attach_existing(model, window, id, out);
     shown_here(model, window, &pending.path, pending.how, out);
 }
@@ -544,15 +591,16 @@ fn shown_here(model: &mut Model, window: WindowId, path: &str, how: OpenHow, out
 pub fn step(model: &mut Model, id: WindowId, d: isize, out: &mut Out) {
     let Some(vault) = model.vault.as_ref() else { return };
     let index = vault.index.clone();
+    let panes: Vec<String> = model.panes.list.iter().map(|p| p.path.clone()).collect();
     let Some(w) = get_mut(model, id) else { return };
-    if let Some(path) = w.history.step(d, |p| index.has_file(p)) {
+    if let Some(path) = w.history.step(d, |p| index.has_file(p) || panes.iter().any(|x| x == p)) {
         open(model, id, &path, OpenHow { record: false, ..OpenHow::default() }, out);
     }
 }
 
 pub fn can_step(model: &Model, id: WindowId, d: isize) -> bool {
     let (Some(vault), Some(w)) = (model.vault.as_ref(), model.windows.iter().find(|w| w.id == id)) else { return false };
-    w.history.can_step(d, |p| vault.index.has_file(p))
+    w.history.can_step(d, |p| vault.index.has_file(p) || model.panes.list.iter().any(|x| x.path == p))
 }
 
 // ----- following the disk ----------------------------------------------------------

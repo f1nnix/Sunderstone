@@ -159,11 +159,26 @@ pub(crate) fn classify(event: &notify::Event) -> Kind {
 
 /// Inside a hidden folder or a hidden file (`.git`, `.obsidian`, `.trash`,
 /// the runtime's own temporary files, `node_modules`): not shown, and noisy.
+/// Except panes: a `.konijn` folder of a visible folder, its `panes`
+/// folder and the visible files in that (agents write panes there).
 pub(crate) fn is_hidden_rel(rel: &Path) -> bool {
-    rel.components().any(|c| match c {
-        Component::Normal(name) => name.to_str().is_some_and(is_hidden),
-        _ => false,
-    })
+    let names: Vec<Option<&str>> = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(name) => Some(name.to_str()),
+            _ => None,
+        })
+        .collect();
+    let Some(first) = names.iter().position(|n| n.is_none_or(is_hidden)) else { return false };
+    let rest = &names[first..];
+    let pane = rest.first() == Some(&Some(".konijn"))
+        && match rest.len() {
+            1 => true,
+            2 => rest[1] == Some("panes"),
+            3 => rest[1] == Some("panes") && rest[2].is_some_and(|n| !is_hidden(n)),
+            _ => false,
+        };
+    !pane
 }
 
 #[derive(Default)]
@@ -289,6 +304,26 @@ mod tests {
         assert!(!batch.add(&paths(), event(create, "/private/var/v/.a.md.konijn-1-2.tmp")));
         assert!(!batch.add(&paths(), event(create, "/private/var/v/node_modules/x/y.js")));
         assert_eq!(batch.finish(), None);
+    }
+
+    #[test]
+    fn panes_are_reported_and_nothing_else_hidden() {
+        let mut batch = Batch::default();
+        let create = EventKind::Create(CreateKind::File);
+        assert!(batch.add(&paths(), event(create, "/private/var/v/.konijn/panes/Today.md")));
+        assert!(batch.add(&paths(), event(create, "/var/v/job/.konijn/panes/run.md")));
+        assert!(batch.add(&paths(), event(create, "/var/v/job/.konijn")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.konijn/panes/.Today.md.konijn-1-2.tmp")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.konijn/plugins/daily-notes/settings.json")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.git/.konijn/panes/x.md")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.konijn/panes/sub/x.md")));
+        assert_eq!(
+            batch.finish(),
+            Some(WatchEvent::Changed {
+                structure: true,
+                paths: vec!["/var/v/.konijn/panes/Today.md".into(), "/var/v/job/.konijn".into(), "/var/v/job/.konijn/panes/run.md".into()]
+            })
+        );
     }
 
     #[test]

@@ -178,6 +178,20 @@ impl Shell {
                 entries.retain(|e| !e.rel.split('/').any(|c| c.starts_with('.')));
                 FsOutput::Scanned(entries)
             }
+            FsOp::ScanPanes { root } => {
+                if !self.folders.contains(&root) {
+                    return FsOutput::NotFound;
+                }
+                let prefix = format!("{root}/");
+                let entries = self
+                    .files
+                    .keys()
+                    .filter_map(|p| p.strip_prefix(&prefix))
+                    .filter(|rel| crate::panes::scope_of(rel).is_some())
+                    .map(|rel| PaneEntry { rel: rel.to_string(), stamp: self.stamp(&format!("{prefix}{rel}")).unwrap() })
+                    .collect();
+                FsOutput::Panes(entries)
+            }
             FsOp::Read { path } => match self.files.get(&path) {
                 Some(f) => {
                     let bom = f.raw.starts_with('\u{feff}');
@@ -1323,3 +1337,4 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
 mod attachments;
 mod daily;
 mod editing;
+mod panes;

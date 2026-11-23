@@ -83,11 +83,19 @@ pub enum FsOp {
     /// Writes new bytes (a pasted image) into `dir` (made if missing) as
     /// `base.ext`, or with a random suffix as `CopyIn`.
     WriteBytes { dir: String, base: String, ext: String, bytes: Vec<u8> },
+    /// Every pane file under `root`: the `*.md` files (names not starting
+    /// with ".") of the `.konijn/panes` folder of `root` and of every
+    /// folder `Scan` lists (hidden folders and `node_modules` skipped,
+    /// symlinked folders not followed, symlinked files followed), with
+    /// their stamps. Answers `Panes`.
+    ScanPanes { root: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FsOutput {
     Scanned(Vec<ScanEntry>),
+    /// `ScanPanes`: in any order.
+    Panes(Vec<PaneEntry>),
     Read(NoteFile),
     Written(Stamp),
     /// `Write` with `expect`: the file is no longer what the core saw.
@@ -117,6 +125,14 @@ pub struct ScanEntry {
     pub birth_ns: Option<i128>,
 }
 
+/// A pane file found by `ScanPanes`. `rel` is relative to the scanned
+/// root, with `/` (`.konijn/panes/Today.md`, `job/.konijn/panes/x.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneEntry {
+    pub rel: String,
+    pub stamp: Stamp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteFile {
     pub text: String,
@@ -133,7 +149,9 @@ impl Operation for FsOp {
 
 // ----- watching ---------------------------------------------------------------
 
-/// Watching the vault folder. `Start` is a stream
+/// Watching the vault folder: its visible files and folders, and the
+/// `.konijn/panes` folders in it (the folders themselves and the visible
+/// files in them; nothing else under a hidden name). `Start` is a stream
 /// (`Command::stream_from_shell`) that ends when the core sends `Stop` with
 /// the same generation, or a new `Start`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

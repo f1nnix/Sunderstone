@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use konijn_app::{FileId, FsOp, FsOutput, NoteFile, ScanEntry, Stamp, TextFormat};
+use konijn_app::{FileId, FsOp, FsOutput, NoteFile, PaneEntry, ScanEntry, Stamp, TextFormat};
 
 use crate::meta;
 
@@ -37,6 +37,10 @@ impl FileSystem for LocalFs {
             FsOp::Scan { root } => match scan(Path::new(&root)) {
                 Ok(entries) => FsOutput::Scanned(entries),
                 Err(err) => failed(&root, &err),
+            },
+            FsOp::ScanPanes { root } => match scan_panes(Path::new(&root)) {
+                Ok(entries) => FsOutput::Panes(entries),
+                Err(err) => not_found_or(&root, &err),
             },
             FsOp::Read { path } => match read_note(Path::new(&path)) {
                 Ok(note) => FsOutput::Read(note),
@@ -520,6 +524,60 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
                 id,
                 birth_ns: birth_ns(&meta),
             });
+        }
+    }
+}
+
+/// Where a folder keeps its panes.
+pub const PANES_DIR: &str = ".konijn/panes";
+
+/// Every pane file under `root`: the visible `.md` files of the
+/// `.konijn/panes` folder of `root` and of every folder [`scan`] visits
+/// (hidden folders and `node_modules` skipped, symlinked folders not
+/// followed), with their stamps (symlinked files followed). Only an
+/// unreadable root is an error.
+pub fn scan_panes(root: &Path) -> io::Result<Vec<PaneEntry>> {
+    check_absolute(root)?;
+    let names = read_names(root)?;
+    let mut out = Vec::new();
+    panes_in(root, "", names, &mut out);
+    Ok(out)
+}
+
+fn panes_in(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<PaneEntry>) {
+    let panes = dir.join(PANES_DIR);
+    if fs::metadata(&panes).is_ok_and(|m| m.is_dir())
+        && let Ok(files) = read_names(&panes)
+    {
+        for name in files {
+            let Some(name) = name.to_str() else { continue };
+            let md = Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+            if is_hidden(name) || !md {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(panes.join(name)) else { continue };
+            if meta.is_file() {
+                let rel = if prefix.is_empty() { format!("{PANES_DIR}/{name}") } else { format!("{prefix}/{PANES_DIR}/{name}") };
+                out.push(PaneEntry {
+                    rel,
+                    stamp: stamp(&meta),
+                });
+            }
+        }
+    }
+    for name in names {
+        let Some(name) = name.to_str() else { continue };
+        if is_hidden(name) {
+            continue;
+        }
+        let path = dir.join(name);
+        let Ok(lmeta) = fs::symlink_metadata(&path) else { continue };
+        if !lmeta.is_dir() {
+            continue;
+        }
+        let rel = if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
+        if let Ok(children) = read_names(&path) {
+            panes_in(&path, &rel, children, out);
         }
     }
 }

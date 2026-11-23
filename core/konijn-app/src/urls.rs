@@ -5,6 +5,11 @@
 //! `…/resume-block`, and the Daily Notes plugin's own links of before
 //! (`konijn://plugin/daily-notes/<action>`), which the core answers now.
 //!
+//! Panes' action links: `konijn://open?path=<note>[&line=<n>]` opens a
+//! note (vault-relative or absolute, `.md` optional) with the caret at the
+//! start of line `n` (1-based); `konijn://agent?skill=…&prompt=…` asks for
+//! an agent run (recorded for the shell until agents run in the app).
+//!
 //! The other routes Swift had were for removed features: other plugins'
 //! handlers (`konijn://plugin/<id>/<path>`) and Reminders tasks
 //! (`konijn://task/<blockId>`). They are still recognized, so links in old
@@ -19,6 +24,10 @@ pub enum Route {
     Plugin { id: String, path: String },
     /// `konijn://daily/<action>?day=…`: `today`, `new-block`, `resume-block`.
     Daily { action: String, day: Option<String> },
+    /// `konijn://open?path=…&line=…`: a note, at a line (1-based).
+    Open { path: String, line: Option<u32> },
+    /// `konijn://agent?skill=…&prompt=…`: run an agent.
+    Agent { skill: Option<String>, prompt: Option<String> },
 }
 
 /// The schemes the app answers to.
@@ -39,6 +48,15 @@ pub fn parse(url: &str) -> Option<Route> {
             let action = crate::paths::percent_decode(path.trim_matches('/'), true);
             (!action.is_empty()).then(|| Route::Daily { action, day: query_value(query, "day") })
         }
+        "open" => {
+            let path = query_value(query, "path").filter(|p| !p.trim().is_empty())?;
+            let line = query_value(query, "line").and_then(|l| l.trim().parse::<u32>().ok()).filter(|l| *l > 0);
+            Some(Route::Open { path, line })
+        }
+        "agent" => Some(Route::Agent {
+            skill: query_value(query, "skill").filter(|s| !s.is_empty()),
+            prompt: query_value(query, "prompt").filter(|s| !s.is_empty()),
+        }),
         "plugin" => {
             let (id, path) = path.split_once('/').unwrap_or((path, ""));
             let id = crate::paths::percent_decode(id, false);
@@ -109,5 +127,21 @@ mod tests {
         assert_eq!(query("konijn://plugin/daily-notes/today?x=1&day=2001-02-03#top", "day").as_deref(), Some("2001-02-03"));
         assert_eq!(query("konijn://plugin/daily-notes/today", "day"), None);
         assert_eq!(query("konijn://daily/today?day", "day").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn pane_action_links() {
+        assert_eq!(
+            parse("konijn://open?path=job%2FProject%20X.md&line=12"),
+            Some(Route::Open { path: "job/Project X.md".into(), line: Some(12) })
+        );
+        assert_eq!(parse("konijn://open/?path=a+b&line=0"), Some(Route::Open { path: "a b".into(), line: None }));
+        assert_eq!(parse("konijn://open?line=3"), None);
+        assert_eq!(parse("konijn://open?path=%20"), None);
+        assert_eq!(
+            parse("konijn://agent?skill=day-picture&prompt=Rebuild%20it"),
+            Some(Route::Agent { skill: Some("day-picture".into()), prompt: Some("Rebuild it".into()) })
+        );
+        assert_eq!(parse("larch://agent"), Some(Route::Agent { skill: None, prompt: None }));
     }
 }

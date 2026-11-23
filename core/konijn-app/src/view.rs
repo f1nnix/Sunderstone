@@ -11,13 +11,14 @@ use std::sync::Arc;
 
 use crate::attachments::Attached;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
-use crate::ids::{NoteId, WindowId};
+use crate::ids::{NoteId, PaneId, WindowId};
 use crate::index::VaultIndex;
 use crate::keys::{self, KeyTable};
 use crate::merge::TextEdit;
 use crate::model::Model;
 use crate::notes::{BannerAction, BannerSymbol, ContentKind, Note};
 use crate::notices::Notice;
+use crate::panes::{self, AgentRequest, Embed};
 use crate::paths::{self, file_name, parent};
 use crate::settings::Settings;
 use crate::sidebar::{self, SidebarRow};
@@ -51,6 +52,59 @@ pub struct ViewModel {
     pub run_request: Option<(String, u64)>,
     /// Saving before the app ends.
     pub quitting: bool,
+    /// The vault's panes, in the inspector's order (a window shows those
+    /// its `WindowView::panes` names).
+    pub panes: Arc<Vec<PaneView>>,
+    /// The last agent run a `konijn://agent` link asked for (show it once
+    /// per serial: agents don't run here yet).
+    pub agent_request: Option<AgentRequest>,
+}
+
+/// A pane of the inspector.
+#[derive(Clone, Debug)]
+pub struct PaneView {
+    pub id: PaneId,
+    /// Vault-relative path of its file.
+    pub path: String,
+    pub abs_path: String,
+    /// The folder it belongs to (`""`: the vault).
+    pub scope: String,
+    pub title: String,
+    /// An SF Symbol name.
+    pub icon: Option<String>,
+    pub pinned: bool,
+    pub order: Option<f64>,
+    pub collapsed: bool,
+    /// Its file isn't UTF-8 text: shown, not editable.
+    pub read_only: bool,
+    /// Moves when the document does (or an edit of it was turned down:
+    /// take the document again).
+    pub version: u64,
+    /// The document: its text after the frontmatter, the embeds' content in
+    /// it (`None` until the notes it shows are read).
+    pub text: Option<Arc<String>>,
+    pub embeds: Arc<Vec<Embed>>,
+}
+
+impl PartialEq for PaneView {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+            && self.version == o.version
+            && self.path == o.path
+            && self.scope == o.scope
+            && self.title == o.title
+            && self.icon == o.icon
+            && self.pinned == o.pinned
+            && self.order.map(f64::to_bits) == o.order.map(f64::to_bits)
+            && self.collapsed == o.collapsed
+            && self.read_only == o.read_only
+            && match (&self.text, &o.text) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && (Arc::ptr_eq(&self.embeds, &o.embeds) || (self.embeds.is_empty() && o.embeds.is_empty()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +128,9 @@ pub struct WindowView {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
+    /// The panes its inspector shows, in order: the vault's, and those of
+    /// the folders its note is in.
+    pub panes: Vec<PaneId>,
 }
 
 /// The note a window shows. When `id` differs from what the editor shows,
@@ -190,6 +247,7 @@ pub struct Derived {
     commands: Arc<Vec<CommandView>>,
     commands_key: Option<CommandsKey>,
     notices: Arc<Vec<Notice>>,
+    panes: Arc<Vec<PaneView>>,
 }
 
 /// Everything commands' state depends on.
@@ -247,6 +305,34 @@ pub fn refresh(model: &mut Model) {
 
     let notices = model.notices.clone();
     keep(&mut model.derived.notices, notices);
+
+    let panes = pane_views(model);
+    keep(&mut model.derived.panes, panes);
+}
+
+fn pane_views(model: &Model) -> Vec<PaneView> {
+    let Some(vault) = model.vault.as_ref() else { return Vec::new() };
+    model
+        .panes
+        .list
+        .iter()
+        .filter(|p| p.loaded && !p.closing)
+        .map(|p| PaneView {
+            id: p.id,
+            path: p.path.clone(),
+            abs_path: vault.abs(&p.path),
+            scope: p.scope.clone(),
+            title: p.meta.title.clone(),
+            icon: p.meta.icon.clone(),
+            pinned: p.meta.pinned,
+            order: p.meta.order,
+            collapsed: model.state.pane_collapsed(&vault.root, &p.path),
+            read_only: p.read_only,
+            version: p.version,
+            text: p.doc.as_ref().map(|d| d.text.clone()),
+            embeds: p.doc.as_ref().map(|d| d.embeds.clone()).unwrap_or_default(),
+        })
+        .collect()
 }
 
 fn window_views(model: &Model) -> Vec<WindowView> {
@@ -256,6 +342,7 @@ fn window_views(model: &Model) -> Vec<WindowView> {
         .iter()
         .map(|w| {
             let note = w.note.and_then(|n| crate::notes::find(model, n)).map(note_view);
+            let panes = panes::visible(model, note.as_ref().map(|n| n.folder.as_str()));
             WindowView {
                 id: w.id,
                 title: note.as_ref().map(|n| n.title.clone()).unwrap_or_else(|| fallback.clone()),
@@ -266,6 +353,7 @@ fn window_views(model: &Model) -> Vec<WindowView> {
                 reading: w.reading,
                 rename_requests: w.rename_requests,
                 focus_requests: w.focus_requests,
+                panes,
             }
         })
         .collect()
@@ -348,6 +436,8 @@ pub fn view(model: &Model) -> ViewModel {
         settings: model.settings.clone(),
         run_request: model.run_request.clone(),
         quitting: model.quitting,
+        panes: model.derived.panes.clone(),
+        agent_request: model.agent_request.clone(),
     }
 }
 

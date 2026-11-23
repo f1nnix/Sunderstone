@@ -18,7 +18,7 @@ use crate::index::rewrite_links;
 use crate::model::{Model, Reply};
 use crate::paths::{self, extension, file_name, is_under, parent, sanitize, stem};
 use crate::windows::OpenHow;
-use crate::{Out, notes, notices, sidebar, vault, windows};
+use crate::{Out, notes, notices, panes, sidebar, vault, windows};
 
 /// Notes read at once by a link rewrite.
 const LINK_READS: usize = 8;
@@ -496,6 +496,9 @@ fn fail(model: &mut Model, answer: FsOutput, out: &mut Out) {
     if let Some(path) = job.kind.affects() {
         thaw(model, path, out);
     }
+    if let Kind::Trash { path } = &job.kind {
+        panes::trash_failed(model, path);
+    }
     if !message.is_empty() {
         notices::show(model, &message, out);
     }
@@ -533,6 +536,7 @@ fn trashed(model: &mut Model, path: &str, out: &mut Out) {
     if let Some(v) = model.vault.as_mut() {
         v.removed(path);
     }
+    panes::removed(model, path);
     windows::trashed(model, path, out);
     vault::rescan(model, out);
 }

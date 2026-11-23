@@ -14,10 +14,11 @@ use parking_lot::Mutex;
 
 use crate::host::Host;
 use crate::input::{
-    AttachItem, EditorInput, Focus, FocusArea, Input, KeysEdit, SettingsEdit, SidebarInput, SwitcherInput, SwitcherKind, WindowInput,
+    AttachItem, EditorInput, Focus, FocusArea, Input, KeysEdit, PaneInput, SettingsEdit, SidebarInput, SwitcherInput, SwitcherKind,
+    WindowInput,
 };
 use crate::keys::BindingLayer;
-use crate::snapshot::{ContentKind, NoteSnapshot, Snapshot, WindowSnapshot};
+use crate::snapshot::{ContentKind, NoteEdit, NoteSnapshot, Snapshot, WindowSnapshot};
 use crate::{Core, StartOptions, SupportLocation};
 
 #[derive(Default)]
@@ -485,4 +486,64 @@ fn the_window_order_follows_the_tabs() {
     f.send(Input::WindowsArranged { groups: vec![vec![second], vec![first]] });
     let s = f.wait("the new order", |s| s.windows.first().map(|w| w.id) == Some(second));
     assert_eq!(s.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [second, first]);
+}
+
+#[test]
+fn panes_come_by_version_and_edit_the_notes_they_show() {
+    let f = Fixture::start(None);
+    std::fs::create_dir_all(f.vault.join(".konijn/panes")).unwrap();
+    std::fs::create_dir_all(f.vault.join("Projects/.konijn/panes")).unwrap();
+    std::fs::write(f.vault.join("Projects/Old.md"), "one\n- [ ] two ^t1\nthree\n").unwrap();
+    std::fs::write(f.vault.join(".konijn/panes/Today.md"), "---\ntitle: Today\npinned: true\nicon: sun.max\n---\n## Tasks\n![[Old#^t1]]\n").unwrap();
+    std::fs::write(f.vault.join("Projects/.konijn/panes/run.md"), "Run\n").unwrap();
+    f.send(Input::Activated);
+    let s = f.wait("the panes", |s| s.pane_count == 2 && f.core.panes().first().is_some_and(|p| p.ready));
+    let panes = f.core.panes();
+    let titles: Vec<&str> = panes.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Today", "run"]);
+    let today = panes[0].clone();
+    assert_eq!((today.icon.as_deref(), today.pinned, today.scope.as_str()), (Some("sun.max"), true, ""));
+    assert_eq!((panes[1].scope.as_str(), panes[1].pinned, panes[1].ready), ("Projects", false, false));
+    assert_eq!(Path::new(&today.abs_path), f.vault.join(".konijn/panes/Today.md"));
+    // The window of a note at the top shows the vault's pane only.
+    assert_eq!(window_of(&s).panes, [today.id]);
+    let doc = f.core.pane_document(today.id).unwrap();
+    assert_eq!((doc.text.as_str(), doc.version), ("## Tasks\n- [ ] two ^t1\n", today.version));
+    let e = &doc.embeds[..];
+    assert_eq!(e.len(), 1);
+    assert_eq!((e[0].start, e[0].end, e[0].link.as_str()), (9, 22, "Old#^t1"));
+    assert_eq!((e[0].source_path.as_deref(), e[0].source_title.as_str(), e[0].missing), (Some("Projects/Old.md"), "Old", false));
+    assert_eq!(e[0].source_line, Some(2));
+    assert_eq!(f.core.pane_document(today.id + 1000), None);
+    assert_eq!(f.core.snapshot().panes_version, s.panes_version, "nothing changed: the same version");
+
+    // A ticked box: into the note, at once.
+    let edit = NoteEdit { start: 12, end: 13, text: "x".into() };
+    f.send(Input::Pane { pane: today.id, input: PaneInput::Edit { seen: doc.version, edits: vec![edit] } });
+    let s2 = f.wait("the tick", |x| x.panes_version != s.panes_version && f.disk("Projects/Old.md") == "one\n- [x] two ^t1\nthree\n");
+    let ticked = f.core.panes()[0].clone();
+    assert!(ticked.version > today.version);
+    assert_eq!(f.core.pane_document(today.id).unwrap().text, "## Tasks\n- [x] two ^t1\n");
+
+    // Collapsed and pinned state: the list's version moves.
+    f.send(Input::Pane { pane: today.id, input: PaneInput::SetCollapsed { collapsed: true } });
+    let s3 = f.wait("collapsed", |s| s.panes_version != s2.panes_version);
+    assert!(f.core.panes()[0].collapsed);
+    f.send(Input::Pane { pane: panes[1].id, input: PaneInput::Pin { pinned: true } });
+    f.wait("pinned", |s| s.panes_version != s3.panes_version && f.core.panes().iter().all(|p| p.pinned));
+    assert_eq!(f.disk("Projects/.konijn/panes/run.md"), "---\npinned: true\norder: 1\n---\nRun\n");
+
+    // A note of the folder: its pane shows too.
+    let window = window_of(&s2).id;
+    f.send(Input::Window { window, input: WindowInput::Open { path: "Projects/Old.md".into(), new_window: false } });
+    let s4 = f.wait("the folder's pane", |s| window_of(s).panes.len() == 2);
+    // `run` has an order now, `Today` none: `run` first.
+    assert_eq!(window_of(&s4).panes, [panes[1].id, today.id]);
+
+    // An agent asked for by a link: the shell says it's not here yet.
+    assert_eq!(s4.agent_request, None);
+    f.send(Input::OpenUrl { url: "konijn://agent?skill=day-picture".into() });
+    let s5 = f.wait("the agent request", |s| s.agent_request.is_some());
+    let ask = s5.agent_request.unwrap();
+    assert_eq!((ask.skill.as_deref(), ask.prompt.as_deref(), ask.url.as_str()), (Some("day-picture"), None, "konijn://agent?skill=day-picture"));
 }

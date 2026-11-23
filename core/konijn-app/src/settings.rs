@@ -215,6 +215,9 @@ pub struct AppState {
     pub last_notes: BTreeMap<String, String>,
     /// Vault path → the notes open in its windows, in order (two or more).
     pub open_tabs: BTreeMap<String, Vec<String>>,
+    /// Vault path → the panes shown collapsed (vault-relative paths of
+    /// their files, sorted).
+    pub collapsed_panes: BTreeMap<String, Vec<String>>,
     pub sidebar_visible: bool,
     /// 180…460.
     pub sidebar_width: f64,
@@ -229,6 +232,7 @@ impl Default for AppState {
             last_vault: None,
             last_notes: BTreeMap::new(),
             open_tabs: BTreeMap::new(),
+            collapsed_panes: BTreeMap::new(),
             sidebar_visible: true,
             sidebar_width: 250.0,
             text_scale: 1.0,
@@ -244,14 +248,19 @@ impl AppState {
         if let Some(Value::Object(m)) = map.remove("last_notes") {
             s.last_notes = m.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect();
         }
-        if let Some(Value::Object(m)) = map.remove("open_tabs") {
-            s.open_tabs = m
-                .into_iter()
+        let lists = |m: Map<String, Value>| -> BTreeMap<String, Vec<String>> {
+            m.into_iter()
                 .filter_map(|(k, v)| {
                     let list = v.as_array()?.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
                     Some((k, list))
                 })
-                .collect();
+                .collect()
+        };
+        if let Some(Value::Object(m)) = map.remove("open_tabs") {
+            s.open_tabs = lists(m);
+        }
+        if let Some(Value::Object(m)) = map.remove("collapsed_panes") {
+            s.collapsed_panes = lists(m);
         }
         take_bool(&mut map, "sidebar_visible", &mut s.sidebar_visible);
         take_f64(&mut map, "sidebar_width", &mut s.sidebar_width);
@@ -268,15 +277,13 @@ impl AppState {
             "last_notes".into(),
             Value::Object(self.last_notes.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect()),
         );
-        fields.insert(
-            "open_tabs".into(),
-            Value::Object(
-                self.open_tabs
-                    .iter()
-                    .map(|(k, v)| (k.clone(), Value::Array(v.iter().cloned().map(Value::String).collect())))
-                    .collect(),
-            ),
-        );
+        let lists = |m: &BTreeMap<String, Vec<String>>| {
+            Value::Object(m.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().cloned().map(Value::String).collect()))).collect())
+        };
+        fields.insert("open_tabs".into(), lists(&self.open_tabs));
+        if !self.collapsed_panes.is_empty() {
+            fields.insert("collapsed_panes".into(), lists(&self.collapsed_panes));
+        }
         fields.insert("sidebar_visible".into(), self.sidebar_visible.into());
         fields.insert("sidebar_width".into(), self.sidebar_width.into());
         fields.insert("text_scale".into(), self.text_scale.into());
@@ -298,6 +305,29 @@ impl AppState {
     /// The notes open in the vault's windows (none saved: none).
     pub fn tabs(&self, vault: &str) -> &[String] {
         self.open_tabs.get(vault).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The pane at `path` (vault-relative) is shown collapsed.
+    pub fn pane_collapsed(&self, vault: &str, path: &str) -> bool {
+        self.collapsed_panes.get(vault).is_some_and(|l| l.iter().any(|p| p == path))
+    }
+
+    /// Collapses or expands a pane; false if that changes nothing.
+    pub fn set_pane_collapsed(&mut self, vault: &str, path: &str, collapsed: bool) -> bool {
+        if self.pane_collapsed(vault, path) == collapsed {
+            return false;
+        }
+        let list = self.collapsed_panes.entry(vault.into()).or_default();
+        if collapsed {
+            list.push(path.into());
+            list.sort();
+        } else {
+            list.retain(|p| p != path);
+        }
+        if list.is_empty() {
+            self.collapsed_panes.remove(vault);
+        }
+        true
     }
 
     /// One window (or none) isn't worth keeping: the last note says it all.

@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use konijn_app::{FsOp, FsOutput, ScanEntry, Stamp, TextFormat};
+use konijn_app::{FsOp, FsOutput, PaneEntry, ScanEntry, Stamp, TextFormat};
 use konijn_runtime::{FileSystem, LocalFs};
 
 struct Dir {
@@ -88,6 +88,39 @@ fn scan_lists_visible_files_and_folders() {
     );
     let a = entries.iter().find(|e| e.rel == "a.md").unwrap();
     assert_eq!(a.id, stat(&d.s("a.md")).id);
+}
+
+#[test]
+fn panes_are_found_in_every_visible_folder() {
+    let d = Dir::new();
+    d.write(".konijn/panes/Today.md", "today");
+    d.write(".konijn/panes/notes.txt", "");
+    d.write(".konijn/panes/.Today.md.konijn-1-2.tmp", "");
+    d.write(".konijn/panes/Deep/x.md", "");
+    d.write(".konijn/plugins/daily-notes/settings.json", "{}");
+    d.write("job/.konijn/panes/Run.MD", "run");
+    d.write("job/Deep/.konijn/panes/deep.md", "deep");
+    d.write("job/note.md", "");
+    d.write(".hidden/.konijn/panes/no.md", "");
+    d.write("node_modules/.konijn/panes/no.md", "");
+    // A pane linked from elsewhere is followed; a linked folder isn't.
+    let outside = d._tmp.path().join("outside");
+    fs::create_dir_all(outside.join(".konijn/panes")).unwrap();
+    fs::write(outside.join("linked.md"), "linked").unwrap();
+    fs::write(outside.join(".konijn/panes/far.md"), "far").unwrap();
+    symlink(outside.join("linked.md"), d.path(".konijn/panes/linked.md")).unwrap();
+    symlink(&outside, d.path("linked folder")).unwrap();
+    let FsOutput::Panes(mut entries) = run(FsOp::ScanPanes { root: d.s("") }) else { panic!() };
+    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let rels: Vec<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
+    assert_eq!(rels, [".konijn/panes/Today.md", ".konijn/panes/linked.md", "job/.konijn/panes/Run.MD", "job/Deep/.konijn/panes/deep.md"]);
+    let today: &PaneEntry = &entries[0];
+    assert_eq!(today.stamp, stat(&d.s(".konijn/panes/Today.md")));
+    assert_eq!(entries[1].stamp.len, 6, "the link's target");
+    // A vault without panes has none; a missing one is not found.
+    let empty = Dir::new();
+    assert_eq!(run(FsOp::ScanPanes { root: empty.s("") }), FsOutput::Panes(Vec::new()));
+    assert_eq!(run(FsOp::ScanPanes { root: empty.s("nope") }), FsOutput::NotFound);
 }
 
 #[test]

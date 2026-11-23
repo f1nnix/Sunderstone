@@ -19,9 +19,11 @@
 //! * [`settings`]: settings.json, state.json, keymap.json;
 //! * [`urls`]: `konijn://` links;
 //! * [`daily`]: daily notes and blocks (the Daily Notes plugin, built in),
-//!   with [`dates`] (moment-style date patterns).
+//!   with [`dates`] (moment-style date patterns);
+//! * [`panes`]: agents' panes (`.konijn/panes/*.md`) with live embeds that
+//!   edit the notes they show.
 //!
-//! Still to come here: the agent bridge (panes in `.konijn/panes`).
+//! Still to come here: running agents, and the context bridge for them.
 //!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
@@ -38,6 +40,7 @@ pub mod merge;
 pub mod model;
 pub mod notes;
 pub mod notices;
+pub mod panes;
 pub mod paths;
 pub mod settings;
 pub mod sidebar;
@@ -58,6 +61,7 @@ pub use crate::files::FileInput;
 pub use crate::ids::*;
 pub use crate::model::Model;
 pub use crate::notes::{BannerAction, EditorInput};
+pub use crate::panes::PaneInput;
 pub use crate::settings::SettingsEdit;
 pub use crate::sidebar::SidebarInput;
 pub use crate::switcher::{SwitcherInput, SwitcherKind};
@@ -117,6 +121,8 @@ pub enum Event {
     Switcher(SwitcherInput),
     Settings(SettingsEdit),
     Keys(KeysEdit),
+    /// A pane in the inspector (edits of its document, pin, move, close…).
+    Pane(PaneId, PaneInput),
     /// A `konijn://` link opened the app.
     OpenUrl(String),
     /// A notice's close button.

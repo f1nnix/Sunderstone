@@ -592,6 +592,53 @@ fn the_watcher_tells_structure_from_content() {
 }
 
 #[test]
+fn the_watcher_reports_panes_in_hidden_folders() {
+    let f = Fixture::start();
+    std::fs::create_dir_all(f.root.join("job")).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    f.run(vec![Step::Watch(
+        "watch",
+        WatchOp::Start {
+            root: f.s(""),
+            generation: 1,
+        },
+    )]);
+    f.settled();
+    std::thread::sleep(Duration::from_millis(300));
+
+    // An agent makes the vault's panes folder and writes a pane.
+    std::fs::create_dir_all(f.root.join(".konijn/panes")).unwrap();
+    std::fs::write(f.root.join(".konijn/panes/Today.md"), "today").unwrap();
+    f.wait("the new pane", |v| reported(v, &f.s(".konijn/panes/Today.md"), true));
+    // A folder's pane, rewritten in place.
+    std::fs::create_dir_all(f.root.join("job/.konijn/panes")).unwrap();
+    std::fs::write(f.root.join("job/.konijn/panes/run.md"), "run").unwrap();
+    f.wait("the folder's pane", |v| reported(v, &f.s("job/.konijn/panes/run.md"), true));
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().append(true).open(f.root.join("job/.konijn/panes/run.md")).unwrap();
+        file.write_all(b" more").unwrap();
+    }
+    f.wait("the changed pane", |v| {
+        changes(v).iter().filter(|(_, p)| p.iter().any(|p| *p == f.s("job/.konijn/panes/run.md"))).count() >= 2
+    });
+    // Removed.
+    std::fs::remove_file(f.root.join(".konijn/panes/Today.md")).unwrap();
+    f.wait("the removed pane", |v| {
+        changes(v).iter().filter(|(s, p)| *s && p.iter().any(|p| *p == f.s(".konijn/panes/Today.md"))).count() >= 2
+    });
+    // The rest of what is hidden stays quiet.
+    let before = f.settled().answers("watch").len();
+    std::fs::create_dir_all(f.root.join(".konijn/plugins")).unwrap();
+    std::fs::write(f.root.join(".konijn/plugins/x.json"), "{}").unwrap();
+    std::fs::write(f.root.join(".konijn/panes/.tmp.konijn-1-2.tmp"), "x").unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let later = f.settled();
+    let all: Vec<String> = changes(&later).into_iter().skip(before).flat_map(|(_, p)| p).collect();
+    assert!(all.iter().all(|p| !p.contains("plugins") && !p.ends_with(".tmp")), "{all:?}");
+}
+
+#[test]
 fn a_stopped_watcher_reports_nothing_more() {
     let f = Fixture::start();
     f.run(vec![Step::Watch(

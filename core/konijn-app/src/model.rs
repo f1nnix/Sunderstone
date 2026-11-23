@@ -13,6 +13,7 @@ use crate::ids::{Ids, NoteId, NoticeId, WindowId};
 use crate::keys::KeyTable;
 use crate::notes::{self, Note, NoteReply};
 use crate::notices::{self, Notice};
+use crate::panes::{self, AgentRequest, Panes, PanesReply};
 use crate::settings::{self, AppState, Settings, Store};
 use crate::sidebar::{self, Sidebar};
 use crate::switcher::{self, Switcher};
@@ -55,6 +56,10 @@ pub struct Model {
     pub attachments: Attachments,
     /// Daily notes' commands under way.
     pub daily: Daily,
+    /// The agents' panes of the vault.
+    pub panes: Panes,
+    /// The last agent run a `konijn://agent` link asked for.
+    pub agent_request: Option<AgentRequest>,
     /// The app is about to quit: saving what is pending.
     pub quitting: bool,
     /// `PlatformOp::Quit` went out.
@@ -82,6 +87,7 @@ pub enum Reply {
     Links(LinkReply),
     Attach(AttachReply),
     Daily(DailyReply),
+    Panes(PanesReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
     Nothing,
@@ -105,13 +111,15 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Switcher(input) => switcher::input(model, input, out),
         Event::Settings(edit) => settings::edit(model, edit, out),
         Event::Keys(edit) => commands::edit_keys(model, edit, out),
-        Event::OpenUrl(url) => open_url(model, &url),
+        Event::Pane(id, input) => panes::input(model, id, input, out),
+        Event::OpenUrl(url) => open_url(model, &url, out),
         Event::DismissNotice(id) => notices::expired(model, id),
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     files::pump(model, out);
     attachments::pump(model, out);
     daily::pump(model, out);
+    panes::refresh(model, out);
     notes::cleanup(model);
     if model.quitting {
         finish_quit(model, out);
@@ -142,6 +150,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Links(reply) => files::link_reply(model, reply, out),
         Reply::Attach(reply) => attachments::reply(model, reply, out),
         Reply::Daily(reply) => daily::reply(model, reply, out),
+        Reply::Panes(reply) => panes::reply(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}
     }
@@ -173,18 +182,25 @@ fn finish_quit(model: &mut Model, out: &mut Out) {
         return;
     }
     let notes_done = model.notes.iter().all(|n| n.settled() && !n.writing());
-    if notes_done && model.store.in_flight == 0 && model.files.idle() && model.attachments.idle() {
+    if notes_done && model.store.in_flight == 0 && model.files.idle() && model.attachments.idle() && model.panes.idle() {
         model.quit_sent = true;
         out.platform(PlatformOp::Quit);
     }
 }
 
-/// `konijn://` links: daily notes', and the Daily Notes plugin's; the
-/// routes of removed features are recognized and left alone.
-fn open_url(model: &mut Model, url: &str) {
+/// `konijn://` links: daily notes' and the Daily Notes plugin's, panes'
+/// actions (open a note at a line; ask for an agent run, which the shell
+/// answers for now); the routes of removed features are recognized and
+/// left alone.
+fn open_url(model: &mut Model, url: &str, out: &mut Out) {
     match urls::parse(url) {
         Some(urls::Route::Daily { action, day }) => daily::open_url(model, &action, day),
         Some(urls::Route::Plugin { id, path }) if id == "daily-notes" => daily::open_url(model, &path, urls::query(url, "day")),
+        Some(urls::Route::Open { path, line }) => windows::open_location(model, &path, line, out),
+        Some(urls::Route::Agent { skill, prompt }) => {
+            let serial = model.ids.serial();
+            model.agent_request = Some(AgentRequest { url: url.to_string(), skill, prompt, serial });
+        }
         Some(urls::Route::Task(_)) | Some(urls::Route::Plugin { .. }) | None => {}
     }
 }
