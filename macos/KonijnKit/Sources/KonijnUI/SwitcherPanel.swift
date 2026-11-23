@@ -7,6 +7,10 @@
 // sends what is typed, ↑ ↓ (the core decides where the selection goes),
 // Return (⌘↩: in a new tab), a click and Escape, and shows its rows. A
 // click outside closes it, as Spotlight's does.
+//
+// Ask Agent… (⌘J) is the same panel as a prompt (`SwitcherSnapshot.prompt`,
+// the palette's kind): sparkles instead of the magnifying glass, the core's
+// one row saying what Return starts and where.
 
 import AppKit
 import KonijnRust
@@ -21,6 +25,9 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     private let rule = NSBox()
     private(set) var rows: [SwitcherRow] = []
     private(set) var kind: SwitcherKind?
+    /// Ask Agent…: the query is a prompt.
+    private(set) var prompt = false
+    private var searchImage: NSImage?
     private var listHeight: NSLayoutConstraint!
     private var width: NSLayoutConstraint!
     private var dismissing = false
@@ -120,8 +127,12 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     // MARK: - From the core
 
     func update(_ s: SwitcherSnapshot, rows: [SwitcherRow], parent: NSWindow?) {
-        let opened = kind == nil || kind != s.kind
+        let opened = kind == nil || kind != s.kind || prompt != s.prompt
         kind = s.kind
+        if prompt != s.prompt || opened {
+            prompt = s.prompt
+            showPromptSymbol(s.prompt)
+        }
         field.placeholderString = s.placeholder
         field.setAccessibilityLabel(s.placeholder)
         if opened || (field.currentEditor() == nil && field.stringValue != s.query) {
@@ -157,6 +168,21 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
         } else if let parent {
             place(over: parent)
         }
+    }
+
+    /// The field's magnifying glass, or sparkles for a prompt.
+    private func showPromptSymbol(_ on: Bool) {
+        guard let button = (field.cell as? NSSearchFieldCell)?.searchButtonCell else { return }
+        if searchImage == nil { searchImage = button.image }
+        button.image = on ? NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Ask Agent") : searchImage
+        field.needsDisplay = true
+    }
+
+    /// What is chosen goes to an agent, or opens a note: the editors'
+    /// text goes over first.
+    private func flushIfNeeded(_ row: Int?) {
+        let agent = row.flatMap { rows.indices.contains($0) ? rows[$0].id.hasPrefix("agent.") : nil } ?? false
+        if kind == .notes || kind == .days || prompt || agent { store.flushEditors() }
     }
 
     private func present(over parent: NSWindow) {
@@ -229,14 +255,14 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     }
 
     private func confirm(newWindow: Bool) {
-        if kind == .notes || kind == .days { store.flushEditors() }
+        flushIfNeeded(table.selectedRow >= 0 ? table.selectedRow : nil)
         store.send(.switcher(input: .confirm(newWindow: newWindow)))
     }
 
     @objc func clicked() {
         let row = table.clickedRow
         guard row >= 0 else { return }
-        if kind == .notes || kind == .days { store.flushEditors() }
+        flushIfNeeded(row)
         let newWindow = NSApp.currentEvent?.modifierFlags.contains(.command) == true
         store.send(.switcher(input: .choose(index: UInt32(row), newWindow: newWindow)))
     }
@@ -264,7 +290,7 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("switcher")
         let cell = tableView.makeView(withIdentifier: id, owner: self) as? SwitcherCell ?? SwitcherCell(id)
-        cell.show(rows[row], kind: kind ?? .notes)
+        cell.show(rows[row], kind: kind ?? .notes, prompt: prompt)
         return cell
     }
 }
@@ -332,14 +358,19 @@ final class SwitcherCell: NSTableCellView {
     static let categorySymbols: [String: String] = [
         "App": "app", "File": "doc", "Edit": "pencil", "Format": "textformat", "Table": "tablecells",
         "View": "eye", "Go": "arrow.forward.circle", "Window": "macwindow", "Help": "questionmark.circle",
-        "Daily Notes": "calendar",
+        "Daily Notes": "calendar", "Agents": "sparkles",
     ]
 
-    func show(_ r: SwitcherRow, kind: SwitcherKind) {
+    func show(_ r: SwitcherRow, kind: SwitcherKind, prompt: Bool) {
         let line: String?
         let trailing: String?
         let name: String
         switch kind {
+        case .commands where prompt:
+            // The core's one row: the prompt, and where the run starts.
+            name = "sparkles"
+            line = [r.subtitle, r.detail.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
+            trailing = "↩"
         case .notes:
             name = "doc.text"
             line = r.detail.map { $0.split(separator: "/").joined(separator: " › ") }

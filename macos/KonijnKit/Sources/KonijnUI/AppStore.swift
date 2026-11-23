@@ -34,6 +34,9 @@ public final class AppStore {
     private(set) var switcherRows: [SwitcherRow] = []
     /// The editors' links: the core's index (`indexVersion` says when it moved).
     private(set) lazy var links = CoreLinks(core: core)
+    /// The vault's panes (the inspectors'), in the core's order, and by id.
+    private(set) var panes: [PaneItem] = []
+    private(set) var panesByID: [UInt64: PaneItem] = [:]
 
     /// The note windows by core window id.
     private(set) var windows: [UInt64: NoteWindowController] = [:]
@@ -68,6 +71,7 @@ public final class AppStore {
         var reveal: UInt64 = 0
         var sidebarFocus: UInt64 = 0
         var index: UInt64 = 0
+        var panes: UInt64 = 0
         var vaultRoot: String?
         var theme: String?
     }
@@ -115,9 +119,12 @@ public final class AppStore {
         }
     }
 
-    /// Every editor with unsent changes hands its text over.
+    /// Every editor with unsent changes hands its text over (the panes' too).
     public func flushEditors() {
-        for w in windows.values { w.content.flush() }
+        for w in windows.values {
+            w.content.flush()
+            w.inspector.flush()
+        }
     }
 
     // MARK: - Snapshots
@@ -162,7 +169,10 @@ public final class AppStore {
         }
         // Links drawn as found or not: again, by the index as it is now.
         if !initial, next.indexVersion != seen.index {
-            for w in windows.values { w.content.editor.restyleAll() }
+            for w in windows.values {
+                w.content.editor.restyleAll()
+                w.inspector.restyleAll()
+            }
         }
         seen.index = next.indexVersion
         var rowsMoved = false
@@ -174,6 +184,11 @@ public final class AppStore {
         if initial || next.noticesVersion != seen.notices {
             seen.notices = next.noticesVersion
             notices = core.notices()
+        }
+        if initial || next.panesVersion != seen.panes {
+            seen.panes = next.panesVersion
+            panes = next.paneCount == 0 ? [] : core.panes()
+            panesByID = Dictionary(panes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         }
         if initial {
             seen.runRequest = next.runRequest?.serial ?? 0
@@ -373,7 +388,10 @@ public final class AppStore {
             }
         }
         let s = editorSettings
-        for w in windows.values { w.content.editor.settings = s }
+        for w in windows.values {
+            w.content.editor.settings = s
+            w.inspector.settingsChanged(s)
+        }
         onSettingsChanged.forEach { $0() }
     }
 
@@ -503,11 +521,47 @@ public final class AppStore {
             ShellActions.perform(id)
             return
         }
-        // A core command on the editor's text and selection.
+        // A core command on the editor's text and selection (not a pane's:
+        // the core runs those on notes).
+        if let w = activeWindow, w.inspector.owns(w.window?.firstResponder) {
+            NSSound.beep()
+            return
+        }
         guard let w = activeWindow, w.content.runInEditor(id) else {
             NSSound.beep()
             return
         }
+    }
+
+    // MARK: - The inspector
+
+    /// Whether the inspector shows (for windows with panes): the user's
+    /// choice per vault, in the defaults (a scripted run keeps it for the
+    /// run only).
+    var inspectorShown: Bool {
+        guard let root = snapshot.vault?.root else { return true }
+        if launch.script != nil { return !scriptInspectorHidden.contains(root) }
+        let hidden = UserDefaults.standard.stringArray(forKey: Self.inspectorHiddenKey) ?? []
+        return !hidden.contains(root)
+    }
+
+    static let inspectorHiddenKey = "KonijnInspectorHiddenVaults"
+    /// The inspector's width as last made (a new window's), this run.
+    var inspectorWidth: CGFloat = 300
+    private var scriptInspectorHidden: Set<String> = []
+
+    /// `apply`: every window follows now (else the caller's next update).
+    func setInspectorShown(_ shown: Bool, apply: Bool = true) {
+        guard let root = snapshot.vault?.root, shown != inspectorShown else { return }
+        if launch.script != nil {
+            if shown { scriptInspectorHidden.remove(root) } else { scriptInspectorHidden.insert(root) }
+        } else {
+            var hidden = UserDefaults.standard.stringArray(forKey: Self.inspectorHiddenKey) ?? []
+            hidden.removeAll { $0 == root }
+            if !shown { hidden.append(root) }
+            UserDefaults.standard.set(hidden, forKey: Self.inspectorHiddenKey)
+        }
+        if apply { for w in windows.values { w.applyPanes() } }
     }
 
     // MARK: - Quitting

@@ -8,7 +8,8 @@
 // undo · redo · state · png:PATH · echo:TEXT · menus · quit ·
 // shot:NAME[|panel|settings] (prints `SHOT NAME WINDOW-NUMBER` and waits,
 // for a capture by window id) · disk…:PATH|… (files in the vault, behind
-// the app's back) · winaction:SELECTOR (an AppKit window action).
+// the app's back) · winaction:SELECTOR (an AppKit window action) · pane…
+// (the inspector's panes: see `paneCommand`).
 //
 // Scenarios (one command per line, `#` comments): `name:NAME` ·
 // `text:TEXT` (sets the note; `\n` newlines, `|` caret, `«…»` selection) ·
@@ -564,6 +565,8 @@ enum ScriptRunner {
                         }
                         dump(top.submenu, "  ")
                     }
+                case _ where name.hasPrefix("pane") || name == "inspector":
+                    await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
                 case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
                 case "quit": AppDelegate.terminateSoon()
                 default: print("konijn script: unknown command \(name)")
@@ -571,6 +574,230 @@ enum ScriptRunner {
                 try? await Task.sleep(for: .milliseconds(30))
             }
         }
+    }
+
+    /// The inspector's panes, in the key window:
+    /// `paneexpect:TITLES|COLLAPSED|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)|DOT(yes/no: runs under way)`
+    /// (titles comma-separated in order, "-" for none; empty parts aren't
+    /// checked) · `panetext:TITLE|TEXT` (the pane's text, `\n` newlines) ·
+    /// `panecontains:TITLE|TEXT` · `paneembeds:TITLE|SOURCES` (its embeds'
+    /// notes in order; a missing one as `!LINK`, when drawn as not found) ·
+    /// `paneclickbox:TITLE|TEXT` (a click on the checkbox of the line with
+    /// TEXT) · `paneclicklink:TITLE|TEXT` (a click on TEXT) ·
+    /// `panetype:TITLE|AT|TEXT` (the caret at AT, a number or `end` or
+    /// `after:TEXT`, and TEXT typed) · `paneflush` (typing handed over now)
+    /// · `panetoggle:TITLE` (a click on its header) · `panemenu:TITLE|ITEM`
+    /// · `panemenuexpect:TITLE|ITEMS` ("—" separators, `(off)` disabled) ·
+    /// `panesource:TITLE|N` (a click on embed N's mark) · `paneundo:TITLE` ·
+    /// `panedrop:TITLE|INDEX` (dropped before section INDEX, as a drag of
+    /// its header drops it) · `paneclose:TITLE` / `panecancel:TITLE` (a
+    /// run's pane: its × or Cancel button) · `panerunning:TITLE|yes/no`
+    /// · `inspector:toggle` (the toolbar's inspector button).
+    static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
+                            pass: (String) -> Void, fail: (String) -> Void) async {
+        let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n") }
+        func section(_ title: String) async -> PaneSection? {
+            var s: PaneSection?
+            _ = await poll(6) {
+                s = store.activeWindow?.inspector.section(titled: title)
+                return (s?.shownVersion ?? 0) != 0
+            }
+            if s == nil { print("NO PANE \(title)") }
+            return s
+        }
+        switch name {
+        case "paneexpect":
+            var got: [String] = []
+            let ok = await poll(4) {
+                got = paneState(store)
+                return matches(parts, got)
+            }
+            if ok { pass("panes \(arg)") } else { fail("want panes \(arg)\n  got  \(got.joined(separator: "|"))") }
+        case "panetext", "panecontains":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let want = unescape(parts[1...].joined(separator: "|"))
+            var got = ""
+            let ok = await poll(4) {
+                got = s.editor.noteText
+                return name == "panetext" ? got == want : got.contains(want)
+            }
+            if ok { pass("\(name) \(parts[0])") } else { fail("want \(name) \(want.debugDescription)\n  got  \(got.debugDescription)") }
+        case "paneembeds":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            var got = ""
+            let ok = await poll(4) {
+                got = s.embeds.map { e in
+                    guard e.missing else { return e.title }
+                    // Drawn as not found: the closing brackets replaced.
+                    let storage = s.editor.textView.textStorage!
+                    let close = NSMaxRange(e.range) - 1
+                    let drawn = close < storage.length && storage.attribute(.init("KonijnReplace"), at: close, effectiveRange: nil) != nil
+                    return (drawn ? "!" : "?") + e.link
+                }.joined(separator: ",")
+                return got == parts[1]
+            }
+            if ok { pass("embeds \(parts[0])") } else { fail("want embeds \(parts[1])\n  got  \(got)") }
+        case "paneclickbox", "paneclicklink":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let editor = s.editor, tv = editor.textView!
+            let at = (editor.noteText as NSString).range(of: unescape(parts[1])).location
+            guard at != NSNotFound else { return fail("no \(parts[1].debugDescription) in pane \(parts[0])") }
+            let target: EditorController.ClickTarget
+            if name == "paneclickbox" {
+                guard let li = editor.doc.lines.firstIndex(where: { $0.range.lowerBound <= at && at <= $0.range.upperBound }) else { return }
+                target = .checkbox(line: li)
+            } else {
+                target = .character(at)
+            }
+            guard let p = editor.clickPoint(target) else { return fail("no point for \(name) \(arg)") }
+            tv.scrollToVisible(NSRect(x: p.x, y: p.y - 20, width: 1, height: 40))
+            MousePoster.click(at: tv.convert(p, to: nil), view: tv)
+            try? await Task.sleep(for: .milliseconds(200))
+            await settle(store)
+        case "panetype":
+            guard parts.count >= 3, let s = await section(parts[0]) else { return }
+            let tv = s.editor.textView!
+            let ns = s.editor.noteText as NSString
+            var at = ns.length
+            if parts[1].hasPrefix("after:") {
+                let r = ns.range(of: unescape(String(parts[1].dropFirst(6))))
+                guard r.location != NSNotFound else { return fail("no \(parts[1]) in pane \(parts[0])") }
+                at = NSMaxRange(r)
+            } else if parts[1] != "end" {
+                at = min(Int(parts[1]) ?? 0, ns.length)
+            }
+            main.window?.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: at, length: 0))
+            for ch in unescape(parts[2...].joined(separator: "|")) {
+                if ch == "\n" { tv.insertNewline(nil) } else { tv.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            }
+        case "paneflush":
+            store.flushEditors()
+            await settle(store)
+        case "panetoggle":
+            guard let s = await section(arg) else { return }
+            // Down and up (the header tells a click from a drag).
+            let p = s.header.title.convert(NSPoint(x: 2, y: s.header.title.bounds.midY), to: nil)
+            MousePoster.click(at: p, view: s.header)
+            await settle(store)
+        case "paneclose", "panecancel":
+            // The header's close (×) or Cancel button, clicked.
+            guard let s = await section(arg) else { return }
+            let b = name == "paneclose" ? s.header.closeButton : s.header.cancelButton
+            if b.isHidden { print("NO BUTTON \(name) \(arg)") } else { b.performClick(nil) }
+            await settle(store)
+        case "panerunning":
+            // TITLE|yes/no: a run's pane shows it runs (spinner, Cancel) or not.
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            var got = ""
+            let ok = await poll(6) {
+                let h = s.header
+                got = s.item.running && !h.spinner.isHidden && !h.cancelButton.isHidden ? "yes"
+                    : !s.item.running && h.spinner.isHidden && h.cancelButton.isHidden ? "no" : "between"
+                return got == parts[1]
+            }
+            if ok { pass("running \(arg)") } else { fail("want running \(arg)\n  got  \(got)") }
+        case "panedrop":
+            guard parts.count >= 2, let s = await section(parts[0]), let index = Int(parts[1]) else { return }
+            if !main.inspector.drop(s.paneID, at: index) { print("konijn script: no move for \(arg)") }
+            await settle(store)
+        case "panemenu":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let menu = NSMenu()
+            s.fillMenu(menu)
+            if let item = menu.items.first(where: { $0.title == parts[1] }) {
+                if item.isEnabled, let action = item.action {
+                    NSApp.sendAction(action, to: item.target, from: item)
+                } else {
+                    print("MENU ITEM DISABLED \(parts[1])")
+                }
+                await settle(store)
+            } else {
+                print("NO MENU ITEM \(parts[1])")
+            }
+        case "panemenuexpect":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let menu = NSMenu()
+            s.fillMenu(menu)
+            let got = menu.items.map { $0.isSeparatorItem ? "—" : $0.title + ($0.isEnabled ? "" : " (off)") }.joined(separator: ",")
+            if got == parts[1] { pass("pane menu \(parts[0])") } else { fail("want pane menu \(parts[1])\n  got  \(got)") }
+        case "panesource":
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let marks = s.editor.textView.subviews.compactMap { $0 as? EmbedMarkView }.filter { !$0.isHidden }.sorted { $0.frame.minY < $1.frame.minY }
+            guard let n = Int(parts[1]), marks.indices.contains(n) else { return fail("no mark \(parts[1]) in pane \(parts[0]) (\(marks.count))") }
+            let m = marks[n]
+            let p = m.convert(NSPoint(x: m.bounds.midX, y: m.bounds.midY), to: nil)
+            if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: m.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) {
+                m.mouseUp(with: up)
+            }
+            await settle(store)
+        case "panemenushow":
+            // TITLE|NAME: the pane's menu, open under its button (for a
+            // capture: prints `SHOT NAME-window`, `SHOT NAME-menu` and
+            // `MENUAT NAME DX DY`, the menu's place in the window's capture),
+            // then closed.
+            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            let menu = NSMenu()
+            s.fillMenu(menu)
+            // From the run loop, not a main-queue block: the menu's
+            // tracking loop then still lets this script run.
+            shownMenu = (menu, s)
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated {
+                    guard let (menu, section) = ScriptRunner.shownMenu else { return }
+                    section.popUp(menu)
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+            let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+            let mine = infos.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
+            func frame(_ i: [String: Any]) -> CGRect {
+                CGRect(dictionaryRepresentation: (i[kCGWindowBounds as String] as! CFDictionary)) ?? .zero
+            }
+            let windowNumber = main.window?.windowNumber ?? 0
+            if ProcessInfo.processInfo.environment["KONIJN_SCRIPT_TRACE"] != nil {
+                for i in mine { print("WINDOW \(i[kCGWindowNumber as String] ?? 0) layer=\(i[kCGWindowLayer as String] ?? 0) \(frame(i)) \(i[kCGWindowName as String] ?? "")") }
+            }
+            if let w = mine.first(where: { ($0[kCGWindowNumber as String] as? Int) == windowNumber }),
+               let m = mine.first(where: { ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 && frame($0).height > 60 }) {
+                let wf = frame(w), mf = frame(m)
+                print("MENUAT \(parts[1]) \(Int(mf.minX - wf.minX)) \(Int(mf.minY - wf.minY))")
+                print("SHOT \(parts[1])-window \(windowNumber)")
+                print("SHOT \(parts[1])-menu \(m[kCGWindowNumber as String] as? Int ?? 0)")
+            } else {
+                print("NO MENU WINDOW")
+            }
+            try? await Task.sleep(for: .milliseconds(1500))
+            menu.cancelTracking()
+            shownMenu = nil
+            try? await Task.sleep(for: .milliseconds(300))
+        case "paneundo":
+            guard let s = await section(arg) else { return }
+            s.editor.textView.undoManager?.undo()
+        case "inspector":
+            if arg == "toggle" {
+                main.split.toggleInspector(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+                await settle(store)
+            }
+        default:
+            print("konijn script: unknown command \(name)")
+        }
+    }
+
+    /// The pane menu `panemenushow` opened.
+    static var shownMenu: (NSMenu, PaneSection)?
+
+    /// TITLES|COLLAPSED|PINNED|INSPECTOR|TOGGLE of the key window's panes.
+    static func paneState(_ store: AppStore) -> [String] {
+        guard let w = store.activeWindow else { return [] }
+        let sections = w.inspector.sections
+        func list(_ s: [PaneSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
+        return [list(sections), list(sections.filter(\.collapsed)), list(sections.filter(\.item.pinned)),
+                w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no",
+                w.inspectorToggleBadged ? "yes" : "no"]
     }
 
     /// Until `check` holds, or `seconds` pass.
@@ -617,7 +844,7 @@ enum ScriptRunner {
         guard let p = store.switcher, p.isVisible else { return ["-", "", "-", "", "no"] }
         let kind = switch p.kind {
         case .notes: "notes"
-        case .commands: "commands"
+        case .commands: p.prompt ? "prompt" : "commands"
         case .days: "days"
         case nil: "-"
         }
@@ -676,6 +903,12 @@ enum ScriptRunner {
         case "daily_folder": return .dailyFolder(folder: text)
         case "daily_format": return .dailyFormat(format: text)
         case "daily_template": return .dailyTemplate(template: text)
+        case "agent_command":
+            // `PROGRAM ARG…` (a relative program: from the working
+            // directory, e.g. a fake agent in Tests/Fixtures); empty: the default.
+            var words = value.split(separator: " ").map(String.init)
+            if let first = words.first, !first.hasPrefix("/") { words[0] = URL(filePath: first).absoluteURL.path(percentEncoded: false) }
+            return .agentCommand(command: words.isEmpty ? nil : words)
         default: return nil
         }
     }

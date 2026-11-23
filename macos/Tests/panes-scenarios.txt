@@ -1,0 +1,164 @@
+# Agents' panes in the window's inspector: discovery, which window shows
+# which, live embeds both ways (a box ticked in a pane is ticked in its note
+# on disk; a note changed on disk changes the pane), typing, pin, move,
+# collapse, the pane menu, links, the inspector's toggle, agent runs' panes
+# (a konijn://agent link, Ask Agent…, Cancel, close). Edits files behind
+# the app's back, so it runs on a copy of PanesVault (script/scenarios.sh):
+#   Konijn <copy of macos/Tests/PanesVault> --open Home.md --size 1100x640 --script @Tests/panes-scenarios.txt
+# paneexpect: TITLES|COLLAPSED|PINNED|INSPECTOR (shown/hidden)|TOGGLE (yes/no)|DOT (yes/no: a run under way) — "-" for none, empty parts not checked
+# paneembeds: the notes the pane's embeds show, in order; `!LINK`: missing, drawn as not found
+# Closing a pane moves its file to the Trash: not done here (the menu item's state is checked).
+# Agent runs use Tests/Fixtures/fake-agent.sh (setting:agent_command), never the real `claude`.
+
+wait:600
+
+name:the vault's panes show in the inspector, pinned first, with the toolbar's toggle
+paneexpect:Picture of the day,News|-|Picture of the day|shown|yes
+
+name:a pane's embeds show their notes as they are
+panecontains:Picture of the day|- [ ] Buy milk ^milk
+panecontains:Picture of the day|## Reading\n- [ ] Dune\n- [x] Solaris
+panecontains:Picture of the day|Stay hungry, stay foolish.
+paneembeds:Picture of the day|Tasks,Tasks,Quote,!Ghost note
+
+name:a folder's panes show while a note of that folder is open
+open:Projects/Plan.md
+paneexpect:Picture of the day,Project,News||Picture of the day,Project|shown|yes
+panecontains:Project|- [ ] Draft the outline ^d1
+open:Home.md
+paneexpect:Picture of the day,News
+
+name:a box ticked in a pane is ticked in its note on disk
+paneclickbox:Picture of the day|Buy milk
+diskexpect:Tasks.md|# Tasks\n- [x] Buy milk ^milk\n- [ ] Call Bob\n
+panecontains:Picture of the day|- [x] Buy milk ^milk
+
+name:a note changed on disk changes the pane
+diskwrite:Quote.md|Be kind.\n
+panecontains:Picture of the day|Be kind.
+diskwrite:Tasks.md|# Tasks\n- [x] Buy milk ^milk\n- [ ] Call Bob\n\n## Reading\n- [ ] Dune\n- [ ] Solaris\n- [ ] Ubik\n\n## Later\nNothing yet.\n
+panecontains:Picture of the day|## Reading\n- [ ] Dune\n- [ ] Solaris\n- [ ] Ubik
+
+name:an embed's mark opens its note at its line
+panesource:Picture of the day|2
+note:Quote.md
+open:Home.md
+paneexpect:Picture of the day,News
+
+name:typing in an embed goes into its note
+panetype:Picture of the day|after:Buy milk| and bread
+paneflush
+diskexpect:Tasks.md|# Tasks\n- [x] Buy milk and bread ^milk\n- [ ] Call Bob\n
+
+name:typing in the pane's own text goes into the pane's file
+panetype:Picture of the day|after:Three things today.| Sunny.
+paneflush
+diskexpect:.konijn/panes/picture.md|---\ntitle: Picture of the day\npinned: true\norder: 1\nicon: sun.max\n---\n**Monday.** Three things today. Sunny. [Refresh](konijn://agent?skill=picture-of-the-day)\n\n![[Tasks#^milk]]\n
+
+name:collapsing is kept by the core
+panetoggle:News
+paneexpect:Picture of the day,News|News
+panetoggle:News
+paneexpect:Picture of the day,News|-
+
+name:the pane menu: Pin, Open as Note, Move Up/Down, Close Pane (not a pinned one)
+panemenuexpect:Picture of the day|Unpin,Open as Note,—,Move Up (off),Move Down,—,Close Pane (off)
+panemenuexpect:News|Pin,Open as Note,—,Move Up,Move Down (off),—,Close Pane
+
+name:pin and unpin rewrite the pane's frontmatter
+panemenu:News|Pin
+paneexpect:Picture of the day,News||Picture of the day,News
+diskexpect:.konijn/panes/news.md|---\ntitle: News\nicon: newspaper\npinned: true
+panemenu:News|Unpin
+paneexpect:Picture of the day,News||Picture of the day
+
+name:moved before a pinned pane, a pane is pinned there; Move Down puts it back
+panemenu:News|Move Up
+paneexpect:News,Picture of the day||News,Picture of the day
+panemenu:News|Move Down
+paneexpect:Picture of the day,News||Picture of the day,News
+panemenu:News|Unpin
+paneexpect:Picture of the day,News||Picture of the day
+
+name:a pane dropped by its header moves the same way
+panedrop:News|0
+paneexpect:News,Picture of the day||News,Picture of the day
+panedrop:News|2
+paneexpect:Picture of the day,News||Picture of the day,News
+panemenu:News|Unpin
+paneexpect:Picture of the day,News||Picture of the day
+
+name:Open as Note opens the pane's file
+panemenu:News|Open as Note
+note:news.md
+open:Home.md
+paneexpect:Picture of the day,News
+
+name:the toolbar's button hides and shows the inspector
+inspector:toggle
+paneexpect:Picture of the day,News|||hidden|yes
+inspector:toggle
+paneexpect:Picture of the day,News|||shown|yes
+
+name:an embed of a note that isn't UTF-8 shows, and can't be edited
+disklatin1:Latin.md|Café au lait\n
+diskwrite:.konijn/panes/latin.md|---\ntitle: Latin\n---\n![[Latin]]\n
+paneembeds:Latin|Latin
+panetype:Latin|after:Caf|x
+paneflush
+panetext:Latin|Caf� au lait\n
+
+name:a pane an agent writes appears; one it removes goes
+diskdelete:.konijn/panes/latin.md
+diskwrite:.konijn/panes/weather.md|---\ntitle: Weather\nicon: cloud.sun\n---\nRain at 16:00.\n
+paneexpect:Picture of the day,Weather,News
+diskdelete:.konijn/panes/weather.md
+paneexpect:Picture of the day,News
+
+name:a konijn://agent link starts a run: its pane comes first, read-only, and says what the agent did
+setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
+paneclicklink:Picture of the day|Refresh
+paneexpect:Run: picture-of-the-day,Picture of the day,News
+panerunning:Run: picture-of-the-day|no
+panecontains:Run: picture-of-the-day|Wrote Agent.md.
+panecontains:Run: picture-of-the-day|[[Agent]]
+diskexpect:Agent.md|Written by the agent.
+panemenuexpect:Run: picture-of-the-day|Close Pane
+paneclose:Run: picture-of-the-day
+paneexpect:Picture of the day,News|||shown|yes|no
+
+name:Ask Agent… is the switcher as a prompt; Return starts a run, which shows the inspector
+inspector:toggle
+paneexpect:Picture of the day,News|||hidden|yes
+run:agent.ask
+switcherexpect:prompt||||yes
+keys:s l o w space t a s k
+switcherexpect:prompt|slow task||slow task|yes
+keys:enter
+switcherexpect:-||-||no
+paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
+panerunning:Run: slow task|yes
+panecontains:Run: slow task|Thinking it over.
+
+name:while a run is under way and the inspector is hidden, its toggle has a dot
+inspector:toggle
+paneexpect:Run: slow task,Picture of the day,News|||hidden|yes|yes
+inspector:toggle
+paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
+
+name:Cancel stops a run; its pane stays until closed
+panemenuexpect:Run: slow task|Cancel Run
+panecancel:Run: slow task
+panerunning:Run: slow task|no
+paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
+panecontains:Run: slow task|Cancelled
+paneclose:Run: slow task
+paneexpect:Picture of the day,News
+
+name:with no panes there is no inspector and no toggle
+diskdelete:.konijn/panes/news.md
+diskdelete:.konijn/panes/picture.md
+paneexpect:-|||hidden|no
+
+summary
+quit

@@ -10,6 +10,11 @@
 // The title is the note's name (the vault's when there is none), the
 // subtitle its folder, or a notice while it shows (AppStore.applyNotices).
 //
+// The agents' panes are the split view's inspector (PaneInspector.swift),
+// with the toolbar's inspector toggle at the trailing end: both only while
+// the window has panes. Whether it shows is the user's, per vault
+// (AppStore.inspectorShown).
+//
 // Frames: the first window takes the last saved frame; tabs share their
 // group's; whichever window the user moves or resizes saves it.
 
@@ -21,9 +26,16 @@ import KonijnEditor
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     public let id: UInt64
     unowned let store: AppStore
-    let split = NSSplitViewController()
+    let split = WindowSplitViewController()
     let sidebar: SidebarViewController
     let content: NoteContentViewController
+    let inspector: PaneInspectorViewController
+    let inspectorItem: NSSplitViewItem
+    /// The inspector shows (as last applied or chosen by the user).
+    private var inspectorWanted = false
+    /// The inspector was given its width (the first time it showed).
+    private var inspectorSized = false
+    private var panesApplied = false
     private(set) var snapshot: WindowSnapshot
     /// The rename popover, while it shows.
     var rename: RenamePopover?
@@ -54,6 +66,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         seenFocus = 0
         sidebar = SidebarViewController(store: store)
         content = NoteContentViewController(store: store, window: ws.id)
+        inspector = PaneInspectorViewController(store: store, window: ws.id)
+        inspectorItem = NSSplitViewItem(inspectorWithViewController: inspector)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -74,8 +88,15 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         sidebarItem.isCollapsed = !store.snapshot.sidebar.visible
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 320
+        inspectorItem.minimumThickness = 260
+        inspectorItem.maximumThickness = 440
+        inspectorItem.preferredThicknessFraction = 0.25
+        inspectorItem.canCollapse = true
+        inspectorItem.isCollapsed = true
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
+        split.addSplitViewItem(inspectorItem)
+        split.hasPanes = { [weak self] in self?.hasPanes ?? false }
         // The note's banner: under the toolbar, over the note's column.
         contentItem.addTopAlignedAccessoryViewController(content.banner)
         window.contentViewController = split
@@ -128,6 +149,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         navigation?.subitems.first?.isEnabled = ws.canGoBack
         navigation?.subitems.last?.isEnabled = ws.canGoForward
         content.apply(ws, old: old)
+        applyPanes()
         if ws.focusRequests != seenFocus {
             seenFocus = ws.focusRequests
             focusEditor()
@@ -176,6 +198,80 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         firstResponderObservation = nil
         NotificationCenter.default.removeObserver(self)
         window?.close()
+    }
+
+    // MARK: - Panes (the inspector)
+
+    /// The window shows panes.
+    var hasPanes: Bool { !inspector.sections.isEmpty }
+
+    /// The window's panes from the core; the inspector and its toggle
+    /// while there are any, shown as the user last chose for the vault.
+    func applyPanes() {
+        let before = Set(inspector.sections.map(\.paneID))
+        inspector.update(snapshot.panes, items: store.panesByID)
+        setInspectorToggle(hasPanes)
+        // A run just started from this window: its pane shows.
+        let started = snapshot.panes.contains { store.panesByID[$0]?.transient == true && !before.contains($0) }
+        if started, panesApplied, store.snapshot.activeWindow == id, !store.inspectorShown {
+            store.setInspectorShown(true, apply: false)
+        }
+        panesApplied = true
+        let want = hasPanes && store.inspectorShown
+        inspectorWanted = want
+        updateToggleBadge()
+        guard inspectorItem.isCollapsed == want else { return }
+        let animate = window?.isKeyWindow == true && window?.isVisible == true
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if want, !inspectorSized {
+            // The first time: as wide as the others were last made.
+            inspectorSized = true
+            inspectorItem.isCollapsed = false
+            let sv = split.splitView
+            sv.layoutSubtreeIfNeeded()
+            sv.setPosition(sv.bounds.width - store.inspectorWidth - sv.dividerThickness, ofDividerAt: 1)
+        } else if animate {
+            inspectorItem.animator().isCollapsed = !want
+        } else {
+            inspectorItem.isCollapsed = !want
+        }
+        if !want, let r = window?.firstResponder, inspector.owns(r) { focusEditor() }
+    }
+
+    /// The toolbar's inspector toggle (after the inspector's tracking
+    /// separator), there or not.
+    private func setInspectorToggle(_ shown: Bool) {
+        guard let toolbar = window?.toolbar else { return }
+        let ids = toolbar.items.map(\.itemIdentifier)
+        if shown, !ids.contains(.toggleInspector) {
+            for id in [NSToolbarItem.Identifier.inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] {
+                toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+            }
+        } else if !shown, let i = ids.firstIndex(of: .inspectorTrackingSeparator) {
+            for j in (i..<ids.count).reversed() { toolbar.removeItem(at: j) }
+        }
+    }
+
+    /// An agent at work while the inspector is hidden: a dot on its toggle.
+    private func updateToggleBadge() {
+        guard let toggle = window?.toolbar?.items.first(where: { $0.itemIdentifier == .toggleInspector }) else { return }
+        let dot = store.snapshot.runningRuns > 0 && !inspectorWanted
+        if (toggle.badge != nil) != dot { toggle.badge = dot ? ItemBadges.indicator : nil }
+    }
+
+    /// The toggle shows the running dot (scripts).
+    var inspectorToggleBadged: Bool {
+        window?.toolbar?.items.first { $0.itemIdentifier == .toggleInspector }?.badge != nil
+    }
+
+    /// The toolbar's toggle shows (scripts).
+    var inspectorToggleShown: Bool {
+        window?.toolbar?.items.contains { $0.itemIdentifier == .toggleInspector } ?? false
+    }
+
+    /// Show or hide the inspector, as its toolbar button does.
+    func toggleInspector() {
+        split.toggleInspector(nil)
     }
 
     // MARK: - Focus
@@ -261,6 +357,18 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// differs from the core (a drag, the toolbar's button).
     @objc func splitResized() {
         guard let window, window.isKeyWindow, !closingFromCore else { return }
+        // The inspector shown or hidden by the user (its toolbar button,
+        // View ▸ Show Inspector, a drag): for every window of the vault.
+        if hasPanes, inspectorItem.isCollapsed == inspectorWanted {
+            inspectorWanted = !inspectorItem.isCollapsed
+            store.setInspectorShown(inspectorWanted)
+            updateToggleBadge()
+        }
+        // Its width, for the windows (tabs) to come.
+        if !inspectorItem.isCollapsed, let last = split.splitView.arrangedSubviews.last, !last.isHidden,
+           last.frame.width >= inspectorItem.minimumThickness, last.frame.width <= inspectorItem.maximumThickness {
+            store.inspectorWidth = last.frame.width
+        }
         let visible = !sidebarItem.isCollapsed
         if visible != store.snapshot.sidebar.visible, pendingVisible?.0 != visible {
             pendingVisible = (visible, Date())
@@ -327,7 +435,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarDefaultItemIdentifiers(toolbar) + [.inspectorTrackingSeparator, .toggleInspector]
     }
 
     public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -373,6 +481,26 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     @objc func newNote(_ sender: Any?) { store.run("file.new-note") }
     @objc func quickOpen(_ sender: Any?) { store.run("file.open-note") }
+}
+
+/// The window's split view: the inspector's toggle works (and its menu
+/// item is enabled) only while the window has panes.
+@MainActor
+final class WindowSplitViewController: NSSplitViewController {
+    var hasPanes: () -> Bool = { false }
+
+    override func toggleInspector(_ sender: Any?) {
+        guard hasPanes() else { return NSSound.beep() }
+        super.toggleInspector(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(toggleInspector(_:)), !hasPanes() {
+            if let mi = item as? NSMenuItem { mi.title = "Show Inspector" }
+            return false
+        }
+        return super.validateUserInterfaceItem(item)
+    }
 }
 
 extension NSToolbarItem.Identifier {

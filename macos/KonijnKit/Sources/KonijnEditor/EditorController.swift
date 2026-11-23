@@ -22,6 +22,15 @@ public protocol EditorControllerDelegate: AnyObject {
     /// vault and answers with the links to insert (`attached(_:text:)`)
     /// under the number it returns; nil when it can't (no vault).
     func editor(_ editor: EditorController, attach items: [PastedItem]) -> UInt64?
+    /// A click changed the text at once (a checkbox): `edits` are in the
+    /// coordinates of the text before them; `clean`: nothing was unsent
+    /// before (the text was the host's as last loaded or handed over).
+    func editor(_ editor: EditorController, clicked edits: [TextEdit], clean: Bool)
+}
+
+extension EditorControllerDelegate {
+    /// A note's editor hands clicks over with its typing (autosave).
+    public func editor(_ editor: EditorController, clicked edits: [TextEdit], clean: Bool) {}
 }
 
 /// A pasted or dropped file or picture, for the host to put in the vault.
@@ -36,6 +45,16 @@ public enum EditorMode: Sendable { case editing, reading }
 public final class EditorController: NSViewController, NSTextViewDelegate,
     EditorTextViewDelegate, EditorSessionHost {
     public weak var delegate: (any EditorControllerDelegate)?
+    /// An inspector pane's editor: no scroll view of its own, the text view
+    /// is as tall as its text (`fittingHeight`), with `sideMargins` around
+    /// the column and no find bar; the typography is the note's.
+    public let embedded: Bool
+    /// The text's height changed (embedded: the host sizes the view).
+    public var onHeightChange: (() -> Void)?
+    /// Whether the user may change `range` (typing, pasting, a click on a
+    /// checkbox); the host's own changes always go in.
+    public var mayEdit: ((NSRange) -> Bool)?
+    /// Nil when embedded.
     public private(set) var scrollView: NSScrollView!
     public private(set) var textView: EditorTextView!
     /// The note's text, parse and styling (shared with the iOS editor).
@@ -74,6 +93,22 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     var syncedVersion = 0
     var saveTimer: Timer?
     var restyling: Bool { session.restyling }
+
+    public init(embedded: Bool = false) {
+        self.embedded = embedded
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The margins of an embedded editor's text column.
+    public var sideMargins: (leading: CGFloat, trailing: CGFloat) = (16, 16) {
+        didSet {
+            guard embedded, let textView else { return }
+            textView.sideMargins = sideMargins
+            textView.updateContainerWidth()
+        }
+    }
 
     public override func loadView() {
         session.host = self
@@ -115,6 +150,23 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
             return self.completeLinks?(q) ?? self.index?.complete(q, limit: 8) ?? []
         }
 
+        if embedded {
+            tv.sideMargins = sideMargins
+            tv.usesFindBar = false
+            tv.isIncrementalSearchingEnabled = false
+            tv.drawsBackground = false
+            tv.autoresizingMask = [.width]
+            tv.style.topInset = textTop
+            let root = EmbeddedEditorView()
+            tv.frame = NSRect(x: 0, y: 0, width: 300, height: 20)
+            root.addSubview(tv)
+            textView = tv
+            view = root
+            applySettings(old: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: tv)
+            tv.postsFrameChangedNotifications = true
+            return
+        }
         let sv = EditorScrollView()
         sv.documentView = tv
         sv.hasVerticalScroller = true
@@ -146,10 +198,32 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     /// Where the text starts: a little below the top of the scroll view's
     /// content (under the toolbar).
-    var textTop: CGFloat { 30 }
+    var textTop: CGFloat { embedded ? 2 : 30 }
+
+    /// Embedded: the height the text takes (laid out to its end), its top
+    /// inset included. The empty line after a final newline counts only
+    /// while the caret is on it.
+    public var fittingHeight: CGFloat {
+        guard let lm = textView?.layoutManager, let tc = textView?.textContainer else { return 0 }
+        lm.ensureLayout(for: tc)
+        var h = lm.usedRect(for: tc).maxY
+        let length = storage.length
+        if length == 0 {
+            h = textView.style.lineHeight
+        } else if lm.extraLineFragmentTextContainer != nil, textView.selectedRange().location < length || !hasKeyboard {
+            h = min(h, lm.extraLineFragmentRect.minY)
+        }
+        return ceil(h + textTop)
+    }
 
     public override func viewDidLayout() {
         super.viewDidLayout()
+        if embedded {
+            if let root = view as? EmbeddedEditorView, textView.frame.width != root.bounds.width {
+                textView.frame.size.width = root.bounds.width
+            }
+            return
+        }
         if textView.style.topInset != textTop {
             textView.style.topInset = textTop
             textView.updateContainerWidth()
@@ -161,6 +235,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     @objc func frameChanged() {
         textView.layoutManagerTK.containerOrigin = textView.textContainerOrigin
+        if embedded { onHeightChange?() }
         let w = textView.column.width
         if abs(session.lastStyledWidth - w) > 0.5, doc.blocks.contains(where: { if case .table = $0.kind { true } else { false } }) || session.hasImages {
             // Not now: a frame change can come in the middle of TextKit's
@@ -200,10 +275,23 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         replaceAll(text, caret: caret)
         textView.undoManager?.removeAllActions()
         restyleForSelection(force: true)
-        if caret == nil {
+        if embedded {
+            // The host's scroll view stays where it is.
+        } else if caret == nil {
             textView.scrollToBeginningOfDocument(nil)
         } else {
             textView.scrollRangeToVisible(textView.selectedRange())
+        }
+    }
+
+    /// Embeds (`![[link]]` lines) the host knows are missing: shown as not
+    /// found instead of as links. By the text between `![[` and `]]`.
+    public var missingEmbeds: Set<String> {
+        get { session.missingEmbeds }
+        set {
+            guard newValue != session.missingEmbeds else { return }
+            session.missingEmbeds = newValue
+            if textView != nil { restyleAll() }
         }
     }
 
@@ -335,7 +423,34 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public var stylingStyle: EditorStyle { textView?.style ?? EditorStyle() }
     public var stylingDark: Bool { textView?.effectiveAppearance.isDark ?? false }
     public var stylingWidth: CGFloat { textView?.column.width ?? 600 }
-    public var stylingReading: Bool { mode == .reading }
+    /// An embedded editor without the keyboard reveals nothing, as in
+    /// Reading view (its links open with a click).
+    public var stylingReading: Bool { mode == .reading || (embedded && !hasKeyboard) }
+
+    var hasKeyboard: Bool {
+        guard let textView, let window = textView.window else { return false }
+        return window.firstResponder === textView
+    }
+
+    public func focusChanged() {
+        guard embedded else { return }
+        // After the event that moved the keyboard: a click on a link in a
+        // pane without it opens the link, as drawn.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.textView != nil else { return }
+                let reading = self.stylingReading
+                if reading != self.styledReading {
+                    self.styledReading = reading
+                    self.restyleAll()
+                }
+                self.onHeightChange?()
+            }
+        }
+    }
+
+    /// Whether the text was last styled as in Reading view (embedded).
+    var styledReading = true
     public var stylingNote: URL? { url }
     public func stylingDidChange() { textView?.needsDisplay = true }
 
@@ -343,6 +458,19 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
         guard mode == .editing || restyling || externalEdit else { return false }
+        if !restyling, !externalEdit, let mayEdit, !mayEdit(range) {
+            NSSound.beep()
+            return false
+        }
+        return true
+    }
+
+    public func textView(_ textView: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard mode == .editing || restyling || externalEdit else { return false }
+        if !restyling, !externalEdit, let mayEdit, !ranges.allSatisfy({ mayEdit($0.rangeValue) }) {
+            NSSound.beep()
+            return false
+        }
         return true
     }
 
@@ -352,6 +480,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         version += 1
         scheduleSave()
         delegate?.editorDidEdit(self)
+        if embedded { onHeightChange?() }
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
@@ -515,7 +644,13 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     }
 
     public func applyEdits(_ edits: [TextEdit], selection: Selection?) {
-        apply(edits, selection: selection, scroll: false)
+        if let mayEdit, !edits.allSatisfy({ mayEdit(NSRange(location: $0.range.lowerBound, length: $0.range.count)) }) {
+            NSSound.beep()
+            return
+        }
+        let clean = !isDirty
+        guard apply(edits, selection: selection, scroll: false) else { return }
+        delegate?.editor(self, clicked: edits, clean: clean)
     }
 
     var lastDark: Bool?
@@ -530,6 +665,16 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+}
+
+/// An embedded editor's view: the text view, as wide as it is; the host
+/// gives it the text's height (`EditorController.fittingHeight`).
+final class EmbeddedEditorView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        for v in subviews where v.frame.width != bounds.width { v.frame.size.width = bounds.width }
+    }
 }
 
 /// The note's scroll view. AppKit puts the find bar at the top content

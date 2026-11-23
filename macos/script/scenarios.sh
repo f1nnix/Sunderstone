@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Run the GUI scenarios (editor, sidebar, shell) against a built Konijn.app,
+# Run the GUI scenarios (editor, sidebar, shell, panes) against a built Konijn.app,
 # on copies of the fixture vaults (scenarios edit notes). Exits 1 if any fails.
 #
 #   script/scenarios.sh [path/to/Konijn.app]     (default build/Konijn.app)
@@ -11,7 +11,7 @@ BIN="$APP/Contents/MacOS/Konijn"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/konijn-scenarios.XXXXXX")
 # (chmod first: a shell scenario makes a folder read-only for a while)
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
-cp -R Tests/EditorVault Tests/SidebarVault Tests/ShellVault "$WORK/"
+cp -R Tests/EditorVault Tests/SidebarVault Tests/ShellVault Tests/PanesVault "$WORK/"
 
 failed=0
 run() {  # name, then the app's arguments
@@ -27,4 +27,5 @@ run() {  # name, then the app's arguments
 run editor "$WORK/EditorVault" --open Scratch.md --light --script @Tests/editor-scenarios.txt
 run sidebar "$WORK/SidebarVault" --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 run shell "$WORK/ShellVault" --open Alpha.md --size 900x560 --script @Tests/shell-scenarios.txt
+run panes "$WORK/PanesVault" --open Home.md --size 1100x640 --script @Tests/panes-scenarios.txt
 exit $failed

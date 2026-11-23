@@ -23,6 +23,7 @@ enum MainMenu {
             let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let menu = NSMenu(title: title)
             fill(menu, with: commands, name: name)
+            if name == "View" { addInspectorItem(menu) }
             top.submenu = menu
             main.addItem(top)
             switch name {
@@ -85,6 +86,16 @@ enum MainMenu {
             mi.keyEquivalentModifierMask = mods
         }
         return mi
+    }
+
+    /// View ▸ Show Inspector (the agents' panes), after the sidebar's
+    /// items: the split view's own action, which titles it Show or Hide and
+    /// enables it while the window has panes.
+    static func addInspectorItem(_ menu: NSMenu) {
+        let item = NSMenuItem(title: "Show Inspector", action: #selector(NSSplitViewController.toggleInspector(_:)), keyEquivalent: "i")
+        item.keyEquivalentModifierMask = [.command, .option]
+        let after = menu.items.lastIndex { ($0.representedObject as? String)?.hasPrefix("view.sidebar") == true || ($0.representedObject as? String) == "view.reading" }
+        menu.insertItem(item, at: after.map { $0 + 1 } ?? menu.items.count)
     }
 
     /// Edit ▸ Spelling and Grammar: the text view's own.

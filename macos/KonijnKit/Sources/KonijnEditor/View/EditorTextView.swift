@@ -23,6 +23,8 @@ public protocol EditorTextViewDelegate: AnyObject {
     /// Edits that work in Reading view too, without scrolling (checkboxes).
     func applyEdits(_ edits: [TextEdit], selection: Selection?)
     func appearanceChanged()
+    /// The text view got or lost the keyboard.
+    func focusChanged()
 }
 
 @MainActor
@@ -31,6 +33,13 @@ public final class EditorTextView: NSTextView {
     public var style = EditorStyle()
     /// Readable line length on.
     public var readable = true
+    /// An inspector pane's text (`EditorController(embedded: true)`): the
+    /// column is the view's width less these margins, and there is no
+    /// overscroll; the view grows with its text.
+    public var sideMargins: (leading: CGFloat, trailing: CGFloat)?
+    /// Items the host adds at the top of the context menu for a click at a
+    /// character.
+    public var contextMenuItems: ((Int) -> [NSMenuItem])?
 
     var layoutManagerTK: EditorLayoutManager { layoutManager as! EditorLayoutManager }
 
@@ -39,6 +48,9 @@ public final class EditorTextView: NSTextView {
     /// The text column's x and width for the current bounds.
     public var column: (x: CGFloat, width: CGFloat) {
         let available = bounds.width
+        if let m = sideMargins {
+            return (m.leading, max(available - m.leading - m.trailing, 60))
+        }
         let maxWidth = readable ? style.readableWidth : .greatestFiniteMagnitude
         let width = max(min(available - 40, maxWidth), 160)
         let x = max(((available - width) / 2).rounded(), 16)
@@ -51,7 +63,8 @@ public final class EditorTextView: NSTextView {
 
     /// Below the last line: 40% of the viewport to scroll into.
     var bottomOverscroll: CGFloat {
-        ((enclosingScrollView?.contentSize.height ?? 600) * 0.4).rounded()
+        if sideMargins != nil { return 0 }
+        return ((enclosingScrollView?.contentSize.height ?? 600) * 0.4).rounded()
     }
 
     /// The space above the first line and below the last, as an inset the
@@ -61,7 +74,7 @@ public final class EditorTextView: NSTextView {
     public func updateInsets() {
         let h = ((style.topInset + bottomOverscroll) / 2).rounded()
         if textContainerInset.height != h { textContainerInset = NSSize(width: 0, height: h) }
-        let visible = enclosingScrollView?.contentSize.height ?? 0
+        let visible = sideMargins != nil ? 0 : enclosingScrollView?.contentSize.height ?? 0
         if minSize.height != visible { minSize = NSSize(width: 0, height: visible) }
     }
 
@@ -251,6 +264,18 @@ public final class EditorTextView: NSTextView {
     /// Escape and ⌥⎋ open NSTextView's word completion; not here.
     public override func complete(_ sender: Any?) {
         cancelOperation(sender)
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { editor?.focusChanged() }
+        return ok
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { editor?.focusChanged() }
+        return ok
     }
 
     /// Light ↔ dark: the colours the styler picked per appearance.
@@ -741,6 +766,11 @@ public final class EditorTextView: NSTextView {
             setSelectedRange(NSRange(location: at, length: 0))
         }
         guard let menu = super.menu(for: event) else { return nil }
+        // The host's own items for that place first (a pane's embed: its source).
+        if at != NSNotFound, let items = contextMenuItems?(at), !items.isEmpty {
+            for (i, item) in items.enumerated() { menu.insertItem(item, at: i) }
+            menu.insertItem(.separator(), at: items.count)
+        }
         if editor?.isReading == true {
             // Reading view: only Copy and Select All.
             let keep: Set<Selector> = [#selector(copy(_:)), #selector(selectAll(_:))]

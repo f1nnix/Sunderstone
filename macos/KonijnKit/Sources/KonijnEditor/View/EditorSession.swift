@@ -43,6 +43,9 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     /// Header offsets of callouts whose fold was flipped.
     public var folded = Set<Int>()
     public var resolver: (any LinkResolver)?
+    /// `![[…]]` lines the host knows point nowhere (an inspector pane's
+    /// missing embeds), by the text between the brackets.
+    public var missingEmbeds: Set<String> = []
     /// Set while the session itself changes the storage's attributes.
     public internal(set) var restyling = false
     var lastSelection: Range<Int> = 0..<0
@@ -90,10 +93,11 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
 
     func styleInput(text: NSString, selection: Range<Int>?) -> StyleInput {
         let style = host?.stylingStyle ?? EditorStyle()
-        let input = StyleInput(text: text, doc: doc, selection: host?.stylingReading == true ? nil : selection,
+        var input = StyleInput(text: text, doc: doc, selection: host?.stylingReading == true ? nil : selection,
                           style: style, dark: host?.stylingDark ?? false, resolver: resolver, folded: folded,
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
+        input.missingEmbeds = missingEmbeds
         #if os(iOS)
         return input.withDataview(note: host?.stylingNote, version: DataviewService.shared.version)
         #else

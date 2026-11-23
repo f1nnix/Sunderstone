@@ -34,6 +34,9 @@ public struct StyleInput {
     public var dataview: ((Dataview.Language, String) -> Dataview.Output?)?
     public var dataviewVersion: UInt64 = 0
     #endif
+    /// `![[…]]` lines known to point nowhere (an inspector pane's missing
+    /// embeds), by the text between the brackets: shown as not found.
+    public var missingEmbeds: Set<String> = []
 
     public init(text: NSString, doc: Document, selection: Range<Int>?, style: EditorStyle, dark: Bool,
                 resolver: (any LinkResolver)?, folded: Set<Int>, today: LocalDate, width: CGFloat,
@@ -157,6 +160,7 @@ public struct Styler {
             h.combine(size.height)
         }
         h.combine(collapsedByFold(li))
+        if case .embed = l.kind { h.combine(isMissingEmbed(l)) }
         return h.finalize()
     }
 
@@ -991,11 +995,29 @@ public struct Styler {
         return input.resolver?.resolveFile(target)
     }
 
+    /// A `![[…]]` line the host says is missing.
+    func isMissingEmbed(_ l: Line) -> Bool {
+        guard !input.missingEmbeds.isEmpty, l.range.count > 5 else { return false }
+        let inner = slice(l.range.lowerBound + 3..<l.range.upperBound - 2)
+        return slice(l.range).hasPrefix("![[") && input.missingEmbeds.contains(inner)
+    }
+
     func styleEmbed(_ li: Int, target: String, width: Int?, wiki: Bool, x: CGFloat, decor: LineDecor, para: inout Para, into s: NSMutableAttributedString) {
         let l = doc.lines[li]
         para.firstIndent = x
         para.headIndent = x
         setBase(fullRange(li), font: st.bodyFont, color: EditorColors.text, para: para, decor: decor, into: s)
+        if isMissingEmbed(l) {
+            // What it names, in secondary text, and that it isn't there;
+            // as written while the caret is on it.
+            color(l.range, EditorColors.faint, s)
+            if !touches(l.range) {
+                hide(l.range.lowerBound..<l.range.lowerBound + 3, s)
+                let note = NSAttributedString(string: " – not found", attributes: [.font: st.bodyFont, .foregroundColor: EditorColors.faint])
+                replace(l.range.upperBound - 2..<l.range.upperBound, .text(note), s)
+            }
+            return
+        }
         guard let url = imageURL(target) else {
             // Another file of the vault: a card. Notes (and files that
             // aren't there) render as links.
