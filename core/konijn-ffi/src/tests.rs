@@ -530,8 +530,13 @@ fn panes_come_by_version_and_edit_the_notes_they_show() {
     let s3 = f.wait("collapsed", |s| s.panes_version != s2.panes_version);
     assert!(f.core.panes()[0].collapsed);
     f.send(Input::Pane { pane: panes[1].id, input: PaneInput::Pin { pinned: true } });
-    f.wait("pinned", |s| s.panes_version != s3.panes_version && f.core.panes().iter().all(|p| p.pinned));
-    assert_eq!(f.disk("Projects/.konijn/panes/run.md"), "---\npinned: true\norder: 1\n---\nRun\n");
+    // The view says pinned at once; the frontmatter lands on disk a moment later.
+    let pinned = "---\npinned: true\norder: 1\n---\nRun\n";
+    f.wait("pinned", |s| {
+        s.panes_version != s3.panes_version
+            && f.core.panes().iter().all(|p| p.pinned)
+            && f.disk("Projects/.konijn/panes/run.md") == pinned
+    });
 
     // A note of the folder: its pane shows too.
     let window = window_of(&s2).id;
