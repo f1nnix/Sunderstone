@@ -337,9 +337,17 @@ fn runs_get_konijns_mcp_server_and_its_permission_prompt() {
     let a = shell.approvals();
     assert_eq!((a[0].run, a[0].run_title.as_deref()), (Some(run.id), Some("Run: Tidy up")));
     assert!(shell.run_pane_text(&run).contains("Waiting for you to allow `Bash: git push`"), "{}", shell.run_pane_text(&run));
+    // A second question waits behind the first: the pane names the one the
+    // sheet shows now, the oldest.
+    let mut second = approve_params("rm -rf build");
+    second["run"] = json!(run.id.0.to_string());
+    let id2 = shell.request_on(8, "approve", second);
+    assert_eq!(shell.approvals().len(), 2);
+    assert!(shell.run_pane_text(&run).contains("`Bash: git push`"), "{}", shell.run_pane_text(&run));
     // The run ends: what it asked is denied.
     shell.agent_event(&run, AgentEvent::Exited { code: Some(0) });
     assert_eq!(shell.answer(id).unwrap().unwrap()["behavior"], "deny");
+    assert_eq!(shell.answer(id2).unwrap().unwrap()["behavior"], "deny");
     assert!(shell.approvals().is_empty());
     assert!(!shell.run_pane_text(&run).contains("Waiting"));
 }

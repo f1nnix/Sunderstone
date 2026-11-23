@@ -833,10 +833,11 @@ pub fn run_of(model: &Model, a: &Approval) -> Option<RunId> {
     })
 }
 
-/// A run's pane says when it waits for the user.
+/// A run's pane says when it waits for the user: the question the shell
+/// asks now, the oldest of the run's (`Snapshot.approval` is the first).
 fn asking_changed(model: &mut Model, run: Option<RunId>) {
     let Some(run) = run else { return };
-    let asking = model.bridge.approvals.iter().rev().find(|a| a.run == Some(run)).map(|a| a.summary.clone());
+    let asking = model.bridge.approvals.iter().find(|a| a.run == Some(run)).map(|a| a.summary.clone());
     let name = model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_default();
     agents::set_asking(model, run, asking, &name);
 }
