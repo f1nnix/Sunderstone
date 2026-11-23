@@ -1378,3 +1378,4 @@ mod capture;
 mod daily;
 mod editing;
 mod panes;
+mod shell;

@@ -50,30 +50,25 @@ private func folder(_ name: String) throws -> URL {
 
 /// Coordinated writes reach presenters of the folder (the Files app, a
 /// provider); plain writes reach none.
-@MainActor
 @Test func coordinatedWritesAreHeardElsewhere() async throws {
     let dir = try folder("coordinated")
     defer { try? FileManager.default.removeItem(at: dir) }
-    let other = SignalCollector()
-    let otherMonitor = PresenterVaultMonitor(root: dir) { other.signals += $0 }
-    let own = SignalCollector()
-    let ownMonitor = PresenterVaultMonitor(root: dir) { own.signals += $0 }
+    let other = ChangeBox()
+    let otherMonitor = PresenterVaultMonitor(root: dir) { other.add($0) }
+    let own = ChangeBox()
+    let ownMonitor = PresenterVaultMonitor(root: dir) { own.add($0) }
     let note = dir.appending(path: "n.md")
 
     try Disk.writeNote(note, text: "plain", format: TextFormat(), coordinated: false, presenter: nil)
     try await Task.sleep(for: .milliseconds(300))
-    #expect(other.signals.isEmpty && own.signals.isEmpty)
+    #expect(other.all.isEmpty && own.all.isEmpty)
 
     try Disk.writeNote(dir.appending(path: "new.md"), text: "coordinated", format: TextFormat(), coordinated: true, presenter: ownMonitor)
-    for _ in 0..<40 where other.signals.isEmpty {
+    for _ in 0..<40 where other.all.isEmpty {
         try await Task.sleep(for: .milliseconds(50))
     }
-    #expect(other.signals == [.changed(structure: true)])
+    #expect(other.paths.map { URL(filePath: $0).lastPathComponent }.contains("new.md"))
     #expect(try Disk.readNote(dir.appending(path: "new.md"), coordinated: true, presenter: ownMonitor).text == "coordinated")
     withExtendedLifetime((otherMonitor, ownMonitor)) {}
 }
 
-@MainActor
-private final class SignalCollector {
-    var signals: [VaultSignal] = []
-}

@@ -1,97 +1,57 @@
 #if os(iOS)
-// The app's keyboard shortcuts and the iPad menu bar: File (New Note, New
-// Folder, Open Note…, Command Palette…) and Go (Back, Forward), from the
-// commands both platforms share (KonijnCore.AppCommands), and the plugins'
-// commands in the menus they asked for (File, Edit, Format, Go; those that
-// ask for another menu or none in Plugins, as on the Mac), with their
-// shortcuts as resolved (`MobileWorkspace.keyBindings`). The editor's own
-// are its key commands (MobileEditorController).
+// The iPad menu bar and the app's keyboard shortcuts: the core's commands
+// in the menus and groups it gives them (File, Edit, Format, View, Go; the
+// Mac's window and app actions aren't iOS's), with their shortcuts as the
+// core resolved them (the user's keymap.json on top), enabled as the core
+// says for where the keyboard is. The editor's own commands are its key
+// commands (MobileEditorController), which iPadOS lists while ⌘ is held.
 
 public import SwiftUI
+import KonijnRust
 import KonijnCore
-import KonijnPlugins
 
 public struct KonijnCommands: Commands {
-    let workspace: MobileWorkspace
+    let store: MobileStore
 
-    public init(workspace: MobileWorkspace) {
-        self.workspace = workspace
+    public init(store: MobileStore) {
+        self.store = store
     }
 
     public var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") {
-                workspace.plugins?.commandRan("app.settings", source: .menu)
-                workspace.sheet = .settings
-            }
-            .keyboardShortcut(",")
+            Button("Settings…") { store.sheet = .settings }
+                .keyboardShortcut(",")
         }
         CommandGroup(replacing: .newItem) {
-            item("file.new-note") { workspace.newNote() }
-            item("file.new-folder") { workspace.newFolder() }
-        }
-        CommandGroup(after: .newItem) {
-            item("file.open-note") { workspace.showQuickOpen() }
-            item("file.command-palette") { workspace.showPalette() }
-            plugins("File")
+            items("File")
         }
         CommandGroup(after: .pasteboard) {
-            plugins("Edit")
+            items("Edit")
         }
         CommandGroup(after: .textFormatting) {
-            plugins("Format")
+            items("Format")
+        }
+        CommandGroup(after: .toolbar) {
+            items("View")
         }
         CommandMenu("Go") {
-            item("go.back") { workspace.goBack() }
-            item("go.forward") { workspace.goForward() }
-            plugins("Go")
-        }
-        if workspace.pluginCommands.contains(where: Self.inPluginsMenu) {
-            CommandMenu("Plugins") {
-                plugins("Plugins")
-            }
+            items("Go")
         }
     }
 
-    /// The menus plugin commands can ask for by name.
-    static let placed: Set = ["File", "Edit", "Format", "Go"]
-
-    /// Whether a plugin command goes in the Plugins menu: it asks for it,
-    /// for a menu the iPad has none of, or for no menu at all (so its
-    /// shortcut works: the iPad's shortcuts are its menu items').
-    static func inPluginsMenu(_ c: PluginCommand) -> Bool {
-        c.menus.isEmpty || c.menus.contains { !placed.contains($0.menu) }
-    }
-
-    /// The plugin commands in `menu`, by group with dividers between.
-    /// (Hidden ones too: `hidden` keeps a command out of the palette only.)
-    @ViewBuilder func plugins(_ menu: String) -> some View {
-        let placed = workspace.pluginCommands.compactMap { c -> (command: PluginCommand, group: String)? in
-            if menu == "Plugins" {
-                guard Self.inPluginsMenu(c) else { return nil }
-                return (c, c.menus.first { !Self.placed.contains($0.menu) }?.group ?? c.pluginName)
-            }
-            return c.menus.first { $0.menu == menu }.map { (command: c, group: $0.group ?? "") }
-        }
-        let groups = placed.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        ForEach(groups, id: \.self) { group in
-            Divider()
-            ForEach(placed.filter { $0.group == group }.map(\.command), id: \.id) { c in
-                Button(c.name) { workspace.runPlugin(c.id, source: .menu) }
-                    .keyboardShortcut(workspace.activeHotkeys(c.id).first.flatMap(KeyboardShortcut.init(keys:)))
-                    .disabled(!workspace.pluginAvailable(c))
+    /// The core's commands in `menu`, by group with dividers between (as
+    /// the core orders them).
+    @ViewBuilder func items(_ menu: String) -> some View {
+        let placed = store.menuCommands.filter { $0.menu?.menu == menu }
+        let groups = placed.compactMap(\.menu?.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        ForEach(Array(groups.enumerated()), id: \.element) { i, group in
+            if i > 0 { Divider() }
+            ForEach(placed.filter { $0.menu?.group == group }, id: \.id) { c in
+                Button(c.name) { store.run(c.id) }
+                    .keyboardShortcut(c.keys.first.flatMap(KeyboardShortcut.init(keys:)))
+                    .disabled(!c.enabled || store.snapshot.vault == nil)
             }
         }
-    }
-
-    func item(_ id: String, _ action: @escaping () -> Void) -> some View {
-        let spec = AppCommands.spec(id)
-        return Button(spec?.name ?? id) {
-            workspace.plugins?.commandRan(id, source: .menu)
-            action()
-        }
-        .keyboardShortcut(workspace.activeHotkeys(id).first.flatMap(KeyboardShortcut.init(keys:)))
-        .disabled(workspace.vault.vault == nil)
     }
 }
 

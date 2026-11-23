@@ -884,6 +884,9 @@ pub fn start_for(
     out: &mut Out,
 ) {
     let (skill, prompt) = (clean(skill), clean(prompt));
+    if !model.shell.agents {
+        return refuse(model, request, skill, prompt, Refusal::Unavailable, out);
+    }
     let Some(vault) = model.vault.as_ref() else { return refuse(model, request, skill, prompt, Refusal::NoVault, out) };
     if skill.is_none() && prompt.is_none() {
         return refuse(model, request, skill, prompt, Refusal::NothingAsked, out);
@@ -955,8 +958,13 @@ pub fn start_for(
     }
 }
 
+/// What a start says where agents don't run (`ShellInfo::agents`).
+pub const UNAVAILABLE: &str = "Agents run in Konijn on the Mac";
+
 /// Why a run couldn't start.
 enum Refusal {
+    /// This shell runs no agents (iOS).
+    Unavailable,
     NoVault,
     NothingAsked,
     NoFolder(String),
@@ -966,13 +974,14 @@ enum Refusal {
 /// there), or, for a numbered start, a run that failed with the reason.
 fn refuse(model: &mut Model, request: Option<u64>, skill: Option<String>, prompt: Option<String>, why: Refusal, out: &mut Out) {
     let message = match &why {
+        Refusal::Unavailable => UNAVAILABLE.to_string(),
         Refusal::NoVault => crate::daily::capture::NO_VAULT.to_string(),
         Refusal::NothingAsked => "Say what the agent should do: a prompt or a skill".to_string(),
         Refusal::NoFolder(f) => format!("There’s no folder “{f}” in the vault"),
     };
     if request.is_none() {
         return match why {
-            Refusal::NoFolder(_) => notices::show(model, &message, out),
+            Refusal::NoFolder(_) | Refusal::Unavailable => notices::show(model, &message, out),
             _ => out.platform(PlatformOp::Beep),
         };
     }

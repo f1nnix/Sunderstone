@@ -54,9 +54,6 @@ or the one named in `KONIJN_NOTARY_PROFILE` (the script's header says how
 to make one). The build number is the commit count. If signing fails with
 "timestamps differ", it was Apple's timestamp service: run it again.
 
-Plugins: `docs/plugins-guide.md` describes the plugin API, what is
-supported and how to write one.
-
 ## Test
 
 ```sh
@@ -80,14 +77,19 @@ The sidebar and the title, with real clicks (a fixture vault, a short window):
 Konijn.app/Contents/MacOS/Konijn Tests/SidebarVault --open n01.md --size 900x420 --script @Tests/sidebar-scenarios.txt
 ```
 
-`script/ios-scenarios.sh [simulator]` builds the iOS app and runs the editor
-scenarios iOS can act out (typing, Return, Delete, Tab, arrows, Escape, link
-completion) in it on a simulator; the rest are skipped (⌘ and ⌥ keys, clicks,
-menus, layout checks, and scenarios marked `platform:mac`).
+`script/ios-scenarios.sh [simulator name or UDID]` builds the iOS app and
+runs the editor scenarios iOS can act out (typing, Return, Delete, Tab,
+arrows, Escape, link completion) in it on a simulator; the rest are skipped
+(⌘ and ⌥ keys, clicks, menus, layout checks, and scenarios marked
+`platform:mac`). Then the app's checks on the Rust core, on a copy of
+Tests/PanesVault (`--checks`): the list, a note opened, edited and saved, a
+change on disk reaching it, the panes and a tick in one, Quick Open, Today's
+Note, a Shortcuts capture and the Trash.
 
-The iOS app opens with `--open-sample` (the sample vault), `--open NOTE`
-(a note in it), `--edit` (the keyboard up) and `--sheet palette|quickOpen|customizeBar|settings`,
-for checks and screenshots.
+The iOS app opens with `--vault FOLDER` (a folder as it is), `--open-sample`
+(the sample vault), `--open NOTE` (a note in it), `--edit` (the keyboard
+up), `--panes` (the panes) and `--sheet palette|quickOpen|settings`, for
+checks and screenshots.
 
 A simulator has no iCloud account, so it has no iCloud Drive ▸ Konijn.
 `KONIJN_ICLOUD_ROOT` stands in a folder of your choice for it; the folders in
@@ -123,9 +125,9 @@ background (no window; it quits by itself once idle). `KONIJN_DEBUG_REMINDERS`
 | --- | --- |
 | KonijnMarkdown | Obsidian Markdown model, Tasks format, properties |
 | KonijnHighlight | code highlighting, TeX → Unicode |
-| KonijnCore | vault, disk I/O, watcher, merge, settings, shortcuts |
-| KonijnEditor | the TextKit 1 editor with Live Preview |
-| KonijnSync | tasks ↔ Reminders, the task index |
-| KonijnPlugins | JavaScript plugins (JavaScriptCore), Daily Notes |
-| KonijnDataview | Dataview and DataviewJS |
-| KonijnUI | windows, sidebar, palette, planner, settings, menus |
+| KonijnRust | the Rust core's bindings (generated) |
+| KonijnCore | vault locations and folders (iOS), the file presenter, disk helpers, merge, settings, shortcuts |
+| KonijnEditor | the TextKit 1 editor with Live Preview (AppKit and UIKit) |
+| KonijnIntents | App Intents: Shortcuts, Spotlight, Siri |
+| KonijnMobileUI | the iOS app over the core: picker, list, note, panes, switcher, settings |
+| KonijnUI | the Mac app over the core: windows, sidebar, panes, switcher, settings, menus |

@@ -87,6 +87,7 @@ impl Fixture {
             bridge: false,
             helper: None,
             approvals: false,
+            ..StartOptions::default()
         };
         let core = Core::start(host.clone(), options);
         let f = Fixture { _tmp: tmp, vault, host, core };
@@ -677,6 +678,7 @@ fn agents_reach_the_core_through_the_bridge() {
         bridge: true,
         helper: Some("/usr/bin/true".into()),
         approvals: true,
+        ..StartOptions::default()
     };
     f.core = Core::start(f.host.clone(), options);
     let notes = Arc::new(Notes::default());
@@ -797,7 +799,7 @@ fn captures_answer_by_request_without_a_window() {
 fn a_capture_without_a_vault_says_so() {
     use crate::input::CaptureAction;
     let host = Arc::new(Recorder::default());
-    let options = StartOptions { support: SupportLocation::Ephemeral, vault: None, note: None, bridge: false, helper: None, approvals: false };
+    let options = StartOptions { support: SupportLocation::Ephemeral, vault: None, note: None, bridge: false, helper: None, approvals: false, ..StartOptions::default() };
     let core = Core::start(host, options);
     core.send(Input::Capture { request: 9, action: CaptureAction::OpenDailyNote { day: None } });
     let r = capture_answer(&core, 9);
@@ -838,4 +840,137 @@ fn a_shortcut_finds_its_agent_run_by_request() {
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(run.state, crate::snapshot::AgentRunState::Failed { message: "There’s no folder “nowhere” in the vault".into() });
+}
+
+// ----- a shell's own file system and watcher (iOS) ---------------------------------------------
+
+/// The shell's file system: every operation through `run_locally`, logged,
+/// but the trash, which goes to the vault's `.trash` as iOS's does.
+#[derive(Default)]
+struct ShellFiles {
+    log: Mutex<Vec<(crate::files::FileOperationKind, Vec<crate::files::FileAccess>)>>,
+    root: Mutex<Option<PathBuf>>,
+}
+
+impl crate::files::FileSystem for ShellFiles {
+    fn execute(&self, op: Arc<crate::files::FileOperation>) -> Arc<crate::files::FileResult> {
+        use crate::files::{FileOperationKind, FileResult};
+        self.log.lock().push((op.kind(), op.accesses()));
+        if op.kind() == FileOperationKind::Trash {
+            let from = PathBuf::from(op.path());
+            if !from.exists() {
+                return FileResult::not_found();
+            }
+            let trash = self.root.lock().clone().unwrap().join(".trash");
+            std::fs::create_dir_all(&trash).unwrap();
+            return match std::fs::rename(&from, trash.join(from.file_name().unwrap())) {
+                Ok(()) => FileResult::trashed(),
+                Err(e) => FileResult::failed(e.to_string()),
+            };
+        }
+        op.run_locally()
+    }
+}
+
+/// The shell's watcher: holds the sinks, the test reports through them.
+#[derive(Default)]
+struct ShellWatcher {
+    sinks: Mutex<Vec<Arc<crate::files::WatchSink>>>,
+    stopped: Mutex<Vec<u64>>,
+}
+
+impl crate::files::FolderWatcher for ShellWatcher {
+    fn start(&self, _root: String, sink: Arc<crate::files::WatchSink>) -> bool {
+        self.sinks.lock().push(sink);
+        true
+    }
+    fn stop(&self, sink: Arc<crate::files::WatchSink>) {
+        self.stopped.lock().push(sink.id());
+    }
+}
+
+#[test]
+fn a_shell_brings_its_own_files_and_watcher_and_opens_the_vault_itself() {
+    use crate::files::{FileIntent, FileOperationKind};
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().canonicalize().unwrap().join("Vault");
+    for (rel, text) in files() {
+        let path = vault.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let support = tmp.path().join("support");
+    std::fs::create_dir_all(&support).unwrap();
+    // The settings name the vault, which this shell opens itself.
+    std::fs::write(support.join("settings.json"), format!(r#"{{"vault": "{}"}}"#, vault.display())).unwrap();
+    let shell_files = Arc::new(ShellFiles::default());
+    *shell_files.root.lock() = Some(vault.clone());
+    let watcher = Arc::new(ShellWatcher::default());
+    let options = StartOptions {
+        support: SupportLocation::At { path: support.to_str().unwrap().into() },
+        bridge: false,
+        file_system: Some(shell_files.clone()),
+        watcher: Some(watcher.clone()),
+        agents: false,
+        missing_commands: vec!["file.new-tab".into(), "window.".into()],
+        restore_vault: false,
+        ..StartOptions::default()
+    };
+    let host = Arc::new(Recorder::default());
+    let core = Core::start(host.clone(), options);
+    let f = Fixture { _tmp: tmp, vault: vault.clone(), host, core };
+    f.wait("ready", |s| s.ready);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(f.core.snapshot().vault.is_none(), "the settings' vault isn't opened");
+    let new_tab = f.core.commands().into_iter().find(|c| c.id == "file.new-tab").unwrap();
+    assert!(!new_tab.enabled);
+
+    f.send(Input::OpenVault { path: vault.to_str().unwrap().into(), note: Some("Welcome.md".into()) });
+    let s = f.wait("the vault", |s| note_of(s).is_some_and(|n| n.path == "Welcome.md"));
+    let log = shell_files.log.lock().clone();
+    let root = vault.to_str().unwrap().to_string();
+    assert!(log.contains(&(FileOperationKind::Scan, vec![crate::files::FileAccess { path: root.clone(), intent: FileIntent::Metadata }])), "{log:?}");
+    let welcome = vault.join("Welcome.md").to_str().unwrap().to_string();
+    assert!(log.contains(&(FileOperationKind::Read, vec![crate::files::FileAccess { path: welcome.clone(), intent: FileIntent::Read }])));
+    assert_eq!(watcher.sinks.lock().len(), 1);
+    assert_eq!(watcher.sinks.lock()[0].root(), root);
+
+    // Typing saves through the shell's file system.
+    let note = note_of(&s).unwrap();
+    f.send(Input::Editor { note: note.id, input: EditorInput::TextChanged { text: "Hello there\n".into(), seen: note.version } });
+    f.wait("the save", |_| f.disk("Welcome.md") == "Hello there\n");
+    assert!(shell_files.log.lock().iter().any(|(k, a)| *k == FileOperationKind::Write && a[0].path == welcome && a[0].intent == FileIntent::Write));
+
+    // Another device's change, as the shell's presenter hears it.
+    std::fs::write(vault.join("Welcome.md"), "From the Mac\n").unwrap();
+    let sink = watcher.sinks.lock()[0].clone();
+    sink.changed(false, vec![welcome.clone(), vault.join(".obsidian/app.json").to_str().unwrap().into()]);
+    let s = f.wait("the change", |s| note_of(s).is_some_and(|n| n.version > note.version));
+    let n = note_of(&s).unwrap();
+    assert_eq!(f.core.note_text(n.id).as_deref(), Some("From the Mac\n"));
+    // A new note there, heard as a structural change.
+    std::fs::write(vault.join("Projects/New.md"), "new\n").unwrap();
+    sink.changed(true, vec![vault.join("Projects/New.md").to_str().unwrap().into()]);
+    f.wait("the new note in the tree", |_| f.core.sidebar_tree().iter().any(|t| t.path == "Projects/New.md"));
+
+    // The trash is the shell's.
+    f.send(Input::Files { input: crate::input::FileInput::Trash { path: "Other.md".into() } });
+    f.wait("the trash", |_| vault.join(".trash/Other.md").exists());
+    assert!(!vault.join("Other.md").exists());
+
+    // Agents don't run here: a link says so.
+    f.send(Input::OpenUrl { url: "konijn://agent?prompt=hi".into() });
+    f.wait("the notice", |_| f.core.notices().iter().any(|n| n.text == "Agents run in Konijn on the Mac"));
+    assert!(f.core.agent_runs().is_empty());
+
+    // Another vault: the old watch stops.
+    let other = vault.join("Projects");
+    f.send(Input::OpenVault { path: other.to_str().unwrap().into(), note: None });
+    f.wait("the other vault", |s| s.vault.as_ref().is_some_and(|v| v.name == "Projects"));
+    let first = watcher.sinks.lock()[0].id();
+    let deadline = Instant::now() + WAIT;
+    while !watcher.stopped.lock().contains(&first) {
+        assert!(Instant::now() < deadline, "the first watch didn't stop");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

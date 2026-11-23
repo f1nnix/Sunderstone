@@ -134,10 +134,6 @@ public final class LineDecor: NSObject, @unchecked Sendable {
     public var file: FileCard?
     /// A click on the line puts the caret here (HR, images, rendered blocks).
     public var clickTarget: Int?
-    #if os(iOS)
-    /// A Dataview block's output, drawn over the line.
-    public var dataview: DataviewRender?
-    #endif
 
     public init(lineHeight: CGFloat) {
         self.lineHeight = lineHeight

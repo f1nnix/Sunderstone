@@ -1,26 +1,28 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import KonijnCore
 
-@Test func hiddenPaths() {
-    #expect(VaultMonitors.isHiddenPath("/vault/.git/index", root: "/vault"))
-    #expect(VaultMonitors.isHiddenPath("/vault/x/.a.app.konijn-1-2.tmp", root: "/vault/"))
-    #expect(!VaultMonitors.isHiddenPath("/vault/x/a.md", root: "/vault"))
-    #expect(!VaultMonitors.isHiddenPath("/elsewhere/.git", root: "/vault"))
+/// What a presenter reports, as it comes.
+final class ChangeBox: Sendable {
+    let changes = Mutex<[VaultChange]>([])
+
+    func add(_ c: VaultChange) { changes.withLock { $0.append(c) } }
+    var all: [VaultChange] { changes.withLock { $0 } }
+    var paths: [String] { all.flatMap(\.paths) }
 }
 
 /// A coordinated write (how iCloud Drive, File Provider extensions and the
-/// Files app change files) reaches the presenter; one in a hidden folder
-/// doesn't.
-@MainActor
+/// Files app change files) reaches the presenter with its path; hidden
+/// ones too (the core sorts them out: panes are hidden but wanted).
 @Test func thePresenterHearsCoordinatedWrites() async throws {
     let dir = FileManager.default.temporaryDirectory.appending(path: "konijn-presenter-\(getpid())", directoryHint: .isDirectory)
     try? FileManager.default.removeItem(at: dir)
-    try FileManager.default.createDirectory(at: dir.appending(path: ".git"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: dir.appending(path: ".konijn/panes"), withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let root = dir.resolvingSymlinksInPath()
-    let got = SignalBox()
-    let monitor = PresenterVaultMonitor(root: root) { got.signals += $0 }
+    let got = ChangeBox()
+    let monitor = PresenterVaultMonitor(root: root) { got.add($0) }
 
     func coordinatedWrite(_ name: String) throws {
         var failure: NSError?
@@ -32,19 +34,14 @@ import Testing
         if let thrown { throw thrown }
     }
 
-    try coordinatedWrite(".git/index")
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(got.signals.isEmpty)
-
     try coordinatedWrite("n.md")
-    for _ in 0..<40 where got.signals.isEmpty {
+    try coordinatedWrite(".konijn/panes/Today.md")
+    for _ in 0..<40 where got.paths.count < 2 {
         try await Task.sleep(for: .milliseconds(50))
     }
     withExtendedLifetime(monitor) {}
-    #expect(got.signals == [.changed(structure: true)])
-}
-
-@MainActor
-private final class SignalBox {
-    var signals: [VaultSignal] = []
+    let paths = Set(got.paths.map { URL(filePath: $0).resolvingSymlinksInPath().path(percentEncoded: false) })
+    #expect(paths.contains(root.appending(path: "n.md").path(percentEncoded: false)))
+    #expect(paths.contains(root.appending(path: ".konijn/panes/Today.md").path(percentEncoded: false)))
+    #expect(got.all.allSatisfy { !$0.resync })
 }

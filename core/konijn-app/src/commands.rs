@@ -349,6 +349,9 @@ pub fn edit_keys(model: &mut Model, edit: KeysEdit, out: &mut Out) {
 
 /// Whether `c` can run now, with the keyboard at `focus`.
 pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
+    if model.shell.lacks(c.id) {
+        return false;
+    }
     let note = windows::active_note(model).is_some();
     let vault = model.vault.is_some();
     // The active window's tabs (its native window's group).
@@ -365,7 +368,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
-        "agent.ask" => vault,
+        "agent.ask" => vault && model.shell.agents,
         "daily.previous-block" | "daily.next-block" => note,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
@@ -407,7 +410,7 @@ pub enum Source {
 /// false for unknown, disabled and the shell's commands.
 pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
     if let Some(skill) = agents::skill_command(id) {
-        if model.vault.is_none() {
+        if model.vault.is_none() || !model.shell.agents {
             return false;
         }
         note_recent(model, id);

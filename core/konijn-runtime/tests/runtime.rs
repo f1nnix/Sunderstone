@@ -13,7 +13,7 @@ use konijn_app::{
     AgentEvent, AgentOp, Effect, FsOp, FsOutput, LocalTime, PlatformOp, StoreFile, StoreOp, StoreOutput, TextFormat,
     TimeOp, TimeOutput, WatchEvent, WatchOp,
 };
-use konijn_runtime::{Config, CoreApp, FileSystem, LocalFs, Runtime, Ui};
+use konijn_runtime::{Config, CoreApp, FileSystem, LocalFs, Runtime, Ui, WatchSink, Watcher};
 use parking_lot::Mutex;
 
 // ----- the scripted core ---------------------------------------------------------------------
@@ -251,12 +251,16 @@ impl Fixture {
     }
 
     fn start_with(file_system: Arc<dyn FileSystem>) -> Fixture {
+        Fixture::start_config(|c| c.with_file_system(file_system))
+    }
+
+    fn start_config(config: impl FnOnce(Config) -> Config) -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("vault");
         let support = tmp.path().join("support");
         std::fs::create_dir_all(&root).unwrap();
         let ui = Arc::new(Recorder::default());
-        let config = Config::at(&support).with_file_system(file_system);
+        let config = config(Config::at(&support));
         let rt = Runtime::<Script>::start_app(config, ui.clone());
         let f = Fixture {
             tmp,
@@ -722,6 +726,85 @@ fn watching_a_missing_folder_ends_the_stream() {
     )]);
     let view = f.settled();
     assert!(view.answers("watch").is_empty());
+}
+
+/// A shell's watcher (iOS's file presenter): the test tells its sinks what
+/// changed.
+#[derive(Default)]
+struct ShellWatcher {
+    /// Every watch started, with its sink and whether it was stopped.
+    watches: Mutex<Vec<(String, WatchSink, Arc<AtomicBool>)>>,
+}
+
+struct Watch(Arc<AtomicBool>);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Watcher for ShellWatcher {
+    fn watch(&self, root: &str, sink: WatchSink) -> Result<Box<dyn Send>, String> {
+        if root.ends_with("missing") {
+            return Err(format!("{root}: no such folder"));
+        }
+        let stopped = Arc::new(AtomicBool::new(false));
+        self.watches.lock().push((root.to_string(), sink, stopped.clone()));
+        Ok(Box::new(Watch(stopped)))
+    }
+}
+
+impl ShellWatcher {
+    fn sink(&self, i: usize) -> WatchSink {
+        self.watches.lock()[i].1.clone()
+    }
+
+    fn stopped(&self, i: usize) -> bool {
+        self.watches.lock()[i].2.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_shells_watcher_stands_in_for_notify() {
+    let watcher = Arc::new(ShellWatcher::default());
+    let w = watcher.clone();
+    let f = Fixture::start_config(move |c| c.with_watcher(w));
+    let watch = |generation, root: String| Step::Watch(if generation == 1 { "watch" } else { "second" }, WatchOp::Start { root, generation });
+    f.run(vec![watch(1, f.s(""))]);
+    f.settled();
+    assert_eq!(watcher.watches.lock().len(), 1);
+    // What the shell hears, as the notify watcher reports it: hidden paths
+    // dropped (but panes), the paths under the root as the core named it.
+    let real = std::fs::canonicalize(&f.root).unwrap();
+    watcher.sink(0).changed(true, &[f.s("a.md"), f.s(".git/index"), real.join("b/c.md").to_str().unwrap().into()]);
+    watcher.sink(0).changed(false, &[f.s(".konijn/panes/Today.md"), f.s(".obsidian/app.json")]);
+    watcher.sink(0).changed(false, &[f.s(".a.md.konijn-1-2.tmp")]);
+    watcher.sink(0).resync();
+    let view = f.wait("the shell's news", |v| v.answers("watch").len() >= 3);
+    assert_eq!(
+        view.answers("watch"),
+        [
+            &Answer::Watch(WatchEvent::Changed { structure: true, paths: vec![f.s("a.md"), f.s("b/c.md")] }),
+            &Answer::Watch(WatchEvent::Changed { structure: false, paths: vec![f.s(".konijn/panes/Today.md")] }),
+            &Answer::Watch(WatchEvent::Resync),
+        ]
+    );
+    // A new watch stops the old one; what the old sink says is dropped.
+    f.run(vec![watch(2, f.s("sub"))]);
+    f.settled();
+    assert!(watcher.stopped(0) && !watcher.stopped(1));
+    watcher.sink(0).changed(true, &[f.s("late.md")]);
+    watcher.sink(1).changed(true, &[f.s("sub/x.md")]);
+    let view = f.wait("the second watch", |v| !v.answers("second").is_empty());
+    assert_eq!(view.answers("watch").len(), 3, "the replaced watch is quiet");
+    // Its own Stop ends it; a watcher that can't watch ends the stream.
+    f.run(vec![Step::Notify(WatchOp::Stop { generation: 2 })]);
+    f.settled();
+    assert!(watcher.stopped(1));
+    f.run(vec![watch(3, f.s("missing"))]);
+    f.settled();
+    assert_eq!(watcher.watches.lock().len(), 2);
 }
 
 // ----- shutdown --------------------------------------------------------------------------------------------

@@ -5,20 +5,58 @@
 // same commands (lists continue, pairs close, tables edit by cell), taps on
 // checkboxes, chevrons, links and file cards do what clicks do on the Mac.
 // Keys, the keyboard bar, link completion and wide tables are in the files
-// beside this one. The note is saved as it's edited, and at once when the
-// app goes to the background.
+// beside this one.
+//
+// The note's text lives here; the Rust core keeps the file in step, as on
+// the Mac (EditorController): the host loads the core's text (`load`),
+// applies its edits (`applyCoreEdits`) and hands the text back when the
+// editor asks (`delegate.editorWantsSave`: 600 ms after typing stops, and
+// at once when the app goes to the background), then calls `markSynced`.
+// Nothing here reads or writes files.
+//
+// Embedded (`init(embedded: true)`: a pane's document in the Panes view):
+// no scrolling of its own (the host sizes it, `fittingHeight`), no keyboard
+// bar or find, a margin of its own; `mayEdit` keeps typing out of what the
+// host says can't change, and a checkbox's click goes to the host as edits
+// (`delegate.editor(_:clicked:clean:)`).
 
 public import UIKit
 public import KonijnCore
 public import KonijnMarkdown
-import KonijnDataview
+
+@MainActor
+public protocol MobileEditorDelegate: AnyObject {
+    /// A link or a file card was tapped.
+    func editor(_ editor: MobileEditorController, open link: LinkTarget.Kind)
+    /// The text changed since it was last loaded or handed over: hand it
+    /// over now, then `markSynced()`.
+    func editorWantsSave(_ editor: MobileEditorController)
+    /// The selection moved.
+    func editorSelectionChanged(_ editor: MobileEditorController)
+    /// The keyboard came up (true) or went (false).
+    func editor(_ editor: MobileEditorController, editing: Bool)
+    /// A tap changed the text at once (a checkbox): `edits` are in the
+    /// coordinates of the text before them; `clean`: nothing was unsent
+    /// before.
+    func editor(_ editor: MobileEditorController, clicked edits: [TextEdit], clean: Bool)
+}
+
+extension MobileEditorDelegate {
+    public func editorSelectionChanged(_ editor: MobileEditorController) {}
+    public func editor(_ editor: MobileEditorController, editing: Bool) {}
+    /// A note's editor hands taps over with its typing (autosave).
+    public func editor(_ editor: MobileEditorController, clicked edits: [TextEdit], clean: Bool) {}
+}
 
 @MainActor
 public final class MobileEditorController: UIViewController, UITextViewDelegate, UIGestureRecognizerDelegate,
-    EditorSessionHost, NoteTextHost {
+    EditorSessionHost {
     public let session = EditorSession()
     public private(set) var textView: UITextView!
-    /// Note names for `[[` completion (the vault index's `complete`).
+    public weak var delegate: (any MobileEditorDelegate)?
+    /// A pane's document: sized by its host, no keyboard bar (see above).
+    public let embedded: Bool
+    /// Note names for `[[` completion.
     public var completions: ((String) -> [String])?
     public var resolver: (any LinkResolver)? {
         get { session.resolver }
@@ -28,12 +66,13 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         }
     }
     public var settings = Settings() {
-        didSet { if isViewLoaded { applySettings() } }
+        didSet { if isViewLoaded, settings != oldValue { applySettings() } }
     }
-    /// A link or a file card was tapped.
-    public var onOpenLink: ((LinkTarget.Kind) -> Void)?
-    /// The keyboard came up (true) or went (false): the app shows Done.
-    public var onEditingChanged: ((Bool) -> Void)?
+    /// Whether the user may change `range` (typing, a tap on a checkbox);
+    /// the host's own changes always go in.
+    public var mayEdit: ((NSRange) -> Bool)?
+    /// The text's height changed (embedded: the host sizes the view).
+    public var onHeightChange: ((CGFloat) -> Void)?
     /// Done: hide the keyboard, the note back to reading.
     public func endEditing() {
         focusWhenShown = false
@@ -47,17 +86,12 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             self?.textView.findInteraction?.presentFindNavigator(showingReplace: replace)
         }
     }
-    public private(set) var sync: NoteSync?
-    public var url: URL? { sync?.url }
-    /// The text, the selection, the focus or the note changed (plugins
-    /// see the editor through it).
-    public var onStateChanged: (() -> Void)?
-    /// The open note was saved.
-    public var onSaved: (() -> Void)?
-    /// A task in another note changed from here (a Dataview checkbox).
-    public var onToggledElsewhere: (() -> Void)?
-    /// Light ↔ dark.
-    public var onAppearanceChanged: (() -> Void)?
+    /// The note's file (nil: no note).
+    public var url: URL?
+    /// Not UTF-8 (or a read-only pane): shown, never edited.
+    public var readOnly = false {
+        didSet { if readOnly != oldValue, isViewLoaded { updateEditable() } }
+    }
     /// A hardware-keyboard shortcut is about to run an editor command (by id).
     public var onKeyCommand: ((String) -> Void)?
     /// The keyboard was asked for before the note was on screen.
@@ -65,18 +99,20 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     var style = EditorStyle()
     /// Changes whenever the text does.
     public internal(set) var version = 0
-    var savedVersion = 0
+    /// `version` when the text was last loaded or handed over.
+    var syncedVersion = 0
     var saveTimer: Timer?
     var pendingSelection: Selection?
     /// Set while the controller applies an edit plan itself.
     var applying = false
     var lastLayoutWidth: CGFloat = 0
+    var lastHeight: CGFloat = 0
     static let topInset: CGFloat = 12
     lazy var completion = MobileLinkCompletion(editor: self)
     lazy var bindings: [KeyBinding] = Self.resolveKeys().filter { !takenKeys.contains($0.keys) }
     lazy var editorKeyCommands: [UIKeyCommand] = makeKeyCommands()
-    /// Keys that commands outside the editor (plugins') have taken from its
-    /// commands, as the app's keymap resolves them.
+    /// Keys that commands outside the editor (the app's menu bar) have
+    /// taken from its commands.
     public var takenKeys: Set<String> = [] {
         didSet {
             guard takenKeys != oldValue else { return }
@@ -89,20 +125,32 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     var panTable: EditorLayoutManager.TableExtent?
     var panStart: CGFloat = 0
 
+    public init(embedded: Bool = false) {
+        self.embedded = embedded
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
     public override func loadView() {
         session.host = self
         let tv = MobileTextView(frame: .zero, textContainer: session.container)
         tv.editor = self
         tv.delegate = self
-        tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
-        tv.backgroundColor = .systemBackground
+        tv.backgroundColor = embedded ? .clear : .systemBackground
         tv.linkTextAttributes = [:]
-        tv.isFindInteractionEnabled = true
-        tv.contentInsetAdjustmentBehavior = .automatic
+        if embedded {
+            tv.isScrollEnabled = false
+            tv.alwaysBounceVertical = false
+        } else {
+            tv.alwaysBounceVertical = true
+            tv.isFindInteractionEnabled = true
+            tv.contentInsetAdjustmentBehavior = .automatic
+        }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         tv.addGestureRecognizer(tap)
@@ -111,26 +159,20 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         for g in tv.gestureRecognizers ?? [] where g !== tap { g.require(toFail: tap) }
         textView = tv
         let root = UIView()
-        root.backgroundColor = .systemBackground
+        root.backgroundColor = embedded ? .clear : .systemBackground
         tv.frame = root.bounds
         tv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.addSubview(tv)
         root.addSubview(completion.container)
         view = root
         installTableScroll()
-        installKeyboardBar()
+        if !embedded { installKeyboardBar() }
         applySettings()
+        updateEditable()
         let center = NotificationCenter.default
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willResignActiveNotification] {
             center.addObserver(self, selector: #selector(leavingForeground), name: name, object: nil)
         }
-        center.addObserver(self, selector: #selector(dataviewChanged), name: DataviewService.outputDidChange, object: nil)
-    }
-
-    /// The Dataview blocks' results changed (the vault did): redraw them.
-    @objc func dataviewChanged() {
-        guard url != nil else { return }
-        session.restyleDataview()
     }
 
     /// The app is going to the background (or another app is coming over it).
@@ -158,13 +200,13 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         super.viewDidLayoutSubviews()
         layoutColumn()
         if completion.isOpen { completion.place() }
+        reportHeight()
     }
 
     public override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
             session.restyleAll()
-            onAppearanceChanged?()
         }
     }
 
@@ -172,7 +214,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         // The Mac's sizes scaled to iOS's body text (17 pt at the default size).
         let body = UIFont.preferredFont(forTextStyle: .body).pointSize
         let scale = body / 13 * CGFloat(min(max(settings.textScale, 0.5), 2))
-        style = EditorStyle(scale: scale, topInset: Self.topInset, serifHeadings: settings.serifHeadings)
+        style = EditorStyle(scale: scale, topInset: embedded ? 4 : Self.topInset, serifHeadings: settings.serifHeadings)
         textView.typingAttributes = EditorSession.baseAttributes(style)
         lastLayoutWidth = 0
         layoutColumn()
@@ -180,47 +222,108 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
 
     /// The text column: the readable width, centred, or the screen less its
-    /// margins on a phone.
+    /// margins on a phone (a pane: its own margins).
     func layoutColumn() {
         let width = textView.bounds.width
         guard width > 0, abs(width - lastLayoutWidth) > 0.5 else { return }
         lastLayoutWidth = width
-        let margin: CGFloat = 20
+        let margin: CGFloat = embedded ? 16 : 20
         var column = width - 2 * margin
-        if settings.readableLineLength { column = min(column, style.readableWidth) }
+        if settings.readableLineLength, !embedded { column = min(column, style.readableWidth) }
         column = max(column, 100)
         let left = ((width - column) / 2).rounded()
+        let top = embedded ? 4 : Self.topInset
         session.container.size = CGSize(width: column, height: .greatestFiniteMagnitude)
-        textView.textContainerInset = UIEdgeInsets(top: Self.topInset, left: left, bottom: 80, right: max(width - column - left, 0))
-        session.layout.containerOrigin = CGPoint(x: left, y: Self.topInset)
+        textView.textContainerInset = UIEdgeInsets(top: top, left: left, bottom: embedded ? 8 : 80, right: max(width - column - left, 0))
+        session.layout.containerOrigin = CGPoint(x: left, y: top)
         if abs(session.lastStyledWidth - column) > 0.5 { session.restyleAll() }
     }
 
-    // MARK: - Opening and saving
+    /// How tall the text is with its insets, at the current width (an
+    /// embedded editor's host gives it this height).
+    public var fittingHeight: CGFloat {
+        guard isViewLoaded else { return 0 }
+        // (A text view that doesn't scroll gives its container its own
+        // height: the text is laid out to the end here.)
+        if session.container.size.height < 1e6 {
+            session.container.size = CGSize(width: session.container.size.width, height: .greatestFiniteMagnitude)
+        }
+        session.layout.ensureLayout(for: session.container)
+        let used = session.layout.usedRect(for: session.container)
+        // The empty line after a final newline (and an empty text) has a line too.
+        let extra = session.layout.extraLineFragmentRect.height
+        let inset = textView.textContainerInset
+        return ceil(max(used.maxY, extra > 0 ? session.layout.extraLineFragmentRect.maxY : 0) + inset.top + inset.bottom)
+    }
 
-    /// Open `url` (nil: no note), the caret after its properties.
-    public func open(_ url: URL?) {
+    func reportHeight() {
+        guard embedded, let onHeightChange, textView.bounds.width > 0 else { return }
+        let h = fittingHeight
+        guard abs(h - lastHeight) > 0.5 else { return }
+        lastHeight = h
+        onHeightChange(h)
+    }
+
+    func updateEditable() {
+        textView.isEditable = !readOnly
+        textView.isSelectable = true
+    }
+
+    // MARK: - Content from the core
+
+    /// Show `text` (a note opened, or reloaded): no undo, nothing to hand
+    /// over. `caret` nil: after the front matter, the view at the top.
+    public func load(_ text: String, url: URL?, caret: Int? = nil) {
         loadViewIfNeeded()
-        saveNow()
+        saveTimer?.invalidate()
+        saveTimer = nil
         completion.close()
         session.folded.removeAll()
         session.layout.tableOffsets.removeAll()
-        // (A folder is not a note: nothing opens.)
-        let isFolder = url.map { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true } ?? false
-        guard let url, !isFolder, let file = try? Disk.readNote(url) else {
-            sync = nil
-            swapText("", caret: 0)
-            return
-        }
-        let s = NoteSync(url: url, file: file)
-        s.host = self
-        sync = s
-        swapText(file.text, caret: nil)
+        self.url = url
+        swapText(text, caret: caret)
         session.restyleForSelection(force: true)
         textView.undoManager?.removeAllActions()
         version += 1
-        savedVersion = version
-        onStateChanged?()
+        syncedVersion = version
+        if !embedded {
+            if caret == nil {
+                textView.setContentOffset(CGPoint(x: 0, y: -textView.adjustedContentInset.top), animated: false)
+            } else {
+                textView.scrollRangeToVisible(textView.selectedRange)
+            }
+        }
+        updateBar()
+        reportHeight()
+    }
+
+    /// The core changed the text: `edits` (UTF-16 ranges of the text now,
+    /// in order) as one undoable step that keeps the view where it is; the
+    /// caret goes to `caret` if given. The text then agrees with the
+    /// core's: nothing to hand over.
+    public func applyCoreEdits(_ edits: [TextEdit], caret: Int?) {
+        loadViewIfNeeded()
+        if !edits.isEmpty {
+            let r = textView.selectedRange
+            let sel = caret.map { Selection($0, $0) } ?? mapSelection(Selection(r.location, NSMaxRange(r)), through: edits)
+            let wasEditable = textView.isEditable
+            textView.isEditable = true
+            perform(.edit(edits, selection: sel, kind: .other), scroll: caret != nil, save: false)
+            textView.isEditable = wasEditable
+        } else if let caret {
+            let at = min(max(caret, 0), session.storage.length)
+            textView.selectedRange = NSRange(location: at, length: 0)
+            textView.scrollRangeToVisible(textView.selectedRange)
+        }
+        markSynced()
+    }
+
+    /// Replace the text with `text` as one undoable step of minimal line
+    /// edits that keeps the view where it is (a pane's new document).
+    public func applyAnywhere(_ text: String) {
+        let edits = Merge.edits(from: session.storage.string, to: text).map { TextEdit($0.range, $0.text) }
+        guard !edits.isEmpty else { return }
+        applyCoreEdits(edits, caret: nil)
     }
 
     /// Swap the whole text, the caret at `caret` (nil: after the
@@ -248,35 +351,26 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         }
     }
 
+    /// Hand the text over now if it changed (the delegate sends it).
     public func saveNow() {
         saveTimer?.invalidate()
         saveTimer = nil
-        sync?.save()
+        guard isDirty, url != nil else { return }
+        delegate?.editorWantsSave(self)
     }
 
-    /// The open note was renamed or moved.
-    public func followMove(to url: URL) {
-        sync?.url = url
-    }
-
-    /// Check the file for changes made elsewhere (cheap when unchanged).
-    @discardableResult
-    public func syncWithDisk() -> DiskStatus { sync?.syncWithDisk() ?? .unchanged }
-
-    // MARK: - NoteTextHost
+    // MARK: - The text
 
     public var noteText: String { session.storage.string }
-    public var isDirty: Bool { version != savedVersion }
-    public func markSaved() {
-        savedVersion = version
-        onSaved?()
-    }
 
-    public func applyExternal(_ text: String) {
-        let edits = Merge.edits(from: session.storage.string, to: text).map { TextEdit($0.range, $0.text) }
-        guard !edits.isEmpty else { return }
-        let r = textView.selectedRange
-        perform(.edit(edits, selection: mapSelection(Selection(r.location, NSMaxRange(r)), through: edits), kind: .other))
+    /// The text changed since it was last loaded or handed over.
+    public var isDirty: Bool { version != syncedVersion }
+
+    /// The text was handed over (or agrees with the core's again).
+    public func markSynced() {
+        syncedVersion = version
+        saveTimer?.invalidate()
+        saveTimer = nil
     }
 
     // MARK: - EditorSessionHost
@@ -293,19 +387,25 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     /// revealed around the caret.
     public var stylingReading: Bool { !(textView?.isFirstResponder ?? false) }
     public var stylingNote: URL? { url }
-    public func stylingDidChange() { textView?.setNeedsDisplay() }
+    public func stylingDidChange() {
+        textView?.setNeedsDisplay()
+        reportHeight()
+    }
 
     // MARK: - Editing
 
     public var options: EditOptions { EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true) }
 
-    /// Tests: replace the note's text (no undo, unsaved) and set the selection.
+    /// Tests: replace the note's text (no undo) and set the selection; the
+    /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
         loadViewIfNeeded()
         swapText(text, caret: selection.location)
         textView.selectedRange = selection
         textView.undoManager?.removeAllActions()
         session.restyleForSelection(force: true)
+        version += 1
+        scheduleSave()
     }
 
     public var model: TextModel {
@@ -315,7 +415,9 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     /// Return, Delete and typed characters go through the editor's commands.
     public func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        guard !applying, tv.markedTextRange == nil else { return true }
+        guard !applying else { return true }
+        if let mayEdit, !mayEdit(range) { return false }
+        guard tv.markedTextRange == nil else { return true }
         // Return (or Tab) with the note list showing takes the chosen note.
         if completion.isOpen, text == "\n" || text == "\t" {
             completion.accept(completion.selected)
@@ -348,12 +450,12 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         version += 1
         scheduleSave()
         updateBar()
-        onStateChanged?()
+        reportHeight()
     }
 
     public func textViewDidChangeSelection(_ tv: UITextView) {
         session.restyleForSelection()
-        onStateChanged?()
+        delegate?.editorSelectionChanged(self)
         guard !applying else { return }
         revealCaretInTable()
         completion.update(open: false)
@@ -361,16 +463,14 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     public func textViewDidBeginEditing(_ tv: UITextView) {
         session.restyleAll()
-        onEditingChanged?(true)
-        onStateChanged?()
+        delegate?.editor(self, editing: true)
     }
 
     public func textViewDidEndEditing(_ tv: UITextView) {
-        onEditingChanged?(false)
+        delegate?.editor(self, editing: false)
         completion.close()
         session.restyleAll()
         saveNow()
-        onStateChanged?()
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -385,19 +485,28 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         return UIMenu(children: suggestedActions + [UIMenu(title: "Table", image: UIImage(systemName: "tablecells"), children: table)])
     }
 
-    /// Apply a command's plan as one undoable step.
+    /// Apply a command's plan as one undoable step (`save`: it is the
+    /// user's, to be handed over).
     @discardableResult
     public func perform(_ plan: EditPlan) -> Bool {
+        perform(plan, scroll: true, save: true)
+    }
+
+    @discardableResult
+    func perform(_ plan: EditPlan, scroll: Bool, save: Bool) -> Bool {
         switch plan {
         case .none:
             return true
         case let .select(sel):
-            select(sel)
+            select(sel, scroll: scroll)
             return true
         case let .edit(edits, sel, _):
             guard !edits.isEmpty else {
-                select(sel)
+                select(sel, scroll: scroll)
                 return true
+            }
+            if save, let mayEdit, !edits.allSatisfy({ mayEdit(NSRange(location: $0.range.lowerBound, length: $0.range.count)) }) {
+                return false
             }
             let sorted = edits.sorted { $0.range.lowerBound < $1.range.lowerBound }
             applying = true
@@ -412,20 +521,20 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             textView.undoManager?.endUndoGrouping()
             pendingSelection = nil
             applying = false
-            select(sel)
+            select(sel, scroll: scroll)
             version += 1
-            scheduleSave()
+            if save { scheduleSave() }
             revealCaretInTable()
             updateBar()
-            onStateChanged?()
+            reportHeight()
             return true
         }
     }
 
-    func select(_ sel: Selection) {
+    func select(_ sel: Selection, scroll: Bool = true) {
         let r = sel.range
         textView.selectedRange = NSRange(location: min(r.lowerBound, session.storage.length), length: min(r.count, max(session.storage.length - r.lowerBound, 0)))
-        textView.scrollRangeToVisible(textView.selectedRange)
+        if scroll { textView.scrollRangeToVisible(textView.selectedRange) }
     }
 
     // MARK: - Taps
@@ -466,26 +575,51 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         guard let t = target(at: g.location(in: textView)) else { return }
         switch t {
         case let .link(kind):
-            onOpenLink?(kind)
+            delegate?.editor(self, open: kind)
         case let .hit(.open(kind)):
-            onOpenLink?(kind)
+            delegate?.editor(self, open: kind)
         case let .hit(.checkbox(box)):
+            guard !readOnly else { return }
             var m = model
             m.selection = .caret(textView.selectedRange.location)
-            perform(m.clickCheckbox(at: box, options: options))
+            click(m.clickCheckbox(at: box, options: options))
         case let .hit(.chevron(header)):
             session.toggleFold(header: header)
+            reportHeight()
         case let .hit(.toggleProperty(r)):
+            guard !readOnly else { return }
             let v = model.slice(r).lowercased() == "true" ? "false" : "true"
             let sel = textView.selectedRange
-            perform(.edit([TextEdit(r, v)], selection: Selection(sel.location, NSMaxRange(sel)), kind: .other))
-        case let .hit(.dataview(.link(kind))):
-            onOpenLink?(kind)
-        case let .hit(.dataview(.toggleTask(path, line, raw))):
-            toggleDataviewTask(path: path, line: line, raw: raw)
+            click(.edit([TextEdit(r, v)], selection: Selection(sel.location, NSMaxRange(sel)), kind: .other))
         case .hit(.caret):
             break
         }
+    }
+
+    /// A tap on the checkbox whose `[` is at `box`, as a finger's
+    /// (scenarios).
+    public func tapCheckbox(at box: Int) {
+        loadViewIfNeeded()
+        var m = model
+        m.selection = .caret(textView.selectedRange.location)
+        click(m.clickCheckbox(at: box, options: options))
+    }
+
+    /// A tap's change (a checkbox, a property toggle): applied, and told
+    /// to the delegate as exact edits.
+    func click(_ plan: EditPlan) {
+        guard case let .edit(edits, _, _) = plan, !edits.isEmpty else {
+            perform(plan)
+            return
+        }
+        if let mayEdit, !edits.allSatisfy({ mayEdit(NSRange(location: $0.range.lowerBound, length: $0.range.count)) }) { return }
+        let clean = !isDirty
+        let wasEditable = textView.isEditable
+        textView.isEditable = true
+        let done = perform(plan, scroll: false, save: true)
+        textView.isEditable = wasEditable
+        guard done else { return }
+        delegate?.editor(self, clicked: edits, clean: clean)
     }
 }
 #endif

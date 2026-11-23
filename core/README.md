@@ -19,13 +19,61 @@ plan in `docs/` for the product direction.
 | `konijn-editor` | Editing rules as pure functions (text + selection → edit plan). Port of Swift `KonijnEditor/Core`. | markdown |
 | `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
 | `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage, agent runs (child processes). | app |
-| `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
+| `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index), and the file system and watcher a shell can bring (`files.rs`: iOS) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
 | `konijn-cli` | `konijn …` and `konijn mcp`: the agents' bridge to the running app (its socket), panes on the files without it. Bundled as `Konijn.app/Contents/Helpers/konijn`. | app, runtime |
 
 The Swift code in `macos/KonijnKit` is the specification: port its
 behaviour and its tests. The old Rust/GPUI app (deleted on this branch, in
 git history before it: `git show main:src/…`, `git show main:crates/markdown/…`)
 is an older version of the same algorithms; use it only as a reference.
+
+## Shells other than the Mac's (iOS)
+
+The Mac's shell is the default. A shell that differs says so in
+`StartOptions` (FFI), which the core gets right after `Start` as
+`Event::Configure(ShellInfo)`:
+
+- `agents: false` — no agent runs (a phone can't start Claude Code): Ask
+  Agent… and the skills aren't offered, and a `konijn://agent` link says
+  "Agents run in Konijn on the Mac". Panes agents wrote elsewhere are
+  shown and edited as on the Mac.
+- `missing_commands` — the commands the shell can't carry out (the Mac's
+  tabs, windows and app menu on iOS; `window.` stands for every `window.*`):
+  never enabled, so neither in the palette nor run.
+- `restore_vault: false` — the core doesn't open the settings' vault by
+  itself; the shell sends `OpenVault` once it can reach the folder.
+
+**Files.** The runtime carries out `FsOp`s through a `FileSystem`
+(`LocalFs` on the Mac). A shell can bring its own (`StartOptions.file_system`,
+the foreign trait `files::FileSystem`): it gets each operation as a
+`FileOperation`, which says what it touches and how (`accesses()`: read,
+metadata, write, create, move, delete — what to coordinate) and carries
+itself out on the local disk (`run_locally()`: the same stable reads,
+atomic writes, stamps and names as on the Mac), and answers with a
+`FileResult`. iOS coordinates every operation with `NSFileCoordinator`
+around `run_locally()` (a coordinated read downloads a file that is only in
+iCloud; scans and stamps are metadata-only reads, so they download
+nothing), and does the Trash itself: the system's where the volume has one,
+else the vault's `.trash` (iOS has no Trash for such folders). The vault
+folder is security-scoped there: the shell starts accessing it before it
+sends `OpenVault`, and stops once another vault is open (and the one before
+has had time to save).
+
+**Watching.** The runtime watches with `notify` unless the shell brings a
+watcher (`StartOptions.watcher`, the foreign trait `files::FolderWatcher`;
+runtime `Watcher`). For each `WatchOp::Start` the runtime hands the shell a
+`WatchSink` tagged with the watch, and `stop`s it when the core stops or
+replaces the watch; what the shell reports (`changed(structure, paths)`,
+`resync()`) goes through the same rules as `notify`'s batches (hidden paths
+dropped but panes and skills, paths under the root as the core named it,
+too many a resync) and reaches the core as a `WatchEvent` for that watch's
+generation, so a stale watch is never heard. iOS watches with a file
+presenter (`NSFilePresenter`), which hears iCloud Drive's, File Providers'
+and the Files app's coordinated writes; the app's own writes are
+coordinated with that presenter, so they aren't echoed. A suspended app
+isn't told anything: the shell sends `Activated` when it comes back (the
+core checks the open notes and rescans), and the core's own poll (the open
+notes every second, a rescan every ten) covers the rest.
 
 ## The agents' bridge
 

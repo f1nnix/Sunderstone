@@ -26,9 +26,10 @@
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
 //!   same path run one after another in the order they were asked for.
 //! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, the
-//!   `.konijn/panes` folders' files and the agent skills); batches resolve
-//!   the stream until `Stop` with its generation, a newer `Start`, or the
-//!   core dropping the stream.
+//!   `.konijn/panes` folders' files and the agent skills), or the shell's
+//!   own ([`Config::watcher`]: iOS); batches resolve the stream until
+//!   `Stop` with its generation, a newer `Start`, or the core dropping the
+//!   stream.
 //! * `StoreOp`: on the store thread, in order; a save that changes nothing
 //!   writes nothing.
 //! * `TimeOp::Now` at once (the user's time zone), `Sleep` on the timer.
@@ -68,6 +69,7 @@ use parking_lot::Mutex;
 
 pub use crate::bridge::BridgeConfig;
 pub use crate::disk::{FileSystem, LocalFs};
+pub use crate::watch::{WatchSink, Watcher};
 pub use crate::support::{adopt_legacy_folder, ephemeral_dir, legacy_dirs, standard_dir};
 
 use crate::exec::{Activity, Inbox, Msg, Pool, Timer};
@@ -103,8 +105,12 @@ pub struct Config {
     /// `support_dir` is a scratch folder: it is removed at shutdown.
     pub ephemeral: bool,
     /// Carries out the file operations ([`LocalFs`] unless a shell brings
-    /// its own, as iOS will).
+    /// its own, as iOS does: coordinated, in security-scoped folders).
     pub file_system: Arc<dyn FileSystem>,
+    /// Watches the vault (`None`, the default: `notify`). iOS brings its
+    /// own: a file presenter, which hears iCloud Drive's and File
+    /// Providers' coordinated changes.
+    pub watcher: Option<Arc<dyn Watcher>>,
     /// The agents' socket ([`bridge`]): listens in the support folder while
     /// the runtime runs. `None` (the default): no socket.
     pub bridge: Option<BridgeConfig>,
@@ -135,12 +141,18 @@ impl Config {
             support_dir: dir.into(),
             ephemeral: false,
             file_system: Arc::new(LocalFs),
+            watcher: None,
             bridge: None,
         }
     }
 
     pub fn with_file_system(self, file_system: Arc<dyn FileSystem>) -> Config {
         Config { file_system, ..self }
+    }
+
+    /// With the shell's watcher in place of `notify`.
+    pub fn with_watcher(self, watcher: Arc<dyn Watcher>) -> Config {
+        Config { watcher: Some(watcher), ..self }
     }
 
     /// With the agents' socket.
@@ -255,6 +267,7 @@ impl<A: CoreApp> Runtime<A> {
             timer: Timer::start(inbox.clone()),
             store: Store::start(config.support_dir.clone(), inbox.clone()),
             file_system: config.file_system,
+            watcher: config.watcher,
             lanes: HashMap::new(),
             fs_running: 0,
             store_pending: 0,
@@ -409,7 +422,8 @@ struct WatchEntry {
     /// The runtime's own count: tells this watcher's batches from those of
     /// one it replaced.
     serial: u64,
-    _watching: watch::Watching,
+    /// The watch (`notify`'s or the shell's): dropping it stops it.
+    _watching: Box<dyn Send>,
 }
 
 /// An agent run under way.
@@ -433,6 +447,8 @@ pub(crate) struct Rt<A: CoreApp> {
     timer: Timer<A>,
     store: Store,
     file_system: Arc<dyn FileSystem>,
+    /// The shell's watcher, if it brings one.
+    watcher: Option<Arc<dyn Watcher>>,
     /// File operations waiting for an earlier one on the same path, by path.
     /// A path is in here while an operation on it runs.
     lanes: HashMap<String, VecDeque<Request<FsOp>>>,
@@ -673,7 +689,17 @@ impl<A: CoreApp> Rt<A> {
                 }
                 self.watch_serial += 1;
                 let serial = self.watch_serial;
-                match watch::start(&root, serial, self.inbox.clone()) {
+                let started = match &self.watcher {
+                    Some(watcher) => {
+                        let inbox = self.inbox.clone();
+                        let sink = WatchSink::new(&root, move |event| {
+                            inbox.task(move |rt| rt.watch_event(serial, event));
+                        });
+                        watcher.watch(&root, sink)
+                    }
+                    None => watch::start(&root, serial, self.inbox.clone()).map(|w| Box::new(w) as Box<dyn Send>),
+                };
+                match started {
                     Ok(watching) => {
                         self.watch = Some(WatchEntry {
                             handle,

@@ -1,30 +1,34 @@
 #if os(iOS)
-// The iOS app's vault: which one, opened, scanned, kept up to date. And the
-// picker's side of it: the vaults opened before, the ones in iCloud Drive ▸
-// Konijn, new ones there or On My iPhone, and folders from Files, checked
-// before they become vaults.
+// Which vault the iOS app opens, and its folder's access: the vaults opened
+// before, the ones in iCloud Drive ▸ Konijn, new ones there or On My
+// iPhone, and folders from Files, checked before they become vaults.
+//
+// The core opens the vault (`Input.openVault`), but only the app can reach
+// its folder: a folder picked in Files is a security-scoped bookmark, so
+// the app resolves it and starts accessing it first (`VaultLocation.open`
+// → `VaultAccess`), keeps that access while the vault is open (and the one
+// before, whose notes may still be saving, until the next switch), and
+// only then tells the core the folder's path. The core doesn't reopen the
+// settings' vault by itself on iOS (`StartOptions.restoreVault`): this
+// does, from the location it remembered.
+//
+// Some notes are only in the cloud: `.Name.md.icloud` placeholders, or
+// files with no data yet. The app asks for them when a vault opens and when
+// the app returns (`CloudFiles.downloadMissing`), keeps looking, less often
+// each time, until all have arrived, and has the core look again as they
+// come; the notes list shows how many are still on their way.
 
 public import Foundation
 public import Observation
 public import KonijnCore
-import KonijnPlugins
 
 @MainActor @Observable
 public final class MobileVault {
-    public private(set) var vault: Vault?
-    public private(set) var index: VaultIndex? {
-        didSet { generation += 1 }
-    }
-    /// Bumped whenever `index` changes (views can tell without comparing).
-    public private(set) var generation = 0
+    @ObservationIgnored weak var store: MobileStore?
     public private(set) var error: String?
-    /// Something a file operation couldn't do, for an alert.
-    public struct Notice: Equatable {
-        public var title: String
-        public var message: String
-    }
-    public var notice: Notice?
     public private(set) var opening = false
+    /// The picker shows (no vault yet, or Open Another Vault…).
+    public internal(set) var choosing = true
     /// The vaults opened on this device, newest first.
     public private(set) var recents: RecentVaults {
         didSet { if let data = try? JSONEncoder().encode(recents) { UserDefaults.standard.set(data, forKey: Self.recentsKey) } }
@@ -48,16 +52,17 @@ public final class MobileVault {
     public var checked: Checked?
     /// Notes still on their way from iCloud (or a provider) to this device.
     public private(set) var downloading = 0
-    private var downloads: Task<Void, Never>?
-    private var access: VaultAccess?
-    private var monitor: (any VaultMonitor)?
-    /// A vault opened (its root) or closed (nil): plugins follow.
-    @ObservationIgnored public var onOpen: ((URL?) -> Void)?
-    /// The vault was looked at again (files may have changed).
-    @ObservationIgnored public var onRescan: (() -> Void)?
+    @ObservationIgnored private var downloads: Task<Void, Never>?
+    /// The open vault's folder access, and the one before.
+    @ObservationIgnored private var access: VaultAccess?
+    @ObservationIgnored private var previous: VaultAccess?
+    /// Where the open vault is (its folder, for Settings).
+    public private(set) var folder: URL?
 
     static let locationKey = "vaultLocation"
     static let recentsKey = "recentVaults"
+    /// How long the core may take to open a vault (its first scan).
+    static let openTimeout: Duration = .seconds(20)
 
     public init() {
         recents = UserDefaults.standard.data(forKey: Self.recentsKey)
@@ -66,7 +71,7 @@ public final class MobileVault {
 
     /// The vault opened last time, if any.
     public func reopen() async {
-        guard vault == nil, !opening,
+        guard !opening,
               let data = UserDefaults.standard.data(forKey: Self.locationKey),
               var location = try? JSONDecoder().decode(VaultLocation.self, from: data) else { return }
         // Remembered by path by an older build: by name from now on.
@@ -77,35 +82,52 @@ public final class MobileVault {
     /// The sample vault (never among the recent ones: the picker offers it).
     static let sample = VaultLocation.local("Sample")
 
+    /// The folder's path as the core gets it (no trailing slash).
+    static func path(of url: URL) -> String {
+        var p = url.standardizedFileURL.path(percentEncoded: false)
+        while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+        return p
+    }
+
     /// Open the vault at `location` and remember it (for the next launch,
-    /// and among the recent ones if `recent`).
-    public func open(_ location: VaultLocation, recent: Bool = true) async {
+    /// and among the recent ones if `recent`): its folder's access first,
+    /// then the core opens it (its first scan).
+    public func open(_ location: VaultLocation, recent: Bool = true, note: String? = nil) async {
+        guard let store else { return }
         opening = true
         defer { opening = false }
+        error = nil
+        let access: VaultAccess
         do {
-            let opened = try await Task.detached(priority: .userInitiated) { () throws -> (VaultAccess, Vault, VaultIndex) in
-                let access = try location.open()
-                let (vault, index) = try Vault.open(access.folder)
-                return (access, vault, index)
-            }.value
-            access = opened.0
-            vault = opened.1
-            index = opened.2
-            error = nil
-            if let data = try? JSONEncoder().encode(opened.0.location) {
-                UserDefaults.standard.set(data, forKey: Self.locationKey)
-            }
-            if recent {
-                recents.opened(RecentVault(location: opened.0.location, name: opened.1.name, path: opened.1.root.path(percentEncoded: false)))
-            }
-            monitor = VaultMonitors.start(root: opened.1.root) { [weak self] signals in
-                if signals.contains(where: { $0 != .changed(structure: false) }) { Task { await self?.rescan() } }
-            }
-            onOpen?(opened.1.root)
-            fetchMissing(restart: true)
+            access = try await Task.detached(priority: .userInitiated) { try location.open() }.value
         } catch {
             self.error = error.localizedDescription
+            return
         }
+        let root = Self.path(of: access.folder)
+        let switching = Self.path(of: self.access?.folder ?? URL(filePath: "/")) != root
+        // The vault before keeps its access: its notes may still be saving.
+        let before = (access: self.access, previous: previous)
+        if switching {
+            previous = self.access
+            self.access = access
+        }
+        store.flush()
+        store.send(.openVault(path: root, note: note))
+        guard await store.waitForVault(root, timeout: Self.openTimeout) else {
+            if switching { (self.access, previous) = before }
+            error = "Konijn couldn’t open “\(access.folder.lastPathComponent)”: the folder can’t be read now."
+            return
+        }
+        folder = access.folder
+        if let data = try? JSONEncoder().encode(access.location) {
+            UserDefaults.standard.set(data, forKey: Self.locationKey)
+        }
+        if recent {
+            recents.opened(RecentVault(location: access.location, name: access.folder.lastPathComponent, path: root))
+        }
+        choosing = false
+        fetchMissing(restart: true)
     }
 
     /// A folder picked in Files: checked, then opened (or held in `checked`
@@ -142,7 +164,7 @@ public final class MobileVault {
         await open(recent.location)
         // Found elsewhere (a renewed bookmark, the app's folder moved by an
         // install): the new entry stands for it.
-        if let root = vault?.root.path(percentEncoded: false), root != recent.path { recents.remove(recent.id) }
+        if let folder, Self.path(of: folder) != recent.path, !choosing { recents.remove(recent.id) }
     }
 
     /// Off the recent list.
@@ -172,7 +194,7 @@ public final class MobileVault {
         case .success(let folder):
             await open(inICloud ? .iCloud(folder) : .local(folder))
             if inICloud { await lookInICloud() }
-            return vault == nil ? error : nil
+            return choosing ? error : nil
         case .failure(let failure):
             return failure.localizedDescription
         }
@@ -193,24 +215,24 @@ public final class MobileVault {
     }
 
     /// Ask iCloud (or the folder's provider) for the vault's notes that are
-    /// only in the cloud, and look again as they arrive, until all have.
-    /// Again when the app comes back to the foreground (`restart`: for
-    /// another vault).
+    /// only in the cloud, and have the core look again as they arrive,
+    /// until all have. Again when the app comes back to the foreground
+    /// (`restart`: for another vault).
     public func fetchMissing(restart: Bool = false) {
         if restart {
             downloads?.cancel()
             downloads = nil
             downloading = 0
         }
-        guard let root = vault?.root, downloads == nil || downloading == 0 else { return }
+        guard let root = folder, downloads == nil || downloading == 0 else { return }
         downloads = Task { [weak self] in
             var wait = 1.0
             while !Task.isCancelled {
                 let missing = await Task.detached(priority: .utility) { CloudFiles.downloadMissing(in: root) }.value
-                guard let self, !Task.isCancelled, self.vault?.root == root else { return }
+                guard let self, !Task.isCancelled, self.folder == root else { return }
                 let arrived = missing < self.downloading
                 self.downloading = missing
-                if arrived { await self.rescan() }
+                if arrived { self.store?.send(.activated) }
                 if missing == 0 { return }
                 try? await Task.sleep(for: .seconds(wait))
                 wait = min(wait * 1.5, 10)
@@ -218,93 +240,19 @@ public final class MobileVault {
         }
     }
 
-    /// Rename a note (`name` without the extension), rewriting `[[links]]`
-    /// to it; the new URL, or nil with `error` set.
-    public func rename(_ url: URL, to name: String) -> URL? {
-        guard let vault, let index else { return nil }
-        let isFile = !url.hasDirectoryPath && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
-        let oldStem = url.deletingPathExtension().lastPathComponent
-        do {
-            let target = try vault.rename(url, to: name)
-            let newStem = target.deletingPathExtension().lastPathComponent
-            if isFile, newStem != oldStem { _ = vault.updateLinks(index, from: oldStem, to: newStem) }
-            Task { await rescan() }
-            return target
-        } catch Vault.RenameError.exists {
-            notice = Notice(title: "Couldn’t Rename", message: "“\(name)” is already in this folder.")
-        } catch Vault.RenameError.emptyName {
-        } catch {
-            notice = Notice(title: "Couldn’t Rename", message: error.localizedDescription)
-        }
-        return nil
+    /// Back to the open vault from the picker.
+    public func stopChoosing() {
+        guard store?.snapshot.vault != nil else { return }
+        error = nil
+        choosing = false
     }
 
-    /// A new empty note in `dir`, "Untitled" (numbered when taken).
-    public func createNote(in dir: URL) -> URL? {
-        guard let vault else { return nil }
-        do {
-            let url = try vault.createNote(in: dir, base: "Untitled")
-            Task { await rescan() }
-            return url
-        } catch {
-            notice = Notice(title: "Couldn’t Make a Note", message: error.localizedDescription)
-            return nil
-        }
-    }
-
-    /// A new folder in `dir`, "Untitled folder" (numbered when taken).
-    public func createFolder(in dir: URL) -> URL? {
-        guard let vault else { return nil }
-        do {
-            let url = try vault.createFolder(in: dir)
-            Task { await rescan() }
-            return url
-        } catch {
-            notice = Notice(title: "Couldn’t Make a Folder", message: error.localizedDescription)
-            return nil
-        }
-    }
-
-    /// Move a note or folder to the Trash (Recently Deleted in Files).
-    public func trash(_ url: URL) -> Bool {
-        do {
-            try moveToTrash(url)
-            return true
-        } catch {
-            notice = Notice(title: "Couldn’t Move to the Trash", message: error.localizedDescription)
-            return false
-        }
-    }
-
-    /// `trash`, failing with the error instead of telling the user.
-    func moveToTrash(_ url: URL) throws {
-        guard let vault else { throw PluginAppError("no vault is open") }
-        try vault.trash(url)
-        Task { await rescan() }
-    }
-
-    /// Forget the vault (back to the picker; it stays among the recent ones).
-    public func close() {
-        downloads?.cancel()
-        downloads = nil
-        downloading = 0
-        monitor = nil
-        vault = nil
-        index = nil
-        access = nil
-        UserDefaults.standard.removeObject(forKey: Self.locationKey)
-        onOpen?(nil)
-    }
-
-    /// Look at the folder again (a change on disk, the app returning to the
-    /// foreground).
-    public func rescan() async {
-        guard let root = vault?.root else { return }
-        if let (tree, index) = try? await Task.detached(priority: .utility, operation: { try Vault.scan(root) }).value {
-            vault?.tree = tree
-            self.index = index
-            onRescan?()
-        }
+    /// Open Another Vault…: the picker (the open vault stays open until
+    /// another is chosen, and among the recent ones).
+    public func choose() {
+        error = nil
+        choosing = true
+        Task { await lookInICloud() }
     }
 }
 

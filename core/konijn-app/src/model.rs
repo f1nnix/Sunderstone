@@ -22,10 +22,43 @@ use crate::switcher::{self, Switcher};
 use crate::vault::{self, Opening, Vault, VaultReply};
 use crate::{Event, Out, urls, view, windows};
 
+/// What the shell can do (`Event::Configure`). The default is the Mac's:
+/// every command, agents, and the settings' vault opened at launch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellInfo {
+    /// Agent runs can start here (child processes in vault folders). Not
+    /// on iOS: Ask Agent… and the skills aren't offered, and a start (a
+    /// `konijn://agent` link) is refused with a notice.
+    pub agents: bool,
+    /// Commands the shell has no way to carry out (the Mac's window and
+    /// app actions on iOS): never enabled, so neither in the palette nor
+    /// run. By id; an id ending in `.` stands for every id it starts.
+    pub missing: Vec<String>,
+    /// Open the settings' vault once they are read (the Mac). A shell that
+    /// opens vaults itself says false (iOS: a vault is a security-scoped
+    /// folder only the shell can reach; it sends `OpenVault`).
+    pub restore_vault: bool,
+}
+
+impl Default for ShellInfo {
+    fn default() -> ShellInfo {
+        ShellInfo { agents: true, missing: Vec::new(), restore_vault: true }
+    }
+}
+
+impl ShellInfo {
+    /// The shell can't carry out command `id`.
+    pub fn lacks(&self, id: &str) -> bool {
+        self.missing.iter().any(|m| m == id || (m.ends_with('.') && id.starts_with(m.as_str())))
+    }
+}
+
 /// Everything the core knows.
 #[derive(Debug, Default)]
 pub struct Model {
     pub ids: Ids,
+    /// What the shell can do (`Event::Configure`).
+    pub shell: ShellInfo,
     /// The last moment the runtime told (launch, conflict copies).
     pub now: Option<LocalTime>,
     /// Settings, state and shortcuts have been read.
@@ -103,6 +136,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     match event {
         Event::Start { seed, now } => start(model, seed, now, out),
         Event::Quitting => quit(model, out),
+        Event::Configure(shell) => model.shell = shell,
         Event::OpenVault { path, note } => vault::open(model, path, note, out),
         Event::Activated => vault::activated(model, out),
         Event::Focus(focus) => model.focus = focus,

@@ -1,15 +1,15 @@
-// The Mac's actions that write into the vault (the core's captures, see
+// The actions that write into the vault (the core's captures, see
 // core/README.md "Shortcuts (App Intents)"): New Block, Add to Today, Save
-// to Day Folder, Add Voice Note; and Resume Last Block. They need no window
-// (only an open vault, which a capture at launch waits for), so they run in
-// the background, except New Block with Open and Resume Last Block, which
-// show Konijn.
+// to Day Folder, Add Voice Note (the Mac's: it transcribes there); and
+// Resume Last Block. Both apps have them. They need no window (only an open
+// vault, which a capture at launch waits for), so they run in the
+// background, except New Block with Open and Resume Last Block, which show
+// Konijn.
 //
 // Files from Shortcuts are handed to the core as paths: a file's own (with
 // its security scope) when Shortcuts gives one, else its data written to a
 // folder of ours, removed once the core has copied it in.
 
-#if os(macOS)
 import AppIntents
 import Foundation
 import KonijnIntents
@@ -158,6 +158,7 @@ struct SaveToDayFolderIntent: AppIntent {
 
 // MARK: - Add Voice Note
 
+#if os(macOS)
 struct AddVoiceNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Voice Note"
     static let description = IntentDescription(
@@ -209,6 +210,7 @@ struct AddVoiceNoteIntent: AppIntent {
         return .result(value: link, dialog: IntentDialog(stringLiteral: said))
     }
 }
+#endif
 
 // MARK: - Resume Last Block
 
@@ -300,4 +302,3 @@ extension KonijnCaptureAnswer {
         return link ?? ""
     }
 }
-#endif

@@ -7,9 +7,6 @@
 public import KonijnPlatform
 public import KonijnMarkdown
 public import KonijnCore
-#if os(iOS)
-import KonijnDataview
-#endif
 
 /// What the session needs from the view that shows it.
 @MainActor
@@ -25,7 +22,7 @@ public protocol EditorSessionHost: AnyObject {
     var stylingWidth: CGFloat { get }
     /// Reading view: everything rendered, nothing revealed.
     var stylingReading: Bool { get }
-    /// The note (for its Dataview blocks).
+    /// The note shown (its file).
     var stylingNote: URL? { get }
     /// The styling changed outside an edit: redraw.
     func stylingDidChange()
@@ -98,11 +95,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
         input.missingEmbeds = missingEmbeds
-        #if os(iOS)
-        return input.withDataview(note: host?.stylingNote, version: DataviewService.shared.version)
-        #else
         return input
-        #endif
     }
 
     /// Replace everything without undo (opening a note), with the caret
@@ -221,25 +214,6 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         restyleLines(changed, with: styler)
     }
 
-    #if os(iOS)
-    /// Restyle the Dataview blocks (their output changed).
-    public func restyleDataview() {
-        guard doc.blocks.contains(where: { if case let .code(lang, _) = $0.kind { Dataview.Language(fence: lang) != nil } else { false } }),
-              let sel = host?.stylingSelection else { return }
-        let styler = Styler(styleInput(selection: sel))
-        var lines: [Int] = []
-        for b in doc.blocks {
-            guard case let .code(lang, _) = b.kind, Dataview.Language(fence: lang) != nil else { continue }
-            lines += Array(b.lines)
-        }
-        guard keys.count == doc.lines.count else { return restyleAll() }
-        let changed = lines.filter { styler.key($0) != keys[$0] }
-        guard !changed.isEmpty else { return }
-        for li in changed { keys[li] = styler.key(li) }
-        restyleLines(changed, with: styler)
-    }
-    #endif
-
     /// Restyle `lines` (sorted), each run with the blocks it touches.
     func restyleLines(_ lines: [Int], with styler: Styler) {
         restyling = true
@@ -323,16 +297,3 @@ final class ImageCache {
     }
 }
 
-#if os(iOS)
-extension StyleInput {
-    /// With the Dataview outputs of the note at `note`.
-    func withDataview(note: URL?, version: UInt64) -> StyleInput {
-        var s = self
-        s.dataviewVersion = version
-        if let note {
-            s.dataview = { lang, source in MainActor.assumeIsolated { DataviewService.shared.output(note: note, language: lang, source: source) } }
-        }
-        return s
-    }
-}
-#endif

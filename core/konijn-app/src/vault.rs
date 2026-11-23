@@ -317,6 +317,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
 pub fn ready(model: &mut Model, out: &mut Out) {
     let (root, note) = match model.pending_vault.take() {
         Some(v) => v,
+        None if !model.shell.restore_vault => return,
         None => match model.settings.vault.clone() {
             Some(v) => (v, None),
             None => return,

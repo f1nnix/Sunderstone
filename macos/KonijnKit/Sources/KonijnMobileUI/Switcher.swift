@@ -1,74 +1,50 @@
 #if os(iOS)
-// Quick Open (⌘O), the Command Palette (⌘P) and a plugin's list to choose
-// from (`ui.pick`) on iOS: a sheet with a search field, focused, and the
-// list; a tap or Return takes the top row. The rows are ranked as on the
-// Mac (VaultIndex.search, rankCommands, fuzzyScore).
+// Quick Open (⌘O), the Command Palette (⌘P) and Daily Note… on iOS: the
+// core's switcher as a sheet with a search field, focused, and the list.
+// The core filters and ranks (`SwitcherInput.query`), says which row is
+// chosen, and acts on Return or a tap (`confirm`, `choose`); closing the
+// sheet closes it (`close`). The palette offers what can run where the
+// keyboard was when it opened.
 
 import SwiftUI
-import KonijnCore
-import KonijnPlugins
+import KonijnRust
 
 struct SwitcherSheet: View {
-    let workspace: MobileWorkspace
-    let kind: MobileWorkspace.Sheet
-    /// The plugin's list as it was asked for (it stays while the sheet
-    /// goes, after the answer).
-    @State private var pick: PickRequest?
+    let store: MobileStore
     @State private var query = ""
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(workspace: MobileWorkspace, kind: MobileWorkspace.Sheet) {
-        self.workspace = workspace
-        self.kind = kind
-        _pick = State(initialValue: kind == .pick ? workspace.picking : nil)
-    }
+    var kind: SwitcherKind { store.snapshot.switcher?.kind ?? .notes }
 
     var body: some View {
+        let s = store.snapshot.switcher
+        let rows = store.switcherRows
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
-                    switch kind {
-                    case .quickOpen:
-                        let notes = workspace.searchNotes(query)
-                        ForEach(notes, id: \.url) { note in
-                            Button {
-                                workspace.sheet = nil
-                                workspace.open(note.url)
-                            } label: {
-                                NoteRow(note: note)
-                            }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                        Button { choose(i) } label: {
+                            SwitcherRowView(row: row, kind: kind, selected: s?.selected == UInt32(i))
                         }
-                        if notes.isEmpty { Text(query.isEmpty ? "No Notes" : "No Matches").foregroundStyle(.secondary) }
-                    case .palette, .customizeBar, .settings:
-                        let commands = workspace.rankedCommands(query)
-                        ForEach(commands) { c in
-                            Button { workspace.run(c) } label: { CommandRow(command: c) }
-                        }
-                        if commands.isEmpty { Text("No Matches").foregroundStyle(.secondary) }
-                    case .pick:
-                        let rows = pickRows()
-                        ForEach(rows, id: \.offset) { row in
-                            Button { choose(row.offset) } label: {
-                                PickRow(item: row.element, selected: row.offset == pick?.selected)
-                            }
-                            .id(row.offset)
-                        }
-                        if rows.isEmpty { Text("No Matches").foregroundStyle(.secondary) }
+                        .listRowBackground(s?.selected == UInt32(i) ? Color.accentColor.opacity(0.15) : nil)
+                        .id(i)
+                    }
+                    if rows.isEmpty {
+                        Text(s?.empty ?? (query.isEmpty ? "" : "No Matches")).foregroundStyle(.secondary)
                     }
                 }
-                .onAppear {
-                    guard let pick else { return }
-                    workspace.picking?.shown = true
-                    proxy.scrollTo(pick.selected, anchor: .center)
+                .onChange(of: s?.selected) {
+                    if let i = s?.selected { proxy.scrollTo(Int(i)) }
                 }
             }
             .listStyle(.plain)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: s?.placeholder ?? "")
             .searchFocused($focused)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-            .onSubmit(of: .search) { runFirst() }
+            .onChange(of: query) { store.send(.switcher(input: .query(query: query))) }
+            .onSubmit(of: .search) { confirm() }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -77,6 +53,7 @@ struct SwitcherSheet: View {
                 }
             }
             .task {
+                query = s?.query ?? ""
                 // (Asked for at once, the focus is lost while the sheet comes up.)
                 try? await Task.sleep(for: .milliseconds(150))
                 focused = true
@@ -84,99 +61,59 @@ struct SwitcherSheet: View {
         }
     }
 
-    func runFirst() {
-        switch kind {
-        case .quickOpen:
-            guard let note = workspace.searchNotes(query, limit: 1).first else { return }
-            workspace.sheet = nil
-            workspace.open(note.url)
-        case .palette, .customizeBar, .settings:
-            if let c = workspace.rankedCommands(query).first { workspace.run(c) }
-        case .pick:
-            if let first = pickRows().first { choose(first.offset) }
-        }
-    }
-
     var title: String {
         switch kind {
-        case .palette, .customizeBar, .settings: "Commands"
-        case .quickOpen: "Open Note"
-        case .pick: ""
+        case .notes: "Open Note"
+        case .commands: "Commands"
+        case .days: "Daily Note"
         }
     }
 
-    var prompt: String {
-        switch kind {
-        case .palette, .customizeBar, .settings: "Commands"
-        case .quickOpen: "Notes"
-        case .pick: pick?.placeholder ?? ""
-        }
+    /// Notes and days show another note: the editor's text goes first.
+    func prepare() {
+        store.flush()
+        store.expectNote()
     }
 
-    /// The plugin's rows in its order, or the matches best first.
-    func pickRows() -> [EnumeratedSequence<[PluginPickItem]>.Element] {
-        let rows = Array((pick?.items ?? []).enumerated())
-        guard !query.isEmpty else { return rows }
-        return rows.compactMap { row in fuzzyScore(query, row.element.title).map { (row, $0) } }
-            .enumerated()
-            .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
-            .map(\.element.0)
+    func choose(_ i: Int) {
+        prepare()
+        store.send(.switcher(input: .choose(index: UInt32(i), newWindow: false)))
     }
 
-    func choose(_ index: Int) {
-        workspace.answerPick(index)
-        workspace.sheet = nil
+    func confirm() {
+        prepare()
+        store.send(.switcher(input: .confirm(newWindow: false)))
     }
 }
 
-/// A row of a plugin's list: its title, its detail quietly on the right,
-/// a checkmark on the one it pointed at.
-struct PickRow: View {
-    let item: PluginPickItem
+/// A row: the title, its folder or category quietly after it, a command's
+/// shortcut at the end; the core's choice marked.
+struct SwitcherRowView: View {
+    let row: SwitcherRow
+    let kind: SwitcherKind
     let selected: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(item.title).foregroundStyle(Color.primary)
-            Spacer(minLength: 8)
-            if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
-            if selected { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            if kind == .notes {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).foregroundStyle(.primary)
+                    if let folder = row.detail { Text(folder).font(.footnote).foregroundStyle(.secondary) }
+                }
+            } else {
+                Text(row.title).foregroundStyle(.primary)
+                if let sub = row.subtitle { Text(sub).foregroundStyle(.secondary) }
+                Spacer(minLength: 8)
+                // (Text presentation: a bare ↩ is drawn as an emoji.)
+                if let detail = row.detail {
+                    Text(detail.replacingOccurrences(of: "↩", with: "↩\u{FE0E}")).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            if kind == .notes { Spacer(minLength: 0) }
         }
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// A note in a search: its name, and its folder under it.
-struct NoteRow: View {
-    let note: NoteEntry
-
-    var body: some View {
-        let folder = (note.rel as NSString).deletingLastPathComponent
-        VStack(alignment: .leading, spacing: 2) {
-            Text(note.stem).foregroundStyle(.primary)
-            if !folder.isEmpty { Text(folder).font(.footnote).foregroundStyle(.secondary) }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A command: its name, its group quietly after it, its shortcut at the end.
-struct CommandRow: View {
-    let command: MobileWorkspace.PaletteCommand
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(command.name).foregroundStyle(.primary)
-            Text(command.category).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            // (Text presentation: a bare ↩ is drawn as an emoji.)
-            if let key = command.shortcut {
-                Text(key.replacingOccurrences(of: "↩", with: "↩\u{FE0E}")).foregroundStyle(.secondary).monospacedDigit()
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(command.name), \(command.category)")
     }
 }
 #endif

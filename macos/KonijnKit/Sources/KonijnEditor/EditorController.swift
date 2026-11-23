@@ -74,8 +74,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         get { session.resolver }
         set { session.resolver = newValue }
     }
-    public var index: VaultIndex? { resolver as? VaultIndex }
-    /// Notes for `[[query`, best first (the host's index); else `index`'s.
+    /// Notes for `[[query`, best first (the host's index: the core's).
     public var completeLinks: ((String) -> [String])?
     public var settings = Settings() {
         didSet { applySettings(old: oldValue) }
@@ -147,7 +146,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         tv.typingAttributes = baseTypingAttributes
         tv.linkCompletion.provider = { [weak self] q in
             guard let self else { return [] }
-            return self.completeLinks?(q) ?? self.index?.complete(q, limit: 8) ?? []
+            return self.completeLinks?(q) ?? []
         }
 
         if embedded {

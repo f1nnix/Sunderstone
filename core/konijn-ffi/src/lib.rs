@@ -15,6 +15,11 @@
 //! Fetches read the view the last snapshot was built from, so they always
 //! agree with the snapshot the shell holds.
 //!
+//! A shell may bring its own file system and vault watcher ([`files`]:
+//! iOS, where vaults are security-scoped, coordinated folders), and say
+//! what it can't do (`StartOptions.agents`, `missing_commands`,
+//! `restore_vault`); the Mac's are the defaults.
+//!
 //! Besides the core, synchronous helpers the editors call on every
 //! keystroke: [`packed`] (the Markdown model), [`editor`] (code
 //! highlighting, TeX), [`keys`] (shortcut spelling), and the link queries
@@ -26,6 +31,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod editor;
+pub mod files;
 pub mod host;
 pub mod input;
 pub mod keys;
@@ -42,6 +48,7 @@ use konijn_app::ViewModel;
 use konijn_runtime::{BridgeConfig, Config, Runtime, Ui};
 use parking_lot::Mutex;
 
+use crate::files::{FileSystem, FolderWatcher, ForeignFiles, ForeignWatcher};
 use crate::host::{Host, HostUi, Notifier};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
@@ -63,7 +70,7 @@ pub enum SupportLocation {
     At { path: String },
 }
 
-#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+#[derive(uniffi::Record, Clone)]
 pub struct StartOptions {
     pub support: SupportLocation,
     /// A vault to open instead of the settings' one (the command line,
@@ -86,6 +93,74 @@ pub struct StartOptions {
     /// once (as before the bridge).
     #[uniffi(default = false)]
     pub approvals: bool,
+    /// Carries out the core's file operations (`None`: the local disk, as
+    /// on the Mac). iOS: coordinated reads and writes in security-scoped
+    /// folders, downloads of what is only in the cloud, the vault's
+    /// `.trash` ([`files`]).
+    #[uniffi(default = None)]
+    pub file_system: Option<Arc<dyn FileSystem>>,
+    /// Watches the vault (`None`: the runtime's own watcher, FSEvents on
+    /// the Mac). iOS: a file presenter ([`files::FolderWatcher`]).
+    #[uniffi(default = None)]
+    pub watcher: Option<Arc<dyn FolderWatcher>>,
+    /// Agent runs can start here (child processes). iOS: false — Ask
+    /// Agent… and the skills aren't offered, and a `konijn://agent` link
+    /// says agents run on the Mac.
+    #[uniffi(default = true)]
+    pub agents: bool,
+    /// Commands the shell has no way to carry out (the Mac's window and
+    /// app actions on iOS): never enabled, so neither in the palette nor
+    /// run. By id; an id ending in `.` stands for every id it starts.
+    #[uniffi(default = [])]
+    pub missing_commands: Vec<String>,
+    /// Open the settings' vault at launch (the Mac). A shell that opens
+    /// vaults itself (iOS: security-scoped folders only it can reach) says
+    /// false, and sends `Input::OpenVault`.
+    #[uniffi(default = true)]
+    pub restore_vault: bool,
+}
+
+impl Default for StartOptions {
+    fn default() -> StartOptions {
+        StartOptions {
+            support: SupportLocation::Standard,
+            vault: None,
+            note: None,
+            bridge: true,
+            helper: None,
+            approvals: false,
+            file_system: None,
+            watcher: None,
+            agents: true,
+            missing_commands: Vec::new(),
+            restore_vault: true,
+        }
+    }
+}
+
+impl std::fmt::Debug for StartOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartOptions")
+            .field("support", &self.support)
+            .field("vault", &self.vault)
+            .field("note", &self.note)
+            .field("bridge", &self.bridge)
+            .field("helper", &self.helper)
+            .field("approvals", &self.approvals)
+            .field("file_system", &self.file_system.is_some())
+            .field("watcher", &self.watcher.is_some())
+            .field("agents", &self.agents)
+            .field("missing_commands", &self.missing_commands)
+            .field("restore_vault", &self.restore_vault)
+            .finish()
+    }
+}
+
+impl StartOptions {
+    /// What the shell can do, for the core.
+    fn shell_info(&self) -> konijn_app::ShellInfo {
+        konijn_app::ShellInfo { agents: self.agents, missing: self.missing_commands.clone(), restore_vault: self.restore_vault }
+    }
 }
 
 /// The running core and its runtime.
@@ -123,11 +198,17 @@ impl Core {
     }
 
     fn config(options: &StartOptions) -> Config {
-        let config = match &options.support {
+        let mut config = match &options.support {
             SupportLocation::Standard => Config::standard(),
             SupportLocation::Ephemeral => Config::ephemeral(),
             SupportLocation::At { path } => Config::at(PathBuf::from(path)),
         };
+        if let Some(files) = &options.file_system {
+            config = config.with_file_system(Arc::new(ForeignFiles(files.clone())));
+        }
+        if let Some(watcher) = &options.watcher {
+            config = config.with_watcher(Arc::new(ForeignWatcher(watcher.clone())));
+        }
         if !(options.bridge && cfg!(target_os = "macos")) {
             return config;
         }
@@ -152,6 +233,11 @@ impl Core {
         let notifier: Arc<Mutex<Option<Arc<dyn Notifier>>>> = Arc::default();
         let ui: Arc<dyn Ui> = Arc::new(HostUi { host, pending: pending.clone(), notifier: notifier.clone() });
         let runtime = Runtime::start(Core::config(&options), ui);
+        let shell = options.shell_info();
+        if shell != konijn_app::ShellInfo::default() {
+            // Right after `Start`, before the settings are read.
+            runtime.dispatch(konijn_app::Event::Configure(shell));
+        }
         if let Some(path) = options.vault {
             runtime.dispatch(konijn_app::Event::OpenVault { path, note: options.note });
         }

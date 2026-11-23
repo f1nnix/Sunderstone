@@ -170,7 +170,7 @@ pub fn refresh(model: &mut Model) {
                 /// Ranked by its own name, shown as "Skill: <name>".
                 Skill { id: String, name: String, title: String, folder: String },
             }
-            let skills = match model.vault.as_ref() {
+            let skills = match model.vault.as_ref().filter(|_| model.shell.agents) {
                 Some(v) => agents::context(&v.index, &model.agents.skills, &agents::folder_of(model, s.window)).skills,
                 None => Vec::new(),
             };

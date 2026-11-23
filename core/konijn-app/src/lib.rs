@@ -68,7 +68,7 @@ pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::daily::{CaptureAction, CaptureResult, CaptureTarget};
 pub use crate::files::FileInput;
 pub use crate::ids::*;
-pub use crate::model::Model;
+pub use crate::model::{Model, ShellInfo};
 pub use crate::notes::{BannerAction, EditorInput};
 pub use crate::panes::PaneInput;
 pub use crate::settings::SettingsEdit;
@@ -108,6 +108,9 @@ pub enum Event {
     /// The app is about to quit: write what is pending, then
     /// `PlatformOp::Quit`. Twice is harmless.
     Quitting,
+    /// What the shell can do, when it isn't the Mac's (iOS): sent once,
+    /// right after `Start` ([`ShellInfo`]).
+    Configure(ShellInfo),
     /// Open the vault at `path` (and `note`), e.g. from the command line
     /// (before `Start`'s settings arrive, it replaces the settings' vault)
     /// or File ▸ Open Folder….

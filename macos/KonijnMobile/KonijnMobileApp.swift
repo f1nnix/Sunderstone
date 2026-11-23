@@ -6,21 +6,21 @@ import KonijnMobileUI
 
 @main
 struct KonijnMobileApp: App {
-    @State private var workspace: MobileWorkspace
+    @State private var store: MobileStore
 
     init() {
-        let workspace = MobileWorkspace()
+        let store = MobileStore()
         // Before any intent arrives: Shortcuts may launch the app for one.
-        workspace.installIntentHost()
-        _workspace = State(initialValue: workspace)
+        store.installIntentHost()
+        _store = State(initialValue: store)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(workspace: workspace)
-                // konijn://plugin/… links (Config/KonijnMobile-Info.plist).
-                .onOpenURL { workspace.openURL($0) }
+            RootView(store: store)
+                // konijn:// links (Config/KonijnMobile-Info.plist).
+                .onOpenURL { store.openURL($0) }
         }
-        .commands { KonijnCommands(workspace: workspace) }
+        .commands { KonijnCommands(store: store) }
     }
 }

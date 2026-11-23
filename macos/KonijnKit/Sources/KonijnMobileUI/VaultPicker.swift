@@ -85,6 +85,14 @@ struct VaultPicker: View {
                 }
             }
             .refreshable { await model.lookInICloud() }
+            .toolbar {
+                // Open Another Vault… with a vault open: back to it.
+                if model.folder != nil, !model.opening {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", systemImage: "xmark") { model.stopChoosing() }
+                    }
+                }
+            }
             .task { await model.lookInICloud() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 if case let .success(url) = result { Task { await model.pick(url) } }
@@ -236,6 +244,7 @@ struct NewVaultSheet: View {
     }
 }
 
+@MainActor
 extension VaultFolders {
     /// "iPhone" or "iPad".
     static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }

@@ -5,9 +5,10 @@
 // binary, and the release build strips them: Shortcuts didn't list Konijn.)
 //
 // Here: Open Daily Note, Run Command (any command the palette has), Get
-// Current Vault, and the App Shortcuts. On the Mac also (the core does
-// them): CaptureIntents.swift (New Block, Add to Today, Save to Day Folder,
-// Add Voice Note, Resume Last Block) and AgentIntents.swift (Ask Agent).
+// Current Vault, and the App Shortcuts. Also, the core's: CaptureIntents.swift
+// (New Block, Add to Today, Save to Day Folder, Resume Last Block, and the
+// Mac's Add Voice Note) and, on the Mac, AgentIntents.swift (Ask Agent:
+// agents don't run on the phone).
 //
 // The intents run in the app's process and act through `KonijnIntents.host`
 // (KonijnKit), which the app sets at launch.
@@ -18,8 +19,7 @@ import KonijnIntents
 
 // MARK: - Open Daily Note
 
-#if os(macOS)
-// Daily notes are built into the Mac app's core: any day's note.
+// Daily notes are built into the core: any day's note.
 struct OpenDailyNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Daily Note"
     static let description = IntentDescription("Opens a day’s note in Konijn, today’s unless you pick a day, made from the template if it doesn’t exist yet.")
@@ -42,22 +42,6 @@ struct OpenDailyNoteIntent: AppIntent {
         return .result()
     }
 }
-#else
-struct OpenDailyNoteIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open Today’s Note"
-    static let description = IntentDescription("Opens today’s daily note in Konijn, made from the template if it doesn’t exist yet.")
-    static let supportedModes: IntentModes = .foreground(.immediate)
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        let id = "daily-notes.today"
-        let host = try await KonijnIntents.readyHost(command: id, "OpenDailyNote")
-        guard host.run(command: id) else { throw KonijnIntentError("Turn on the Daily Notes plugin in Konijn.") }
-        KonijnIntents.note("OpenDailyNote perform: done")
-        return .result()
-    }
-}
-#endif
 
 /// `YYYY-MM-DD` of `date` in the user's time zone.
 func dayString(_ date: Date) -> String {
@@ -146,7 +130,6 @@ struct GetVaultIntent: AppIntent {
 
 /// Actions in Spotlight, Shortcuts and Siri without setting anything up.
 struct KonijnAppShortcuts: AppShortcutsProvider {
-    #if os(macOS)
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: OpenDailyNoteIntent(),
@@ -168,6 +151,7 @@ struct KonijnAppShortcuts: AppShortcutsProvider {
             phrases: ["Add to today in \(.applicationName)", "Note something in \(.applicationName)"],
             shortTitle: "Add to Today",
             systemImageName: "text.badge.plus")
+        #if os(macOS)
         AppShortcut(
             intent: AddVoiceNoteIntent(),
             phrases: ["Add a voice note to \(.applicationName)"],
@@ -178,24 +162,11 @@ struct KonijnAppShortcuts: AppShortcutsProvider {
             phrases: ["Ask the \(.applicationName) agent", "Ask an agent in \(.applicationName)"],
             shortTitle: "Ask Agent",
             systemImageName: "sparkles")
+        #endif
         AppShortcut(
             intent: RunCommandIntent(),
             phrases: ["Run a \(.applicationName) command"],
             shortTitle: "Run Command",
             systemImageName: "command")
     }
-    #else
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: OpenDailyNoteIntent(),
-            phrases: ["Open today’s note in \(.applicationName)", "Today in \(.applicationName)"],
-            shortTitle: "Today’s Note",
-            systemImageName: "calendar")
-        AppShortcut(
-            intent: RunCommandIntent(),
-            phrases: ["Run a \(.applicationName) command"],
-            shortTitle: "Run Command",
-            systemImageName: "command")
-    }
-    #endif
 }

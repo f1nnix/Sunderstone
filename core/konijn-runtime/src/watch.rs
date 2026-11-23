@@ -3,6 +3,13 @@
 //! `konijn-watch` thread that gathers what arrives in a quarter of a second
 //! into one [`WatchEvent`] and hands it to the runtime thread.
 //!
+//! A shell can watch instead ([`Watcher`], `Config::watcher`): iOS has no
+//! FSEvents, and its file presenter hears iCloud Drive's and File
+//! Providers' coordinated writes, which a kernel watcher may not. It tells
+//! a [`WatchSink`] what changed; the sink applies the rules below (hidden
+//! paths dropped, too many paths a resync) and hands the event to the
+//! runtime thread, tagged so a watch that was replaced is not heard.
+//!
 //! The watcher only says *that* something changed and roughly what; the
 //! core then looks at the disk itself (rescans, compares stamps), so
 //! coalesced, reordered or dropped events cannot leave it out of date.
@@ -35,6 +42,58 @@ pub const DEBOUNCE: Duration = Duration::from_millis(250);
 /// A batch naming more paths than this is reported as `Resync` (a checkout,
 /// an unpacked archive): checking everything is cheaper than the list.
 pub const MAX_PATHS: usize = 1000;
+
+/// Watches vault folders for the runtime, in place of `notify`
+/// (`Config::watcher`; iOS: a file presenter in the shell).
+pub trait Watcher: Send + Sync + 'static {
+    /// Start watching `root` (absolute, as the core named it), telling
+    /// `sink` what changes under it until the returned value is dropped
+    /// (the core stopped the watch, or started another). An error ends the
+    /// core's stream: it then rescans on its poll instead. Called on the
+    /// runtime thread: return at once.
+    fn watch(&self, root: &str, sink: WatchSink) -> Result<Box<dyn Send>, String>;
+}
+
+/// Where a shell's watcher reports changes ([`Watcher`]). Cheap to clone;
+/// any thread. What it hears after its watch ended is dropped.
+#[derive(Clone)]
+pub struct WatchSink {
+    paths: Arc<Paths>,
+    deliver: Arc<dyn Fn(WatchEvent) + Send + Sync>,
+}
+
+impl WatchSink {
+    pub(crate) fn new(root: &str, deliver: impl Fn(WatchEvent) + Send + Sync + 'static) -> WatchSink {
+        let given = PathBuf::from(root);
+        let real = std::fs::canonicalize(&given).unwrap_or_else(|_| given.clone());
+        WatchSink { paths: Arc::new(Paths { given, real }), deliver: Arc::new(deliver) }
+    }
+
+    /// Files or folders changed: absolute paths under the root (the
+    /// root's own, or its real path's). `structure`: something may have
+    /// been created, removed, renamed or moved. Hidden paths are dropped
+    /// (but panes and skills), as the `notify` watcher drops them; a batch
+    /// of only those is no news.
+    pub fn changed(&self, structure: bool, paths: &[String]) {
+        let kind = if structure { Kind::Structure } else { Kind::Content };
+        let mut batch = Batch::default();
+        if paths.is_empty() {
+            batch.mark(kind);
+        }
+        for path in paths {
+            batch.add_path(&self.paths, Path::new(path), kind);
+        }
+        if let Some(event) = batch.finish() {
+            (self.deliver)(event);
+        }
+    }
+
+    /// The watcher lost track (its folder moved, it was suspended): the
+    /// core checks everything.
+    pub fn resync(&self) {
+        (self.deliver)(WatchEvent::Resync);
+    }
+}
 
 /// A running watch. Dropping it stops it; a batch being gathered is thrown
 /// away.
@@ -227,30 +286,43 @@ impl Batch {
             }
             Kind::Content | Kind::Structure => {}
         }
-        let mut shown = Vec::new();
+        if event.paths.is_empty() {
+            self.mark(kind);
+            return true;
+        }
+        let mut any = false;
         for path in &event.paths {
-            let Some(rel) = paths.relative(path) else {
-                shown.push(path.clone());
-                continue;
-            };
-            if rel.as_os_str().is_empty() {
+            any |= self.add_path(paths, path, kind);
+        }
+        any
+    }
+
+    /// Something changed, no path said.
+    fn mark(&mut self, kind: Kind) {
+        self.any = true;
+        self.structure |= kind == Kind::Structure;
+    }
+
+    /// One changed path; `true` if it matters (not hidden, or the vault
+    /// folder itself gone).
+    fn add_path(&mut self, paths: &Paths, path: &Path, kind: Kind) -> bool {
+        let shown = match paths.relative(path) {
+            None => path.to_path_buf(),
+            Some(rel) if rel.as_os_str().is_empty() => {
                 // The vault folder itself was removed or renamed.
                 if kind == Kind::Structure && !paths.given.is_dir() {
                     self.resync = true;
                     return true;
                 }
-                continue;
+                return false;
             }
-            if !is_hidden_rel(rel) {
-                shown.push(paths.given.join(rel));
-            }
+            Some(rel) if is_hidden_rel(rel) => return false,
+            Some(rel) => paths.given.join(rel),
+        };
+        self.mark(kind);
+        if let Ok(p) = shown.into_os_string().into_string() {
+            self.paths.insert(p);
         }
-        if shown.is_empty() && !event.paths.is_empty() {
-            return false;
-        }
-        self.any = true;
-        self.structure |= kind == Kind::Structure;
-        self.paths.extend(shown.into_iter().filter_map(|p| p.into_os_string().into_string().ok()));
         true
     }
 
