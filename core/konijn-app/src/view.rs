@@ -1,10 +1,336 @@
-//! What the shells draw.
+//! What the shells draw: display-ready, platform-neutral. Built after every
+//! update; the big parts (windows, the tree, rows, commands, notes' text)
+//! are `Arc`s that keep their identity while unchanged, so the FFI can
+//! version by pointer and a shell only redraws what changed.
+//!
+//! Windows map to native windows (on the Mac: tabs of one window group, in
+//! `windows` order); a window id that appears is a window to make, one that
+//! disappears is one to close, `active_window` is the key one.
 
-use crate::Model;
+use std::sync::Arc;
+
+use crate::commands::{self, CommandSpec, MenuPlace, Owner};
+use crate::ids::{NoteId, WindowId};
+use crate::keys::{self, KeyTable};
+use crate::merge::TextEdit;
+use crate::model::Model;
+use crate::notes::{BannerAction, BannerSymbol, ContentKind, Note};
+use crate::notices::Notice;
+use crate::paths::{self, file_name, parent};
+use crate::settings::Settings;
+use crate::sidebar::{self, SidebarRow};
+use crate::switcher::{SwitcherKind, SwitcherRow};
+use crate::vault::Node;
+use crate::windows;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ViewModel {}
+pub struct ViewModel {
+    /// Settings, state and shortcuts are read (before: draw nothing yet).
+    pub ready: bool,
+    pub vault: Option<VaultView>,
+    pub windows: Arc<Vec<WindowView>>,
+    pub active_window: Option<WindowId>,
+    pub sidebar: SidebarView,
+    pub switcher: Option<SwitcherView>,
+    pub notices: Arc<Vec<Notice>>,
+    /// Every command, for menus and the Keyboard page.
+    pub commands: Arc<Vec<CommandView>>,
+    /// Resolved shortcuts, for dispatching key presses.
+    pub keys: Arc<KeyTable>,
+    pub settings: Arc<Settings>,
+    /// One of the shell's own commands to run now: (id, request number).
+    pub run_request: Option<(String, u64)>,
+    /// Saving before the app ends.
+    pub quitting: bool,
+}
 
-pub fn view(_model: &Model) -> ViewModel {
-    ViewModel {}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultView {
+    pub root: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowView {
+    pub id: WindowId,
+    /// The note's name, else the vault's, else "Konijn" (a tab's label).
+    pub title: String,
+    pub note: Option<NoteView>,
+    /// A note is being read to show here.
+    pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub reading: bool,
+    /// Start editing the note's name when this grows.
+    pub rename_requests: u64,
+    /// Put the keyboard in the editor when this grows.
+    pub focus_requests: u64,
+}
+
+/// The note a window shows. When `id` differs from what the editor shows,
+/// it loads `text`; when only `version` grew: `Load` replaces the text,
+/// `Edit` applies `edits` (if the editor hasn't changed since it last sent
+/// or applied; otherwise it sends its text with the version it has).
+#[derive(Clone, Debug)]
+pub struct NoteView {
+    pub id: NoteId,
+    /// Vault-relative, with extension.
+    pub path: String,
+    pub abs_path: String,
+    /// The name without `.md`.
+    pub title: String,
+    /// The folder it is in (vault-relative, `""` at the top).
+    pub folder: String,
+    pub version: u64,
+    pub kind: ContentKind,
+    pub text: Arc<String>,
+    pub edits: Arc<Vec<TextEdit>>,
+    /// For `Load`: the caret's UTF-16 offset, if asked.
+    pub caret: Option<u32>,
+    pub banner: Option<BannerView>,
+    /// Not UTF-8: shown, not editable.
+    pub read_only: bool,
+    /// The core has text the file hasn't yet.
+    pub unsaved: bool,
+}
+
+impl PartialEq for NoteView {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+            && self.path == o.path
+            && self.version == o.version
+            && self.kind == o.kind
+            && Arc::ptr_eq(&self.text, &o.text)
+            && Arc::ptr_eq(&self.edits, &o.edits)
+            && self.caret == o.caret
+            && self.banner == o.banner
+            && self.read_only == o.read_only
+            && self.unsaved == o.unsaved
+            && self.abs_path == o.abs_path
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BannerView {
+    pub message: String,
+    pub symbol: BannerSymbol,
+    /// Buttons, in order, with their labels.
+    pub actions: Vec<(BannerAction, &'static str)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SidebarView {
+    pub visible: bool,
+    pub width: f64,
+    /// The whole tree (an outline view's data).
+    pub tree: Arc<Vec<Node>>,
+    /// The rows the tree shows now, flattened with depths (a list's data).
+    pub rows: Arc<Vec<SidebarRow>>,
+    /// Scroll this row into view when the number grows.
+    pub reveal: Option<(String, u64)>,
+    pub focus_requests: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwitcherView {
+    pub kind: SwitcherKind,
+    pub placeholder: &'static str,
+    pub query: String,
+    pub rows: Arc<Vec<SwitcherRow>>,
+    pub selected: Option<usize>,
+    /// Instead of rows ("No Notes").
+    pub empty: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandView {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// What its menu item says now ("Hide Sidebar").
+    pub title: &'static str,
+    pub category: &'static str,
+    pub menu: Option<MenuPlace>,
+    pub owner: Owner,
+    pub palette: bool,
+    pub context: Option<&'static str>,
+    /// Active shortcuts, canonical; the first is the menu's key equivalent.
+    pub keys: Vec<String>,
+    /// The first one as menus show it (`⇧⌘D`).
+    pub shortcut: Option<String>,
+    pub enabled: bool,
+    pub checked: bool,
+    /// The user changed its shortcuts.
+    pub customized: bool,
+}
+
+/// The view's parts kept between renders.
+#[derive(Debug, Default)]
+pub struct Derived {
+    windows: Arc<Vec<WindowView>>,
+    rows: Arc<Vec<SidebarRow>>,
+    rows_key: (usize, u64),
+    commands: Arc<Vec<CommandView>>,
+    commands_key: Option<CommandsKey>,
+    notices: Arc<Vec<Notice>>,
+}
+
+/// Everything commands' state depends on.
+#[derive(Clone, Debug, PartialEq)]
+struct CommandsKey {
+    keys: u64,
+    focus: commands::Focus,
+    active: Option<WindowId>,
+    windows: usize,
+    note: bool,
+    vault: bool,
+    back: bool,
+    forward: bool,
+    reading: bool,
+    sidebar: bool,
+}
+
+fn keep<T: PartialEq>(slot: &mut Arc<T>, next: T) {
+    if **slot != next {
+        *slot = Arc::new(next);
+    }
+}
+
+/// Brings the kept parts up to date (end of every update).
+pub fn refresh(model: &mut Model) {
+    let windows = window_views(model);
+    keep(&mut model.derived.windows, windows);
+
+    let tree_ptr = model.vault.as_ref().map(|v| Arc::as_ptr(&v.tree) as usize).unwrap_or(0);
+    let rows_key = (tree_ptr, model.sidebar.version);
+    if model.derived.rows_key != rows_key {
+        model.derived.rows_key = rows_key;
+        let rows = sidebar::rows(model);
+        keep(&mut model.derived.rows, rows);
+    }
+
+    let w = model.active;
+    let key = CommandsKey {
+        keys: model.keys.version,
+        focus: model.focus,
+        active: w,
+        windows: model.windows.len(),
+        note: windows::active_note(model).is_some(),
+        vault: model.vault.is_some(),
+        back: w.is_some_and(|w| windows::can_step(model, w, -1)),
+        forward: w.is_some_and(|w| windows::can_step(model, w, 1)),
+        reading: commands::checked(model, "view.reading"),
+        sidebar: model.state.sidebar_visible,
+    };
+    if model.derived.commands_key.as_ref() != Some(&key) {
+        model.derived.commands_key = Some(key);
+        let list = command_views(model);
+        keep(&mut model.derived.commands, list);
+    }
+
+    let notices = model.notices.clone();
+    keep(&mut model.derived.notices, notices);
+}
+
+fn window_views(model: &Model) -> Vec<WindowView> {
+    let fallback = model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| "Konijn".into());
+    model
+        .windows
+        .iter()
+        .map(|w| {
+            let note = w.note.and_then(|n| crate::notes::find(model, n)).map(note_view);
+            WindowView {
+                id: w.id,
+                title: note.as_ref().map(|n| n.title.clone()).unwrap_or_else(|| fallback.clone()),
+                note,
+                loading: w.pending.is_some(),
+                can_go_back: windows::can_step(model, w.id, -1),
+                can_go_forward: windows::can_step(model, w.id, 1),
+                reading: w.reading,
+                rename_requests: w.rename_requests,
+                focus_requests: w.focus_requests,
+            }
+        })
+        .collect()
+}
+
+fn note_view(n: &Note) -> NoteView {
+    NoteView {
+        id: n.id,
+        path: n.path.clone(),
+        abs_path: n.abs(),
+        title: paths::display_name(&n.path, false).to_string(),
+        folder: parent(&n.path).to_string(),
+        version: n.content.version,
+        kind: n.content.kind,
+        text: n.text.clone(),
+        edits: n.content.edits.clone(),
+        caret: n.content.caret,
+        banner: n.issue.as_ref().map(|i| BannerView {
+            message: i.message(),
+            symbol: i.symbol(),
+            actions: i.actions().iter().map(|a| (*a, a.label())).collect(),
+        }),
+        read_only: n.read_only,
+        unsaved: n.dirty(),
+    }
+}
+
+fn command_views(model: &Model) -> Vec<CommandView> {
+    commands::COMMANDS
+        .iter()
+        .map(|c: &CommandSpec| {
+            let keys: Vec<String> = model.keys.hotkeys(c.id).into_iter().map(str::to_string).collect();
+            CommandView {
+                id: c.id,
+                name: c.name,
+                title: commands::menu_title(model, c),
+                category: c.category,
+                menu: c.menu,
+                owner: c.owner,
+                palette: c.palette,
+                context: c.context,
+                shortcut: keys.first().map(|k| keys::display(k)),
+                keys,
+                enabled: commands::enabled(model, c, model.focus),
+                checked: commands::checked(model, c.id),
+                customized: model.keys.is_customized(c.id),
+            }
+        })
+        .collect()
+}
+
+pub fn view(model: &Model) -> ViewModel {
+    ViewModel {
+        ready: model.ready,
+        vault: model.vault.as_ref().map(|v| VaultView { root: v.root.clone(), name: v.name.clone() }),
+        windows: model.derived.windows.clone(),
+        active_window: model.active,
+        sidebar: SidebarView {
+            visible: model.state.sidebar_visible,
+            width: model.state.sidebar_width,
+            tree: model.vault.as_ref().map(|v| v.tree.clone()).unwrap_or_default(),
+            rows: model.derived.rows.clone(),
+            reveal: model.sidebar.reveal.clone(),
+            focus_requests: model.sidebar.focus_requests,
+        },
+        switcher: model.switcher.as_ref().map(|s| SwitcherView {
+            kind: s.kind,
+            placeholder: s.kind.placeholder(),
+            query: s.query.clone(),
+            rows: s.rows.clone(),
+            selected: (!s.rows.is_empty()).then_some(s.selected),
+            empty: s.empty,
+        }),
+        notices: model.derived.notices.clone(),
+        commands: model.derived.commands.clone(),
+        keys: model.keys.clone(),
+        settings: model.settings.clone(),
+        run_request: model.run_request.clone(),
+        quitting: model.quitting,
+    }
+}
+
+/// The note's file name (tests and shells).
+pub fn note_file_name(view: &NoteView) -> &str {
+    file_name(&view.path)
 }

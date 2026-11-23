@@ -306,7 +306,7 @@ fn write(path: String, text: &str) -> FsOp {
     }
 }
 
-// ----- the skeleton core ----------------------------------------------------------------------------------
+// ----- the Konijn core -------------------------------------------------------------------------------------
 
 #[test]
 fn the_konijn_core_starts_renders_and_stops() {
@@ -317,7 +317,10 @@ fn the_konijn_core_starts_renders_and_stops() {
     let rt = Runtime::start(config, ui.clone());
     assert!(rt.settle(WAIT));
     assert!(ui.renders.load(Ordering::SeqCst) >= 1, "Start renders");
-    assert_eq!(rt.view(), konijn_app::ViewModel::default());
+    // A fresh support folder: the settings are read (none yet), no vault.
+    let view = rt.view();
+    assert!(view.ready, "settings, state and keys are loaded");
+    assert!(view.vault.is_none());
     rt.dispatch(konijn_app::Event::Quitting);
     assert!(rt.settle(WAIT));
     rt.shutdown();

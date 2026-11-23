@@ -1,0 +1,602 @@
+//! Windows: native windows (tabs of one window group on the Mac), each
+//! showing at most one note and keeping its own Back and Forward (Swift
+//! `MainWindowController+Tabs`, `NoteHistory`; spec-app.md §2.1.1, §2.5).
+//!
+//! * A note is open in one window at most: opening it again brings its
+//!   window forward.
+//! * Opening a note puts it in the active window; "in a new window" (⌘ on
+//!   the Mac) and New Tab make a window right after the active one.
+//! * Closing a window brings the one to its right forward (the left one at
+//!   the end); closing the last one quits.
+//! * Windows follow renames and moves of their notes; trashing a note closes
+//!   its windows (one stays).
+//! * The windows' notes are kept per vault in state.json (`open_tabs`).
+
+use crate::ids::{NoteId, WindowId};
+use crate::model::{self, Model, Reply};
+use crate::notes::{self, Note};
+use crate::paths::{self, is_under};
+use crate::{Out, sidebar};
+use crate::capabilities::{FsOp, FsOutput};
+
+/// Back and Forward: the notes opened, in order (vault-relative paths).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct History {
+    paths: Vec<String>,
+    /// -1: none.
+    index: isize,
+}
+
+impl History {
+    pub fn new() -> History {
+        History { paths: Vec::new(), index: -1 }
+    }
+
+    pub fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
+    pub fn current(&self) -> Option<&str> {
+        usize::try_from(self.index).ok().and_then(|i| self.paths.get(i)).map(String::as_str)
+    }
+
+    /// A note was opened (not by Back or Forward): what was ahead is dropped.
+    pub fn record(&mut self, path: &str) {
+        if self.current() == Some(path) {
+            return;
+        }
+        self.paths.truncate((self.index + 1).max(0) as usize);
+        self.paths.push(path.to_string());
+        self.index = self.paths.len() as isize - 1;
+    }
+
+    /// The note `d` steps back (-1) or forward (1) that still exists, which
+    /// becomes the current one; `None` if there is none.
+    pub fn step(&mut self, d: isize, exists: impl Fn(&str) -> bool) -> Option<String> {
+        let mut i = self.index + d;
+        while i >= 0 && (i as usize) < self.paths.len() {
+            if exists(&self.paths[i as usize]) {
+                self.index = i;
+                return Some(self.paths[i as usize].clone());
+            }
+            i += d;
+        }
+        None
+    }
+
+    pub fn can_step(&self, d: isize, exists: impl Fn(&str) -> bool) -> bool {
+        self.clone().step(d, exists).is_some()
+    }
+
+    /// A note or folder moved: entries for it (or under it) follow.
+    pub fn remap(&mut self, from: &str, to: &str) {
+        for p in &mut self.paths {
+            if let Some(moved) = paths::remap(p, from, to) {
+                *p = moved;
+            }
+        }
+    }
+
+    /// A note or folder is gone: its entries go; the last one left is current.
+    pub fn remove(&mut self, path: &str) {
+        self.paths.retain(|p| !is_under(p, path));
+        self.index = self.paths.len() as isize - 1;
+    }
+
+    pub fn clear(&mut self) {
+        *self = History::new();
+    }
+}
+
+#[derive(Debug)]
+pub struct Window {
+    pub id: WindowId,
+    pub note: Option<NoteId>,
+    pub history: History,
+    /// A note being read to show here.
+    pub pending: Option<PendingOpen>,
+    /// Reading view (View ▸ Reading View).
+    pub reading: bool,
+    /// Bumped to ask the shell to start editing the note's name (F2, a new note).
+    pub rename_requests: u64,
+    /// Bumped to ask the shell to put the keyboard in the editor.
+    pub focus_requests: u64,
+}
+
+#[derive(Debug)]
+pub struct PendingOpen {
+    generation: u64,
+    path: String,
+    how: OpenHow,
+}
+
+/// How a note opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenHow {
+    /// Recorded in Back / Forward (not when going back or forward).
+    pub record: bool,
+    /// In a new window right after this one (if this one shows a note).
+    pub new_window: bool,
+    /// Its name goes up for editing once it shows (a new note).
+    pub rename: bool,
+    pub caret: Option<u32>,
+}
+
+impl Default for OpenHow {
+    fn default() -> Self {
+        OpenHow { record: true, new_window: false, rename: false, caret: None }
+    }
+}
+
+impl OpenHow {
+    pub fn new_window(new_window: bool) -> OpenHow {
+        OpenHow { new_window, ..OpenHow::default() }
+    }
+}
+
+/// Input about one window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowInput {
+    /// It became the key window (a click, the native tab bar).
+    Focused,
+    /// The user closed it (its close button, the native tab's ×).
+    Closed,
+    /// Open a note (vault-relative or absolute path).
+    Open { path: String, new_window: bool },
+    /// A wiki link or Markdown link target: a note, an attachment, or a new note.
+    OpenLink { target: String, new_window: bool },
+    Back,
+    Forward,
+    /// The note's name was edited in the window's title.
+    RenameNote(String),
+}
+
+pub fn input(model: &mut Model, id: WindowId, input: WindowInput, out: &mut Out) {
+    if index_of(model, id).is_none() {
+        return;
+    }
+    match input {
+        WindowInput::Focused => activate(model, id, out),
+        WindowInput::Closed => close(model, id, out),
+        WindowInput::Open { path, new_window } => {
+            let Some(path) = model.vault.as_ref().and_then(|v| v.rel(&path)) else { return };
+            open(model, id, &path, OpenHow::new_window(new_window), out);
+        }
+        WindowInput::OpenLink { target, new_window } => crate::files::open_link(model, id, &target, new_window, out),
+        WindowInput::Back => step(model, id, -1, out),
+        WindowInput::Forward => step(model, id, 1, out),
+        WindowInput::RenameNote(name) => {
+            let Some(path) = note_path(model, id) else { return };
+            // An empty name keeps the old one.
+            let name = name.trim();
+            if name.is_empty() || name == paths::display_name(&path, false) {
+                return;
+            }
+            crate::files::rename(model, &path, name, out);
+        }
+    }
+}
+
+// ----- finding ----------------------------------------------------------------
+
+pub fn index_of(model: &Model, id: WindowId) -> Option<usize> {
+    model.windows.iter().position(|w| w.id == id)
+}
+
+pub fn get_mut(model: &mut Model, id: WindowId) -> Option<&mut Window> {
+    model.windows.iter_mut().find(|w| w.id == id)
+}
+
+pub fn active_window(model: &Model) -> Option<&Window> {
+    model.active.and_then(|a| model.windows.iter().find(|w| w.id == a))
+}
+
+pub fn active_note(model: &Model) -> Option<NoteId> {
+    active_window(model).and_then(|w| w.note)
+}
+
+/// The window showing note `id`.
+pub fn window_of(model: &Model, id: NoteId) -> Option<WindowId> {
+    model.windows.iter().find(|w| w.note == Some(id)).map(|w| w.id)
+}
+
+pub fn note_path(model: &Model, id: WindowId) -> Option<String> {
+    let w = model.windows.iter().find(|w| w.id == id)?;
+    notes::find(model, w.note?).map(|n| n.path.clone())
+}
+
+/// The active window's note's path.
+pub fn active_path(model: &Model) -> Option<String> {
+    model.active.and_then(|a| note_path(model, a))
+}
+
+/// The window showing `path` (of the open vault).
+fn window_showing(model: &Model, path: &str) -> Option<WindowId> {
+    let root = model.vault.as_ref()?.root.as_str();
+    model.windows.iter().find(|w| w.note.and_then(|n| notes::find(model, n)).is_some_and(|n| n.root == root && n.path == path)).map(|w| w.id)
+}
+
+// ----- making and closing ---------------------------------------------------------
+
+/// A new window right after `after` (at the end without one).
+pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
+    let id = model.ids.window();
+    let w = Window {
+        id,
+        note: None,
+        history: History::new(),
+        pending: None,
+        reading: model.settings.opens_in_reading(),
+        rename_requests: 0,
+        focus_requests: 0,
+    };
+    let at = after.and_then(|a| index_of(model, a)).map(|i| i + 1).unwrap_or(model.windows.len());
+    model.windows.insert(at.min(model.windows.len()), w);
+    if model.active.is_none() {
+        model.active = Some(id);
+    }
+    id
+}
+
+/// The active window, made if there is none.
+pub fn ensure_window(model: &mut Model) -> WindowId {
+    if let Some(w) = active_window(model) {
+        return w.id;
+    }
+    if let Some(w) = model.windows.first() {
+        let id = w.id;
+        model.active = Some(id);
+        return id;
+    }
+    let id = create(model, None);
+    model.active = Some(id);
+    id
+}
+
+/// Another vault opens: one window (the active one), no notes, no history.
+pub fn reset(model: &mut Model, out: &mut Out) {
+    let keep = ensure_window(model);
+    model.windows.retain(|w| w.id == keep);
+    if let Some(w) = model.windows.first_mut() {
+        w.note = None;
+        w.pending = None;
+        w.history.clear();
+    }
+    model.active = Some(keep);
+    notes::save_all(model, out);
+}
+
+/// The windows of the last launch.
+pub fn restore(model: &mut Model, saved: &[String], chosen: usize, target: &str, out: &mut Out) {
+    let first = ensure_window(model);
+    let mut ids = vec![first];
+    for _ in 1..saved.len() {
+        let after = ids.last().copied();
+        ids.push(create(model, after));
+    }
+    for (i, (w, path)) in ids.iter().zip(saved).enumerate() {
+        let (path, how) = if i == chosen { (target, OpenHow::default()) } else { (path.as_str(), OpenHow { record: false, ..OpenHow::default() }) };
+        open(model, *w, path, how, out);
+    }
+    if let Some(w) = ids.get(chosen) {
+        model.active = Some(*w);
+    }
+}
+
+/// New Tab: an empty window right after the active one, brought forward.
+pub fn new_tab(model: &mut Model, out: &mut Out) {
+    let after = model.active;
+    let id = create(model, after);
+    activate(model, id, out);
+}
+
+/// Close a window (the last one quits).
+pub fn close(model: &mut Model, id: WindowId, out: &mut Out) {
+    let Some(i) = index_of(model, id) else { return };
+    let w = model.windows.remove(i);
+    if let Some(note) = w.note {
+        notes::kick(model, note, out);
+    }
+    if model.switcher.as_ref().is_some_and(|s| s.window == Some(id)) {
+        model.switcher = None;
+    }
+    if model.windows.is_empty() {
+        model.active = None;
+        return model::quit(model, out);
+    }
+    if model.active == Some(id) {
+        let next = model.windows[i.min(model.windows.len() - 1)].id;
+        model.active = None;
+        activate(model, next, out);
+    }
+    save_tabs(model, out);
+}
+
+/// The note `id` is gone (deleted, discarded, trashed): its window closes,
+/// unless it is the only one, which then shows nothing.
+pub fn note_gone(model: &mut Model, id: NoteId, out: &mut Out) {
+    if let Some(note) = notes::find_mut(model, id) {
+        note.discarded = true;
+    }
+    let Some(w) = window_of(model, id) else { return };
+    if model.windows.len() > 1 {
+        return close(model, w, out);
+    }
+    if let Some(win) = get_mut(model, w) {
+        win.note = None;
+    }
+    if model.active == Some(w) {
+        sidebar::set_active(model, None);
+    }
+    save_tabs(model, out);
+}
+
+// ----- choosing -------------------------------------------------------------------
+
+/// Bring window `id` forward: its note may have changed while in the back.
+pub fn activate(model: &mut Model, id: WindowId, out: &mut Out) {
+    if index_of(model, id).is_none() {
+        return;
+    }
+    if model.active != Some(id) {
+        model.active = Some(id);
+        if model.switcher.as_ref().is_some_and(|s| s.window != Some(id)) {
+            model.switcher = None;
+        }
+    }
+    if let Some(note) = active_note(model) {
+        notes::check(model, note, out);
+    }
+    let path = active_path(model);
+    sidebar::set_active(model, path.as_deref());
+    save_tabs(model, out);
+}
+
+/// Show Next (1) / Previous (-1) Tab.
+pub fn cycle(model: &mut Model, d: isize, out: &mut Out) {
+    let n = model.windows.len();
+    if n < 2 {
+        return;
+    }
+    let i = model.active.and_then(|a| index_of(model, a)).unwrap_or(0) as isize;
+    let next = (i + d).rem_euclid(n as isize) as usize;
+    let id = model.windows[next].id;
+    activate(model, id, out);
+}
+
+/// ⌥⌘1…⌥⌘8: that window; ⌥⌘9: the last.
+pub fn select_number(model: &mut Model, n: usize, out: &mut Out) {
+    let count = model.windows.len();
+    if count < 2 || n == 0 {
+        return;
+    }
+    let i = if n == 9 { count - 1 } else { n - 1 };
+    if let Some(w) = model.windows.get(i) {
+        let id = w.id;
+        activate(model, id, out);
+    }
+}
+
+// ----- opening notes --------------------------------------------------------------
+
+/// Open the note at `path` (vault-relative): in its window if it has one,
+/// else in window `target` (or a new one after it).
+pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: &mut Out) {
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    if path.is_empty() || index_of(model, target).is_none() {
+        return;
+    }
+    if let Some(shown) = window_showing(model, path) {
+        if shown != target || model.active != Some(target) {
+            activate(model, shown, out);
+        }
+        if shown == target {
+            shown_here(model, target, path, how, out);
+        }
+        return;
+    }
+    let mut target = target;
+    if how.new_window && model.windows.iter().any(|w| w.id == target && w.note.is_some()) {
+        target = create(model, Some(target));
+        activate(model, target, out);
+    }
+    // A note still finishing its save in the background comes back as it is.
+    let detached = model
+        .notes
+        .iter()
+        .find(|n| n.root == root && n.path == path && !n.discarded && !n.missing && window_of(model, n.id).is_none())
+        .map(|n| n.id);
+    if let Some(id) = detached {
+        if let Some(note) = notes::find_mut(model, id) {
+            note.reload();
+        }
+        attach_existing(model, target, id, out);
+        return shown_here(model, target, path, how, out);
+    }
+    let generation = model.ids.serial();
+    let Some(w) = get_mut(model, target) else { return };
+    w.pending = Some(PendingOpen { generation, path: path.to_string(), how });
+    let abs = paths::join(&root, path);
+    out.fs(FsOp::Read { path: abs }, move |o| Reply::Opened { window: target, generation, out: o });
+}
+
+/// The read for an open came back.
+pub fn opened(model: &mut Model, window: WindowId, generation: u64, answer: FsOutput, out: &mut Out) {
+    let Some(w) = get_mut(model, window) else { return };
+    if w.pending.as_ref().is_none_or(|p| p.generation != generation) {
+        return;
+    }
+    let Some(pending) = w.pending.take() else { return };
+    // A read error does nothing (Swift: the note doesn't open).
+    let FsOutput::Read(file) = answer else { return };
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    if let Some(shown) = window_showing(model, &pending.path) {
+        // It opened elsewhere meanwhile.
+        return activate(model, shown, out);
+    }
+    let id = model.ids.note();
+    model.notes.push(Note::new(id, &root, &pending.path, file, pending.how.caret));
+    attach_existing(model, window, id, out);
+    shown_here(model, window, &pending.path, pending.how, out);
+}
+
+/// Window `window` shows note `id` now; the note it showed keeps saving in
+/// the background.
+fn attach_existing(model: &mut Model, window: WindowId, id: NoteId, out: &mut Out) {
+    let Some(w) = get_mut(model, window) else { return };
+    let old = w.note.replace(id);
+    w.pending = None;
+    if let Some(old) = old.filter(|o| *o != id) {
+        notes::kick(model, old, out);
+    }
+}
+
+/// What follows showing `path` in `window`: history, focus, the sidebar, state.
+fn shown_here(model: &mut Model, window: WindowId, path: &str, how: OpenHow, out: &mut Out) {
+    if let Some(w) = get_mut(model, window) {
+        if how.record {
+            w.history.record(path);
+        }
+        w.focus_requests += 1;
+        if how.rename {
+            w.rename_requests += 1;
+        }
+    }
+    if model.active == Some(window) {
+        sidebar::set_active(model, Some(path));
+    }
+    save_tabs(model, out);
+}
+
+/// Back (-1) or Forward (1) in window `id`.
+pub fn step(model: &mut Model, id: WindowId, d: isize, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    let index = vault.index.clone();
+    let Some(w) = get_mut(model, id) else { return };
+    if let Some(path) = w.history.step(d, |p| index.has_file(p)) {
+        open(model, id, &path, OpenHow { record: false, ..OpenHow::default() }, out);
+    }
+}
+
+pub fn can_step(model: &Model, id: WindowId, d: isize) -> bool {
+    let (Some(vault), Some(w)) = (model.vault.as_ref(), model.windows.iter().find(|w| w.id == id)) else { return false };
+    w.history.can_step(d, |p| vault.index.has_file(p))
+}
+
+// ----- following the disk ----------------------------------------------------------
+
+/// `from` (a note, or a folder of them) is now `to`: notes, windows,
+/// history and the sidebar follow.
+pub fn follow(model: &mut Model, from: &str, to: &str, out: &mut Out) {
+    let root = model.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+    for note in model.notes.iter_mut().filter(|n| n.root == root) {
+        if let Some(p) = paths::remap(&note.path, from, to) {
+            note.path = p;
+        }
+        if let Some(notes::Issue::Conflict { copy }) = &mut note.issue
+            && let Some(p) = paths::remap(copy, from, to)
+        {
+            *copy = p;
+        }
+    }
+    for w in &mut model.windows {
+        w.history.remap(from, to);
+        if let Some(p) = w.pending.as_mut()
+            && let Some(moved) = paths::remap(&p.path, from, to)
+        {
+            p.path = moved;
+        }
+    }
+    sidebar::follow(model, from, to);
+    let path = active_path(model);
+    sidebar::set_active(model, path.as_deref());
+    save_tabs(model, out);
+}
+
+/// `path` went to the Trash: its notes close, its windows close (one
+/// stays, and goes back in its history, or to the first note).
+pub fn trashed(model: &mut Model, path: &str, out: &mut Out) {
+    let root = model.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+    let gone: Vec<NoteId> = model.notes.iter().filter(|n| n.root == root && is_under(&n.path, path)).map(|n| n.id).collect();
+    for note in model.notes.iter_mut().filter(|n| gone.contains(&n.id)) {
+        note.discarded = true;
+        note.frozen = false;
+    }
+    for w in &mut model.windows {
+        w.history.remove(path);
+    }
+    let showing: Vec<WindowId> = model.windows.iter().filter(|w| w.note.is_some_and(|n| gone.contains(&n))).map(|w| w.id).collect();
+    for w in showing.iter().rev() {
+        if model.windows.len() > 1 {
+            close(model, *w, out);
+        }
+    }
+    let left: Vec<WindowId> = model.windows.iter().filter(|w| w.note.is_some_and(|n| gone.contains(&n))).map(|w| w.id).collect();
+    for w in left {
+        let back = model.windows.iter().find(|x| x.id == w).and_then(|x| x.history.current().map(str::to_string));
+        if let Some(win) = get_mut(model, w) {
+            win.note = None;
+        }
+        match back.or_else(|| model.vault.as_ref().and_then(|v| v.first_note())) {
+            Some(p) if model.windows.iter().any(|x| x.id == w && x.history.current() == Some(p.as_str())) => {
+                open(model, w, &p, OpenHow { record: false, ..OpenHow::default() }, out)
+            }
+            Some(p) => open(model, w, &p, OpenHow::default(), out),
+            None => {
+                if model.active == Some(w) {
+                    sidebar::set_active(model, None);
+                }
+            }
+        }
+    }
+    save_tabs(model, out);
+}
+
+/// The windows' notes and the active one's, for the next launch.
+pub fn save_tabs(model: &mut Model, out: &mut Out) {
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    let tabs: Vec<String> = model
+        .windows
+        .iter()
+        .filter_map(|w| w.note.and_then(|n| notes::find(model, n)))
+        .map(|n| paths::join(&root, &n.path))
+        .collect();
+    let mut changed = model.state.set_tabs(tabs, &root);
+    if let Some(path) = active_path(model) {
+        changed |= model.state.set_last_note(&paths::join(&root, &path), &root);
+    }
+    if changed {
+        crate::settings::state_changed(model, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_history_goes_back_and_forward() {
+        let (a, b, c) = ("a.md", "b.md", "F/c.md");
+        let mut h = History::new();
+        h.record(a);
+        h.record(b);
+        h.record(c);
+        assert_eq!(h.step(-1, |_| true).as_deref(), Some(b));
+        assert!(h.can_step(1, |_| true));
+        // Opening another note drops what was ahead.
+        h.record(a);
+        assert_eq!(h.paths(), [a, b, a]);
+        assert!(!h.can_step(1, |_| true));
+        // Gone notes are skipped; a moved folder takes its notes along.
+        assert_eq!(h.step(-1, |p| p != b).as_deref(), Some(a));
+        assert_eq!(h.index, 0);
+        h.record(c);
+        h.remap("F", "G");
+        assert_eq!(h.current(), Some("G/c.md"));
+        h.remove("G");
+        assert_eq!(h.current(), Some(a));
+        h.clear();
+        assert_eq!(h.current(), None);
+        assert_eq!(h.step(-1, |_| true), None);
+    }
+}

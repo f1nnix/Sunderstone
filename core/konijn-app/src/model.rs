@@ -1,23 +1,179 @@
-//! All of the app's state, and the update that changes it.
+//! All of the app's state, and the dispatch of every event to the module
+//! that owns it.
 
-use crate::{Event, Out};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::capabilities::*;
+use crate::commands::{self, Focus, Source};
+use crate::files::{self, Files, FilesReply, LinkReply};
+use crate::ids::{Ids, NoteId, NoticeId, WindowId};
+use crate::keys::KeyTable;
+use crate::notes::{self, Note, NoteReply};
+use crate::notices::{self, Notice};
+use crate::settings::{self, AppState, Settings, Store};
+use crate::sidebar::{self, Sidebar};
+use crate::switcher::{self, Switcher};
+use crate::vault::{self, Opening, Vault, VaultReply};
+use crate::{Event, Out, urls, view, windows};
 
 /// Everything the core knows.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Model {
-    /// Ids and generated names: one counter, plus the seed from `Start`.
-    pub next_id: u64,
-    pub seed: u64,
+    pub ids: Ids,
+    /// The last moment the runtime told (launch, conflict copies).
+    pub now: Option<LocalTime>,
+    /// Settings, state and shortcuts have been read.
+    pub ready: bool,
+    pub settings: Arc<Settings>,
+    pub state: AppState,
+    /// The user's shortcuts (keymap.json).
+    pub keymap_user: BTreeMap<String, Vec<String>>,
+    pub keys: Arc<KeyTable>,
+    pub store: Store,
+    pub vault: Option<Vault>,
+    /// A vault asked for, waiting for its first scan.
+    pub opening: Option<Opening>,
+    /// A vault asked for before the settings were read (the command line).
+    pub pending_vault: Option<(String, Option<String>)>,
+    /// In tab order.
+    pub windows: Vec<windows::Window>,
+    pub active: Option<WindowId>,
+    /// Notes shown in windows, and closed ones still saving.
+    pub notes: Vec<Note>,
+    pub sidebar: Sidebar,
+    pub switcher: Option<Switcher>,
+    pub notices: Vec<Notice>,
+    /// Recently run commands, most recent first.
+    pub recent: Vec<String>,
+    /// Where the keyboard is (the shell says).
+    pub focus: Focus,
+    pub files: Files,
+    /// The app is about to quit: saving what is pending.
+    pub quitting: bool,
+    /// `PlatformOp::Quit` went out.
+    pub quit_sent: bool,
+    /// Asks the shell to run one of its own commands (the palette chose it).
+    pub run_request: Option<(String, u64)>,
+    /// What the view hands out, kept between renders.
+    pub derived: view::Derived,
 }
 
 /// An answer from the runtime, with what is needed to apply it.
 #[derive(Debug)]
-pub enum Reply {}
+pub enum Reply {
+    Loaded(StoreFile, StoreOutput),
+    Saved(StoreFile, StoreOutput),
+    StoreTimer,
+    Vault(VaultReply),
+    /// The read that opens a note in a window.
+    Opened { window: WindowId, generation: u64, out: FsOutput },
+    Note(NoteId, NoteReply),
+    /// A note that might be the missing note `note`, read.
+    Candidate { note: NoteId, path: String, out: FsOutput },
+    Files(FilesReply),
+    Links(LinkReply),
+    NoticeExpired(NoticeId),
+    /// A request whose answer changes nothing.
+    Nothing,
+}
 
-pub fn update(event: Event, model: &mut Model, _out: &mut Out) {
+pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     match event {
-        Event::Start { seed, .. } => model.seed = seed,
-        Event::Quitting => {}
-        Event::Shell(reply) => match *reply {},
+        Event::Start { seed, now } => start(model, seed, now, out),
+        Event::Quitting => quit(model, out),
+        Event::OpenVault { path, note } => vault::open(model, path, note, out),
+        Event::Activated => vault::activated(model, out),
+        Event::Focus(focus) => model.focus = focus,
+        Event::Command(id) => {
+            commands::run(model, &id, Source::Api, out);
+        }
+        Event::Window(id, input) => windows::input(model, id, input, out),
+        Event::Editor(id, input) => notes::input(model, id, input, out),
+        Event::Sidebar(input) => sidebar::input(model, input, out),
+        Event::Files(input) => files::input(model, input, out),
+        Event::Switcher(input) => switcher::input(model, input, out),
+        Event::Settings(edit) => settings::edit(model, edit, out),
+        Event::Keys(edit) => commands::edit_keys(model, edit, out),
+        Event::OpenUrl(url) => open_url(model, &url),
+        Event::DismissNotice(id) => notices::expired(model, id),
+        Event::Shell(reply) => self::reply(model, *reply, out),
     }
+    files::pump(model, out);
+    notes::cleanup(model);
+    if model.quitting {
+        finish_quit(model, out);
+    }
+    view::refresh(model);
+}
+
+fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
+    match reply {
+        Reply::Loaded(file, answer) => {
+            if settings::loaded(model, file, answer) {
+                model.ready = true;
+                commands::rebuild_keys(model);
+                let reading = model.settings.opens_in_reading();
+                for w in model.windows.iter_mut().filter(|w| w.note.is_none()) {
+                    w.reading = reading;
+                }
+                vault::ready(model, out);
+            }
+        }
+        Reply::Saved(file, answer) => settings::saved(model, file, answer),
+        Reply::StoreTimer => settings::timer(model, out),
+        Reply::Vault(reply) => vault::reply(model, reply, out),
+        Reply::Opened { window, generation, out: answer } => windows::opened(model, window, generation, answer, out),
+        Reply::Note(id, reply) => notes::reply(model, id, reply, out),
+        Reply::Candidate { note, path, out: answer } => notes::candidate(model, note, path, answer, out),
+        Reply::Files(reply) => files::reply(model, reply, out),
+        Reply::Links(reply) => files::link_reply(model, reply, out),
+        Reply::NoticeExpired(id) => notices::expired(model, id),
+        Reply::Nothing => {}
+    }
+}
+
+fn start(model: &mut Model, seed: u64, now: LocalTime, out: &mut Out) {
+    model.ids.reseed(seed);
+    model.now = Some(now);
+    commands::rebuild_keys(model);
+    // The window is there at once; the vault comes when the settings do.
+    windows::ensure_window(model);
+    settings::load(model, out);
+}
+
+/// The app is quitting (or its last window closed): write what is pending,
+/// then tell the shell it may end. Twice is harmless.
+pub fn quit(model: &mut Model, out: &mut Out) {
+    if model.quitting {
+        return;
+    }
+    model.quitting = true;
+    model.switcher = None;
+    notes::save_all(model, out);
+    settings::flush(model, out);
+}
+
+fn finish_quit(model: &mut Model, out: &mut Out) {
+    if model.quit_sent {
+        return;
+    }
+    let notes_done = model.notes.iter().all(|n| n.settled() && !n.writing());
+    if notes_done && model.store.in_flight == 0 && model.files.idle() {
+        model.quit_sent = true;
+        out.platform(PlatformOp::Quit);
+    }
+}
+
+/// `konijn://` links: the routes of removed features are recognized and
+/// left alone (blocks will take `task` links).
+fn open_url(_model: &mut Model, url: &str) {
+    match urls::parse(url) {
+        Some(urls::Route::Task(_)) | Some(urls::Route::Plugin { .. }) | None => {}
+    }
+}
+
+/// A shell answer wrapped as an event (tests).
+pub fn shell(reply: Reply) -> Event {
+    Event::Shell(Box::new(reply))
 }

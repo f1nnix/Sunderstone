@@ -1,0 +1,846 @@
+//! Keeping open notes and their files in sync (Swift `NoteSync`,
+//! docs/spec-editor.md §7), with the editor's text living in the shell.
+//!
+//! Invariants:
+//! * `base` is the last text the editor and the file agreed on.
+//! * Nothing is written over a version of the file the core has not seen:
+//!   every write carries the stamp it expects (`FsOp::Write { expect }`);
+//!   if the file changed, the runtime answers `Changed`, the core reads it
+//!   and merges it in (compare-and-swap).
+//! * When both sides changed the same lines, the editor keeps the user's
+//!   text and the other version is saved next to the note before anything
+//!   is overwritten. If that copy cannot be written, nothing is overwritten.
+//! * External changes reach the editor as minimal edits (`Content`), so
+//!   its caret stays put and the change can be undone.
+//!
+//! The editor protocol. The shell's editor hands its text over with
+//! [`EditorInput::TextChanged`] (on autosave, before the note changes, and
+//! on quit), saying which [`Content::version`] its text derives from. When
+//! the core replaces the text (a change on disk, a merge), it bumps the
+//! version with the edits from the text it last knew the editor had. An
+//! editor that has not been edited since it last sent or applied a version
+//! applies the edits (and may send `Applied`); one that has sends its text
+//! instead, with the version it last applied, and the core merges the two
+//! (base: the text those edits started from) and answers with a new version
+//! whose edits apply to the text just sent.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use crate::capabilities::*;
+use crate::ids::NoteId;
+use crate::merge::{self, Reconcile, TextEdit};
+use crate::model::{Model, Reply};
+use crate::paths::{self, extension, file_name, parent, stem};
+use crate::{Out, vault, windows};
+
+/// How many unacknowledged versions a note remembers.
+const OUTSTANDING: usize = 32;
+
+/// Something wrong with the note, shown as a banner over it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Issue {
+    /// Both sides changed the same lines. The editor kept the user's text;
+    /// the other version was saved as `copy` (vault-relative).
+    Conflict { copy: String },
+    /// The file was deleted on disk while the note had unsaved changes.
+    Deleted,
+    SaveFailed(String),
+    /// Not valid UTF-8: shown, never written back.
+    ReadOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BannerAction {
+    /// Conflict: open the other version.
+    OpenOther,
+    /// Conflict: take the other version's text (and trash the copy).
+    UseOther,
+    Dismiss,
+    /// Deleted: write the note again.
+    SaveAgain,
+    /// Deleted: drop the unsaved text and close the note.
+    Discard,
+    /// Save failed: try again.
+    Retry,
+}
+
+impl BannerAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            BannerAction::OpenOther => "Open Other",
+            BannerAction::UseOther => "Use Other",
+            BannerAction::Dismiss => "Dismiss",
+            BannerAction::SaveAgain => "Save Again",
+            BannerAction::Discard => "Discard",
+            BannerAction::Retry => "Retry",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BannerSymbol {
+    /// exclamationmark.triangle.fill, yellow.
+    Warning,
+    /// trash.fill.
+    Trash,
+    /// lock.fill.
+    Lock,
+}
+
+impl Issue {
+    /// The banner's text.
+    pub fn message(&self) -> String {
+        match self {
+            Issue::Conflict { copy } => format!(
+                "Changed on disk while you were editing. Yours is kept; theirs is in “{}”.",
+                stem(file_name(copy))
+            ),
+            Issue::Deleted => "This note was deleted on disk. Your unsaved text is still here.".into(),
+            Issue::SaveFailed(why) => format!("Couldn’t save: {why}"),
+            Issue::ReadOnly => "This file isn’t UTF-8 text, so it’s read-only to avoid damaging it.".into(),
+        }
+    }
+
+    pub fn actions(&self) -> &'static [BannerAction] {
+        match self {
+            Issue::Conflict { .. } => &[BannerAction::OpenOther, BannerAction::UseOther, BannerAction::Dismiss],
+            Issue::Deleted => &[BannerAction::SaveAgain, BannerAction::Discard],
+            Issue::SaveFailed(_) => &[BannerAction::Retry],
+            Issue::ReadOnly => &[],
+        }
+    }
+
+    pub fn symbol(&self) -> BannerSymbol {
+        match self {
+            Issue::Conflict { .. } | Issue::SaveFailed(_) => BannerSymbol::Warning,
+            Issue::Deleted => BannerSymbol::Trash,
+            Issue::ReadOnly => BannerSymbol::Lock,
+        }
+    }
+}
+
+/// How the text of a version reached the core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContentKind {
+    /// The note was (re)loaded: the editor takes `text` whole, no undo.
+    Load,
+    /// The core changed the text: `edits` turn the previous text into it.
+    Edit,
+}
+
+#[derive(Clone, Debug)]
+pub struct Content {
+    /// Bumped whenever the core gives the editor new text.
+    pub version: u64,
+    pub kind: ContentKind,
+    /// For `Edit`: UTF-16 ranges of the text the editor had (the last it
+    /// sent or applied), in order.
+    pub edits: Arc<Vec<TextEdit>>,
+    /// For `Load`: where the caret goes (UTF-16), if asked; else the editor's
+    /// default (after the front matter).
+    pub caret: Option<u32>,
+}
+
+/// What the note is waiting for from the runtime.
+#[derive(Debug)]
+enum Io {
+    Idle,
+    /// Checking: is the stamp still ours?
+    Stat,
+    /// Reading to merge.
+    Read,
+    Write { text: Arc<String> },
+    /// A conflict: asking the time for the copy's name.
+    Time { theirs: Arc<String> },
+    /// A conflict: writing the other version next to the note.
+    Copy { theirs: Arc<String> },
+    /// Use Other: reading the conflict copy.
+    Other { copy: String },
+}
+
+/// One open note.
+#[derive(Debug)]
+pub struct Note {
+    pub id: NoteId,
+    /// The vault it belongs to (a note keeps saving there when another opens).
+    pub root: String,
+    /// Vault-relative, with extension.
+    pub path: String,
+    /// The last text the editor and the file agreed on (the merge base).
+    pub base: Arc<String>,
+    /// The editor's text as far as the core knows.
+    pub text: Arc<String>,
+    /// The file's stamp when `base` was read or written; `None` until known.
+    pub stamp: Option<Stamp>,
+    pub format: TextFormat,
+    pub read_only: bool,
+    pub issue: Option<Issue>,
+    pub content: Content,
+    /// Versions the editor may not have applied: (version, the text its
+    /// edits apply to).
+    outstanding: VecDeque<(u64, Arc<String>)>,
+    io: Io,
+    op: u64,
+    pub want_save: bool,
+    pub want_check: bool,
+    /// The file is gone from its path; the next scan decides.
+    pub missing: bool,
+    /// A rename or trash of it (or its folder) is under way: no writes.
+    pub frozen: bool,
+    /// Closed without saving (Discard, trashed): dropped when idle.
+    pub discarded: bool,
+    trash_after_write: Option<String>,
+    /// The other version to keep before writing ours (a rebase conflict).
+    pending_copy: Option<Arc<String>>,
+    resolving: Option<Resolving>,
+}
+
+/// Looking for a missing note by its contents among notes of its name.
+#[derive(Debug)]
+struct Resolving {
+    pending: usize,
+    matches: Vec<String>,
+}
+
+impl Note {
+    pub fn new(id: NoteId, root: &str, path: &str, file: NoteFile, caret: Option<u32>) -> Note {
+        let text = Arc::new(file.text);
+        Note {
+            id,
+            root: root.to_string(),
+            path: path.to_string(),
+            base: text.clone(),
+            text,
+            stamp: Some(file.stamp),
+            format: file.format,
+            read_only: file.lossy,
+            issue: file.lossy.then_some(Issue::ReadOnly),
+            content: Content { version: 1, kind: ContentKind::Load, edits: Arc::new(Vec::new()), caret },
+            outstanding: VecDeque::new(),
+            io: Io::Idle,
+            op: 0,
+            want_save: false,
+            want_check: false,
+            missing: false,
+            frozen: false,
+            discarded: false,
+            trash_after_write: None,
+            pending_copy: None,
+            resolving: None,
+        }
+    }
+
+    pub fn abs(&self) -> String {
+        paths::join(&self.root, &self.path)
+    }
+
+    /// The editor has text the file hasn't.
+    pub fn dirty(&self) -> bool {
+        !Arc::ptr_eq(&self.base, &self.text) && *self.base != *self.text
+    }
+
+    /// Nothing under way and nothing asked for.
+    pub fn settled(&self) -> bool {
+        matches!(self.io, Io::Idle) && !self.want_save && !self.want_check && self.resolving.is_none() && self.pending_copy.is_none()
+    }
+
+    /// A write (or the copy before one) is under way.
+    pub fn writing(&self) -> bool {
+        matches!(self.io, Io::Write { .. } | Io::Time { .. } | Io::Copy { .. })
+    }
+
+    /// The note can be written now (not read-only, not deleted, not discarded).
+    fn writable(&self) -> bool {
+        !self.read_only && !self.discarded && self.issue != Some(Issue::Deleted)
+    }
+
+    /// The editor gets new text; `edits` go from the text it has.
+    fn replace(&mut self, new: Arc<String>) {
+        if *new == *self.text {
+            return;
+        }
+        let edits = merge::edits(&self.text, &new);
+        self.content.version += 1;
+        self.outstanding.push_back((self.content.version, self.text.clone()));
+        while self.outstanding.len() > OUTSTANDING {
+            self.outstanding.pop_front();
+        }
+        self.content.kind = ContentKind::Edit;
+        self.content.edits = Arc::new(edits);
+        self.content.caret = None;
+        self.text = new;
+    }
+
+    /// A new editor shows the note: it loads the text whole.
+    pub fn reload(&mut self) {
+        self.content.version += 1;
+        self.content.kind = ContentKind::Load;
+        self.content.edits = Arc::new(Vec::new());
+        self.outstanding.clear();
+    }
+
+    fn fs(&mut self, op: FsOp, io: Io, out: &mut Out) {
+        self.op += 1;
+        self.io = io;
+        let (id, n) = (self.id, self.op);
+        out.fs(op, move |o| Reply::Note(id, NoteReply { op: n, answer: NoteAnswer::Fs(o) }));
+    }
+
+    fn start_check(&mut self, out: &mut Out) {
+        match self.stamp {
+            Some(_) => self.fs(FsOp::Stat { path: self.abs() }, Io::Stat, out),
+            None => self.start_read(out),
+        }
+    }
+
+    fn start_read(&mut self, out: &mut Out) {
+        self.fs(FsOp::Read { path: self.abs() }, Io::Read, out);
+    }
+
+    fn start_write(&mut self, expect: Option<Stamp>, out: &mut Out) {
+        let text = self.text.clone();
+        let op = FsOp::Write { path: self.abs(), text: (*text).clone(), format: self.format, expect };
+        self.fs(op, Io::Write { text }, out);
+    }
+
+    fn start_conflict(&mut self, theirs: Arc<String>, out: &mut Out) {
+        self.op += 1;
+        self.io = Io::Time { theirs };
+        let (id, n) = (self.id, self.op);
+        out.time(TimeOp::Now, move |o| Reply::Note(id, NoteReply { op: n, answer: NoteAnswer::Time(o) }));
+    }
+
+    /// Starts what is asked for, if nothing is under way.
+    fn kick(&mut self, out: &mut Out) {
+        if self.frozen || !matches!(self.io, Io::Idle) {
+            return;
+        }
+        if self.discarded {
+            self.want_save = false;
+            self.want_check = false;
+            return;
+        }
+        if let Some(theirs) = self.pending_copy.take() {
+            return self.start_conflict(theirs, out);
+        }
+        if self.want_check {
+            self.want_check = false;
+            return self.start_check(out);
+        }
+        if self.want_save {
+            self.want_save = false;
+            if !self.dirty() || !self.writable() {
+                return;
+            }
+            match self.stamp {
+                Some(stamp) => self.start_write(Some(stamp), out),
+                None => {
+                    // Not sure what is on disk (a blocked merge): read first.
+                    self.want_save = true;
+                    self.start_read(out);
+                }
+            }
+        }
+    }
+
+    /// The file as read now, brought in (Swift `NoteSync.check`).
+    fn took(&mut self, file: NoteFile, out: &mut Out) {
+        self.stamp = Some(file.stamp);
+        self.format = file.format;
+        self.missing = false;
+        if file.lossy && !self.read_only {
+            self.read_only = true;
+            self.issue = Some(Issue::ReadOnly);
+        }
+        if self.issue == Some(Issue::Deleted) {
+            // The file came back.
+            self.issue = None;
+        }
+        if file.text == *self.base {
+            return;
+        }
+        let theirs = Arc::new(file.text);
+        match merge::reconcile(&self.base, &self.text, &theirs) {
+            Reconcile::Nothing => {
+                self.base = if *theirs == *self.text { self.text.clone() } else { theirs };
+            }
+            Reconcile::TakeTheirs => {
+                self.replace(theirs.clone());
+                self.base = self.text.clone();
+            }
+            Reconcile::Merged(text) => {
+                // Put the combined text on disk right away; theirs is safe in the base.
+                self.replace(Arc::new(text));
+                self.base = theirs;
+                self.want_save = true;
+            }
+            Reconcile::Conflict => self.start_conflict(theirs, out),
+        }
+    }
+}
+
+// ----- input from the editor ------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorInput {
+    /// The editor's whole text, derived from version `seen` of the core's.
+    /// Sent on autosave (the shell debounces typing, 600 ms on the Mac),
+    /// before the window shows another note, and on quit.
+    TextChanged { text: String, seen: u64 },
+    /// The editor applied `version`'s edits.
+    Applied { version: u64 },
+    /// A banner button.
+    Banner(BannerAction),
+}
+
+pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
+    match input {
+        EditorInput::TextChanged { text, seen } => text_changed(model, id, text, seen, out),
+        EditorInput::Applied { version } => {
+            if let Some(note) = find_mut(model, id) {
+                note.outstanding.retain(|(v, _)| *v > version);
+            }
+        }
+        EditorInput::Banner(action) => banner(model, id, action, out),
+    }
+}
+
+fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mut Out) {
+    let Some(note) = find_mut(model, id) else { return };
+    if note.read_only || note.discarded {
+        return;
+    }
+    note.outstanding.retain(|(v, _)| *v > seen);
+    if let Some((_, from)) = note.outstanding.front().cloned() {
+        // The editor's text started from `from`, which the core has since
+        // changed into `note.text`: merge the two.
+        note.outstanding.clear();
+        let theirs = note.text.clone();
+        let ours = Arc::new(text);
+        note.text = ours.clone();
+        match merge::merge(&from, &ours, &theirs) {
+            Some(merged) => note.replace(Arc::new(merged)),
+            // The user's text stays; the core's is kept beside the note.
+            None => note.pending_copy = Some(theirs),
+        }
+    } else if *note.text != text {
+        note.text = Arc::new(text);
+    }
+    if note.dirty() {
+        note.want_save = true;
+    }
+    note.kick(out);
+}
+
+fn banner(model: &mut Model, id: NoteId, action: BannerAction, out: &mut Out) {
+    let Some(note) = find_mut(model, id) else { return };
+    match action {
+        BannerAction::OpenOther => {
+            let Some(Issue::Conflict { copy }) = note.issue.clone() else { return };
+            if let Some(w) = windows::window_of(model, id) {
+                windows::open(model, w, &copy, windows::OpenHow::default(), out);
+            }
+        }
+        BannerAction::UseOther => {
+            let Some(Issue::Conflict { copy }) = note.issue.clone() else { return };
+            if !matches!(note.io, Io::Idle) {
+                return;
+            }
+            let path = paths::join(&note.root, &copy);
+            note.fs(FsOp::Read { path }, Io::Other { copy }, out);
+        }
+        BannerAction::Dismiss => {
+            if matches!(note.issue, Some(Issue::Conflict { .. })) {
+                note.issue = None;
+            }
+        }
+        BannerAction::SaveAgain => {
+            if note.issue != Some(Issue::Deleted) || !matches!(note.io, Io::Idle) {
+                return;
+            }
+            note.issue = None;
+            note.missing = false;
+            note.stamp = None;
+            if !note.read_only {
+                note.start_write(None, out);
+            }
+        }
+        BannerAction::Discard => {
+            if note.issue != Some(Issue::Deleted) {
+                return;
+            }
+            note.issue = None;
+            note.text = note.base.clone();
+            note.discarded = true;
+            windows::note_gone(model, id, out);
+        }
+        BannerAction::Retry => {
+            if !matches!(note.issue, Some(Issue::SaveFailed(_))) {
+                return;
+            }
+            note.issue = None;
+            note.want_save = true;
+            note.kick(out);
+        }
+    }
+}
+
+// ----- answers ------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct NoteReply {
+    op: u64,
+    answer: NoteAnswer,
+}
+
+#[derive(Debug)]
+pub enum NoteAnswer {
+    Fs(FsOutput),
+    Time(TimeOutput),
+}
+
+/// What an answer leaves to do outside the note.
+enum After {
+    Nothing,
+    Missing { saving: bool },
+    Created { path: String, id: FileId },
+}
+
+pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
+    let now = model.now;
+    let vault = model.vault.as_ref().map(|v| (v.root.clone(), v.index.clone()));
+    let Some(note) = find_mut(model, id) else { return };
+    if note.op != reply.op {
+        return;
+    }
+    let io = std::mem::replace(&mut note.io, Io::Idle);
+    let mut after = After::Nothing;
+    match (io, reply.answer) {
+        (Io::Stat, NoteAnswer::Fs(FsOutput::Stat(stamp))) => {
+            if note.stamp != Some(stamp) {
+                note.start_read(out);
+            } else if note.missing {
+                note.missing = false;
+            }
+        }
+        (Io::Stat | Io::Read, NoteAnswer::Fs(FsOutput::NotFound)) => after = After::Missing { saving: note.want_save },
+        // A failed stat or read: as if unchanged.
+        (Io::Stat, _) => {}
+        (Io::Read, NoteAnswer::Fs(FsOutput::Read(file))) => note.took(file, out),
+        (Io::Read, _) => {}
+        (Io::Write { text }, NoteAnswer::Fs(FsOutput::Written(stamp))) => {
+            note.stamp = Some(stamp);
+            note.base = text;
+            note.missing = false;
+            if matches!(note.issue, Some(Issue::SaveFailed(_))) {
+                note.issue = None;
+            }
+            if let Some(copy) = note.trash_after_write.take()
+                && !note.dirty()
+            {
+                out.fs(FsOp::Trash { path: paths::join(&note.root, &copy) }, |_| Reply::Nothing);
+            }
+        }
+        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Changed(Some(_)))) => {
+            // Someone else wrote first: read, merge, then write ours.
+            note.want_save = true;
+            note.start_read(out);
+        }
+        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Changed(None) | FsOutput::NotFound)) => {
+            after = After::Missing { saving: true };
+        }
+        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Failed(why))) => note.issue = Some(Issue::SaveFailed(why)),
+        (Io::Write { .. }, _) => note.issue = Some(Issue::SaveFailed("unexpected answer".into())),
+        (Io::Time { theirs }, NoteAnswer::Time(time)) => {
+            let now = match time {
+                TimeOutput::Now(t) => Some(t),
+                TimeOutput::Slept => now,
+            };
+            let stamp = now.map(|t| local_timestamp(&t)).unwrap_or_else(|| "0000-00-00 00.00.00".into());
+            let name = file_name(&note.path);
+            let ext = if extension(name).is_empty() { paths::NOTE_EXT } else { extension(name) };
+            // `Note (conflict 2026-11-12 15.30.12).md`, then ` 2`, ` 3`… inside
+            // the parentheses, as Swift named them; Create keeps it atomic.
+            let dir = parent(&note.path);
+            let taken = |base: &str| {
+                vault.as_ref().is_some_and(|(root, index)| {
+                    let file = format!("{base}.{ext}");
+                    *root == note.root && index.has_file(&if dir.is_empty() { file.clone() } else { format!("{dir}/{file}") })
+                })
+            };
+            let mut base = format!("{} (conflict {stamp})", stem(name));
+            let mut n = 2;
+            while taken(&base) && n < 100 {
+                base = format!("{} (conflict {stamp} {n})", stem(name));
+                n += 1;
+            }
+            let op = FsOp::Create {
+                dir: paths::join(&note.root, dir),
+                base,
+                ext: ext.to_string(),
+                text: encode(&theirs, note.format),
+            };
+            note.fs(op, Io::Copy { theirs }, out);
+        }
+        (Io::Copy { theirs }, NoteAnswer::Fs(FsOutput::Created { path, stamp })) => {
+            note.base = theirs;
+            let copy = paths::to_rel(&note.root, &path).unwrap_or_else(|| file_name(&path).to_string());
+            note.issue = Some(Issue::Conflict { copy: copy.clone() });
+            note.want_save = true;
+            after = After::Created { path: copy, id: stamp.id };
+        }
+        (Io::Copy { .. }, NoteAnswer::Fs(answer)) => {
+            // Can't preserve their version: keep both untouched.
+            let why = match answer {
+                FsOutput::Failed(why) => why,
+                _ => "unexpected answer".into(),
+            };
+            note.stamp = None;
+            note.issue = Some(Issue::SaveFailed(format!(
+                "The note changed on disk and the other version couldn’t be kept ({why}). Not saving."
+            )));
+        }
+        (Io::Other { copy }, NoteAnswer::Fs(FsOutput::Read(file))) => {
+            note.replace(Arc::new(file.text));
+            note.issue = None;
+            note.trash_after_write = Some(copy);
+            note.want_save = true;
+        }
+        (Io::Other { copy }, _) => {
+            note.issue = Some(Issue::SaveFailed(format!("Couldn’t read {}", paths::join(&note.root, &copy))));
+        }
+        (io, _) => note.io = io,
+    }
+    note.kick(out);
+    match after {
+        After::Nothing => {}
+        After::Missing { saving } => missing(model, id, saving, out),
+        After::Created { path, id: file } => {
+            if let Some(v) = model.vault.as_mut() {
+                v.insert(&path, false, file);
+            }
+        }
+    }
+}
+
+/// The text as `FsOp::Create` writes it: the note's BOM and line endings.
+fn encode(text: &str, format: TextFormat) -> String {
+    let body = if format.crlf { text.replace('\n', "\r\n") } else { text.to_string() };
+    if format.bom { format!("\u{feff}{body}") } else { body }
+}
+
+/// Local date and time as `2026-11-12 15.30.12` (safe in file names).
+pub fn local_timestamp(t: &LocalTime) -> String {
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
+}
+
+// ----- missing notes -------------------------------------------------------------
+
+/// The file is gone from the note's path. A save of unsaved text says so at
+/// once (the banner); the next scan finds where it went.
+fn missing(model: &mut Model, id: NoteId, saving: bool, out: &mut Out) {
+    let Some(note) = find_mut(model, id) else { return };
+    if saving && note.stamp.is_some() && note.dirty() {
+        note.issue = Some(Issue::Deleted);
+    }
+    if !note.missing {
+        note.missing = true;
+        vault::rescan(model, out);
+    }
+}
+
+/// After a scan: follow missing notes that moved (by file identity, else by
+/// identical text under the same name); the others were deleted.
+pub fn resolve_missing(model: &mut Model, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    let root = vault.root.clone();
+    let index = vault.index.clone();
+    let ids: Vec<NoteId> = model
+        .notes
+        .iter()
+        .filter(|n| n.missing && n.root == root && n.resolving.is_none() && n.issue != Some(Issue::Deleted))
+        .map(|n| n.id)
+        .collect();
+    for id in ids {
+        let Some(note) = find_mut(model, id) else { continue };
+        if index.has_file(&note.path) {
+            note.missing = false;
+            note.want_check = true;
+            note.kick(out);
+            continue;
+        }
+        let moved = note.stamp.and_then(|s| index.by_id.get(&s.id)).filter(|p| index.note(p).is_some()).cloned();
+        if let Some(to) = moved {
+            let from = note.path.clone();
+            note.missing = false;
+            note.want_check = true;
+            windows::follow(model, &from, &to, out);
+            if let Some(note) = find_mut(model, id) {
+                note.kick(out);
+            }
+            continue;
+        }
+        let name = file_name(&note.path).to_string();
+        let candidates: Vec<String> = index.notes.iter().filter(|n| file_name(&n.path) == name).map(|n| n.path.clone()).collect();
+        if candidates.is_empty() {
+            deleted(model, id, out);
+            continue;
+        }
+        note.resolving = Some(Resolving { pending: candidates.len(), matches: Vec::new() });
+        for path in candidates {
+            let abs = paths::join(&root, &path);
+            out.fs(FsOp::Read { path: abs }, move |o| Reply::Candidate { note: id, path, out: o });
+        }
+    }
+}
+
+/// A candidate for a missing note was read.
+pub fn candidate(model: &mut Model, id: NoteId, path: String, answer: FsOutput, out: &mut Out) {
+    let Some(note) = find_mut(model, id) else { return };
+    let Some(r) = note.resolving.as_mut() else { return };
+    if let FsOutput::Read(file) = answer
+        && file.text == *note.base
+    {
+        r.matches.push(path);
+    }
+    r.pending = r.pending.saturating_sub(1);
+    if r.pending > 0 {
+        return;
+    }
+    let matches = note.resolving.take().map(|r| r.matches).unwrap_or_default();
+    match matches.as_slice() {
+        [to] => {
+            let (from, to) = (note.path.clone(), to.clone());
+            note.missing = false;
+            note.want_check = true;
+            windows::follow(model, &from, &to, out);
+            if let Some(note) = find_mut(model, id) {
+                note.kick(out);
+            }
+        }
+        _ => deleted(model, id, out),
+    }
+}
+
+/// Gone for good: with unsaved text the banner asks; without, it closes.
+fn deleted(model: &mut Model, id: NoteId, out: &mut Out) {
+    let Some(note) = find_mut(model, id) else { return };
+    if note.dirty() && !note.discarded && !note.read_only {
+        note.issue = Some(Issue::Deleted);
+        note.missing = true;
+        return;
+    }
+    note.discarded = true;
+    windows::note_gone(model, id, out);
+}
+
+/// The vault's folder is gone: every note in it is missing.
+pub fn root_missing(model: &mut Model, out: &mut Out) {
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    for note in model.notes.iter_mut().filter(|n| n.root == root) {
+        note.missing = true;
+    }
+    resolve_missing(model, out);
+}
+
+// ----- checks ---------------------------------------------------------------------
+
+/// Check the notes shown in windows (the poll, activation).
+pub fn check_windows(model: &mut Model, out: &mut Out) {
+    let shown: Vec<NoteId> = model.windows.iter().filter_map(|w| w.note).collect();
+    for id in shown {
+        check(model, id, out);
+    }
+}
+
+/// Check every open note.
+pub fn check_all(model: &mut Model, out: &mut Out) {
+    let ids: Vec<NoteId> = model.notes.iter().map(|n| n.id).collect();
+    for id in ids {
+        check(model, id, out);
+    }
+}
+
+/// The watcher saw `changed` (vault-relative): those notes, and the active
+/// window's, are checked.
+pub fn check_paths(model: &mut Model, changed: &[String], out: &mut Out) {
+    let root = model.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+    let active = windows::active_note(model);
+    let ids: Vec<NoteId> = model
+        .notes
+        .iter()
+        .filter(|n| Some(n.id) == active || (n.root == root && changed.contains(&n.path)))
+        .map(|n| n.id)
+        .collect();
+    for id in ids {
+        check(model, id, out);
+    }
+}
+
+pub fn check(model: &mut Model, id: NoteId, out: &mut Out) {
+    if let Some(note) = find_mut(model, id)
+        && !note.discarded
+    {
+        note.want_check = true;
+        note.kick(out);
+    }
+}
+
+/// Save every note with unsaved text (quitting).
+pub fn save_all(model: &mut Model, out: &mut Out) {
+    for note in model.notes.iter_mut() {
+        if note.dirty() {
+            note.want_save = true;
+        }
+        note.kick(out);
+    }
+}
+
+/// Start what notes were asked to do (after a freeze lifts).
+pub fn kick(model: &mut Model, id: NoteId, out: &mut Out) {
+    if let Some(note) = find_mut(model, id) {
+        note.kick(out);
+    }
+}
+
+/// Drops notes no window shows once their work is done.
+pub fn cleanup(model: &mut Model) {
+    let shown: Vec<NoteId> = model.windows.iter().filter_map(|w| w.note).collect();
+    model.notes.retain(|n| shown.contains(&n.id) || !(n.settled() && (n.discarded || !n.dirty() || !n.writable() || n.missing)));
+}
+
+pub fn find(model: &Model, id: NoteId) -> Option<&Note> {
+    model.notes.iter().find(|n| n.id == id)
+}
+
+pub fn find_mut(model: &mut Model, id: NoteId) -> Option<&mut Note> {
+    model.notes.iter_mut().find(|n| n.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issues_read_like_swift() {
+        let c = Issue::Conflict { copy: "F/Note (conflict 2026-11-12 15.30.12).md".into() };
+        assert_eq!(
+            c.message(),
+            "Changed on disk while you were editing. Yours is kept; theirs is in “Note (conflict 2026-11-12 15.30.12)”."
+        );
+        assert_eq!(c.actions(), [BannerAction::OpenOther, BannerAction::UseOther, BannerAction::Dismiss]);
+        assert_eq!(Issue::Deleted.actions(), [BannerAction::SaveAgain, BannerAction::Discard]);
+        assert_eq!(Issue::SaveFailed("disk full".into()).message(), "Couldn’t save: disk full");
+        assert_eq!(Issue::ReadOnly.symbol(), BannerSymbol::Lock);
+    }
+
+    #[test]
+    fn conflict_copies_keep_the_notes_bytes() {
+        assert_eq!(encode("a\nb\n", TextFormat { bom: true, crlf: true }), "\u{feff}a\r\nb\r\n");
+        assert_eq!(encode("a\n", TextFormat::default()), "a\n");
+        let t = LocalTime { unix_ms: 0, year: 2026, month: 11, day: 2, hour: 5, minute: 3, second: 9, utc_offset_min: 0 };
+        assert_eq!(local_timestamp(&t), "2026-11-02 05.03.09");
+        assert_eq!(local_timestamp(&t).len(), 19);
+    }
+}

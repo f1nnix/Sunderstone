@@ -7,19 +7,56 @@
 //! ([`capabilities`]), and the answers come back as `Event::Shell`. What the
 //! shells draw is [`ViewModel`], built by [`Konijn::view`].
 //!
+//! Areas (each a module of free functions on the model):
+//! * [`vault`]: opening a vault, scans, the watcher, polls;
+//! * [`index`]: link resolution, fuzzy search, link rewriting;
+//! * [`windows`]: windows (native tabs), each with one note and its history;
+//! * [`notes`]: open notes ↔ files, with [`merge`];
+//! * [`files`]: new, rename, move, trash, links;
+//! * [`sidebar`], [`switcher`] (Quick Open, palette), [`notices`];
+//! * [`commands`] and [`keys`]: the registry, menus, shortcuts;
+//! * [`settings`]: settings.json, state.json, keymap.json;
+//! * [`urls`]: `konijn://` links.
+//!
+//! Still to come here: `daily` (daily notes and blocks) and the agent
+//! bridge (panes in `.konijn/panes`).
+//!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
 pub mod capabilities;
+pub mod commands;
+pub mod files;
+pub mod ids;
+pub mod index;
+pub mod keys;
+pub mod merge;
 pub mod model;
+pub mod notes;
+pub mod notices;
+pub mod paths;
+pub mod settings;
+pub mod sidebar;
+pub mod switcher;
+pub mod urls;
+pub mod vault;
 pub mod view;
+pub mod windows;
 
 use crux_core::macros::effect;
 use crux_core::render::{RenderOperation, render};
 use crux_core::{App, Command};
 
 pub use crate::capabilities::*;
+pub use crate::commands::{Focus, FocusArea, KeysEdit};
+pub use crate::files::FileInput;
+pub use crate::ids::*;
 pub use crate::model::Model;
+pub use crate::notes::{BannerAction, EditorInput};
+pub use crate::settings::SettingsEdit;
+pub use crate::sidebar::SidebarInput;
+pub use crate::switcher::{SwitcherInput, SwitcherKind};
 pub use crate::view::ViewModel;
+pub use crate::windows::WindowInput;
 
 pub use konijn_markdown;
 
@@ -39,15 +76,41 @@ pub type Cmd = Command<Effect, Event>;
 /// Something the user did or the runtime finished.
 ///
 /// Events stay in process (the shells reach the core through `konijn-ffi`,
-/// which mirrors them), so they are not serialized.
+/// which mirrors them), so they are not serialized. Paths in events may be
+/// vault-relative or absolute (inside the vault).
 #[derive(Debug)]
 pub enum Event {
     // ----- lifecycle -----
     /// The shell is up. `seed` makes generated names unique; `now` is the
     /// moment of launch.
     Start { seed: u64, now: LocalTime },
-    /// The app is about to quit: write what is pending.
+    /// The app is about to quit: write what is pending, then
+    /// `PlatformOp::Quit`. Twice is harmless.
     Quitting,
+    /// Open the vault at `path` (and `note`), e.g. from the command line
+    /// (before `Start`'s settings arrive, it replaces the settings' vault)
+    /// or File ▸ Open Folder….
+    OpenVault { path: String, note: Option<String> },
+    /// The app or a window became active: check the notes, rescan.
+    Activated,
+    /// Where the keyboard is now.
+    Focus(Focus),
+
+    // ----- input -----
+    /// Run a command by id (menus, keys, toolbar buttons, agents).
+    Command(String),
+    Window(WindowId, WindowInput),
+    /// The editor of note `NoteId` (its text, its banner).
+    Editor(NoteId, EditorInput),
+    Sidebar(SidebarInput),
+    Files(FileInput),
+    Switcher(SwitcherInput),
+    Settings(SettingsEdit),
+    Keys(KeysEdit),
+    /// A `konijn://` link opened the app.
+    OpenUrl(String),
+    /// A notice's close button.
+    DismissNotice(NoticeId),
 
     // ----- answers from the runtime -----
     Shell(Box<model::Reply>),
@@ -102,7 +165,23 @@ impl Out {
         self.push(Command::request_from_shell(op).then_send(move |out| Event::Shell(Box::new(reply(out)))));
     }
 
+    /// Watches `root`; every change comes back tagged with `generation`.
+    pub fn watch(&mut self, root: String, generation: u64) {
+        let op = WatchOp::Start { root, generation };
+        self.push(Command::stream_from_shell(op).then_send(move |event| {
+            Event::Shell(Box::new(model::Reply::Vault(vault::VaultReply::Watch { generation, event })))
+        }));
+    }
+
+    /// Ends the watch of `generation` (a notification: it has no answer).
+    pub fn watch_stop(&mut self, generation: u64) {
+        self.push(Command::notify_shell(WatchOp::Stop { generation }).into());
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cmds.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests;
