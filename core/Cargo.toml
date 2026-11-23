@@ -1,0 +1,40 @@
+# Konijn's shared core: the Crux app and everything every shell (macOS,
+# iOS, later GTK, the `konijn` command line) uses. See docs/core.md.
+[workspace]
+resolver = "3"
+members = [
+    "konijn-markdown",
+    "konijn-editor",
+    "konijn-app",
+    "konijn-runtime",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.4.0"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+konijn-markdown = { path = "konijn-markdown" }
+konijn-editor = { path = "konijn-editor" }
+konijn-app = { path = "konijn-app" }
+konijn-runtime = { path = "konijn-runtime" }
+
+crux_core = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+parking_lot = "0.12"
+notify = "8"
+chrono = "0.4"
+log = "0.4"
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = "line-tables-only"

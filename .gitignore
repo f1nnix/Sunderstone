@@ -6,3 +6,6 @@ macos/build/
 macos/KonijnKit/.build/
 xcuserdata/
 macos/KonijnKit/.swiftpm/
+
+# Rust core builds
+core/target/

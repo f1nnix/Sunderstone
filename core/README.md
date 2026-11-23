@@ -1,0 +1,71 @@
+# Konijn core
+
+The Rust core every Konijn shell runs on: the macOS app, the iOS app, later a
+GTK app, and the `konijn` command line. It follows the patterns of the
+Translocator Crux rewrite (`~/Translocator/.claude/worktrees/crux-rewrite-worktree-e791bf`,
+crates `tl-app`, `tl-runtime`, `tl-ffi`).
+
+Konijn is the interface for viewing and editing a vault of Markdown notes.
+Agents (Claude Code and others, run in vault folders with their own skills)
+do the integrations; Konijn shows notes and the panes agents write
+(`.konijn/panes/*.md`) and tells agents what the user is looking at. See the
+plan in `docs/` for the product direction.
+
+## Crates
+
+| Crate | What | Depends on |
+|---|---|---|
+| `konijn-markdown` | Parser, Tasks lines, properties, code highlighting, TeX. Port of Swift `KonijnMarkdown` + `KonijnHighlight`. | — |
+| `konijn-editor` | Editing rules as pure functions (text + selection → edit plan). Port of Swift `KonijnEditor/Core`. | markdown |
+| `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
+| `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage. | app |
+| `konijn-ffi` (later) | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor. | app, runtime, editor |
+| `konijn-cli` (later) | `konijn …` and `konijn mcp`. | app, runtime |
+
+The Swift code in `macos/KonijnKit` is the specification: port its
+behaviour and its tests. The old Rust/GPUI app (deleted on this branch, in
+git history before it: `git show main:src/…`, `git show main:crates/markdown/…`)
+is an older version of the same algorithms; use it only as a reference.
+
+## Rules
+
+- **Offsets are UTF-16 code units** everywhere a position crosses a crate
+  boundary (ranges, carets, selections, line starts), because the editors
+  (`NSRange`, `UITextView`) and the Swift tests use them. Internally a module
+  may work on `&[u16]` (as the Swift parser does) or convert at its edges.
+- **The core does no I/O.** No `std::fs`, no clock, no threads, no
+  randomness in `konijn-app`. It asks through effects; answers come back as
+  events. Today's date, `now` and random seeds arrive in events.
+- **Effects are typed operations** (`impl crux_core::capability::Operation`
+  with an `Output`), derive `Clone, Debug, PartialEq, Serialize, Deserialize`.
+  Request/response with `Command::request_from_shell(op).then_send(..)`,
+  notifications with `Command::notify_shell(op)`, streams with
+  `stream_from_shell` (watchers).
+- **One funnel for answers:** `Event::Shell(Box<Reply>)`; a `Reply` carries
+  the output plus the context needed to apply it (path, window id,
+  generation). Stale answers are dropped by generation counters.
+- **Area modules are free functions** `fn(model: &mut Model, …, out: &mut Out)`
+  pushing commands into `Out` (see Translocator's `tl-app/src/lib.rs`).
+  `update` always ends with `render()`.
+- **The view model is cheap to build:** big data behind `Arc`, unchanged data
+  keeps its `Arc` so the FFI can version by pointer identity.
+- **No panics.** Sorting uses total orders (fall back to the path, then raw
+  bytes); no `unwrap` on data from disk or from the shell. A panic in
+  `update` poisons crux's model lock; the runtime then aborts with a report.
+- **Ids** come from one counter in the model; anything random from a seed
+  passed in `Event::Start`.
+- **Text of open notes lives in the editor.** The core keeps the last text
+  it synced with the disk (base) and stamps; the shell hands text over on
+  save (the editor autosaves). Merging with the disk is the core's job.
+
+## Tests
+
+- `konijn-markdown`, `konijn-editor`: the Swift tests ported one for one
+  (same names in snake_case, same UTF-16 expectations).
+- `konijn-app`: module tests through `model::update` + `Out`, and journeys
+  against an in-memory shell (a map of files) that answers effects, out of
+  order where generations matter (see Translocator `tl-app/src/tests.rs`).
+- `konijn-runtime`: integration tests on temp folders.
+
+Build: `cargo test --offline` in `core/` (crates are cached; ask before
+adding a dependency that is not).

@@ -1,0 +1,10 @@
+[package]
+name = "konijn-editor"
+description = "Konijn's editing rules as pure functions: a text and a selection in, an edit plan out (UTF-16 offsets)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+konijn-markdown.workspace = true
