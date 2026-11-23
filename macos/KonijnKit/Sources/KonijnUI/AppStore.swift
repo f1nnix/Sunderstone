@@ -19,6 +19,7 @@ public final class AppStore {
 
     public let core: Core
     private let bridge: HostBridge
+    private let notifier = AgentNotifier()
     let launch: LaunchArguments
 
     public private(set) var snapshot: Snapshot
@@ -37,6 +38,8 @@ public final class AppStore {
     /// The vault's panes (the inspectors'), in the core's order, and by id.
     private(set) var panes: [PaneItem] = []
     private(set) var panesByID: [UInt64: PaneItem] = [:]
+    /// Agents' questions (`Snapshot.approval`): the sheet.
+    private(set) lazy var approvals = ApprovalPresenter(store: self)
 
     /// The note windows by core window id.
     private(set) var windows: [UInt64: NoteWindowController] = [:]
@@ -89,10 +92,14 @@ public final class AppStore {
         self.launch = launch
         bridge = HostBridge()
         // A scripted run starts from the defaults and saves nothing over the
-        // user's settings; it opens only the vault it is given.
+        // user's settings; it opens only the vault it is given, and records
+        // notifications instead of posting them. Agents' questions are asked
+        // here (`approvals`: the sheet).
+        SystemNotifications.shared.install(recording: launch.script != nil)
         let options = StartOptions(support: launch.script != nil ? .ephemeral : .standard,
-                                   vault: launch.vault, note: launch.vault == nil ? nil : launch.open)
+                                   vault: launch.vault, note: launch.vault == nil ? nil : launch.open, approvals: true)
         core = Core.start(host: bridge, options: options)
+        core.setNotifier(notifier: notifier)
         snapshot = core.snapshot()
         settings = core.settings()
     }
@@ -219,6 +226,7 @@ public final class AppStore {
             seen.runRequest = r.serial
             runRequest(r.command)
         }
+        approvals.update(next.approval, count: next.approvalCount)
     }
 
     // MARK: - Windows

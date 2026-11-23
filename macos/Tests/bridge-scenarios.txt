@@ -1,0 +1,143 @@
+# Agents and the app's bridge: an agent's question (the approval sheet:
+# Allow, Deny, Return, Escape, questions asked at once, one nobody answers,
+# one whose run is cancelled, one in the background), an agent's
+# notification (recorded: scripted runs never post one), and the editor's
+# selection as agents see it (`konijn state`). Runs use
+# Tests/Fixtures/fake-bridge-agent.sh (never the real `claude`), which talks
+# to the app through the bundle's Contents/Helpers/konijn and KONIJN_SOCKET:
+#   Konijn <copy of macos/Tests/BridgeVault> --open Home.md --size 1000x640 --script @Tests/bridge-scenarios.txt
+# approvalexpect: TITLE|TEXT (its start, `\n` newlines)|DETAILS (its start, - for none)|BUTTONS|WHERE (sheet: on the active window, elsewhere, modal) — "-" alone: no question shown
+# notifyexpect: TITLE|SUBTITLE|BODY|LIVE (yes: not withdrawn) — "-" for none
+
+wait:600
+setting:agent_command=Tests/Fixtures/fake-bridge-agent.sh {prompt} {cwd} {mcp_config}
+
+name:an agent's question shows as a sheet on the window, with what it would run
+agent:approve
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main\nRun: approve|git push origin main\n\nPush the branch to origin|Allow,Deny|sheet
+panecontains:Run: approve|Waiting for you to allow `Bash: git push origin main`
+panerunning:Run: approve|yes
+notifyexpect:-
+attentionexpect:0
+
+name:Allow answers yes, and the run says what it was told
+approvalclick:Allow
+approvalexpect:-
+panerunning:Run: approve|no
+panecontains:Run: approve|- git push: allowed
+panecontains:Run: approve|**Result**\nPushed.
+paneclose:Run: approve
+
+name:Deny answers no
+agent:approve
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main
+approvalclick:Deny
+approvalexpect:-
+panecontains:Run: approve|- git push: denied (The user denied this in Konijn.)
+panecontains:Run: approve|**Result**\nNot pushed.
+paneclose:Run: approve
+
+name:Return is Allow
+agent:approve
+approvalexpect:Allow the agent to run a command?
+keys:enter
+approvalexpect:-
+panecontains:Run: approve|- git push: allowed
+paneclose:Run: approve
+
+name:Escape is Deny
+agent:approve
+approvalexpect:Allow the agent to run a command?
+keys:escape
+approvalexpect:-
+panecontains:Run: approve|- git push: denied (The user denied this in Konijn.)
+paneclose:Run: approve
+
+name:questions asked at once come one at a time, and the sheet says how many wait
+agent:twice
+approvalexpect:Allow the agent to run a command?|Bash: make test\nRun: twice · 1 more waiting|-|Allow,Deny|sheet
+approvalclick:Deny
+approvalexpect:Allow the agent to fetch a web page?|WebFetch: https://example.com/notes\nRun: twice|{|Allow,Deny|sheet
+approvalclick:Allow
+approvalexpect:-
+panecontains:Run: twice|- make test: denied (The user denied this in Konijn.)\n- fetch: allowed
+paneclose:Run: twice
+
+name:a question nobody answers goes away with its sheet
+agent:timeout
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main\nRun: timeout
+approvalexpect:-
+panecontains:Run: timeout|- git push: denied (Nobody answered in Konijn in time, so it was denied.)
+paneclose:Run: timeout
+
+name:cancelling the run takes its question away
+agent:slow
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main\nRun: slow
+panecancel:Run: slow
+approvalexpect:-
+panerunning:Run: slow|no
+panecontains:Run: slow|Cancelled
+paneclose:Run: slow
+
+name:the sheet follows the active window
+agent:approve
+approvalexpect:Allow the agent to run a command?||||sheet
+opentab:Other.md
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main\nRun: approve|||sheet
+tab:1
+approvalexpect:Allow the agent to run a command?||||sheet
+approvalclick:Deny
+approvalexpect:-
+tab:2
+closetab
+windowsexpect:1|1|Home
+paneclose:Run: approve
+
+name:in the background a question also posts a notification and bounces the Dock icon, until it is answered
+background:yes
+agent:approve
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main
+notifyexpect:Allow the agent to run a command?|Run: approve|Bash: git push origin main|yes
+attentionexpect:1
+approvalclick:Allow
+approvalexpect:-
+notifyexpect:Allow the agent to run a command?|Run: approve|Bash: git push origin main|no
+attentionexpect:0
+panecontains:Run: approve|- git push: allowed
+background:no
+notifyclear
+paneclose:Run: approve
+
+name:an agent's notification is recorded (scripted runs post none) and shows as a notice
+agent:notify
+notifyexpect:Weekly|-|The week is summarized.|yes
+noticeexpect:Weekly: The week is summarized.
+panecontains:Run: notify|Notified.
+paneclose:Run: notify
+
+name:agents see the editor's selection once it settles
+select:14-19
+wait:500
+agent:state
+panecontains:Run: state|In Home.md, selected [world] (14-19).
+paneclose:Run: state
+
+name:and the caret where a note opens
+open:Other.md
+agent:state
+panecontains:Run: state|In Other.md, selected [] (0-0).
+paneclose:Run: state
+caret:9
+wait:500
+agent:state
+panecontains:Run: state|In Other.md, selected [] (9-9).
+paneclose:Run: state
+
+# The app ends with a question on screen (AppKit won't while a sheet is up:
+# the sheet goes first); a run that hangs here is that failing.
+name:a question on screen doesn't hold quitting up
+agent:slow
+approvalexpect:Allow the agent to run a command?|Bash: git push origin main\nRun: slow
+
+summary
+quit

@@ -37,6 +37,11 @@ public final class NoteContentViewController: NSViewController, EditorController
     private var shownBanner: Banner?
     /// The last `Attach` request's number (unique per note: per editor).
     private var attachRequests: UInt64 = 0
+    /// The selection as last told to the core (`Select`, for agents'
+    /// `ui_state`), and the debounce until it settles.
+    private var sentSelection: (note: UInt64, anchor: UInt32, head: UInt32)?
+    private var selectionTimer: Timer?
+    static let selectionSettle: TimeInterval = 0.3
 
     init(store: AppStore, window: UInt64) {
         self.store = store
@@ -77,6 +82,8 @@ public final class NoteContentViewController: NSViewController, EditorController
         guard let note = ws.note else {
             if noteID != nil {
                 noteID = nil
+                selectionTimer?.invalidate()
+                sentSelection = nil
                 editor.cancelAttachments()
                 editor.load("", url: nil)
                 editor.readOnly = false
@@ -94,6 +101,7 @@ public final class NoteContentViewController: NSViewController, EditorController
             editor.readOnly = note.readOnly
             editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init))
             showEmptyState(false)
+            sendSelection()
         } else {
             // Renamed or moved: attachments go next to it where it is now.
             if editor.url != url { editor.url = url }
@@ -115,6 +123,7 @@ public final class NoteContentViewController: NSViewController, EditorController
         case .load:
             editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init))
             seenVersion = note.version
+            sendSelection()
         case .edit:
             // The edits apply on top of `editsFrom`: when the editor has
             // that version, untouched (the core composes versions the editor
@@ -210,6 +219,25 @@ public final class NoteContentViewController: NSViewController, EditorController
 
     public func editorSelectionChanged(_ editor: EditorController) {
         if view.window?.isKeyWindow == true { store.updateFocus() }
+        selectionTimer?.invalidate()
+        selectionTimer = Timer.scheduledTimer(withTimeInterval: Self.selectionSettle, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sendSelection() }
+        }
+    }
+
+    /// The selection settled (or a note was shown): the core keeps it for
+    /// agents (`ui_state`). UTF-16 offsets of the editor's text; the text
+    /// itself goes on autosave, after it.
+    func sendSelection() {
+        selectionTimer?.invalidate()
+        selectionTimer = nil
+        guard let id = noteID, let tv = editor.textView else { return }
+        let r = tv.selectedRange()
+        guard r.location != NSNotFound else { return }
+        let anchor = UInt32(r.location), head = UInt32(NSMaxRange(r))
+        if let s = sentSelection, s.note == id, s.anchor == anchor, s.head == head { return }
+        sentSelection = (id, anchor, head)
+        store.send(.editor(note: id, input: .select(anchor: anchor, head: head)))
     }
 
     /// A paste or drop of files or a picture: the core puts them in the

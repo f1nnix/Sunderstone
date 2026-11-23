@@ -98,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if finished { return .terminateNow }
         if !terminating {
             terminating = true
+            // An agent's question on screen goes: nothing more is asked
+            // (its agent is told no once the app is gone).
+            store.approvals.quitting()
             store.flushEditors()
             store.send(.quitting)
             // However long the saves take, the app ends (the runtime's own
@@ -124,6 +127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Task, a snapshot): while it waits for the core (`.terminateLater`),
     /// the main queue must drain, and it can't inside one of its blocks.
     static func terminateSoon() {
+        // AppKit doesn't end the app while a sheet is up: an agent's
+        // question on screen goes first.
+        AppStore.shared?.approvals.quitting()
         RunLoop.main.perform(inModes: [.default, .modalPanel]) {
             MainActor.assumeIsolated { NSApp.terminate(nil) }
         }

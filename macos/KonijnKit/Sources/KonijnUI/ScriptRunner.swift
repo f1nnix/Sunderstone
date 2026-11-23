@@ -9,7 +9,8 @@
 // shot:NAME[|panel|settings] (prints `SHOT NAME WINDOW-NUMBER` and waits,
 // for a capture by window id) · disk…:PATH|… (files in the vault, behind
 // the app's back) · winaction:SELECTOR (an AppKit window action) · pane…
-// (the inspector's panes: see `paneCommand`).
+// (the inspector's panes: see `paneCommand`) · agent:PROMPT, approval…,
+// notify…, background:yes/no (agents and the bridge: see `bridgeCommand`).
 //
 // Scenarios (one command per line, `#` comments): `name:NAME` ·
 // `text:TEXT` (sets the note; `\n` newlines, `|` caret, `«…»` selection) ·
@@ -424,6 +425,7 @@ enum ScriptRunner {
                     let (shot, which) = arg.split(separator: "|").map(String.init).splitPair()
                     let w: NSWindow? = switch which {
                     case "panel": store.switcher
+                    case "sheet": store.approvals.window
                     case "settings": (NSApp.delegate as? AppDelegate)?.settingsWindow?.window
                     default: store.activeWindow?.window
                     }
@@ -567,6 +569,9 @@ enum ScriptRunner {
                     }
                 case _ where name.hasPrefix("pane") || name == "inspector":
                     await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
+                case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
+                    || name.hasPrefix("attention"):
+                    await bridgeCommand(name, arg, store: store, pass: pass, fail: fail)
                 case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
                 case "quit": AppDelegate.terminateSoon()
                 default: print("konijn script: unknown command \(name)")
@@ -782,6 +787,73 @@ enum ScriptRunner {
                 try? await Task.sleep(for: .milliseconds(400))
                 await settle(store)
             }
+        default:
+            print("konijn script: unknown command \(name)")
+        }
+    }
+
+    /// Agents and the bridge: `agent:PROMPT` (a run in the active note's
+    /// folder, by the agent command a `setting:` gave) ·
+    /// `approvalexpect:TITLE|TEXT|DETAILS|BUTTONS|WHERE` (the agent's
+    /// question on screen: its alert's title, text (`\n` newlines; its
+    /// start), details (its start, `-` for none), buttons (comma), `sheet`
+    /// (on the active window), `elsewhere` or `modal`; `-` alone: no
+    /// question shown; empty parts aren't
+    /// checked) · `approvalclick:BUTTON` · `notifyexpect:TITLE|SUBTITLE|BODY|LIVE`
+    /// (a notification recorded, `-` for no title or subtitle; LIVE `yes`:
+    /// not withdrawn; `-` alone: none) · `notifyclear` ·
+    /// `attentionexpect:N` (Dock bounces outstanding) · `background:yes/no`
+    /// (approvals act as if Konijn were in the background).
+    static func bridgeCommand(_ name: String, _ arg: String, store: AppStore,
+                              pass: (String) -> Void, fail: (String) -> Void) async {
+        let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        switch name {
+        case "agent":
+            store.flushEditors()
+            store.send(.agent(input: .start(folder: nil, skill: nil, prompt: arg, note: nil)))
+            await settle(store)
+        case "approvalexpect":
+            var got: [String] = []
+            let ok = await poll(8) {
+                got = store.approvals.state
+                if parts == ["-"] || got == ["-"] { return parts == got }
+                for (i, w) in parts.enumerated() where i < got.count && !w.isEmpty {
+                    let same = i == 1 || i == 2 ? got[i].hasPrefix(w) : got[i] == w
+                    if !same { return false }
+                }
+                return true
+            }
+            if ok { pass("approval \(arg)") } else { fail("want approval \(arg)\n  got  \(got.joined(separator: "|"))") }
+        case "approvalclick":
+            // Once it is on screen (a sheet slides in).
+            _ = await poll(4) { store.approvals.window?.isVisible == true }
+            if let b = store.approvals.button(arg) {
+                b.performClick(nil)
+                await settle(store)
+            } else {
+                print("NO APPROVAL BUTTON \(arg)")
+            }
+        case "notifyexpect":
+            var got = "-"
+            let ok = await poll(6) {
+                let all = SystemNotifications.shared.recorded
+                got = all.isEmpty ? "-" : all.map { [$0.title ?? "-", $0.subtitle ?? "-", $0.body, $0.live ? "yes" : "no"].joined(separator: "|") }
+                    .joined(separator: " ; ")
+                if parts == ["-"] { return all.isEmpty }
+                return all.contains { n in matches(parts, [n.title ?? "-", n.subtitle ?? "-", n.body, n.live ? "yes" : "no"]) }
+            }
+            if ok { pass("notification \(arg)") } else { fail("want notification \(arg)\n  got  \(got)") }
+        case "notifyclear":
+            SystemNotifications.shared.clearRecorded()
+        case "attentionexpect":
+            var got = -1
+            let ok = await poll(4) {
+                got = SystemNotifications.shared.attentionRequests
+                return got == Int(arg)
+            }
+            if ok { pass("attention \(arg)") } else { fail("want attention \(arg)\n  got  \(got)") }
+        case "background":
+            store.approvals.pretendBackground = arg == "yes"
         default:
             print("konijn script: unknown command \(name)")
         }

@@ -1,0 +1,69 @@
+#!/bin/sh
+# A fake agent for the bridge scenarios (never the real `claude`): writes
+# Claude Code's stream-json and talks to Konijn through its command line,
+# as Claude Code does through `konijn mcp` (KONIJN_SOCKET, KONIJN_RUN come
+# from the app). Arguments: the prompt, the folder it runs in, Konijn's MCP
+# config (its server's command is the `konijn` program in the app's bundle).
+# The prompt says what to do:
+#   approve  asks to run `git push origin main` and says what it was told
+#   twice    asks twice at once (a command, then a web page)
+#   timeout  asks, and gives up waiting after 1.5 s
+#   slow     asks, and waits for the answer (to be cancelled)
+#   notify   posts a notification
+#   state    asks what the user sees and says what is selected
+# Byte by byte (sed), whatever the user's locale.
+export LC_ALL=C
+konijn=$(plutil -extract mcpServers.konijn.command raw -o - "$3")
+out=$(mktemp -d "${TMPDIR:-/tmp}/fake-bridge-agent.XXXXXX")
+trap 'rm -rf "$out"' EXIT
+
+esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '; }
+say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$(esc "$1")"; }
+tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$1" "$2" "$3"; }
+result() { printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","duration_ms":10}\n' "$(esc "$1")"; }
+# ask TOOL INPUT: `allow`, or why it was denied.
+ask() {
+  answer=$("$konijn" approve "$1" "$2")
+  if [ "$(printf '%s' "$answer" | plutil -extract behavior raw -o - - 2>/dev/null)" = allow ]; then
+    echo allow
+  else
+    printf '%s' "$answer" | plutil -extract message raw -o - - 2>/dev/null || echo "no answer"
+  fi
+}
+outcome() { [ "$2" = allow ] && echo "$1: allowed" || echo "$1: denied ($2)"; }
+
+echo '{"type":"system","subtype":"init","session_id":"fake-bridge"}'
+case "$1" in
+  *approve*|*timeout*|*slow*)
+    input='{"command":"git push origin main","description":"Push the branch to origin"}'
+    tool t1 Bash "$input"
+    case "$1" in *timeout*) export KONIJN_APPROVE_TIMEOUT_MS=1500 ;; esac
+    answer=$(ask Bash "$input")
+    say "$(outcome "git push" "$answer")"
+    [ "$answer" = allow ] && result "Pushed." || result "Not pushed."
+    ;;
+  *twice*)
+    ask Bash '{"command":"make test"}' > "$out/one" &
+    sleep 0.5
+    ask WebFetch '{"url":"https://example.com/notes","prompt":"Summarize"}' > "$out/two" &
+    wait
+    say "$(outcome "make test" "$(cat "$out/one")")"
+    say "$(outcome "fetch" "$(cat "$out/two")")"
+    result "Asked twice."
+    ;;
+  *notify*)
+    "$konijn" notify "The week is summarized." --title Weekly > /dev/null
+    result "Notified."
+    ;;
+  *state*)
+    "$konijn" state > "$out/state.json"
+    text=$(plutil -extract selection.text raw -o - "$out/state.json" 2>/dev/null || echo "-")
+    start=$(plutil -extract selection.start raw -o - "$out/state.json" 2>/dev/null || echo "-")
+    end=$(plutil -extract selection.end raw -o - "$out/state.json" 2>/dev/null || echo "-")
+    note=$(plutil -extract note.path raw -o - "$out/state.json" 2>/dev/null || echo "-")
+    result "In $note, selected [$text] ($start-$end)."
+    ;;
+  *)
+    result "Nothing to do."
+    ;;
+esac
