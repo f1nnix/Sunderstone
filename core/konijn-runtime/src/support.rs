@@ -14,6 +14,7 @@ pub fn file_name(file: StoreFile) -> &'static str {
         StoreFile::Settings => "settings.json",
         StoreFile::State => "state.json",
         StoreFile::Keymap => "keymap.json",
+        StoreFile::Mcp => "mcp.json",
     }
 }
 

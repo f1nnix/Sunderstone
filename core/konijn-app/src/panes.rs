@@ -145,7 +145,7 @@ pub fn meta(path: &str, text: &str) -> Meta {
 }
 
 /// A number as frontmatter has it: `3`, `1.5`.
-fn number(n: f64) -> String {
+pub(crate) fn number(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n}") }
 }
 

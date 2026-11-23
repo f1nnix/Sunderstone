@@ -830,6 +830,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "konijn-cli"
+version = "0.4.0"
+dependencies = [
+ "konijn-app",
+ "konijn-runtime",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "konijn-editor"
 version = "0.4.0"
 dependencies = [
@@ -847,6 +858,7 @@ dependencies = [
  "konijn-runtime",
  "log",
  "parking_lot",
+ "serde_json",
  "tempfile",
  "uniffi",
 ]

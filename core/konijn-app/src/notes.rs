@@ -223,6 +223,10 @@ pub struct Note {
     /// The latest answers to the editor's attach requests (at most
     /// `attachments::KEPT`), oldest first.
     pub attached: Vec<Attached>,
+    /// The editor's selection as it last said (`EditorInput::Select`):
+    /// anchor and head, UTF-16 offsets of its text. For agents
+    /// (`ui_state`); the core decides nothing by it.
+    pub selection: Option<(u32, u32)>,
 }
 
 /// Looking for a missing note by its contents among notes of its name.
@@ -260,6 +264,7 @@ impl Note {
             pending_copy: None,
             resolving: None,
             attached: Vec::new(),
+            selection: None,
         }
     }
 
@@ -477,6 +482,10 @@ pub enum EditorInput {
     /// [`crate::view::NoteView::attached`] with `request` (the editor's own
     /// number for it), where the editor puts them in.
     Attach { request: u64, items: Vec<Attachment> },
+    /// The editor's selection moved (UTF-16 offsets of its text; `anchor ==
+    /// head` for a caret). The shell sends it when the selection settles
+    /// (debounced), so agents can ask what the user selected (`ui_state`).
+    Select { anchor: u32, head: u32 },
 }
 
 pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
@@ -484,6 +493,9 @@ pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
         EditorInput::TextChanged { text, seen } => text_changed(model, id, text, seen, out),
         EditorInput::Run { command, text, seen, anchor, head } => {
             text_changed(model, id, text.clone(), seen, out);
+            if let Some(note) = find_mut(model, id) {
+                note.selection = Some((anchor, head));
+            }
             // The text the selection is in must be what the core has (not a
             // merge with a version the editor hadn't seen yet).
             let synced = find(model, id).is_some_and(|n| !n.read_only && !n.discarded && *n.text == text);
@@ -499,6 +511,11 @@ pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
         }
         EditorInput::Banner(action) => banner(model, id, action, out),
         EditorInput::Attach { request, items } => attachments::attach(model, id, request, items),
+        EditorInput::Select { anchor, head } => {
+            if let Some(note) = find_mut(model, id) {
+                note.selection = Some((anchor, head));
+            }
+        }
     }
 }
 

@@ -23,14 +23,16 @@
 //! * [`panes`]: agents' panes (`.konijn/panes/*.md`) with live embeds that
 //!   edit the notes they show;
 //! * [`agents`]: agents in folders: the rules and skills of a folder, and
-//!   runs (Claude Code by default) shown as transient panes.
-//!
-//! Still to come here: the context bridge for agents (`konijn mcp`).
+//!   runs (Claude Code by default) shown as transient panes;
+//! * [`bridge`]: what agents ask the running app (`konijn mcp`, the
+//!   `konijn` command line): the user's context, panes, notifications and
+//!   approvals of their tool calls.
 //!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
 pub mod agents;
 pub mod attachments;
+pub mod bridge;
 pub mod capabilities;
 pub mod commands;
 pub mod daily;
@@ -59,6 +61,7 @@ use crux_core::{App, Command};
 
 pub use crate::agents::AgentInput;
 pub use crate::attachments::{Attached, Attachment};
+pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::files::FileInput;
@@ -83,6 +86,7 @@ pub enum Effect {
     Time(TimeOp),
     Platform(PlatformOp),
     Agent(AgentOp),
+    Bridge(BridgeOp),
 }
 
 /// A command returned from `update`.
@@ -134,8 +138,14 @@ pub enum Event {
     OpenUrl(String),
     /// A notice's close button.
     DismissNotice(NoticeId),
+    /// The user answered an agent's question (`ViewModel::approvals`):
+    /// allow the tool call or deny it.
+    Approve { id: ApprovalId, allow: bool },
 
     // ----- answers from the runtime -----
+    /// The agents' bridge: the socket is up, a request came, a connection
+    /// closed ([`bridge`]).
+    Bridge(BridgeEvent),
     Shell(Box<model::Reply>),
 }
 

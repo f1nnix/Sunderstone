@@ -34,3 +34,4 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true

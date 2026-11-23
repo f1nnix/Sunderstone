@@ -20,12 +20,24 @@ plan in `docs/` for the product direction.
 | `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
 | `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage, agent runs (child processes). | app |
 | `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
-| `konijn-cli` (later) | `konijn …` and `konijn mcp`. | app, runtime |
+| `konijn-cli` | `konijn …` and `konijn mcp`: the agents' bridge to the running app (its socket), panes on the files without it. Bundled as `Konijn.app/Contents/Helpers/konijn`. | app, runtime |
 
 The Swift code in `macos/KonijnKit` is the specification: port its
 behaviour and its tests. The old Rust/GPUI app (deleted on this branch, in
 git history before it: `git show main:src/…`, `git show main:crates/markdown/…`)
 is an older version of the same algorithms; use it only as a reference.
+
+## The agents' bridge
+
+Agents reach the running app through a local socket,
+`<support folder>/konijn.sock` (mode 0600; `konijn_runtime::bridge`), in
+JSON lines: `{"id":1,"method":"ui_state","params":{}}` →
+`{"id":1,"result":…}` or `{"id":1,"error":{"code":…,"message":…}}`. The
+methods (`konijn_app::bridge`) are the MCP tools of `konijn mcp` and the
+commands of `konijn`: `ui_state`, `ui_open`, `ui_reveal`, `ui_notify`,
+`panes_list`, `panes_put`, `panes_remove`, `panes_pin`, `approve` (Claude
+Code's permission prompt). Agent runs get `KONIJN_SOCKET` and, through
+`--mcp-config <support>/mcp.json`, the MCP server.
 
 ## Rules
 

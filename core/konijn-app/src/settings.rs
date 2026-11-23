@@ -522,6 +522,8 @@ pub fn flush(model: &mut Model, out: &mut Out) {
             StoreFile::Settings => model.settings.to_json(),
             StoreFile::State => model.state.to_json(),
             StoreFile::Keymap => keys::keymap_json(&model.keymap_user),
+            // Written by agent runs, never marked.
+            StoreFile::Mcp => continue,
         };
         model.store.in_flight += 1;
         out.store(StoreOp::Save(file, text), move |o| Reply::Saved(file, o));

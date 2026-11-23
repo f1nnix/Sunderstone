@@ -19,6 +19,8 @@
 //! * `konijn-watch`: gathers a vault watcher's events into batches.
 //! * `konijn-agent` (one per agent run) and `konijn-agent-out` (its
 //!   output's readers).
+//! * `konijn-bridge` (with [`Config::bridge`]): the agents' socket, with a
+//!   `konijn-bridge-in` and a `konijn-bridge-out` thread per connection.
 //!
 //! How each operation is carried out:
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
@@ -35,8 +37,11 @@
 //!   its events resolve the stream until it exited. `Cancel`: SIGTERM to
 //!   its process group, SIGKILL three seconds later. Runs don't count as
 //!   activity for `settle` (like idle watchers); their events do.
+//! * `BridgeOp::Reply`: the answer goes to its connection's writer
+//!   ([`bridge`]); requests come in as events (`CoreApp::bridge_event`).
 
 pub mod agent;
+pub mod bridge;
 pub mod disk;
 mod exec;
 mod meta;
@@ -56,11 +61,12 @@ use std::time::{Duration, Instant};
 
 use crux_core::{App, Core, Request, RequestHandle, Resolvable, ResolveError};
 use konijn_app::{
-    AgentEvent, AgentOp, Effect, Event, FsOp, FsOutput, Konijn, LocalTime, PlatformOp, StoreOp, StoreOutput, TimeOp,
-    TimeOutput, WatchEvent, WatchOp,
+    AgentEvent, AgentOp, BridgeEvent, BridgeInfo, BridgeOp, Effect, Event, FsOp, FsOutput, Konijn, LocalTime, PlatformOp,
+    StoreOp, StoreOutput, TimeOp, TimeOutput, WatchEvent, WatchOp,
 };
 use parking_lot::Mutex;
 
+pub use crate::bridge::BridgeConfig;
 pub use crate::disk::{FileSystem, LocalFs};
 pub use crate::support::{adopt_legacy_folder, ephemeral_dir, legacy_dirs, standard_dir};
 
@@ -81,6 +87,12 @@ pub trait Ui: Send + Sync + 'static {
     /// The core saved what it had: end the app. The shell then calls
     /// [`Runtime::shutdown`] (which sends `Quitting` once more).
     fn quit(&self);
+    /// A system notification from Konijn (`PlatformOp::Notify`: an agent's
+    /// `ui_notify`). Shells that can't show one leave it (the core shows a
+    /// notice too).
+    fn notify(&self, title: Option<&str>, body: &str) {
+        let _ = (title, body);
+    }
 }
 
 /// Where the runtime keeps things and how it reaches files.
@@ -93,6 +105,9 @@ pub struct Config {
     /// Carries out the file operations ([`LocalFs`] unless a shell brings
     /// its own, as iOS will).
     pub file_system: Arc<dyn FileSystem>,
+    /// The agents' socket ([`bridge`]): listens in the support folder while
+    /// the runtime runs. `None` (the default): no socket.
+    pub bridge: Option<BridgeConfig>,
 }
 
 impl Config {
@@ -120,11 +135,17 @@ impl Config {
             support_dir: dir.into(),
             ephemeral: false,
             file_system: Arc::new(LocalFs),
+            bridge: None,
         }
     }
 
     pub fn with_file_system(self, file_system: Arc<dyn FileSystem>) -> Config {
         Config { file_system, ..self }
+    }
+
+    /// With the agents' socket.
+    pub fn with_bridge(self, bridge: BridgeConfig) -> Config {
+        Config { bridge: Some(bridge), ..self }
     }
 }
 
@@ -135,6 +156,12 @@ pub trait CoreApp: App<Effect = Effect, Model: Default + Send + Sync> + Default 
     fn start_event(seed: u64, now: LocalTime) -> Self::Event;
     /// Sent by [`Runtime::shutdown`]: write what is pending.
     fn quitting_event() -> Self::Event;
+    /// The bridge's news as an event (`None`: the app has no bridge, and
+    /// its requests are answered with an error).
+    fn bridge_event(event: BridgeEvent) -> Option<Self::Event> {
+        let _ = event;
+        None
+    }
 }
 
 impl CoreApp for Konijn {
@@ -144,6 +171,10 @@ impl CoreApp for Konijn {
 
     fn quitting_event() -> Event {
         Event::Quitting
+    }
+
+    fn bridge_event(event: BridgeEvent) -> Option<Event> {
+        Some(Event::Bridge(event))
     }
 }
 
@@ -197,6 +228,25 @@ impl<A: CoreApp> Runtime<A> {
         if let Err(err) = std::fs::create_dir_all(&config.support_dir) {
             log::error!("cannot create {}: {err}", config.support_dir.display());
         }
+        let mut ready = None;
+        let listener = config.bridge.as_ref().and_then(|b| {
+            let path = bridge::socket_path(&config.support_dir);
+            match bridge::listen(path.clone(), inbox.clone()) {
+                Ok(listener) => {
+                    ready = Some(BridgeInfo {
+                        socket: path.to_string_lossy().into_owned(),
+                        mcp_config: config.support_dir.join(bridge::MCP_CONFIG).to_string_lossy().into_owned(),
+                        helper: b.helper.as_ref().map(|h| h.to_string_lossy().into_owned()),
+                        approvals: b.approvals,
+                    });
+                    Some(listener)
+                }
+                Err(err) => {
+                    log::error!("the agents’ bridge can’t listen at {}: {err}", path.display());
+                    None
+                }
+            }
+        });
         let rt = Rt {
             core: core.clone(),
             ui,
@@ -211,6 +261,8 @@ impl<A: CoreApp> Runtime<A> {
             watch: None,
             watch_serial: 0,
             agents: HashMap::new(),
+            bridge: listener,
+            bridge_conns: HashMap::new(),
             effects: VecDeque::new(),
             render: false,
             draining: None,
@@ -240,6 +292,9 @@ impl<A: CoreApp> Runtime<A> {
             }),
         };
         runtime.dispatch(A::start_event(seed(), local_now()));
+        if let Some(event) = ready.and_then(|info| A::bridge_event(BridgeEvent::Ready(info))) {
+            runtime.dispatch(event);
+        }
         runtime
     }
 
@@ -387,6 +442,10 @@ pub(crate) struct Rt<A: CoreApp> {
     watch_serial: u64,
     /// Agent runs under way, by the core's run id.
     agents: HashMap<u64, AgentEntry>,
+    /// The agents' socket, while it listens.
+    bridge: Option<bridge::Listener>,
+    /// Where each open connection's answers go.
+    pub(crate) bridge_conns: HashMap<u64, mpsc::Sender<String>>,
     /// Effects still to be carried out, in the order the core issued them.
     effects: VecDeque<Effect>,
     /// The core asked for a render in this batch.
@@ -558,6 +617,7 @@ impl<A: CoreApp> Rt<A> {
             Effect::Time(request) => self.time(request),
             Effect::Platform(request) => self.platform(request),
             Effect::Agent(request) => self.agent(request),
+            Effect::Bridge(request) => self.bridge(request),
         }
     }
 
@@ -690,6 +750,7 @@ impl<A: CoreApp> Rt<A> {
             PlatformOp::WriteClipboard(text) => ui.write_clipboard(text),
             PlatformOp::Beep => ui.beep(),
             PlatformOp::Quit => ui.quit(),
+            PlatformOp::Notify { title, body } => ui.notify(title.as_deref(), &body),
         }));
         if called.is_err() {
             log::error!("the shell panicked in a platform request");
@@ -755,6 +816,27 @@ impl<A: CoreApp> Rt<A> {
         }
     }
 
+    // ----- the bridge -----
+
+    fn bridge(&mut self, request: Request<BridgeOp>) {
+        let (op, mut handle) = request.split();
+        match op {
+            BridgeOp::Reply { conn, id, result } => {
+                let line = match result {
+                    Ok(json) => bridge::result_line(id, &json),
+                    Err(e) => bridge::error_line(Some(id), e.code, &e.message),
+                };
+                // A connection that closed drops it.
+                if let Some(tx) = self.bridge_conns.get(&conn)
+                    && tx.send(line).is_err()
+                {
+                    self.bridge_conns.remove(&conn);
+                }
+            }
+        }
+        self.resolve(&mut handle, ());
+    }
+
     // ----- shutdown -----
 
     fn begin_drain(&mut self, ack: mpsc::Sender<()>) {
@@ -775,6 +857,11 @@ impl<A: CoreApp> Rt<A> {
 
     fn finish(mut self, rx: &mpsc::Receiver<Msg<A>>) {
         self.store.flush();
+        if let Some(mut listener) = self.bridge.take() {
+            log::debug!("the agents’ bridge at {} stops", listener.path().display());
+            listener.stop();
+        }
+        self.bridge_conns.clear();
         self.watch = None;
         agent::kill_all(self.agents.values().map(|e| &e.proc));
         self.agents.clear();
@@ -801,9 +888,11 @@ impl<A: CoreApp> Rt<A> {
 /// new items needs no order (names are taken atomically).
 fn lane(op: &FsOp) -> Option<String> {
     match op {
-        FsOp::Read { path } | FsOp::Write { path, .. } | FsOp::Stat { path } | FsOp::Trash { path } => {
-            Some(path.clone())
-        }
+        FsOp::Read { path }
+        | FsOp::Write { path, .. }
+        | FsOp::Put { path, .. }
+        | FsOp::Stat { path }
+        | FsOp::Trash { path } => Some(path.clone()),
         FsOp::Rename { from, .. } => Some(from.clone()),
         FsOp::Scan { .. }
         | FsOp::ScanPanes { .. }

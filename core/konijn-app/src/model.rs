@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::agents::{self, Agents, AgentsReply};
 use crate::attachments::{self, AttachReply, Attachments};
+use crate::bridge::{self, Bridge, BridgeReply};
 use crate::capabilities::*;
 use crate::commands::{self, Focus, Source};
 use crate::daily::{self, Daily, DailyReply};
@@ -61,6 +62,8 @@ pub struct Model {
     pub panes: Panes,
     /// Agents: the vault's skills, and the runs.
     pub agents: Agents,
+    /// The agents' bridge: approvals waiting for the user, pane writes.
+    pub bridge: Bridge,
     /// The app is about to quit: saving what is pending.
     pub quitting: bool,
     /// `PlatformOp::Quit` went out.
@@ -90,6 +93,7 @@ pub enum Reply {
     Daily(DailyReply),
     Panes(PanesReply),
     Agents(AgentsReply),
+    Bridge(BridgeReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
     Nothing,
@@ -117,6 +121,8 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Agent(input) => agents::input(model, input, out),
         Event::OpenUrl(url) => open_url(model, &url, out),
         Event::DismissNotice(id) => notices::expired(model, id),
+        Event::Approve { id, allow } => bridge::answer(model, id, allow, out),
+        Event::Bridge(event) => bridge::event(model, event, out),
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     files::pump(model, out);
@@ -155,6 +161,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Daily(reply) => daily::reply(model, reply, out),
         Reply::Panes(reply) => panes::reply(model, reply, out),
         Reply::Agents(reply) => agents::reply(model, reply, out),
+        Reply::Bridge(reply) => bridge::reply_in(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}
     }

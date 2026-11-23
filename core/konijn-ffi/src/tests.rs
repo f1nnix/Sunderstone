@@ -84,6 +84,9 @@ impl Fixture {
             support,
             vault: Some(vault.to_str().unwrap().to_string()),
             note: note.map(str::to_string),
+            bridge: false,
+            helper: None,
+            approvals: false,
         };
         let core = Core::start(host.clone(), options);
         let f = Fixture { _tmp: tmp, vault, host, core };
@@ -633,4 +636,88 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Added fou
     assert_eq!(f.core.agent_runs()[0].state, crate::snapshot::AgentRunState::Cancelled);
     f.send(Input::Agent { input: crate::input::AgentInput::Dismiss { run: run.id } });
     f.wait("dismissed", |s| s.run_count == 0);
+}
+
+// ----- the agents' bridge ---------------------------------------------------------------------
+
+#[derive(Default)]
+struct Notes {
+    posted: Mutex<Vec<(Option<String>, String)>>,
+}
+
+impl crate::host::Notifier for Notes {
+    fn notify(&self, title: Option<String>, body: String) {
+        self.posted.lock().push((title, body));
+    }
+}
+
+/// One request on the socket at `socket`, and its answer.
+fn call(socket: &Path, method: &str, params: serde_json::Value) -> serde_json::Value {
+    use std::io::{BufRead, BufReader, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("the bridge listens");
+    let line = serde_json::json!({ "id": 1, "method": method, "params": params }).to_string();
+    stream.write_all(format!("{line}\n").as_bytes()).unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+#[test]
+fn agents_reach_the_core_through_the_bridge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let support = tmp.path().canonicalize().unwrap().join("s");
+    let socket = support.join("konijn.sock");
+    let mut f = Fixture::start_with(SupportLocation::At { path: support.to_str().unwrap().into() }, Some("Projects/Old.md"), Some(tmp));
+    // The fixture starts without the bridge: this core has it.
+    f.core.shutdown();
+    let options = StartOptions {
+        support: SupportLocation::At { path: support.to_str().unwrap().into() },
+        vault: Some(f.vault.to_str().unwrap().to_string()),
+        note: Some("Projects/Old.md".into()),
+        bridge: true,
+        helper: Some("/usr/bin/true".into()),
+        approvals: true,
+    };
+    f.core = Core::start(f.host.clone(), options);
+    let notes = Arc::new(Notes::default());
+    f.core.set_notifier(notes.clone());
+    let s = f.wait("the note", |s| note_of(s).is_some_and(|n| n.path == "Projects/Old.md"));
+    assert!(socket.exists());
+    assert_eq!(std::fs::metadata(&socket).map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777).unwrap(), 0o600);
+
+    // The editor says its selection; an agent asks what the user sees.
+    let note = note_of(&s).unwrap().id;
+    f.send(Input::Editor { note, input: EditorInput::Select { anchor: 4, head: 7 } });
+    let state = loop {
+        let state = call(&socket, "ui_state", serde_json::json!({}));
+        if !state["result"]["selection"].is_null() {
+            break state;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(state["result"]["note"]["path"], "Projects/Old.md");
+    assert_eq!(state["result"]["selection"]["text"], "two");
+
+    // A notification goes to the notifier.
+    let answer = call(&socket, "ui_notify", serde_json::json!({ "text": "Done", "title": "Weekly" }));
+    assert_eq!(answer["result"]["notified"], true);
+    f.wait("the notification", |_| !notes.posted.lock().is_empty());
+    assert_eq!(notes.posted.lock()[0], (Some("Weekly".into()), "Done".into()));
+
+    // An approval shows in the snapshot until the user answers.
+    let asking = std::thread::spawn({
+        let socket = socket.clone();
+        move || call(&socket, "approve", serde_json::json!({ "tool_name": "Bash", "input": { "command": "make" } }))
+    });
+    let s = f.wait("the question", |s| s.approval.is_some());
+    let a = s.approval.clone().unwrap();
+    assert_eq!((a.tool.as_str(), a.summary.as_str(), a.details.as_str(), s.approval_count), ("Bash", "Bash: make", "make", 1));
+    f.send(Input::Approve { id: a.id, allow: true });
+    let answer = asking.join().unwrap();
+    assert_eq!(answer["result"], serde_json::json!({ "behavior": "allow", "updatedInput": { "command": "make" } }));
+    f.wait("no question", |s| s.approval.is_none() && s.approval_count == 0);
+
+    // Shutdown removes the socket.
+    f.core.shutdown();
+    assert!(!socket.exists());
 }

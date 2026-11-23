@@ -39,10 +39,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use konijn_app::ViewModel;
-use konijn_runtime::{Config, Runtime, Ui};
+use konijn_runtime::{BridgeConfig, Config, Runtime, Ui};
 use parking_lot::Mutex;
 
-use crate::host::{Host, HostUi};
+use crate::host::{Host, HostUi, Notifier};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
 use crate::snapshot::{
@@ -71,6 +71,21 @@ pub struct StartOptions {
     pub vault: Option<String>,
     /// With `vault`: the note to show (vault-relative or absolute).
     pub note: Option<String>,
+    /// Listen for agents (`konijn mcp`, the `konijn` command line) on the
+    /// support folder's `konijn.sock` (macOS only); agent runs then get
+    /// Konijn's MCP server (`--mcp-config`).
+    #[uniffi(default = true)]
+    pub bridge: bool,
+    /// The `konijn` program agents start as their MCP server; `None`: the
+    /// one in the app's bundle (`Contents/Helpers/konijn`), if it is there.
+    #[uniffi(default = None)]
+    pub helper: Option<String>,
+    /// The shell asks the user when an agent wants to run a tool that
+    /// isn't a file edit: it shows `Snapshot.approval` (Allow / Deny) and
+    /// answers with `Input::Approve`. Without it, those calls are denied at
+    /// once (as before the bridge).
+    #[uniffi(default = false)]
+    pub approvals: bool,
 }
 
 /// The running core and its runtime.
@@ -80,6 +95,8 @@ pub struct Core {
     /// Shared with the host adapter: a `changed()` is out, no snapshot yet.
     pending: Arc<AtomicBool>,
     state: Mutex<State>,
+    /// Shared with the host adapter: where notifications go.
+    notifier: Arc<Mutex<Option<Arc<dyn Notifier>>>>,
 }
 
 struct State {
@@ -93,20 +110,32 @@ struct State {
 impl Core {
     /// A core on a runtime made elsewhere (tests).
     pub fn with_runtime(runtime: Runtime, pending: Arc<AtomicBool>) -> Arc<Core> {
+        Core::with_parts(runtime, pending, Arc::default())
+    }
+
+    fn with_parts(runtime: Runtime, pending: Arc<AtomicBool>, notifier: Arc<Mutex<Option<Arc<dyn Notifier>>>>) -> Arc<Core> {
         let view = Arc::new(runtime.view());
-        Arc::new(Core { runtime, pending, state: Mutex::new(State { view, trackers: Trackers::default() }) })
+        Arc::new(Core { runtime, pending, state: Mutex::new(State { view, trackers: Trackers::default() }), notifier })
     }
 
     fn view(&self) -> Arc<ViewModel> {
         self.state.lock().view.clone()
     }
 
-    fn config(support: &SupportLocation) -> Config {
-        match support {
+    fn config(options: &StartOptions) -> Config {
+        let config = match &options.support {
             SupportLocation::Standard => Config::standard(),
             SupportLocation::Ephemeral => Config::ephemeral(),
             SupportLocation::At { path } => Config::at(PathBuf::from(path)),
+        };
+        if !(options.bridge && cfg!(target_os = "macos")) {
+            return config;
         }
+        let helper = match &options.helper {
+            Some(path) => Some(PathBuf::from(path)),
+            None => konijn_runtime::bridge::bundled_helper(),
+        };
+        config.with_bridge(BridgeConfig { helper, approvals: options.approvals })
     }
 }
 
@@ -120,12 +149,19 @@ impl Core {
     pub fn start(host: Arc<dyn Host>, options: StartOptions) -> Arc<Core> {
         let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
         let pending = Arc::new(AtomicBool::new(false));
-        let ui: Arc<dyn Ui> = Arc::new(HostUi { host, pending: pending.clone() });
-        let runtime = Runtime::start(Core::config(&options.support), ui);
+        let notifier: Arc<Mutex<Option<Arc<dyn Notifier>>>> = Arc::default();
+        let ui: Arc<dyn Ui> = Arc::new(HostUi { host, pending: pending.clone(), notifier: notifier.clone() });
+        let runtime = Runtime::start(Core::config(&options), ui);
         if let Some(path) = options.vault {
             runtime.dispatch(konijn_app::Event::OpenVault { path, note: options.note });
         }
-        Core::with_runtime(runtime, pending)
+        Core::with_parts(runtime, pending, notifier)
+    }
+
+    /// Where system notifications go from now on (an agent's `ui_notify`);
+    /// until it is set they show only as notices.
+    pub fn set_notifier(&self, notifier: Arc<dyn Notifier>) {
+        *self.notifier.lock() = Some(notifier);
     }
 
     /// Queues an input for the core; returns at once.

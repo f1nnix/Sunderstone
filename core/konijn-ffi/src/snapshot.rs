@@ -79,6 +79,30 @@ pub struct Snapshot {
     pub running_runs: u32,
     /// Moves when a run came, went or changed (`Core::agent_runs`).
     pub runs_version: u64,
+    /// An agent asks to run a tool (the oldest question waiting): show it
+    /// (a sheet, or a notification while the app is in the background)
+    /// with Allow and Deny, and answer with `Input::Approve`. A new `id`
+    /// is a new question; when it is gone the agent stopped waiting
+    /// (answered, timed out, or it ended).
+    pub approval: Option<ApprovalItem>,
+    /// How many questions wait (`approval` is the first).
+    pub approval_count: u32,
+}
+
+/// An agent's question: may it run this tool?
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalItem {
+    pub id: u64,
+    /// The run that asks (`AgentRun.id`) and its title, if known.
+    pub run: Option<u64>,
+    pub run_title: Option<String>,
+    /// The tool (`Bash`, `WebFetch`, `mcp__server__tool`).
+    pub tool: String,
+    /// The call in a line: `Bash: git push`.
+    pub summary: String,
+    /// What it would do in full (at most ~4000 characters): the command,
+    /// or the tool's input as JSON.
+    pub details: String,
 }
 
 /// Superseded (see `Snapshot.agent_request`).
@@ -618,6 +642,15 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
             view.runs.iter().filter(|r| matches!(r.state, app::agents::RunState::Starting | app::agents::RunState::Running)).count(),
         ),
         runs_version: t.runs.version(list_key(&view.runs)),
+        approval: view.approvals.first().map(|a| ApprovalItem {
+            id: a.id.0,
+            run: a.run.map(|r| r.0),
+            run_title: a.run_title.clone(),
+            tool: a.tool.clone(),
+            summary: a.summary.clone(),
+            details: a.details.clone(),
+        }),
+        approval_count: u32_of(view.approvals.len()),
     }
 }
 

@@ -1,0 +1,23 @@
+[package]
+name = "konijn-cli"
+description = "The `konijn` command line and `konijn mcp`, the MCP server agents use to reach the running Konijn app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "konijn_cli"
+
+[[bin]]
+name = "konijn"
+path = "src/main.rs"
+
+[dependencies]
+konijn-app.workspace = true
+konijn-runtime.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+parking_lot.workspace = true

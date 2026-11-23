@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::agents::{self, AgentContext, Run, RunState};
 use crate::attachments::Attached;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
-use crate::ids::{NoteId, PaneId, RunId, WindowId};
+use crate::ids::{ApprovalId, NoteId, PaneId, RunId, WindowId};
 use crate::index::VaultIndex;
 use crate::keys::{self, KeyTable};
 use crate::merge::TextEdit;
@@ -58,6 +58,24 @@ pub struct ViewModel {
     pub panes: Arc<Vec<PaneView>>,
     /// Agent runs, newest first (each is also a transient pane).
     pub runs: Arc<Vec<RunView>>,
+    /// Agents' questions waiting for the user, oldest first: show the
+    /// first (Allow / Deny), answer with `Event::Approve`.
+    pub approvals: Arc<Vec<ApprovalView>>,
+}
+
+/// An agent asks whether it may run a tool (its permission prompt).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalView {
+    pub id: ApprovalId,
+    /// The run that asks, if known, and its title.
+    pub run: Option<RunId>,
+    pub run_title: Option<String>,
+    /// The tool's name (`Bash`, `WebFetch`, `mcp__x__y`).
+    pub tool: String,
+    /// The call in a line: `Bash: git push`.
+    pub summary: String,
+    /// What it would do in full (capped): the command, or the input as JSON.
+    pub details: String,
 }
 
 /// An agent run.
@@ -300,6 +318,7 @@ pub struct Derived {
     runs: Arc<Vec<RunView>>,
     /// What `runs` was built from: each run's id, revision.
     runs_key: Vec<(RunId, u64)>,
+    approvals: Arc<Vec<ApprovalView>>,
 }
 
 /// Everything commands' state depends on.
@@ -367,6 +386,24 @@ pub fn refresh(model: &mut Model) {
         let runs = model.agents.runs.iter().map(run_view).collect();
         keep(&mut model.derived.runs, runs);
     }
+
+    let approvals = model
+        .bridge
+        .approvals
+        .iter()
+        .map(|a| {
+            let run = crate::bridge::run_of(model, a);
+            ApprovalView {
+                id: a.id,
+                run,
+                run_title: run.and_then(|r| model.agents.run(r)).map(|r| r.title.clone()),
+                tool: a.tool.clone(),
+                summary: a.summary.clone(),
+                details: a.details.clone(),
+            }
+        })
+        .collect();
+    keep(&mut model.derived.approvals, approvals);
 }
 
 fn run_view(r: &Run) -> RunView {
@@ -566,6 +603,7 @@ pub fn view(model: &Model) -> ViewModel {
         quitting: model.quitting,
         panes: model.derived.panes.clone(),
         runs: model.derived.runs.clone(),
+        approvals: model.derived.approvals.clone(),
     }
 }
 

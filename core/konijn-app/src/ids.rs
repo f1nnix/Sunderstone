@@ -41,6 +41,12 @@ id!(
     RunId
 );
 
+id!(
+    /// A question for the user from an agent's permission prompt
+    /// (`approve` on the bridge): allow or deny one tool call.
+    ApprovalId
+);
+
 /// Hands out ids in order. The seed (from `Event::Start`) is for anything
 /// that must differ between runs (random file name suffixes).
 #[derive(Clone, Debug, Default)]
@@ -88,6 +94,10 @@ impl Ids {
 
     pub fn run(&mut self) -> RunId {
         RunId(self.bump())
+    }
+
+    pub fn approval(&mut self) -> ApprovalId {
+        ApprovalId(self.bump())
     }
 
     /// Six characters of `[a-z0-9]`, from the seed and the counter (Swift's

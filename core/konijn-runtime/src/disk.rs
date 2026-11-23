@@ -89,6 +89,10 @@ impl FileSystem for LocalFs {
                     Err(err) => failed(&dir, &err),
                 }
             }
+            FsOp::Put { path, text } => match put(Path::new(&path), &text) {
+                Ok(stamp) => FsOutput::Written(stamp),
+                Err(err) => failed(&path, &err),
+            },
         }
     }
 }
@@ -261,6 +265,21 @@ pub fn write_note(path: &Path, text: &str, format: TextFormat, expect: Option<St
     };
     replace_file(&target, &encode(text, format))?;
     Ok(Written::Done(stamp_of(path)?))
+}
+
+/// Writes `text` to `path` (as [`write_note`] without `expect`, keeping a
+/// file's BOM and line endings if it has them), making the folders above
+/// it that are missing.
+pub fn put(path: &Path, text: &str) -> io::Result<Stamp> {
+    check_absolute(path)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let format = fs::read(path).map(|bytes| decode(&bytes).1).unwrap_or_default();
+    match write_note(path, text, format, None)? {
+        Written::Done(stamp) => Ok(stamp),
+        Written::Changed(_) => Err(io::Error::other("the file changed while it was written")),
+    }
 }
 
 static NONCE: AtomicU64 = AtomicU64::new(0);

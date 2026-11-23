@@ -4,9 +4,14 @@
 //! Every method is called on the runtime's thread: the implementation hops
 //! to its UI thread and returns at once. Never call `Core::shutdown` from
 //! inside one of them (hop first).
+//!
+//! [`Notifier`] is the host's too, given apart (`Core::set_notifier`) so a
+//! shell built before it still builds: system notifications for agents.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use parking_lot::Mutex;
 
 #[uniffi::export(with_foreign)]
 pub trait Host: Send + Sync {
@@ -27,10 +32,22 @@ pub trait Host: Send + Sync {
     fn quit(&self);
 }
 
+/// System notifications (an agent's `ui_notify`): UserNotifications on the
+/// Mac. Called on the runtime's thread, like `Host`'s methods. Until a
+/// shell sets one (`Core::set_notifier`), notifications show only as
+/// notices.
+#[uniffi::export(with_foreign)]
+pub trait Notifier: Send + Sync {
+    /// Post a notification from Konijn: `title` its bold line (if any; the
+    /// app's name shows anyway), `body` the text.
+    fn notify(&self, title: Option<String>, body: String);
+}
+
 pub(crate) struct HostUi {
     pub host: Arc<dyn Host>,
     /// A `changed()` went out and no snapshot has been taken since.
     pub pending: Arc<AtomicBool>,
+    pub notifier: Arc<Mutex<Option<Arc<dyn Notifier>>>>,
 }
 
 impl konijn_runtime::Ui for HostUi {
@@ -58,5 +75,13 @@ impl konijn_runtime::Ui for HostUi {
 
     fn quit(&self) {
         self.host.quit();
+    }
+
+    fn notify(&self, title: Option<&str>, body: &str) {
+        let notifier = self.notifier.lock().clone();
+        match notifier {
+            Some(n) => n.notify(title.map(str::to_string), body.to_string()),
+            None => log::info!("notification (no notifier): {} {body}", title.unwrap_or("")),
+        }
     }
 }

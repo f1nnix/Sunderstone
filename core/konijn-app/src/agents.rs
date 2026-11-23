@@ -40,7 +40,7 @@ use crate::index::VaultIndex;
 use crate::model::{Model, Reply};
 use crate::panes::PaneInput;
 use crate::paths::{self, extension, file_name, has_hidden_component, is_hidden, is_note, parent, stem};
-use crate::{Out, notes, notices, panes, switcher, windows};
+use crate::{Out, bridge, notes, notices, panes, switcher, windows};
 
 use self::stream::{Outcome, StreamEvent};
 
@@ -66,10 +66,13 @@ pub const RUN_ICON: &str = "sparkles";
 
 /// The default `agent_command`: Claude Code in print mode, streaming JSON,
 /// with Konijn's context appended to its system prompt, editing files
-/// without asking (whatever else would ask is turned down in this mode).
-/// `{prompt}`, `{system}` and `{cwd}` (also `{vault}`, `{note}`, `{skill}`)
-/// are filled in per run.
-pub const DEFAULT_COMMAND: [&str; 10] = [
+/// without asking, with Konijn's MCP server (`konijn mcp`, see
+/// [`crate::bridge`]) and its permission prompt: whatever else would ask
+/// asks the user in Konijn (without the bridge, or a shell that can't ask,
+/// those two pairs are left out and the rest is turned down in this mode).
+/// `{prompt}`, `{system}`, `{cwd}` and `{mcp_config}` (also `{vault}`,
+/// `{note}`, `{skill}`) are filled in per run.
+pub const DEFAULT_COMMAND: [&str; 14] = [
     "claude",
     "-p",
     "{prompt}",
@@ -80,7 +83,35 @@ pub const DEFAULT_COMMAND: [&str; 10] = [
     "{system}",
     "--permission-mode",
     "acceptEdits",
+    "--mcp-config",
+    "{mcp_config}",
+    "--permission-prompt-tool",
+    crate::bridge::APPROVE_TOOL,
 ];
+
+/// `args` without what needs the bridge when it isn't there: a
+/// `--mcp-config` whose file is unknown (an empty value), and Konijn's
+/// `--permission-prompt-tool` without its server (`mcp`) or a shell that
+/// asks (`approvals`).
+pub fn without_unavailable(args: Vec<String>, mcp: bool, approvals: bool) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let next = args.get(i + 1);
+        let drop = match args[i].as_str() {
+            "--mcp-config" => next.is_some_and(|n| n.is_empty()),
+            "--permission-prompt-tool" => !(mcp && approvals) && next.is_some_and(|n| n.starts_with("mcp__konijn__")),
+            _ => false,
+        };
+        if drop {
+            i += 2;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
+}
 
 // ----- where skills are --------------------------------------------------------------
 
@@ -472,6 +503,10 @@ pub struct Run {
     pub stderr: VecDeque<String>,
     /// Edit tool calls not answered yet: tool id → file.
     pending: HashMap<String, String>,
+    /// The program waits for `mcp.json` to be written before it starts.
+    waiting_start: Option<AgentOp>,
+    /// It asks the user (an approval): what, in a line.
+    pub asking: Option<String>,
     /// Ended a moment ago: the watcher's news still counts as its own.
     settling: bool,
     pub collapsed: bool,
@@ -635,6 +670,7 @@ fn status(r: &Run) -> String {
     match &r.state {
         RunState::Starting if r.cancelling => "Cancelling…".into(),
         RunState::Running if r.cancelling => "Cancelling…".into(),
+        RunState::Running if r.asking.is_some() => format!("Waiting for you to allow {}", code(r.asking.as_deref().unwrap_or(""))),
         RunState::Starting => "Starting…".into(),
         RunState::Running => "Running…".into(),
         RunState::Done { ok: true } => "Done".into(),
@@ -791,6 +827,28 @@ pub fn expand(arg: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// `args` without Konijn's MCP server (`--mcp-config <config>`) and its
+/// permission prompt tool.
+pub fn without_bridge(args: Vec<String>, config: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let next = args.get(i + 1).map(String::as_str);
+        let ours = match args[i].as_str() {
+            "--mcp-config" => next == Some(config),
+            "--permission-prompt-tool" => next.is_some_and(|n| n.starts_with("mcp__konijn__")),
+            _ => false,
+        };
+        if ours {
+            i += 2;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
+}
+
 /// The prompt the program gets: the user's, after the skill to use.
 pub fn prompt_text(skill: Option<&str>, prompt: Option<&str>) -> String {
     match (skill, prompt) {
@@ -828,7 +886,11 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
     let id = model.ids.run();
     let pane = model.ids.pane();
 
-    let system = system_prompt(&root, &cwd, note_abs.as_deref());
+    let mcp = bridge::mcp_setup(model, &root);
+    let mut system = system_prompt(&root, &cwd, note_abs.as_deref());
+    if mcp.is_some() {
+        system.push_str(bridge::SYSTEM_HINT);
+    }
     let text = prompt_text(skill.as_deref(), prompt.as_deref());
     let vars = [
         ("prompt", text.as_str()),
@@ -837,11 +899,12 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
         ("vault", root.as_str()),
         ("note", note_abs.as_deref().unwrap_or("")),
         ("skill", skill.as_deref().unwrap_or("")),
+        ("mcp_config", mcp.as_ref().map_or("", |m| m.config.as_str())),
     ];
     let template = model.settings.agent_command();
     let mut args = template.iter().map(|a| expand(a, &vars));
     let program = args.next().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let args: Vec<String> = args.collect();
+    let args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
 
     let mut run = Run {
         id,
@@ -864,6 +927,8 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
         exit_code: None,
         stderr: VecDeque::new(),
         pending: HashMap::new(),
+        waiting_start: None,
+        asking: None,
         settling: false,
         collapsed: false,
         text: Arc::default(),
@@ -885,7 +950,30 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
     if let Some(n) = note_abs {
         env.push(("KONIJN_NOTE".into(), n));
     }
-    out.agent_start(id, AgentOp::Start { run: id.0, cwd, program, args, env });
+    if let Some(socket) = bridge::socket(model) {
+        env.push(("KONIJN_SOCKET".into(), socket));
+    }
+    let op = AgentOp::Start { run: id.0, cwd, program, args, env };
+    match mcp {
+        // How it reaches Konijn goes on disk first.
+        Some(m) => {
+            if let Some(r) = model.agents.run_mut(id) {
+                r.waiting_start = Some(op);
+            }
+            out.store(StoreOp::Save(StoreFile::Mcp, m.json), move |o| Reply::Agents(AgentsReply::Configured { run: id, out: o }));
+        }
+        None => out.agent_start(id, op),
+    }
+}
+
+/// Run `run` asks the user `asking` (a tool call in a line), or no longer.
+pub fn set_asking(model: &mut Model, run: RunId, asking: Option<String>, vault_name: &str) {
+    if let Some(r) = model.agents.run_mut(run)
+        && r.asking != asking
+    {
+        r.asking = asking;
+        r.refresh(vault_name);
+    }
 }
 
 /// A new run first.
@@ -918,6 +1006,7 @@ pub fn dismiss(model: &mut Model, id: RunId, out: &mut Out) {
         out.agent_cancel(id);
     }
     model.agents.runs.retain(|r| r.id != id);
+    bridge::run_ended(model, id, out);
 }
 
 /// Input for pane `pane` if it is a run's (true then): closing cancels a
@@ -961,6 +1050,8 @@ pub enum AgentsReply {
     Now { run: RunId, out: TimeOutput },
     /// Run `run` ended a while ago.
     Settled { run: RunId },
+    /// Run `run`'s `mcp.json` was written: it can start.
+    Configured { run: RunId, out: StoreOutput },
 }
 
 pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
@@ -1004,6 +1095,7 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
             r.refresh(&name);
             if !r.running() {
                 trim(&mut model.agents.runs);
+                bridge::run_ended(model, run, out);
             }
         }
         AgentsReply::Now { run, out: answer } => {
@@ -1016,6 +1108,23 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
             if let Some(r) = model.agents.run_mut(run) {
                 r.settling = false;
             }
+        }
+        AgentsReply::Configured { run, out: answer } => {
+            let ours = model.bridge.info.as_ref().map(|i| i.mcp_config.clone()).unwrap_or_default();
+            let Some(r) = model.agents.run_mut(run) else { return };
+            let Some(mut op) = r.waiting_start.take() else { return };
+            if r.cancelling {
+                r.state = RunState::Cancelled;
+                r.refresh(&name);
+                return trim(&mut model.agents.runs);
+            }
+            if !matches!(answer, StoreOutput::Saved)
+                && let AgentOp::Start { args, .. } = &mut op
+            {
+                // No config file: the run goes without Konijn's server.
+                *args = without_bridge(std::mem::take(args), &ours);
+            }
+            out.agent_start(run, op);
         }
     }
 }

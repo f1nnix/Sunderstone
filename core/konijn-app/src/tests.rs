@@ -56,6 +56,11 @@ struct Shell {
     /// Agent runs started (their streams) and cancelled.
     agent_runs: Vec<(u64, Request<AgentOp>)>,
     agent_cancels: Vec<u64>,
+    /// The bridge's answers: (connection, request, result).
+    bridge: Vec<(u64, u64, Result<String, BridgeError>)>,
+    /// Hold back writes of `mcp.json` (agent runs wait for them).
+    hold_mcp: bool,
+    held_store: Vec<Request<StoreOp>>,
 }
 
 fn store_key(f: StoreFile) -> &'static str {
@@ -63,6 +68,7 @@ fn store_key(f: StoreFile) -> &'static str {
         StoreFile::Settings => "settings.json",
         StoreFile::State => "state.json",
         StoreFile::Keymap => "keymap.json",
+        StoreFile::Mcp => "mcp.json",
     }
 }
 
@@ -109,6 +115,9 @@ impl Shell {
             ops: Vec::new(),
             agent_runs: Vec::new(),
             agent_cancels: Vec::new(),
+            bridge: Vec::new(),
+            hold_mcp: false,
+            held_store: Vec::new(),
         };
         for (path, text) in files {
             shell.put(&format!("{ROOT}/{path}"), text);
@@ -284,6 +293,13 @@ impl Shell {
                 let name = if ext.is_empty() { base } else { format!("{base}.{ext}") };
                 self.make_attachment(&dir, &name, &String::from_utf8_lossy(&bytes))
             }
+            FsOp::Put { path, text } => {
+                if self.read_only_dirs.iter().any(|d| path.starts_with(d.as_str())) {
+                    return FsOutput::Failed(format!("{path}: Permission denied"));
+                }
+                self.put(&path, &text);
+                FsOutput::Written(self.stamp(&path).unwrap())
+            }
         }
     }
 
@@ -361,6 +377,10 @@ impl Shell {
                         let text = self.store.get(store_key(f)).cloned();
                         self.core.resolve(&mut req, StoreOutput::Loaded(text)).unwrap()
                     }
+                    StoreOp::Save(StoreFile::Mcp, _) if self.hold_mcp => {
+                        self.held_store.push(req);
+                        vec![]
+                    }
                     StoreOp::Save(f, text) => {
                         self.store.insert(store_key(f).into(), text.clone());
                         self.saves.push((f, text));
@@ -397,6 +417,11 @@ impl Shell {
                         AgentOp::Start { run, .. } => self.agent_runs.push((run, req)),
                         AgentOp::Cancel { run } => self.agent_cancels.push(run),
                     }
+                    vec![]
+                }
+                Effect::Bridge(req) => {
+                    let BridgeOp::Reply { conn, id, result } = req.operation.clone();
+                    self.bridge.push((conn, id, result));
                     vec![]
                 }
             };
@@ -1348,6 +1373,7 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
 
 mod agents;
 mod attachments;
+mod bridge;
 mod daily;
 mod editing;
 mod panes;

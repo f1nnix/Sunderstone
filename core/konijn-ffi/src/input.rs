@@ -56,6 +56,9 @@ pub enum Input {
     DismissNotice { id: u64 },
     /// Agent runs (`Core::agent_runs`).
     Agent { input: AgentInput },
+    /// The user answered `Snapshot.approval` (an agent asked to run a
+    /// tool): Allow (`allow`) or Deny.
+    Approve { id: u64, allow: bool },
 }
 
 /// Agent runs. Ask Agent… needs no input of its own: the command
@@ -109,6 +112,7 @@ impl From<Input> for app::Event {
             Input::OpenUrl { url } => E::OpenUrl(url),
             Input::DismissNotice { id } => E::DismissNotice(NoticeId(id)),
             Input::Agent { input } => E::Agent(input.into()),
+            Input::Approve { id, allow } => E::Approve { id: app::ApprovalId(id), allow },
         }
     }
 }
@@ -224,6 +228,11 @@ pub enum EditorInput {
     /// `[[Note]]`, `![[photo.jpg]]`; empty if nothing could be attached, a
     /// notice says why).
     Attach { request: u64, items: Vec<AttachItem> },
+    /// The editor's selection settled (UTF-16 of its text; `anchor ==
+    /// head` for a caret): send it when it stops moving (debounce ~300 ms)
+    /// and when the editor shows a note, so agents can ask what the user
+    /// selected (`ui_state`). The core decides nothing by it.
+    Select { anchor: u32, head: u32 },
 }
 
 /// One thing pasted or dropped on the editor.
@@ -254,6 +263,7 @@ impl From<EditorInput> for app::EditorInput {
             EditorInput::Applied { version } => E::Applied { version },
             EditorInput::Banner { action } => E::Banner(action.into()),
             EditorInput::Run { command, text, seen, anchor, head } => E::Run { command, text, seen, anchor, head },
+            EditorInput::Select { anchor, head } => E::Select { anchor, head },
             EditorInput::Attach { request, items } => {
                 E::Attach { request, items: items.into_iter().map(Into::into).collect() }
             }

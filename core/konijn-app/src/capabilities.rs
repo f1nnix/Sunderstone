@@ -91,6 +91,11 @@ pub enum FsOp {
     /// `.claude/skills/<name>/SKILL.md` files (`<name>` not starting with
     /// "."; a symlinked skill folder is followed). Answers `Panes`.
     ScanPanes { root: String },
+    /// Writes `text` to `path` as `Write` without `expect` does (a new
+    /// file, or over what is there), first making the folders above it
+    /// that are missing (an agent's pane in a folder that has no
+    /// `.konijn/panes` yet). Answers `Written`.
+    Put { path: String, text: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +197,9 @@ pub enum StoreFile {
     State,
     /// `keymap.json`: the user's key bindings.
     Keymap,
+    /// `mcp.json`: how agents reach Konijn (`--mcp-config`), written before
+    /// an agent run starts ([`crate::bridge`]). Never loaded.
+    Mcp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +269,10 @@ pub enum PlatformOp {
     Beep,
     /// The core saved what it had: end the app.
     Quit,
+    /// A system notification from Konijn (an agent's `ui_notify`):
+    /// UserNotifications on the Mac. `title` is the notification's bold
+    /// line, if any; the app's name shows anyway.
+    Notify { title: Option<String>, body: String },
 }
 
 impl Operation for PlatformOp {
@@ -309,4 +321,30 @@ pub enum AgentEvent {
 
 impl Operation for AgentOp {
     type Output = AgentEvent;
+}
+
+// ----- the agents' bridge ------------------------------------------------------------
+
+/// Answers to the agents' bridge (`konijn mcp`, the `konijn` command line):
+/// requests come in as `Event::Bridge` on a connection of the runtime's
+/// local socket, and the core answers each, at once or later (an approval
+/// waits for the user), with a notification (`Command::notify_shell`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BridgeOp {
+    /// The answer to request `id` of connection `conn`: its result as JSON
+    /// text, or an error. The runtime writes it as one line,
+    /// `{"id":…,"result":…}` or `{"id":…,"error":{"code":…,"message":…}}`;
+    /// a connection that has closed drops it.
+    Reply { conn: u64, id: u64, result: Result<String, BridgeError> },
+}
+
+/// Why a bridge request failed (JSON-RPC style codes: see [`crate::bridge`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl Operation for BridgeOp {
+    type Output = ();
 }
