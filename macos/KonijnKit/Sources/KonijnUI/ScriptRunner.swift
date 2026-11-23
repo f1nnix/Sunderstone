@@ -5,7 +5,10 @@
 //
 // Commands: wait:MS · run:COMMAND-ID · open:PATH · opentab:PATH · caret:N ·
 // select:A-B · type:TEXT · key:SELECTOR · keys:KEY KEY… (real key events) ·
-// undo · redo · state · png:PATH · echo:TEXT · menus · quit
+// undo · redo · state · png:PATH · echo:TEXT · menus · quit ·
+// shot:NAME[|panel|settings] (prints `SHOT NAME WINDOW-NUMBER` and waits,
+// for a capture by window id) · disk…:PATH|… (files in the vault, behind
+// the app's back) · winaction:SELECTOR (an AppKit window action).
 //
 // Scenarios (one command per line, `#` comments): `name:NAME` ·
 // `text:TEXT` (sets the note; `\n` newlines, `|` caret, `«…»` selection) ·
@@ -275,6 +278,157 @@ enum ScriptRunner {
                     if ok { pass("sidebar \(arg)") } else { fail("want sidebar \(arg)\n  got  \(got.joined(separator: "|"))") }
                 case "notice":
                     main.showNotice(NoticeItem(id: 0, text: arg, symbol: nil))
+                case "noticeexpect":
+                    // The notice in the key window's subtitle ("-": none).
+                    var got = "-"
+                    let ok = await poll(5) {
+                        got = store.activeWindow?.shownNotice.map(NoteWindowController.subtitle) ?? "-"
+                        return got == arg && (arg == "-" || store.activeWindow?.window?.subtitle == got)
+                    }
+                    if ok { pass("notice \(arg)") } else { fail("want notice \(arg)\n  got  \(got)") }
+                case "switcherexpect":
+                    // KIND|QUERY|SELECTED(from 0, - for none)|FIRST ROWS(titles, comma)|SHOWN(yes/no):
+                    // the panel as drawn.
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        got = switcherState(store, rows: parts.count > 3 ? parts[3].split(separator: ",").count : 0)
+                        return matches(parts, got)
+                    }
+                    if ok { pass("switcher \(arg)") } else { fail("want switcher \(arg)\n  got  \(got.joined(separator: "|"))") }
+                case "switcherclick":
+                    // A click on row N (from 0) of the panel.
+                    if let panel = store.switcher, let row = Int(arg), row < panel.table.numberOfRows {
+                        let r = panel.table.rect(ofRow: row)
+                        MousePoster.post(at: panel.table.convert(NSPoint(x: r.midX, y: r.midY), to: nil), window: panel)
+                        try? await Task.sleep(for: .milliseconds(150))
+                        await settle(store)
+                    } else {
+                        print("NO SWITCHER ROW \(arg)")
+                    }
+                case "bannerexpect":
+                    // SYMBOL(warning/trash/lock)|MESSAGE (its start)|BUTTONS(comma) — "-" for no banner.
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var got: [String] = []
+                    let ok = await poll(4) {
+                        got = bannerState(store)
+                        if parts == ["-"] { return got == ["-"] }
+                        guard got.count == 3, parts.count >= 2 else { return false }
+                        return (parts[0].isEmpty || parts[0] == got[0]) && got[1].hasPrefix(parts[1])
+                            && (parts.count < 3 || parts[2] == got[2])
+                    }
+                    if ok { pass("banner \(arg)") } else { fail("want banner \(arg)\n  got  \(got.joined(separator: "|"))") }
+                case "bannerclick":
+                    // The banner's button titled ARG, clicked.
+                    if let b = store.activeWindow?.content.banner, !b.isHidden, let button = b.button(arg) {
+                        button.performClick(nil)
+                        await settle(store)
+                    } else {
+                        print("NO BANNER BUTTON \(arg)")
+                    }
+                case "diskwrite", "disklatin1":
+                    // PATH|TEXT (`\n` newlines), written behind the app's back
+                    // (disklatin1: as ISO Latin 1, which isn't UTF-8).
+                    let (path, text) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    if let url = vaultURL(store, path) {
+                        let t = text.replacingOccurrences(of: "\\n", with: "\n")
+                        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        let data = name == "disklatin1" ? t.data(using: .isoLatin1) : Data(t.utf8)
+                        do { try data?.write(to: url) } catch { print("konijn script: can't write \(path): \(error)") }
+                    }
+                case "diskdelete":
+                    if let url = vaultURL(store, arg) {
+                        do { try FileManager.default.removeItem(at: url) } catch { print("konijn script: can't delete \(arg): \(error)") }
+                    }
+                case "diskchmod":
+                    // PATH|MODE (octal), e.g. a folder made read-only so a save fails.
+                    let (path, mode) = arg.split(separator: "|").map(String.init).splitPair()
+                    if let url = vaultURL(store, path), let m = Int(mode, radix: 8) {
+                        do { try FileManager.default.setAttributes([.posixPermissions: m], ofItemAtPath: url.path(percentEncoded: false)) }
+                        catch { print("konijn script: can't chmod \(path): \(error)") }
+                    }
+                case "diskexpect":
+                    // PATH|TEXT on disk (its start; "-": no such file).
+                    let (path, text) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    let want = text.replacingOccurrences(of: "\\n", with: "\n")
+                    var got = "-"
+                    let ok = await poll(4) {
+                        got = vaultURL(store, path).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "-"
+                        return want == "-" ? got == "-" : got.hasPrefix(want)
+                    }
+                    if ok { pass("disk \(path)") } else { fail("want \(path) on disk: \(want.debugDescription)\n  got  \(got.debugDescription)") }
+                case "sbmenuexpect":
+                    // ROW|ITEMS: the sidebar's context menu on the row named ROW
+                    // ("-": the empty area), its titles with "—" for separators.
+                    let (row, items) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    let ov = main.sidebar.outline
+                    let menu = NSMenu()
+                    main.sidebar.fillMenu(menu, row: row == "-" ? -1 : sidebarRow(ov, row) ?? -1)
+                    let got = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: ",")
+                    if got == items { pass("menu \(row)") } else { fail("want menu \(items)\n  got  \(got)") }
+                case "sbmenu":
+                    // ROW|TITLE: choose an item of the row's context menu.
+                    let (row, title) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    let menu = NSMenu()
+                    main.sidebar.fillMenu(menu, row: sidebarRow(main.sidebar.outline, row) ?? -1)
+                    if let item = menu.items.first(where: { $0.title == title }), let action = item.action {
+                        NSApp.sendAction(action, to: item.target, from: item)
+                        await settle(store)
+                    } else {
+                        print("NO MENU ITEM \(title)")
+                    }
+                case "winaction":
+                    // An AppKit window action on the key window: moveTabToNewWindow:,
+                    // mergeAllWindows:, selectNextTab:…
+                    if let w = NSApp.keyWindow ?? main.window, !w.tryToPerform(NSSelectorFromString(arg), with: nil) {
+                        print("konijn script: \(arg) not performed")
+                    }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    await settle(store)
+                case "tabmove":
+                    // FROM-TO (from 1): the key window's tab group reordered, as
+                    // a tab dragged along the tab bar.
+                    let p = arg.split(separator: "-").compactMap { Int($0) }
+                    if p.count == 2, let group = (NSApp.keyWindow ?? main.window)?.tabGroup, group.windows.indices.contains(p[0] - 1) {
+                        let w = group.windows[p[0] - 1]
+                        let selected = group.selectedWindow
+                        group.removeWindow(w)
+                        group.insertWindow(w, at: min(p[1] - 1, group.windows.count))
+                        if let selected { group.selectedWindow = selected }
+                        try? await Task.sleep(for: .milliseconds(200))
+                        await settle(store)
+                    } else {
+                        print("NO TAB \(arg)")
+                    }
+                case "windowsexpect":
+                    // CORE WINDOWS|NATIVE TAB GROUPS|KEY WINDOW'S TITLE|ITS TABS (titles).
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        let ws = store.orderedWindows.compactMap(\.window)
+                        var groups: [ObjectIdentifier] = []
+                        for w in ws {
+                            let id = w.tabGroup.map(ObjectIdentifier.init) ?? ObjectIdentifier(w)
+                            if !groups.contains(id) { groups.append(id) }
+                        }
+                        let key = NSApp.keyWindow
+                        let tabs = (key?.tabGroup?.windows ?? key.map { [$0] } ?? []).map(\.title).joined(separator: ",")
+                        got = [String(store.snapshot.windows.count), String(groups.count), key?.title ?? "-", tabs]
+                        return matches(parts, got)
+                    }
+                    if ok { pass("windows \(arg)") } else { fail("want windows \(arg)\n  got  \(got.joined(separator: "|"))") }
+                case "shot":
+                    // NAME|WHICH: a capture by window number, taken outside
+                    // (the main window, the switcher panel, Settings).
+                    let (shot, which) = arg.split(separator: "|").map(String.init).splitPair()
+                    let w: NSWindow? = switch which {
+                    case "panel": store.switcher
+                    case "settings": (NSApp.delegate as? AppDelegate)?.settingsWindow?.window
+                    default: store.activeWindow?.window
+                    }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    print("SHOT \(shot) \(w?.windowNumber ?? 0)")
+                    try? await Task.sleep(for: .milliseconds(1500))
                 case "settings":
                     // Open Settings on page N (0-based).
                     if let app = NSApp.delegate as? AppDelegate {
@@ -288,6 +442,9 @@ enum ScriptRunner {
                     let w = main.window!
                     print("DEBUG toolbar items=\(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []) visible=\(w.toolbar?.isVisible ?? false) style=\(w.toolbarStyle.rawValue)")
                     print("DEBUG insets=\(editor.scrollView.contentInsets) topInset=\(tv.style.topInset) windows=\(store.orderedWindows.map(\.id)) active=\(store.snapshot.activeWindow ?? 0)")
+                    if let p = store.switcher, p.isVisible {
+                        print("DEBUG switcher frame=\(p.frame) fitting=\(p.contentView?.fittingSize ?? .zero) list=\(p.scroll.frame) field=\(p.field.frame) rows=\(p.rows.count) parent=\(main.window?.frame ?? .zero)")
+                    }
                 case "name": scenario = arg
                 case "platform": break  // `platform:mac`: not on iOS (yet); runs here
                 case "text":
@@ -298,11 +455,12 @@ enum ScriptRunner {
                     let want = arg.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
                     if got == want { pass() } else { fail("want: \(want.debugDescription)\n  got:  \(got.debugDescription)") }
                 case "note":
-                    // The open note's file name.
+                    // The open note's file name (`NAME*`: its start).
                     var got = "-"
                     let ok = await poll(2) {
                         got = store.activeWindow?.snapshot.note.map { ($0.path as NSString).lastPathComponent } ?? "-"
-                        return got == arg && store.activeWindow?.content.noteID == store.activeWindow?.snapshot.note?.id
+                        let same = arg.hasSuffix("*") ? got.hasPrefix(arg.dropLast()) : got == arg
+                        return same && store.activeWindow?.content.noteID == store.activeWindow?.snapshot.note?.id
                     }
                     if ok { pass() } else { fail("want note: \(arg)\n  got note:  \(got)") }
                 case "mode":
@@ -370,9 +528,24 @@ enum ScriptRunner {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.writeObjects([URL(filePath: arg).absoluteURL as NSURL])
                     tv.paste(nil)
+                    // The core copies it in and answers with the link.
+                    if !(await poll(3) { !editor.awaitsAttachments }) { print("konijn script: no answer for \(arg)") }
+                case "dropfile", "dropimage":
+                    // A file (PATH, relative to the working directory) or a small
+                    // picture dropped at the caret, without the clipboard.
+                    let item: PastedItem = name == "dropfile" ? .file(URL(filePath: arg).absoluteURL) : .image(tinyPNG(), ext: "png")
+                    if !editor.attach([item], at: tv.selectedRange(), fallback: nil, cleanup: nil) { print("konijn script: no attach") }
+                    if !(await poll(3) { !editor.awaitsAttachments }) { print("konijn script: no answer for \(name)") }
+                case "notecontains":
+                    // TEXT is in the note (`\n` newlines).
+                    let want = arg.replacingOccurrences(of: "\\n", with: "\n")
+                    if editor.noteText.contains(want) { pass("contains \(arg)") } else { fail("want \(want.debugDescription) in\n  \(editor.noteText.debugDescription)") }
                 case "fileexpect":
-                    // `fileexpect:NAME`: a file of that name is next to the open note.
-                    let there = editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
+                    // `fileexpect:NAME`: a file of that name is next to the open note
+                    // (the core copies it in, then answers).
+                    let there = await poll(3) {
+                        editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
+                    }
                     if there { pass("file \(arg)") } else { fail("want file \(arg) next to the note") }
                 case "echo": print(arg)  // a marker in the log (screenshot sweeps wait for it)
                 case "menus":
@@ -437,6 +610,37 @@ enum ScriptRunner {
         if windows.count > 1 { return ["tabs", windows.map(\.title).joined(separator: ","), active] }
         guard let w = windows.first, w.note != nil else { return ["empty", "", "-"] }
         return ["title", w.title, "1"]
+    }
+
+    /// KIND|QUERY|SELECTED|ROWS|SHOWN of the switcher panel.
+    static func switcherState(_ store: AppStore, rows count: Int) -> [String] {
+        guard let p = store.switcher, p.isVisible else { return ["-", "", "-", "", "no"] }
+        let kind = switch p.kind {
+        case .notes: "notes"
+        case .commands: "commands"
+        case .days: "days"
+        case nil: "-"
+        }
+        let sel = p.table.selectedRow >= 0 ? String(p.table.selectedRow) : "-"
+        let titles = p.rows.prefix(count).map(\.title).joined(separator: ",")
+        return [kind, p.field.stringValue, sel, titles, p.isKeyWindow ? "yes" : "no"]
+    }
+
+    /// SYMBOL|MESSAGE|BUTTONS of the key window's banner, or "-".
+    static func bannerState(_ store: AppStore) -> [String] {
+        guard let b = store.activeWindow?.content.banner, !b.isHidden, let shown = b.shown else { return ["-"] }
+        let symbol = switch shown.symbol {
+        case .warning: "warning"
+        case .trash: "trash"
+        case .lock: "lock"
+        }
+        return [symbol, shown.message, b.buttonTitles.joined(separator: ",")]
+    }
+
+    /// A path in the open vault.
+    static func vaultURL(_ store: AppStore, _ path: String) -> URL? {
+        guard let root = store.snapshot.vault?.root else { return nil }
+        return URL(filePath: root, directoryHint: .isDirectory).appending(path: path)
     }
 
     /// SELECTED|OPEN|EXPANDED|SCROLL of the key window's sidebar.
@@ -572,6 +776,14 @@ extension EditorController {
         let next = isChecklist ? removeProperty(text, key: "checklist") : setProperty(text, key: "checklist", value: "true")
         applyAnywhere(next)
     }
+}
+
+/// A 2×2 PNG.
+@MainActor
+func tinyPNG() -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    return rep?.representation(using: .png, properties: [:]) ?? Data()
 }
 
 /// The first sidebar row whose name is `name` (folders or notes).

@@ -1,17 +1,19 @@
 #if os(macOS)
-// A window's note: the editor, a plain bar above it when the core has a
-// banner for the note (a conflict, a deleted file, a failed save, a
-// read-only file), and the system's empty state when there is no note.
+// A window's note: the editor, the system's bar under the toolbar when the
+// core has a banner for the note (a conflict, a deleted file, a failed
+// save, a read-only file: the split view item's top accessory, which the
+// window adds), and the system's empty state when there is no note.
 //
 // The editor protocol with the core (konijn-ffi `EditorInput`): when the
 // window's note id is new, the editor loads `note_text`; when only the
 // version grew, `Load` replaces the text and `Edit` applies `note_edits` if
-// they apply to what the editor has (it hasn't changed since it last
-// loaded, applied or handed over, and no version went by unseen), else the
-// editor hands its text over with the version it derives from and the core
-// merges and answers with a new version. The text is handed over on
-// autosave (600 ms), before anything that may show another note, and on
-// quit.
+// they apply to what the editor has (the version it last loaded, applied or
+// handed over with is the edits' `edits_from`, and it hasn't changed since),
+// else the editor hands its text over with the version it derives from and
+// the core merges and answers with a new version. The text is handed over
+// on autosave (600 ms), before anything that may show another note, and on
+// quit. Pasted and dropped files go to the core (`Attach`), whose links
+// come back on the note to be inserted where they were pasted.
 
 public import AppKit
 import KonijnRust
@@ -24,10 +26,8 @@ public final class NoteContentViewController: NSViewController, EditorController
     unowned let store: AppStore
     let windowID: UInt64
     public let editor = EditorController()
-    let banner = BannerBar()
+    let banner = BannerAccessory()
     private var emptyState: NSView?
-    private var editorTop: NSLayoutConstraint!
-    private var editorUnderBanner: NSLayoutConstraint!
 
     /// The note the editor shows, the version its text derives from (the
     /// last loaded or applied) and the last version seen in a snapshot.
@@ -35,6 +35,8 @@ public final class NoteContentViewController: NSViewController, EditorController
     private var seenVersion: UInt64 = 0
     private var observedVersion: UInt64 = 0
     private var shownBanner: Banner?
+    /// The last `Attach` request's number (unique per note: per editor).
+    private var attachRequests: UInt64 = 0
 
     init(store: AppStore, window: UInt64) {
         self.store = store
@@ -52,19 +54,11 @@ public final class NoteContentViewController: NSViewController, EditorController
         let ev = editor.view
         ev.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(ev)
-        banner.translatesAutoresizingMaskIntoConstraints = false
-        banner.isHidden = true
-        root.addSubview(banner)
-        editorTop = ev.topAnchor.constraint(equalTo: root.topAnchor)
-        editorUnderBanner = ev.topAnchor.constraint(equalTo: banner.bottomAnchor)
         NSLayoutConstraint.activate([
-            banner.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            banner.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            banner.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            ev.topAnchor.constraint(equalTo: root.topAnchor),
             ev.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             ev.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             ev.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            editorTop,
         ])
         banner.onAction = { [weak self] action in
             guard let self, let id = self.noteID else { return }
@@ -83,6 +77,7 @@ public final class NoteContentViewController: NSViewController, EditorController
         guard let note = ws.note else {
             if noteID != nil {
                 noteID = nil
+                editor.cancelAttachments()
                 editor.load("", url: nil)
                 editor.readOnly = false
             }
@@ -93,6 +88,7 @@ public final class NoteContentViewController: NSViewController, EditorController
         let url = URL(filePath: note.absPath)
         if note.id != noteID {
             noteID = note.id
+            editor.cancelAttachments()
             seenVersion = note.version
             observedVersion = note.version
             editor.readOnly = note.readOnly
@@ -106,18 +102,24 @@ public final class NoteContentViewController: NSViewController, EditorController
         }
         let mode: EditorMode = ws.reading ? .reading : .editing
         if editor.mode != mode { editor.setMode(mode) }
+        // Links for pastes and drops, once each, where they happened.
+        for a in note.attached where editor.awaitsAttachment(a.request) {
+            editor.attached(a.request, text: a.text)
+        }
         showBanner(note.banner)
     }
 
     private func versionMoved(_ note: NoteSnapshot) {
-        let previous = observedVersion
         observedVersion = note.version
         switch note.kind {
         case .load:
             editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init))
             seenVersion = note.version
         case .edit:
-            if note.version == previous + 1, !editor.isDirty {
+            // The edits apply on top of `editsFrom`: when the editor has
+            // that version, untouched (the core composes versions the editor
+            // hasn't acknowledged, so some may go by unseen).
+            if seenVersion == note.editsFrom, !editor.isDirty {
                 let edits = store.core.noteEdits(note: note.id).map { TextEdit(Int($0.start)..<Int($0.end), $0.text) }
                 editor.applyCoreEdits(edits, caret: note.caret.map(Int.init))
                 seenVersion = note.version
@@ -158,9 +160,12 @@ public final class NoteContentViewController: NSViewController, EditorController
         guard b != shownBanner else { return }
         shownBanner = b
         if let b { banner.show(b) }
-        banner.isHidden = b == nil
-        editorTop.isActive = b == nil
-        editorUnderBanner.isActive = b != nil
+        let animate = view.window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate {
+            banner.animator().isHidden = b == nil
+        } else {
+            banner.isHidden = b == nil
+        }
     }
 
     private func showEmptyState(_ show: Bool) {
@@ -206,79 +211,97 @@ public final class NoteContentViewController: NSViewController, EditorController
     public func editorSelectionChanged(_ editor: EditorController) {
         if view.window?.isKeyWindow == true { store.updateFocus() }
     }
+
+    /// A paste or drop of files or a picture: the core puts them in the
+    /// vault and answers on the note (`NoteSnapshot.attached`).
+    public func editor(_ editor: EditorController, attach items: [PastedItem]) -> UInt64? {
+        guard let id = noteID else { return nil }
+        attachRequests += 1
+        let core: [AttachItem] = items.map {
+            switch $0 {
+            case let .file(url): .file(path: url.path(percentEncoded: false))
+            case let .image(data, ext): .image(bytes: data, ext: ext)
+            }
+        }
+        store.send(.editor(note: id, input: .attach(request: attachRequests, items: core)))
+        return attachRequests
+    }
 }
 
-/// A note's banner: its message and buttons, on a plain bar over the text.
+/// A note's banner: the system's bar under the toolbar (the note item's top
+/// accessory), with the banner's symbol, message and push buttons.
 @MainActor
-final class BannerBar: NSView {
+final class BannerAccessory: NSSplitViewItemAccessoryViewController {
     var onAction: ((BannerAction) -> Void)?
     private let stack = NSStackView()
     private let icon = NSImageView()
     private let label = NSTextField(wrappingLabelWithString: "")
     private let buttons = NSStackView()
+    /// What it shows (for scripts).
+    private(set) var shown: Banner?
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        icon.symbolConfiguration = .init(textStyle: .body)
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        label.font = .preferredFont(forTextStyle: .body)
-        label.textColor = .labelColor
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        buttons.orientation = .horizontal
-        buttons.spacing = 8
-        buttons.setContentHuggingPriority(.required, for: .horizontal)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 12)
-        stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(label)
-        stack.addArrangedSubview(buttons)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let rule = NSBox()
-        rule.boxType = .separator
-        rule.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rule)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: rule.topAnchor),
-            rule.leadingAnchor.constraint(equalTo: leadingAnchor),
-            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rule.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("Note banner")
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    override func loadView() {
+        icon.symbolConfiguration = .init(textStyle: .body)
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.font = .preferredFont(forTextStyle: .body)
+        label.textColor = .labelColor
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        // As wide as its buttons (a stack view's own hugging, not its content's).
+        buttons.setHuggingPriority(.required, for: .horizontal)
+        buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        // The message from the leading edge, the buttons at the trailing
+        // one (as Safari's and Xcode's bars).
+        stack.setViews([icon, label], in: .leading)
+        stack.setViews([buttons], in: .trailing)
+        stack.setHuggingPriority(.defaultLow, for: .horizontal)
+        stack.setAccessibilityElement(true)
+        stack.setAccessibilityRole(.group)
+        stack.setAccessibilityLabel("Note banner")
+        view = stack
     }
 
     func show(_ b: Banner) {
-        wantsLayer = true
+        _ = view
+        shown = b
         label.stringValue = b.message
-        let (symbol, tint): (String, NSColor) = switch b.symbol {
-        case .warning: ("exclamationmark.triangle.fill", .systemYellow)
-        case .trash: ("trash.fill", .secondaryLabelColor)
-        case .lock: ("lock.fill", .secondaryLabelColor)
+        let (symbol, tint, what): (String, NSColor, String) = switch b.symbol {
+        case .warning: ("exclamationmark.triangle.fill", .systemYellow, "Warning")
+        case .trash: ("trash.fill", .secondaryLabelColor, "Deleted")
+        case .lock: ("lock.fill", .secondaryLabelColor, "Read-only")
         }
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: what)
         icon.contentTintColor = tint
         for v in buttons.arrangedSubviews { v.removeFromSuperview() }
         for b in b.buttons {
             let button = BannerButtonView(title: b.label, action: b.action) { [weak self] a in self?.onAction?(a) }
             buttons.addArrangedSubview(button)
         }
-        NSAccessibility.post(element: self, notification: .announcementRequested,
+        buttons.isHidden = b.buttons.isEmpty
+        NSAccessibility.post(element: stack, notification: .announcementRequested,
                              userInfo: [.announcement: b.message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
+
+    /// The button titled `label`, for scripts.
+    func button(_ label: String) -> NSButton? {
+        buttons.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == label }
+    }
+
+    var buttonTitles: [String] { buttons.arrangedSubviews.compactMap { ($0 as? NSButton)?.title } }
 }
 
 /// A push button that reports its banner action.

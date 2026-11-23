@@ -246,8 +246,12 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
     // MARK: - Context menu
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        fillMenu(menu, row: outline.clickedRow)
+    }
+
+    /// The context menu of row `row` (-1: the empty area).
+    func fillMenu(_ menu: NSMenu, row: Int) {
         menu.removeAllItems()
-        let row = outline.clickedRow
         let n = row >= 0 ? outline.item(atRow: row) as? SidebarNode : nil
         let folder = n?.folderPath
         func add(_ title: String, _ symbol: String, _ input: @escaping () -> Input?) {
@@ -258,14 +262,16 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
             }
             menu.addItem(item)
         }
+        // Finder's order: opening first, making new items, then the item's
+        // own (Rename, Reveal in Finder), Move to Trash last on its own.
+        if let n, !n.isFolder {
+            add("Open in New Tab", "plus.square.on.square") { .sidebar(input: .open(path: n.path, newWindow: true)) }
+            menu.addItem(.separator())
+        }
         add("New Note", "square.and.pencil") { .files(input: .newNote(folder: folder)) }
         add("New Folder", "folder.badge.plus") { .files(input: .newFolder(folder: folder)) }
         guard let n else { return }
         menu.addItem(.separator())
-        if !n.isFolder {
-            add("Open in New Tab", "plus.square.on.square") { .sidebar(input: .open(path: n.path, newWindow: true)) }
-            menu.addItem(.separator())
-        }
         add("Rename", "pencil") { .sidebar(input: .beginRename(path: n.path)) }
         add("Reveal in Finder", "finder") { .files(input: .reveal(path: n.path)) }
         menu.addItem(.separator())

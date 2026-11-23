@@ -1,0 +1,204 @@
+# The window around the note: the switcher panel, notices, banners, tabs and
+# windows, the sidebar's menu. Edits files behind the app's back, so it runs
+# on a copy of ShellVault (script/scenarios.sh):
+#   Konijn <copy of macos/Tests/ShellVault> --open Alpha.md --size 900x560 --script @Tests/shell-scenarios.txt
+# switcherexpect: KIND|QUERY|SELECTED (from 0)|FIRST ROWS (titles)|SHOWN — empty parts are not checked
+# bannerexpect: SYMBOL|MESSAGE (its start)|BUTTONS, or "-" for none
+# windowsexpect: CORE WINDOWS|NATIVE TAB GROUPS|KEY WINDOW'S TITLE|ITS TABS (titles, in order)
+# barexpect: tabs|THE CORE'S WINDOWS (titles, in its order)|ACTIVE (from 1)
+
+wait:600
+
+name:Quick Open shows the notes in a panel over the window
+run:file.open-note
+switcherexpect:notes||0||yes
+
+name:typing filters, Return opens the note and closes the panel
+keys:g a m
+switcherexpect:notes|gam|0|Gamma|yes
+keys:enter
+switcherexpect:-||-||no
+note:Gamma.md
+
+name:↓ and ↑ move the selection as the core says (it stops at the ends)
+run:file.open-note
+keys:o m e
+switcherexpect:notes|ome|0|Omega
+keys:down
+switcherexpect:notes|ome|0
+keys:up
+switcherexpect:notes|ome|0
+keys:escape
+switcherexpect:-||-||no
+
+name:a click on a row opens it
+run:file.open-note
+keys:a l p
+switcherexpect:notes|alp|0|Alpha
+switcherclick:0
+switcherexpect:-||-||no
+note:Alpha.md
+
+name:⌘↩ opens the note in a new tab
+run:file.open-note
+keys:b e t
+switcherexpect:notes|bet|0|Beta
+keys:cmd-enter
+switcherexpect:-||-||no
+note:Beta.md
+windowsexpect:2|1|Beta
+
+name:the palette lists commands; Return runs the chosen one
+run:file.command-palette
+switcherexpect:commands||0||yes
+keys:t o g g l e space s i d e
+switcherexpect:commands|toggle side|0|Toggle Sidebar
+keys:enter
+switcherexpect:-||-||no
+sbwidth:0
+run:view.sidebar
+sbwidth:250
+
+name:⌘P again closes the palette
+run:file.command-palette
+switcherexpect:commands||0||yes
+run:file.command-palette
+switcherexpect:-||-||no
+
+name:Daily Note… lists the days in the same panel, today first
+run:daily.pick
+switcherexpect:days||0||yes
+keys:escape
+switcherexpect:-||-||no
+
+name:a notice shows in the window's subtitle while the core keeps it
+run:daily.next
+noticeexpect:No later daily note
+noticeexpect:-
+
+name:notices queue: each shows in turn, then the subtitle is the folder again
+run:daily.next
+run:daily.next-block
+noticeexpect:No later daily note
+noticeexpect:This note isn’t one of a day’s blocks
+noticeexpect:-
+
+name:a file that isn't UTF-8 opens read-only, with the lock banner
+disklatin1:Latin.md|Café au lait\n
+wait:300
+open:Latin.md
+bannerexpect:lock|This file isn’t UTF-8 text|
+
+name:a change on disk over unsaved text: the conflict banner, Dismiss keeps ours
+open:Beta.md
+caret:18
+type: Mine.
+diskwrite:Beta.md|# Beta\n\nBeta text. Theirs.\n
+run:file.save
+bannerexpect:warning|Changed on disk while you were editing|Open Other,Use Other,Dismiss
+bannerclick:Dismiss
+bannerexpect:-
+diskexpect:Beta.md|# Beta\n\nBeta text. Mine.
+
+name:Open Other shows their version in the window
+caret:24
+type: Again.
+diskwrite:Beta.md|# Beta\n\nBeta text. Mine. Theirs again.\n
+run:file.save
+bannerexpect:warning|Changed on disk while you were editing|Open Other,Use Other,Dismiss
+bannerclick:Open Other
+note:Beta (conflict *
+bannerexpect:-
+diskexpect:Beta.md|# Beta\n\nBeta text. Mine. Again.
+
+name:Use Other takes their version
+open:Beta.md
+caret:31
+type: Third.
+diskwrite:Beta.md|# Beta\n\nBeta text. Mine. Again. Theirs third.\n
+run:file.save
+bannerexpect:warning|Changed on disk while you were editing|Open Other,Use Other,Dismiss
+bannerclick:Use Other
+bannerexpect:-
+diskexpect:Beta.md|# Beta\n\nBeta text. Mine. Again. Theirs third.
+
+name:a failed save: the banner, and Retry saves once the folder is writable
+open:Locked/Delta.md
+diskchmod:Locked|555
+caret:5
+type: more
+run:file.save
+bannerexpect:warning|Couldn’t save|Retry
+diskchmod:Locked|755
+bannerclick:Retry
+bannerexpect:-
+diskexpect:Locked/Delta.md|Delta more
+
+name:the open note deleted on disk with unsaved text: Save Again writes it back
+open:Projects/Gamma.md
+diskdelete:Projects/Gamma.md
+caret:0
+type:x
+run:file.save
+bannerexpect:trash|This note was deleted on disk|Save Again,Discard
+bannerclick:Save Again
+bannerexpect:-
+diskexpect:Projects/Gamma.md|x# Gamma
+
+name:Discard drops the unsaved text and closes the note
+open:Projects/Omega.md
+diskdelete:Projects/Omega.md
+caret:0
+type:y
+run:file.save
+bannerexpect:trash|This note was deleted on disk|Save Again,Discard
+bannerclick:Discard
+bannerexpect:-
+diskexpect:Projects/Omega.md|-
+
+name:a dropped picture is saved in the vault and linked where it was dropped
+open:Alpha.md
+caret:25
+dropimage
+notecontains:The first note.\n![[Pasted image 
+diskexpect:Alpha.md|# Alpha
+
+name:a dropped file from outside the vault is copied in and linked at the caret
+caret:9
+dropfile:Tests/Fixtures/attachment.pdf
+notecontains:# Alpha\n\n![[attachment.pdf]]The first note.
+
+name:Move Tab to New Window and Merge All Windows keep the core's windows
+open:Alpha.md
+opentab:Beta.md
+windowsexpect:2|1|Beta
+winaction:moveTabToNewWindow:
+windowsexpect:2|2|Beta
+winaction:mergeAllWindows:
+windowsexpect:2|1|Beta|Beta,Alpha
+barexpect:tabs|Beta,Alpha|1
+
+name:a new tab opens after the active one, in the core and on the tab bar
+opentab:Projects/Gamma.md
+windowsexpect:3|1|Gamma|Beta,Gamma,Alpha
+barexpect:tabs|Beta,Gamma,Alpha|2
+
+name:a tab dragged along the tab bar: the core's order follows
+tabmove:3-1
+windowsexpect:3|1|Gamma|Alpha,Beta,Gamma
+barexpect:tabs|Alpha,Beta,Gamma|3
+run:file.close-tab
+barexpect:tabs|Alpha,Beta
+
+name:the sidebar's context menu: Finder's items, in its order
+sbmenuexpect:Alpha|Open in New Tab,—,New Note,New Folder,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Projects|New Note,New Folder,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:-|New Note,New Folder
+
+name:Open in New Tab from the sidebar's menu
+sbmenu:Latin|Open in New Tab
+note:Latin.md
+windowsexpect:3|1|Latin
+
+summary
+quit

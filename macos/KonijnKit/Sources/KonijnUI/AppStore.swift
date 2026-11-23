@@ -32,14 +32,17 @@ public final class AppStore {
     public private(set) var settings: SettingsSnapshot
     private(set) var notices: [NoticeItem] = []
     private(set) var switcherRows: [SwitcherRow] = []
-    /// The vault's links and files for the editors (Swift scan; see
-    /// `scanIndex`).
-    private(set) var index: VaultIndex?
+    /// The editors' links: the core's index (`indexVersion` says when it moved).
+    private(set) lazy var links = CoreLinks(core: core)
 
     /// The note windows by core window id.
     private(set) var windows: [UInt64: NoteWindowController] = [:]
     /// Where the keyboard is, as last told to the core.
     private(set) var focus = Focus(area: .other, inTable: false)
+    /// Windows told to the core as focused (a click, the tab bar, AppKit
+    /// moving tabs), oldest first, until a snapshot shows the core has
+    /// them: a snapshot with an older one is stale, not a request.
+    private var focusSent: [(id: UInt64, at: Date)] = []
     var switcher: SwitcherPanel?
     /// Settings ▸ Keyboard and the settings pages follow these.
     var onSettingsChanged: [() -> Void] = []
@@ -47,7 +50,10 @@ public final class AppStore {
 
     private var seen = Seen()
     private var menuKey: [String] = []
-    private var indexScan: (running: Bool, again: Bool) = (false, false)
+    /// The native tab groups as last told to the core (`WindowsArranged`).
+    private var arranged: [[UInt64]]?
+    private var arrangeScheduled = false
+    private var tabObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
     private var started = false
 
     private struct Seen {
@@ -61,6 +67,7 @@ public final class AppStore {
         var runRequest: UInt64 = 0
         var reveal: UInt64 = 0
         var sidebarFocus: UInt64 = 0
+        var index: UInt64 = 0
         var vaultRoot: String?
         var theme: String?
     }
@@ -152,10 +159,12 @@ public final class AppStore {
         }
         if next.vault?.root != seen.vaultRoot {
             seen.vaultRoot = next.vault?.root
-            index = nil
-            for w in windows.values { w.content.editor.resolver = nil }
         }
-        if treeMoved { scanIndex() }
+        // Links drawn as found or not: again, by the index as it is now.
+        if !initial, next.indexVersion != seen.index {
+            for w in windows.values { w.content.editor.restyleAll() }
+        }
+        seen.index = next.indexVersion
         var rowsMoved = false
         if initial || next.sidebar.rowsVersion != seen.rows {
             seen.rows = next.sidebar.rowsVersion
@@ -238,23 +247,89 @@ public final class AppStore {
             }
             w.update(ws)
         }
-        let activeChanged = old == nil || old?.activeWindow != next.activeWindow || made.contains { $0 == next.activeWindow }
+        var activeChanged = old == nil || old?.activeWindow != next.activeWindow || made.contains { $0 == next.activeWindow }
+        focusSent.removeAll { Date().timeIntervalSince($0.at) > 2 }
+        if let id = next.activeWindow, let i = focusSent.lastIndex(where: { $0.id == id }) {
+            // The core caught up with our i-th focus; a later one is on its way.
+            if i < focusSent.count - 1 { activeChanged = false }
+            focusSent.removeFirst(i + 1)
+        }
         if activeChanged, let id = next.activeWindow, let w = windows[id], let window = w.window {
             if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
         }
         if !made.isEmpty, let id = next.activeWindow, made.contains(id) {
             windows[id]?.focusEditorSoon()
         }
+        scheduleArrangement()
+    }
+
+    // MARK: - Tab order
+
+    /// Watch every tab group's windows (a tab dragged, Move Tab to New
+    /// Window, Merge All Windows) to tell the core its new order.
+    private func observeTabs() {
+        var live: Set<ObjectIdentifier> = []
+        for w in windows.values {
+            guard let group = w.window?.tabGroup else { continue }
+            let key = ObjectIdentifier(group)
+            live.insert(key)
+            if tabObservations[key] == nil {
+                tabObservations[key] = group.observe(\.windows, options: []) { _, _ in
+                    MainActor.assumeIsolated { AppStore.shared?.scheduleArrangement() }
+                }
+            }
+        }
+        for key in tabObservations.keys where !live.contains(key) { tabObservations[key] = nil }
+    }
+
+    /// Once AppKit is done moving tabs (one turn of the run loop).
+    func scheduleArrangement() {
+        guard !arrangeScheduled else { return }
+        arrangeScheduled = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let store = AppStore.shared else { return }
+                store.arrangeScheduled = false
+                store.observeTabs()
+                store.reportArrangement()
+            }
+        }
+    }
+
+    /// The native windows' tabs, one list per window in tab order, when
+    /// they differ from what the core was last told.
+    private func reportArrangement() {
+        let groups = nativeGroups()
+        guard !groups.isEmpty, groups != arranged else { return }
+        arranged = groups
+        send(.windowsArranged(groups: groups))
+    }
+
+    func nativeGroups() -> [[UInt64]] {
+        var ids: [ObjectIdentifier: UInt64] = [:]
+        for (id, w) in windows { if let window = w.window { ids[ObjectIdentifier(window)] = id } }
+        var seenGroups: Set<ObjectIdentifier> = []
+        var groups: [[UInt64]] = []
+        for w in orderedWindows {
+            guard let window = w.window else { continue }
+            let tabs = window.tabGroup?.windows ?? [window]
+            let group = tabs.compactMap { ids[ObjectIdentifier($0)] }
+            guard let first = tabs.first, seenGroups.insert(ObjectIdentifier(first)).inserted else { continue }
+            if !group.isEmpty { groups.append(group) }
+        }
+        return groups
     }
 
     /// A window became key (a click, the tab bar): the core makes it active.
+    /// (`Activated`, the app's coming forward, is the app delegate's.)
     func windowBecameKey(_ w: NoteWindowController) {
-        if snapshot.activeWindow != w.id {
+        if snapshot.activeWindow != w.id || !focusSent.isEmpty {
             flushEditors()
             send(.window(window: w.id, input: .focused))
+            focusSent.append((w.id, Date()))
         }
-        send(.activated)
         updateFocus()
+        showNotice(noticeShown?.item)
     }
 
     // MARK: - Focus
@@ -299,11 +374,6 @@ public final class AppStore {
         }
         let s = editorSettings
         for w in windows.values { w.content.editor.settings = s }
-        if var idx = index, idx.attachmentLocation != settings.attachmentLocation || idx.attachmentsFolder != settings.attachmentsFolder {
-            idx.attachmentLocation = settings.attachmentLocation
-            idx.attachmentsFolder = settings.attachmentsFolder
-            install(idx)
-        }
         onSettingsChanged.forEach { $0() }
     }
 
@@ -326,49 +396,6 @@ public final class AppStore {
 
     public func edit(_ e: SettingsEdit) {
         send(.settings(edit: e))
-    }
-
-    // MARK: - Links and attachments
-
-    /// The editors resolve links, complete `[[` and place pasted files with
-    /// a Swift index of the vault's files, scanned off the main thread when
-    /// the core's tree changes. (The core has the same index; the FFI does
-    /// not offer it yet.)
-    private func scanIndex() {
-        guard let root = snapshot.vault?.root else { return }
-        if indexScan.running {
-            indexScan.again = true
-            return
-        }
-        indexScan.running = true
-        let url = URL(filePath: root, directoryHint: .isDirectory)
-        Task.detached(priority: .utility) {
-            let scanned = try? Vault.scan(url).1
-            await MainActor.run {
-                guard let store = AppStore.shared else { return }
-                store.indexScan.running = false
-                if var idx = scanned, store.snapshot.vault?.root == root {
-                    idx.attachmentLocation = store.settings.attachmentLocation
-                    idx.attachmentsFolder = store.settings.attachmentsFolder
-                    store.install(idx)
-                }
-                if store.indexScan.again {
-                    store.indexScan.again = false
-                    store.scanIndex()
-                }
-            }
-        }
-    }
-
-    private func install(_ idx: VaultIndex) {
-        let first = index == nil
-        index = idx
-        for w in windows.values {
-            let e = w.content.editor
-            e.resolver = idx
-            // Links drawn before the index came: as found or not, now.
-            if first { e.restyleAll() }
-        }
     }
 
     // MARK: - Menus
@@ -409,18 +436,63 @@ public final class AppStore {
 
     // MARK: - Notices
 
-    /// Notices show in the key window's subtitle, the newest one, while
-    /// they last (the core times them out); VoiceOver reads them.
-    private var announced: Set<UInt64> = []
+    /// Notices show in the key window's subtitle, one at a time and in
+    /// order: each stays while the core keeps it (its timeout), and at least
+    /// `noticeMinimum` once shown, so a burst queues instead of flashing by.
+    /// VoiceOver reads each as it comes.
+    static let noticeMinimum: TimeInterval = 1.5
+    private var noticesAnnounced: UInt64 = 0
+    private var noticeQueue: [NoticeItem] = []
+    private(set) var noticeShown: (item: NoticeItem, since: Date)?
+    private var noticeTimer: Timer?
 
     private func applyNotices() {
-        for n in notices where !announced.contains(n.id) {
-            announced.insert(n.id)
+        for n in notices where n.id > noticesAnnounced {
+            noticesAnnounced = n.id
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: n.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            // The same text again (the core gave it a fresh timeout): once.
+            noticeQueue.removeAll { $0.text == n.text }
+            if let shown = noticeShown, shown.item.text == n.text {
+                noticeShown = (n, shown.since)
+            } else {
+                noticeQueue.append(n)
+            }
         }
-        let latest = notices.last
-        for w in windows.values { w.showNotice(w.id == snapshot.activeWindow ? latest : nil) }
+        advanceNotices()
+    }
+
+    private func advanceNotices() {
+        noticeTimer?.invalidate()
+        noticeTimer = nil
+        let live = Set(notices.map(\.id))
+        let now = Date()
+        if let shown = noticeShown {
+            let done = !live.contains(shown.item.id) || !noticeQueue.isEmpty
+            let left = Self.noticeMinimum - now.timeIntervalSince(shown.since)
+            if done, left > 0 {
+                scheduleNotices(after: left)
+            } else if done {
+                noticeShown = nil
+            }
+        }
+        if noticeShown == nil, !noticeQueue.isEmpty {
+            let next = noticeQueue.removeFirst()
+            noticeShown = (next, now)
+            if !noticeQueue.isEmpty || !live.contains(next.id) { scheduleNotices(after: Self.noticeMinimum) }
+        }
+        showNotice(noticeShown?.item)
+    }
+
+    private func scheduleNotices(after seconds: TimeInterval) {
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
+            MainActor.assumeIsolated { AppStore.shared?.advanceNotices() }
+        }
+    }
+
+    private func showNotice(_ n: NoticeItem?) {
+        for w in windows.values { w.showNotice(w.id == snapshot.activeWindow ? n : nil) }
     }
 
     // MARK: - Commands the core asks the shell to run
@@ -453,6 +525,20 @@ public final class AppStore {
             core.shutdown()
             DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
         }
+    }
+}
+
+/// The editors' link resolution over the core's index (cheap reads of the
+/// last snapshot's view, on any thread).
+struct CoreLinks: LinkResolver, @unchecked Sendable {
+    let core: Core
+
+    func noteExists(_ target: String) -> Bool {
+        core.noteExists(target: target)
+    }
+
+    func resolveFile(_ target: String) -> URL? {
+        core.resolveFile(target: target).map { URL(filePath: $0) }
     }
 }
 #endif

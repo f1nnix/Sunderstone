@@ -18,6 +18,16 @@ public protocol EditorControllerDelegate: AnyObject {
     func editorWantsSave(_ editor: EditorController)
     func editorDidEdit(_ editor: EditorController)
     func editorSelectionChanged(_ editor: EditorController)
+    /// Files or a picture pasted or dropped: the host puts them in the
+    /// vault and answers with the links to insert (`attached(_:text:)`)
+    /// under the number it returns; nil when it can't (no vault).
+    func editor(_ editor: EditorController, attach items: [PastedItem]) -> UInt64?
+}
+
+/// A pasted or dropped file or picture, for the host to put in the vault.
+public enum PastedItem: Sendable, Equatable {
+    case file(URL)
+    case image(Data, ext: String)
 }
 
 public enum EditorMode: Sendable { case editing, reading }
@@ -46,6 +56,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         set { session.resolver = newValue }
     }
     public var index: VaultIndex? { resolver as? VaultIndex }
+    /// Notes for `[[query`, best first (the host's index); else `index`'s.
+    public var completeLinks: ((String) -> [String])?
     public var settings = Settings() {
         didSet { applySettings(old: oldValue) }
     }
@@ -98,7 +110,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         tv.markedTextAttributes = [:]
         tv.displaysLinkToolTips = false
         tv.typingAttributes = baseTypingAttributes
-        tv.linkCompletion.provider = { [weak self] q in self?.index?.complete(q, limit: 8) ?? [] }
+        tv.linkCompletion.provider = { [weak self] q in
+            guard let self else { return [] }
+            return self.completeLinks?(q) ?? self.index?.complete(q, limit: 8) ?? []
+        }
 
         let sv = EditorScrollView()
         sv.documentView = tv
@@ -450,12 +465,49 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         delegate?.editor(self, open: target)
     }
 
-    public func pasteImage(_ data: Data, ext: String) -> String? {
-        index?.saveAttachment(data, ext: ext, for: url)
+    // MARK: - Attachments
+
+    /// Pastes and drops waiting for the host's links: where each lands,
+    /// what to paste instead if nothing could be attached, and a temporary
+    /// folder (promised files) to remove once the answer is in.
+    private struct PendingAttachment {
+        var range: NSRange
+        var fallback: String?
+        var cleanup: URL?
     }
 
-    public func importDroppedFile(_ file: URL) -> String? {
-        index?.importFile(file, for: url)
+    private var pendingAttachments: [UInt64: PendingAttachment] = [:]
+
+    public func attach(_ items: [PastedItem], at range: NSRange, fallback: String?, cleanup: URL?) -> Bool {
+        guard !items.isEmpty, let request = delegate?.editor(self, attach: items) else { return false }
+        pendingAttachments[request] = PendingAttachment(range: range, fallback: fallback, cleanup: cleanup)
+        return true
+    }
+
+    /// Whether a paste or drop still waits for its links.
+    public var awaitsAttachments: Bool { !pendingAttachments.isEmpty }
+
+    /// Whether the editor still waits for request `request`'s links.
+    public func awaitsAttachment(_ request: UInt64) -> Bool {
+        pendingAttachments[request] != nil
+    }
+
+    /// The host's answer to `request`: the links to insert where the paste
+    /// or drop happened (empty: nothing was attached, the fallback goes in).
+    public func attached(_ request: UInt64, text: String) {
+        guard let p = pendingAttachments.removeValue(forKey: request) else { return }
+        if let dir = p.cleanup { try? FileManager.default.removeItem(at: dir) }
+        let insert = text.isEmpty ? (p.fallback ?? "") : text
+        guard !insert.isEmpty else { return }
+        textView.insertPasted(insert, at: p.range, plain: !text.isEmpty)
+    }
+
+    /// Another note came: answers for the last one are not inserted.
+    public func cancelAttachments() {
+        for p in pendingAttachments.values {
+            if let dir = p.cleanup { try? FileManager.default.removeItem(at: dir) }
+        }
+        pendingAttachments = [:]
     }
 
     public func completionHandles(_ selector: Selector) -> Bool {

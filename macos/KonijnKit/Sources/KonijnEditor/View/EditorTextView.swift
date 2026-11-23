@@ -13,9 +13,11 @@ public protocol EditorTextViewDelegate: AnyObject {
     var isReading: Bool { get }
     func openLink(_ target: LinkTarget.Kind)
     func toggleFold(header: Int)
-    /// ⌘-click and drops need the vault; pasted images too.
-    func pasteImage(_ data: Data, ext: String) -> String?
-    func importDroppedFile(_ url: URL) -> String?
+    /// Files or a picture pasted or dropped, to land at `range` once the
+    /// host has put them in the vault; `fallback` goes in instead if
+    /// nothing could be attached; `cleanup` (a temporary folder) is removed
+    /// once the answer is in. False: no answer will come (no vault).
+    func attach(_ items: [PastedItem], at range: NSRange, fallback: String?, cleanup: URL?) -> Bool
     /// The wiki-link completion popup, if open, gets the keys first.
     func completionHandles(_ selector: Selector) -> Bool
     /// Edits that work in Reading view too, without scrolling (checkboxes).
@@ -623,23 +625,18 @@ public final class EditorTextView: NSTextView {
         guard editingAllowed, var m = model else { return }
         m.selection = currentSelection
         let pb = NSPasteboard.general
-        // An image on the clipboard becomes an attachment.
+        let range = selectedRange()
+        // An image on the clipboard becomes an attachment (its link comes
+        // back from the host and goes where the selection was).
         if let type = pb.availableType(from: [.png, .tiff]), pb.string(forType: .string) == nil,
            let data = pb.data(forType: type) {
-            let (bytes, ext) = type == .png ? (data, "png") : (NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) ?? data, "png")
-            if let name = editor?.pasteImage(bytes, ext: ext) {
-                perform(m.paste("![[\(name)]]", plain: true))
-                return
-            }
+            let bytes = type == .png ? data : (NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) ?? data)
+            if editor?.attach([.image(bytes, ext: "png")], at: range, fallback: nil, cleanup: nil) == true { return }
         }
         // Files copied in Finder: links or embeds.
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
            pb.string(forType: .string) == nil || urls.count > 0 && pb.types?.contains(.fileURL) == true {
-            let text = urls.compactMap(linkText(forFile:)).joined(separator: "\n")
-            if !text.isEmpty {
-                perform(m.paste(text, plain: true))
-                return
-            }
+            if editor?.attach(urls.map(PastedItem.file), at: range, fallback: pb.string(forType: .string), cleanup: nil) == true { return }
         }
         guard let s = pb.string(forType: .string) else { return }
         perform(m.paste(s))
@@ -655,12 +652,13 @@ public final class EditorTextView: NSTextView {
         paste(sender)
     }
 
-    func linkText(forFile url: URL) -> String? {
-        guard let name = editor?.importDroppedFile(url) else { return nil }
-        if url.pathExtension.lowercased() == "md" {
-            return "[[\((name as NSString).deletingPathExtension)]]"
-        }
-        return "![[\(name)]]"
+    /// The host's links for a paste or drop (or the fallback text), where
+    /// it happened.
+    func insertPasted(_ text: String, at range: NSRange, plain: Bool) {
+        guard editingAllowed, var m = model else { return }
+        let length = (string as NSString).length
+        m.selection = Selection(min(range.location, length), min(NSMaxRange(range), length))
+        perform(m.paste(text, plain: plain))
     }
 
     // MARK: - Drop
@@ -686,10 +684,10 @@ public final class EditorTextView: NSTextView {
         guard editingAllowed, model != nil else { return super.performDragOperation(sender) }
         let p = convert(sender.draggingLocation, from: nil)
         let index = characterIndexForInsertion(at: p)
-        let at = index == NSNotFound ? selectedRange().location : index
+        let at = NSRange(location: index == NSNotFound ? selectedRange().location : index, length: 0)
         // Files (Finder).
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            return insertLinks(urls.compactMap(linkText(forFile:)), at: at)
+            return editor?.attach(urls.map(PastedItem.file), at: at, fallback: nil, cleanup: nil) ?? false
         }
         // Promised files: written to a temporary folder, then copied in
         // like any file from outside the vault. A link or text dragged out
@@ -700,10 +698,11 @@ public final class EditorTextView: NSTextView {
            let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
             let dir = FileManager.default.temporaryDirectory.appending(path: "konijn-drop-\(UUID().uuidString)", directoryHint: .isDirectory)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // The folder goes once the host has copied the files in.
             let pending = PromisedFiles(count: promises.count) { [weak self] files in
-                guard let self else { return }
-                self.insertLinks(files.compactMap(self.linkText(forFile:)), at: at)
-                try? FileManager.default.removeItem(at: dir)
+                if self?.editor?.attach(files.map(PastedItem.file), at: at, fallback: nil, cleanup: dir) != true {
+                    try? FileManager.default.removeItem(at: dir)
+                }
             }
             for (i, promise) in promises.enumerated() {
                 promise.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: .main) { url, error in
@@ -715,18 +714,9 @@ public final class EditorTextView: NSTextView {
         // Bare image data: saved like a pasted image.
         if let type = pb.availableType(from: [.png, .tiff]), let data = pb.data(forType: type) {
             let png = type == .png ? data : (NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) ?? data)
-            if let name = editor?.pasteImage(png, ext: "png") { return insertLinks(["![[\(name)]]"], at: at) }
+            if editor?.attach([.image(png, ext: "png")], at: at, fallback: nil, cleanup: nil) == true { return true }
         }
         return super.performDragOperation(sender)
-    }
-
-    /// Put `links` (one per line) at `at`; false if there are none.
-    @discardableResult
-    func insertLinks(_ links: [String], at: Int) -> Bool {
-        guard !links.isEmpty, var m = model else { return false }
-        m.selection = .caret(min(at, (string as NSString).length))
-        perform(m.paste(links.joined(separator: "\n"), plain: true))
-        return true
     }
 
     // MARK: - Menu validation

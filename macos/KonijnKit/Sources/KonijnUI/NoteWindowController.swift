@@ -1,11 +1,17 @@
 #if os(macOS)
 // One window per core window: the core's windows are native tabs, all in
-// one tab group in the core's order (AppStore.syncWindows). A window is a
-// split view: the vault's sidebar (a source list), the note, and an
-// inspector, empty and collapsed for now; a unified toolbar over them.
+// one tab group in the core's order (AppStore.syncWindows). A window is the
+// system's split view, as AppKit's templates make it: the vault's sidebar
+// (a source list) and the note, a unified toolbar over them with the
+// sidebar's tracking separator, the content under the toolbar. A note's
+// banner is the note item's top accessory, the system's bar under the
+// toolbar.
 //
 // The title is the note's name (the vault's when there is none), the
-// subtitle its folder, or the newest notice while it lasts.
+// subtitle its folder, or a notice while it shows (AppStore.applyNotices).
+//
+// Frames: the first window takes the last saved frame; tabs share their
+// group's; whichever window the user moves or resizes saves it.
 
 public import AppKit
 import KonijnRust
@@ -18,12 +24,13 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     let split = NSSplitViewController()
     let sidebar: SidebarViewController
     let content: NoteContentViewController
-    let inspector = NSViewController()
     private(set) var snapshot: WindowSnapshot
     /// The rename popover, while it shows.
     var rename: RenamePopover?
     private var navigation: NSToolbarItemGroup?
     private var notice: NoticeItem?
+    /// The notice in the subtitle, if any.
+    var shownNotice: NoticeItem? { notice }
     private var closingFromCore = false
     private var seenRename: UInt64
     private var seenFocus: UInt64
@@ -34,6 +41,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private var firstResponderObservation: NSKeyValueObservation?
 
     static let tabbingIdentifier = "KonijnMain"
+    /// The windows' frame in the defaults (AppKit's `NSWindow Frame KonijnMain`).
+    static let frameName = "KonijnMain"
 
     init(store: AppStore, window ws: WindowSnapshot) {
         id = ws.id
@@ -65,13 +74,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         sidebarItem.isCollapsed = !store.snapshot.sidebar.visible
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 320
-        inspector.view = NSView()
-        let inspectorItem = NSSplitViewItem(inspectorWithViewController: inspector)
-        inspectorItem.minimumThickness = 240
-        inspectorItem.isCollapsed = true
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
-        split.addSplitViewItem(inspectorItem)
+        // The note's banner: under the toolbar, over the note's column.
+        contentItem.addTopAlignedAccessoryViewController(content.banner)
         window.contentViewController = split
 
         let toolbar = NSToolbar(identifier: "KonijnMain")
@@ -80,13 +86,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
 
-        // A tab joins the group's frame; the first window takes the size
-        // asked for (scripts) or the user's last frame.
+        // A tab joins its group's frame (AppKit gives it); the first window
+        // takes the size asked for (scripts) or the user's last frame.
         window.setContentSize(store.launch.size ?? NSSize(width: 1180, height: 780))
-        if store.launch.script == nil, store.windows.isEmpty {
-            window.setFrameAutosaveName("KonijnMain")
-            if !window.setFrameUsingName("KonijnMain") { window.center() }
-        } else if store.windows.isEmpty {
+        if let key = store.activeWindow?.window ?? store.orderedWindows.first?.window {
+            window.setFrame(key.frame, display: false)
+        } else if store.launch.script == nil, window.setFrameUsingName(Self.frameName) {
+            // Where the user left it.
+        } else {
             window.center()
         }
         split.splitView.layoutSubtreeIfNeeded()
@@ -94,7 +101,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             split.splitView.setPosition(store.snapshot.sidebar.width, ofDividerAt: 0)
         }
         content.editor.settings = store.editorSettings
-        if let idx = store.index { content.editor.resolver = idx }
+        content.editor.resolver = store.links
+        content.editor.completeLinks = { [unowned store] q in store.core.completeLinks(query: q, limit: 8).map(\.name) }
 
         NotificationCenter.default.addObserver(self, selector: #selector(splitResized), name: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
         firstResponderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
@@ -133,7 +141,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     func updateSubtitle() {
         let text: String
         if let notice {
-            text = notice.text
+            text = Self.subtitle(notice)
         } else if let folder = snapshot.note?.folder, !folder.isEmpty {
             text = folder.split(separator: "/").joined(separator: " › ")
         } else if snapshot.note != nil {
@@ -148,6 +156,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard n != notice else { return }
         notice = n
         updateSubtitle()
+    }
+
+    /// A notice as subtitle text: a subtitle is plain text, so a warning's
+    /// or a confirmation's symbol becomes its text glyph; other symbols are
+    /// left out.
+    static func subtitle(_ n: NoticeItem) -> String {
+        guard let symbol = n.symbol else { return n.text }
+        if symbol.hasPrefix("exclamationmark") || symbol.hasPrefix("xmark") { return "⚠︎ " + n.text }
+        if symbol.hasPrefix("checkmark") { return "✓ " + n.text }
+        return n.text
     }
 
     /// The core closed it (Close Tab, the note was trashed, the app quits).
@@ -269,6 +287,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         store.windowBecameKey(self)
     }
 
+    /// The user moved or resized it: the frame the next launch opens with
+    /// (not a scripted run's).
+    public func windowDidMove(_ notification: Notification) { saveFrame() }
+    public func windowDidEndLiveResize(_ notification: Notification) { saveFrame() }
+
+    public func windowDidResize(_ notification: Notification) {
+        if window?.inLiveResize == false { saveFrame() }
+    }
+
+    private func saveFrame() {
+        guard let window, window.isKeyWindow, window.isVisible, !closingFromCore, store.launch.script == nil,
+              !window.styleMask.contains(.fullScreen) else { return }
+        window.saveFrame(usingName: Self.frameName)
+    }
+
     public func windowDidResignKey(_ notification: Notification) {
         content.flush()
     }
@@ -290,8 +323,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     // MARK: - Toolbar
 
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .navigation, .flexibleSpace, .newNote, .quickOpen,
-         .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector]
+        [.toggleSidebar, .sidebarTrackingSeparator, .navigation, .flexibleSpace, .newNote, .quickOpen]
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
