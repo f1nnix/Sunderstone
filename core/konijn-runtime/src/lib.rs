@@ -146,6 +146,9 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages handled before the view is rendered, even if more are queued.
 pub const BATCH: usize = 64;
+/// Sleeps this long or longer (the core's 1 s vault poll, notice
+/// timeouts) are background timers that `Runtime::settle` doesn't wait for.
+pub const BACKGROUND_SLEEP_MS: u64 = 1000;
 
 /// A running app: the core and the threads that answer it. Cheap to clone;
 /// `Send + Sync`.
@@ -647,7 +650,10 @@ impl<A: CoreApp> Rt<A> {
                 // Quitting does not wait for timers: the core writes what it
                 // has on `Quitting`.
                 if self.draining.is_none() {
-                    self.timer.after(Duration::from_millis(ms), move |rt| {
+                    // Polls and long timeouts are background: `settle`
+                    // doesn't wait for them (see `Timer::after`).
+                    let tracked = ms < BACKGROUND_SLEEP_MS;
+                    self.timer.after(Duration::from_millis(ms), tracked, move |rt| {
                         rt.resolve(&mut handle, TimeOutput::Slept);
                     });
                 }

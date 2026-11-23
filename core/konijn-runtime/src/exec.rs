@@ -182,7 +182,7 @@ fn worker(shared: &PoolShared) {
 // ----- timer -----------------------------------------------------------------------
 
 enum TimerMsg<A: CoreApp> {
-    At { at: Instant, task: Task<A> },
+    At { at: Instant, task: Task<A>, tracked: bool },
     Stop,
 }
 
@@ -210,18 +210,25 @@ impl<A: CoreApp> Timer<A> {
         Timer { tx, activity }
     }
 
-    /// Runs `task` on the runtime thread after `delay`. Counts as activity
-    /// until it fires. `false` if the timer has stopped.
-    pub fn after(&self, delay: Duration, task: impl FnOnce(&mut Rt<A>) + Send + 'static) -> bool {
-        self.activity.inc();
+    /// Runs `task` on the runtime thread after `delay`. A `tracked` timer
+    /// counts as activity until it fires (`Runtime::settle` waits for it);
+    /// background ones (polls, long timeouts) don't, or a runtime with a
+    /// vault open would never settle. `false` if the timer has stopped.
+    pub fn after(&self, delay: Duration, tracked: bool, task: impl FnOnce(&mut Rt<A>) + Send + 'static) -> bool {
+        if tracked {
+            self.activity.inc();
+        }
         let now = Instant::now();
         let at = now.checked_add(delay.min(MAX_DELAY)).unwrap_or(now);
         let msg = TimerMsg::At {
             at,
             task: Box::new(task),
+            tracked,
         };
         if self.tx.send(msg).is_err() {
-            self.activity.dec();
+            if tracked {
+                self.activity.dec();
+            }
             return false;
         }
         true
@@ -235,7 +242,7 @@ impl<A: CoreApp> Timer<A> {
 
 fn timer_thread<A: CoreApp>(rx: mpsc::Receiver<TimerMsg<A>>, inbox: Inbox<A>, activity: Activity) {
     let mut heap: BinaryHeap<Reverse<(Instant, u64)>> = BinaryHeap::new();
-    let mut tasks: HashMap<u64, Task<A>> = HashMap::new();
+    let mut tasks: HashMap<u64, (Task<A>, bool)> = HashMap::new();
     let mut seq = 0u64;
     loop {
         let now = Instant::now();
@@ -244,9 +251,13 @@ fn timer_thread<A: CoreApp>(rx: mpsc::Receiver<TimerMsg<A>>, inbox: Inbox<A>, ac
                 break;
             }
             heap.pop();
-            if let Some(task) = tasks.remove(&id) {
+            if let Some((task, tracked)) = tasks.remove(&id) {
+                // The queued task counts on its own; a tracked timer lets
+                // go of its count only after it is queued.
                 inbox.send(Msg::Task(task));
-                activity.dec();
+                if tracked {
+                    activity.dec();
+                }
             }
         }
         let msg = match heap.peek() {
@@ -258,17 +269,19 @@ fn timer_thread<A: CoreApp>(rx: mpsc::Receiver<TimerMsg<A>>, inbox: Inbox<A>, ac
             None => rx.recv().unwrap_or(TimerMsg::Stop),
         };
         match msg {
-            TimerMsg::At { at, task } => {
+            TimerMsg::At { at, task, tracked } => {
                 seq += 1;
                 heap.push(Reverse((at, seq)));
-                tasks.insert(seq, task);
+                tasks.insert(seq, (task, tracked));
             }
             TimerMsg::Stop => {
-                for _ in tasks.drain() {
-                    activity.dec();
+                for (_, (_, tracked)) in tasks.drain() {
+                    if tracked {
+                        activity.dec();
+                    }
                 }
                 while let Ok(msg) = rx.try_recv() {
-                    if let TimerMsg::At { .. } = msg {
+                    if let TimerMsg::At { tracked: true, .. } = msg {
                         activity.dec();
                     }
                 }

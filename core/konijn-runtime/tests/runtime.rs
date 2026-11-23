@@ -330,6 +330,23 @@ fn the_konijn_core_starts_renders_and_stops() {
     rt.dispatch(konijn_app::Event::Quitting);
 }
 
+#[test]
+fn a_runtime_with_a_vault_open_settles() {
+    // The core polls an open vault every second; that sleep is a background
+    // timer, so `settle` still returns once the vault is scanned.
+    let ui = Arc::new(Recorder::default());
+    let vault = tempfile::tempdir().expect("temp vault");
+    std::fs::write(vault.path().join("Note.md"), "hello\n").expect("write a note");
+    let rt = Runtime::start(Config::ephemeral(), ui.clone());
+    rt.dispatch(konijn_app::Event::OpenVault {
+        path: vault.path().to_string_lossy().into_owned(),
+        note: None,
+    });
+    assert!(rt.settle(WAIT), "settles with the poll running");
+    assert!(rt.view().vault.is_some(), "the vault is open");
+    rt.shutdown();
+}
+
 // ----- files --------------------------------------------------------------------------------------------
 
 #[test]
