@@ -21,6 +21,12 @@
 //! folder chain) comes from `Core::agent_context` when its
 //! `WindowSnapshot.agent_version` moves. Ask Agent… is the switcher with
 //! `SwitcherSnapshot.prompt` set (its `kind` says `Commands`).
+//!
+//! Captures (the Shortcuts actions, `Input::Capture`): `capture_version`
+//! moves when one is answered; `Core::capture_result(request)` has the
+//! answer (and `Core::agent_run(request)` the run a numbered
+//! `AgentInput::Start` made). Both read the core's state now, not the last
+//! snapshot's, so an intent can poll them without taking snapshots.
 
 use konijn_app as app;
 use konijn_app::view::ViewModel;
@@ -87,6 +93,28 @@ pub struct Snapshot {
     pub approval: Option<ApprovalItem>,
     /// How many questions wait (`approval` is the first).
     pub approval_count: u32,
+    /// Moves when a capture (`Input::Capture`) was answered
+    /// (`Core::capture_result`).
+    #[uniffi(default = 0)]
+    pub capture_version: u64,
+}
+
+/// The answer to `Input::Capture` (`Core::capture_result`).
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct CaptureResult {
+    /// The shell's number for it.
+    pub request: u64,
+    pub ok: bool,
+    /// The note written or opened (vault-relative: join it to
+    /// `Snapshot.vault.root`).
+    pub path: Option<String>,
+    /// Its wiki link (`[[Untitled 2]]`, the shortest that finds it); Save
+    /// to Day Folder: the files' links, one per line.
+    pub link: Option<String>,
+    /// The files copied in (vault-relative), in order.
+    pub paths: Vec<String>,
+    /// Why it failed, for the user ("Open a vault in Konijn first.").
+    pub message: Option<String>,
 }
 
 /// An agent's question: may it run this tool?
@@ -158,6 +186,10 @@ pub struct PaneItem {
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct AgentRun {
     pub id: u64,
+    /// The shell's number for the start that made it
+    /// (`AgentInput::Start.request`).
+    #[uniffi(default = None)]
+    pub request: Option<u64>,
     /// Its transient pane in `Core::panes`.
     pub pane: u64,
     /// "Run: <skill>" or "Run: <the prompt's first words>".
@@ -588,6 +620,7 @@ pub(crate) struct Trackers {
     settings: Tracker<usize>,
     panes: Tracker<usize>,
     runs: Tracker<usize>,
+    captures: Tracker<usize>,
     /// Per window: its agent context.
     agent: std::collections::HashMap<u64, Tracker<usize>>,
 }
@@ -651,6 +684,18 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
             details: a.details.clone(),
         }),
         approval_count: u32_of(view.approvals.len()),
+        capture_version: t.captures.version(list_key(&view.captures)),
+    }
+}
+
+pub(crate) fn capture_result(r: &app::CaptureResult) -> CaptureResult {
+    CaptureResult {
+        request: r.request,
+        ok: r.ok,
+        path: r.path.clone(),
+        link: r.link.clone(),
+        paths: r.paths.clone(),
+        message: r.message.clone(),
     }
 }
 
@@ -724,6 +769,7 @@ pub(crate) fn agent_run(r: &app::view::RunView) -> AgentRun {
     use app::agents::RunState as S;
     AgentRun {
         id: r.id.0,
+        request: r.request,
         pane: r.pane.0,
         title: r.title.clone(),
         folder: r.folder.clone(),

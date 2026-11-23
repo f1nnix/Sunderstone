@@ -1374,6 +1374,7 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
 mod agents;
 mod attachments;
 mod bridge;
+mod capture;
 mod daily;
 mod editing;
 mod panes;

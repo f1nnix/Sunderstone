@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::agents::{self, AgentContext, Run, RunState};
 use crate::attachments::Attached;
+use crate::daily::CaptureResult;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
 use crate::ids::{ApprovalId, NoteId, PaneId, RunId, WindowId};
 use crate::index::VaultIndex;
@@ -61,6 +62,9 @@ pub struct ViewModel {
     /// Agents' questions waiting for the user, oldest first: show the
     /// first (Allow / Deny), answer with `Event::Approve`.
     pub approvals: Arc<Vec<ApprovalView>>,
+    /// The answers to the last captures (`Event::Capture`), oldest first;
+    /// a new `Arc` whenever one comes.
+    pub captures: Arc<Vec<CaptureResult>>,
 }
 
 /// An agent asks whether it may run a tool (its permission prompt).
@@ -82,6 +86,8 @@ pub struct ApprovalView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunView {
     pub id: RunId,
+    /// The shell's number for the start that made it (`AgentInput::Start`).
+    pub request: Option<u64>,
     pub pane: PaneId,
     pub title: String,
     /// Vault-relative (`""`: the vault).
@@ -409,6 +415,7 @@ pub fn refresh(model: &mut Model) {
 fn run_view(r: &Run) -> RunView {
     RunView {
         id: r.id,
+        request: r.request,
         pane: r.pane,
         title: r.title.clone(),
         folder: r.folder.clone(),
@@ -604,6 +611,7 @@ pub fn view(model: &Model) -> ViewModel {
         panes: model.derived.panes.clone(),
         runs: model.derived.runs.clone(),
         approvals: model.derived.approvals.clone(),
+        captures: model.daily.captures.clone(),
     }
 }
 

@@ -39,6 +39,27 @@ commands of `konijn`: `ui_state`, `ui_open`, `ui_reveal`, `ui_notify`,
 Code's permission prompt). Agent runs get `KONIJN_SOCKET` and, through
 `--mcp-config <support>/mcp.json`, the MCP server.
 
+## Shortcuts (App Intents)
+
+The app's Shortcuts actions write into the vault through the core, with no
+window or editor needed (the app may have been launched in the background
+for the shortcut), only an open vault: `Event::Capture { request, action }`
+(FFI `Input.capture(request:action:)`) with New Block, Add to Today (a new
+block, the last block, the day note), Save to Day Folder, Add Voice Note
+(the transcript comes from the shell) and Open Daily Note
+(`konijn_app::daily::capture` has the rules). Every capture is answered,
+also when it fails: the last 16 answers are in `ViewModel::captures`
+(FFI `Core.captureResult(request:)`, `Snapshot.captureVersion`). An
+intent picks a `request` number unique while the app runs, sends the
+capture and polls `captureResult(request:)` (it reads the core's state
+now, so no snapshot is needed) every ~50 ms until it answers or ~10 s
+pass; a capture sent at launch first waits for the vault to open, and
+fails with "Open a vault in Konijn first." if none does. Ask Agent waits
+the same way: `AgentInput.start(…, request:)`, then
+`Core.agentRun(request:)` until its `state` is `done`, `failed` or
+`cancelled`; its `result` is the agent's final text (a long run may
+outlast the intent: return what it says by then).
+
 ## Rules
 
 - **Offsets are UTF-16 code units** everywhere a position crosses a crate

@@ -473,6 +473,9 @@ impl Step {
 #[derive(Debug)]
 pub struct Run {
     pub id: RunId,
+    /// The shell's number for the start that made it (`AgentInput::Start`),
+    /// so a Shortcuts action can find its run and wait for its result.
+    pub request: Option<u64>,
     /// Its transient pane.
     pub pane: PaneId,
     /// "Run: <skill>" or "Run: <the prompt's first words>".
@@ -766,8 +769,11 @@ pub fn compose(r: &Run, vault_name: &str) -> String {
 pub enum AgentInput {
     /// Start a run in `folder` (vault-relative or absolute; `None`: the
     /// active note's folder) with a skill, a prompt or both; `note` is the
-    /// note it is about (`None`: the active one).
-    Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String> },
+    /// note it is about (`None`: the active one). With `request` (the
+    /// shell's number), the run carries it, and a start that can't run
+    /// (no vault, nothing asked, no such folder) still makes a run, failed
+    /// with the reason, instead of a beep or a notice.
+    Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String>, request: Option<u64> },
     /// Stop a run under way.
     Cancel(RunId),
     /// Drop a run and its pane (one under way is cancelled first).
@@ -776,7 +782,7 @@ pub enum AgentInput {
 
 pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
     match input {
-        AgentInput::Start { folder, skill, prompt, note } => start(model, folder, skill, prompt, note, out),
+        AgentInput::Start { folder, skill, prompt, note, request } => start_for(model, request, folder, skill, prompt, note, out),
         AgentInput::Cancel(run) => cancel(model, run, out),
         AgentInput::Dismiss(run) => dismiss(model, run, out),
     }
@@ -864,10 +870,23 @@ fn clean(s: Option<String>) -> Option<String> {
 }
 
 pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String>, out: &mut Out) {
+    start_for(model, None, folder, skill, prompt, note, out);
+}
+
+/// A start the shell numbered (`request`), or not.
+pub fn start_for(
+    model: &mut Model,
+    request: Option<u64>,
+    folder: Option<String>,
+    skill: Option<String>,
+    prompt: Option<String>,
+    note: Option<String>,
+    out: &mut Out,
+) {
     let (skill, prompt) = (clean(skill), clean(prompt));
-    let Some(vault) = model.vault.as_ref() else { return out.platform(PlatformOp::Beep) };
+    let Some(vault) = model.vault.as_ref() else { return refuse(model, request, skill, prompt, Refusal::NoVault, out) };
     if skill.is_none() && prompt.is_none() {
-        return out.platform(PlatformOp::Beep);
+        return refuse(model, request, skill, prompt, Refusal::NothingAsked, out);
     }
     let (root, name) = (vault.root.clone(), vault.name.clone());
     let note = match note {
@@ -877,28 +896,28 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
     let folder = match folder {
         Some(f) => match vault.rel(&f) {
             Some(f) if f.is_empty() || vault.is_folder(&f) => f,
-            _ => return notices::show(model, &format!("There’s no folder “{f}” in the vault"), out),
+            _ => return refuse(model, request, skill, prompt, Refusal::NoFolder(f), out),
         },
         None => note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(),
     };
     let cwd = paths::join(&root, &folder);
     let note_abs = note.as_deref().map(|n| paths::join(&root, n));
-    let id = model.ids.run();
-    let pane = model.ids.pane();
+    let mut run = new_run(model, request, skill, prompt, note, folder, cwd.clone(), root.clone());
+    let id = run.id;
 
     let mcp = bridge::mcp_setup(model, &root);
     let mut system = system_prompt(&root, &cwd, note_abs.as_deref());
     if mcp.is_some() {
         system.push_str(bridge::SYSTEM_HINT);
     }
-    let text = prompt_text(skill.as_deref(), prompt.as_deref());
+    let text = prompt_text(run.skill.as_deref(), run.prompt.as_deref());
     let vars = [
         ("prompt", text.as_str()),
         ("system", system.as_str()),
         ("cwd", cwd.as_str()),
         ("vault", root.as_str()),
         ("note", note_abs.as_deref().unwrap_or("")),
-        ("skill", skill.as_deref().unwrap_or("")),
+        ("skill", run.skill.as_deref().unwrap_or("")),
         ("mcp_config", mcp.as_ref().map_or("", |m| m.config.as_str())),
     ];
     let template = model.settings.agent_command();
@@ -906,36 +925,6 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
     let program = args.next().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
     let args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
 
-    let mut run = Run {
-        id,
-        pane,
-        title: title(skill.as_deref(), prompt.as_deref()),
-        folder,
-        cwd: cwd.clone(),
-        skill,
-        prompt,
-        note,
-        started: None,
-        state: RunState::Starting,
-        cancelling: false,
-        pid: None,
-        session: None,
-        model: None,
-        steps: Vec::new(),
-        changed: Vec::new(),
-        result: None,
-        exit_code: None,
-        stderr: VecDeque::new(),
-        pending: HashMap::new(),
-        waiting_start: None,
-        asking: None,
-        settling: false,
-        collapsed: false,
-        text: Arc::default(),
-        version: 0,
-        rev: 0,
-        vault_root: root.clone(),
-    };
     let Some(program) = program else {
         run.state = RunState::Failed { message: "the agent_command setting names no program".into() };
         run.refresh(&name);
@@ -963,6 +952,80 @@ pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, p
             out.store(StoreOp::Save(StoreFile::Mcp, m.json), move |o| Reply::Agents(AgentsReply::Configured { run: id, out: o }));
         }
         None => out.agent_start(id, op),
+    }
+}
+
+/// Why a run couldn't start.
+enum Refusal {
+    NoVault,
+    NothingAsked,
+    NoFolder(String),
+}
+
+/// A start that can't run: a beep (a notice for a folder that isn't
+/// there), or, for a numbered start, a run that failed with the reason.
+fn refuse(model: &mut Model, request: Option<u64>, skill: Option<String>, prompt: Option<String>, why: Refusal, out: &mut Out) {
+    let message = match &why {
+        Refusal::NoVault => crate::daily::capture::NO_VAULT.to_string(),
+        Refusal::NothingAsked => "Say what the agent should do: a prompt or a skill".to_string(),
+        Refusal::NoFolder(f) => format!("There’s no folder “{f}” in the vault"),
+    };
+    if request.is_none() {
+        return match why {
+            Refusal::NoFolder(_) => notices::show(model, &message, out),
+            _ => out.platform(PlatformOp::Beep),
+        };
+    }
+    let root = model.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+    let name = vault_name(model);
+    let mut run = new_run(model, request, skill, prompt, None, String::new(), root.clone(), root);
+    run.state = RunState::Failed { message };
+    run.refresh(&name);
+    add(model, run);
+}
+
+/// A run, not started yet.
+#[allow(clippy::too_many_arguments)]
+fn new_run(
+    model: &mut Model,
+    request: Option<u64>,
+    skill: Option<String>,
+    prompt: Option<String>,
+    note: Option<String>,
+    folder: String,
+    cwd: String,
+    root: String,
+) -> Run {
+    Run {
+        id: model.ids.run(),
+        request,
+        pane: model.ids.pane(),
+        title: title(skill.as_deref(), prompt.as_deref()),
+        folder,
+        cwd,
+        skill,
+        prompt,
+        note,
+        started: None,
+        state: RunState::Starting,
+        cancelling: false,
+        pid: None,
+        session: None,
+        model: None,
+        steps: Vec::new(),
+        changed: Vec::new(),
+        result: None,
+        exit_code: None,
+        stderr: VecDeque::new(),
+        pending: HashMap::new(),
+        waiting_start: None,
+        asking: None,
+        settling: false,
+        collapsed: false,
+        text: Arc::default(),
+        version: 0,
+        rev: 0,
+        vault_root: root,
     }
 }
 

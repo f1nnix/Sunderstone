@@ -59,6 +59,85 @@ pub enum Input {
     /// The user answered `Snapshot.approval` (an agent asked to run a
     /// tool): Allow (`allow`) or Deny.
     Approve { id: u64, allow: bool },
+    /// A Shortcuts action (App Intents) writes into the vault, or opens a
+    /// daily note: no window or editor needed, only an open vault (one
+    /// still being opened at launch is waited for). `request` is the
+    /// shell's own number (unique while the app runs); the answer, also
+    /// when it fails, is `Core::capture_result(request)`
+    /// (`Snapshot.capture_version` moves when one comes).
+    Capture { request: u64, action: CaptureAction },
+}
+
+/// What a Shortcuts action asks (`Input::Capture`). Files are absolute
+/// paths outside or inside the vault; they are copied into today's folder
+/// (with one file a day: where Settings ▸ Attachments puts a file pasted
+/// into today's note), keeping their names unless another file of the
+/// vault has one (then `name-k3x9qa.ext`). Blocks need a folder for each
+/// day (the note name `YYYY-MM-DD/YYYY-MM-DD`); without one, the actions
+/// that make or pick a block fail saying so. Every action makes today's
+/// note from the template if it is missing. Text: `\n` line breaks, blank
+/// lines at its ends dropped.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum CaptureAction {
+    /// A new block in today's folder named for `title` (made safe for a
+    /// file name; else `Untitled`, `Untitled 1`…): `---\ntags:\n---\n\n`,
+    /// then the text, then the files' links (`![[photo.jpg]]`), a blank
+    /// line between. `open`: it opens in the active window, in editing, the
+    /// caret at its end (a foreground intent), and the answer comes once
+    /// it shows; otherwise nothing shows. Answers the block and its link.
+    NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
+    /// Text and/or files (their links) added at the end of `target`, a
+    /// blank line before. A note open in an editor gets it as an `Edit`
+    /// (the answer comes once it is saved); otherwise the file is written
+    /// only if unchanged since it was read (read again on a change).
+    /// Answers the note and its link.
+    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget },
+    /// The files copied into today's folder. Answers their paths (and, in
+    /// `link`, their links, one per line).
+    SaveToDayFolder { files: Vec<String> },
+    /// The audio copied into today's folder, then a new block (named for
+    /// `title`) with `![[audio.m4a]]` and the transcript below it.
+    /// Answers the block, its link, and the audio's path.
+    VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
+    /// The note of `day` (`YYYY-MM-DD`; `None`: today), made from the
+    /// template if missing, opened in the active window; the answer comes
+    /// once it shows.
+    OpenDailyNote { day: Option<String> },
+}
+
+/// Where Add to Today puts what it adds.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CaptureTarget {
+    /// A new block.
+    NewBlock,
+    /// Today's block changed last (as Resume Last Block picks it); a new
+    /// block if there is none.
+    LastBlock,
+    /// Today's note.
+    DayNote,
+}
+
+impl From<CaptureTarget> for app::CaptureTarget {
+    fn from(t: CaptureTarget) -> Self {
+        match t {
+            CaptureTarget::NewBlock => app::CaptureTarget::NewBlock,
+            CaptureTarget::LastBlock => app::CaptureTarget::LastBlock,
+            CaptureTarget::DayNote => app::CaptureTarget::DayNote,
+        }
+    }
+}
+
+impl From<CaptureAction> for app::CaptureAction {
+    fn from(a: CaptureAction) -> Self {
+        use app::CaptureAction as C;
+        match a {
+            CaptureAction::NewBlock { text, files, title, open } => C::NewBlock { text, files, title, open },
+            CaptureAction::AddToToday { text, files, target } => C::AddToToday { text, files, target: target.into() },
+            CaptureAction::SaveToDayFolder { files } => C::SaveToDayFolder { files },
+            CaptureAction::VoiceNote { audio, transcript, title } => C::VoiceNote { audio, transcript, title },
+            CaptureAction::OpenDailyNote { day } => C::OpenDailyNote { day },
+        }
+    }
 }
 
 /// Agent runs. Ask Agent… needs no input of its own: the command
@@ -69,8 +148,19 @@ pub enum AgentInput {
     /// Start a run in `folder` (vault-relative or absolute; `None`: the
     /// active note's folder) with a skill, a prompt or both (neither:
     /// a beep); `note`: the note it is about (`None`: the active one). It
-    /// shows as a transient pane at once.
-    Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String> },
+    /// shows as a transient pane at once. `request`: the shell's own
+    /// number (a Shortcuts action that waits for the run): the run carries
+    /// it (`AgentRun.request`, `Core::agent_run(request)`), and a start
+    /// that can't run (no vault, nothing asked, no such folder) still makes
+    /// a run, failed with the reason, instead of a beep or a notice.
+    Start {
+        folder: Option<String>,
+        skill: Option<String>,
+        prompt: Option<String>,
+        note: Option<String>,
+        #[uniffi(default = None)]
+        request: Option<u64>,
+    },
     /// Stop run `run` (SIGTERM, then SIGKILL after 3 s); it ends as
     /// cancelled.
     Cancel { run: u64 },
@@ -82,7 +172,7 @@ impl From<AgentInput> for app::AgentInput {
     fn from(i: AgentInput) -> Self {
         use app::AgentInput as A;
         match i {
-            AgentInput::Start { folder, skill, prompt, note } => A::Start { folder, skill, prompt, note },
+            AgentInput::Start { folder, skill, prompt, note, request } => A::Start { folder, skill, prompt, note, request },
             AgentInput::Cancel { run } => A::Cancel(app::RunId(run)),
             AgentInput::Dismiss { run } => A::Dismiss(app::RunId(run)),
         }
@@ -113,6 +203,7 @@ impl From<Input> for app::Event {
             Input::DismissNotice { id } => E::DismissNotice(NoticeId(id)),
             Input::Agent { input } => E::Agent(input.into()),
             Input::Approve { id, allow } => E::Approve { id: app::ApprovalId(id), allow },
+            Input::Capture { request, action } => E::Capture { request, action: action.into() },
         }
     }
 }

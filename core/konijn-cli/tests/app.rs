@@ -425,7 +425,7 @@ fn agent_runs_reach_the_app_through_their_mcp_config() {
     let script = fake_agent(&dir);
     let command = json!([script, "-p", "{prompt}", "--mcp-config", "{mcp_config}", "--permission-prompt-tool", "mcp__konijn__approve"]);
     let app = App::start(Some(json!({ "agent_command": command })));
-    app.runtime.dispatch(Event::Agent(AgentInput::Start { folder: Some("job".into()), skill: None, prompt: Some("Make a pane".into()), note: None }));
+    app.runtime.dispatch(Event::Agent(AgentInput::Start { folder: Some("job".into()), skill: None, prompt: Some("Make a pane".into()), note: None, request: None }));
     app.wait("the run", |v| v.runs.first().is_some_and(|r| !matches!(r.state, konijn_app::agents::RunState::Starting | konijn_app::agents::RunState::Running)));
     let run = app.runtime.view().runs[0].clone();
     assert_eq!(run.state, konijn_app::agents::RunState::Done { ok: true }, "{run:?}");

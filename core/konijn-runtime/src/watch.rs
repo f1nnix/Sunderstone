@@ -6,6 +6,14 @@
 //! The watcher only says *that* something changed and roughly what; the
 //! core then looks at the disk itself (rescans, compares stamps), so
 //! coalesced, reordered or dropped events cannot leave it out of date.
+//!
+//! "Roughly": FSEvents keeps the flags of a path's recent events on its
+//! later ones, so for several seconds after a file was made (5 to 12 s on
+//! macOS 26) every event for it says ItemCreated too, and an edit of a
+//! file just made (by any program, or before the watch started) comes as
+//! a structural change. That is the safe side (a rescan too many); telling
+//! a stale flag from a real creation would need the file's history (a
+//! Finder copy keeps the original's creation date), so it isn't tried.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};

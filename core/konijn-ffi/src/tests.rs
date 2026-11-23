@@ -624,7 +624,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Added fou
 
     // A run that is cancelled: Close while it runs.
     fake_agent(&f, "slow-claude", "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"slow\"}'\nsleep 30\n");
-    f.send(Input::Agent { input: crate::input::AgentInput::Start { folder: None, skill: Some("tidy".into()), prompt: None, note: None } });
+    f.send(Input::Agent { input: crate::input::AgentInput::Start { folder: None, skill: Some("tidy".into()), prompt: None, note: None, request: None } });
     f.wait("running", |s| s.running_runs == 1 && f.core.agent_runs().first().is_some_and(|r| r.session.is_some()));
     let run = f.core.agent_runs().remove(0);
     assert_eq!((run.skill.as_deref(), run.title.as_str()), (Some("tidy"), "Run: tidy"));
@@ -720,4 +720,122 @@ fn agents_reach_the_core_through_the_bridge() {
     // Shutdown removes the socket.
     f.core.shutdown();
     assert!(!socket.exists());
+}
+
+// ----- captures (the Shortcuts actions) ---------------------------------------------------------
+
+/// Polls `Core::capture_result` (the live state: no snapshots) as a
+/// background intent does.
+fn capture_answer(core: &Core, request: u64) -> crate::snapshot::CaptureResult {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(r) = core.capture_result(request) {
+            return r;
+        }
+        assert!(Instant::now() < deadline, "no answer to capture {request}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn captures_answer_by_request_without_a_window() {
+    use crate::input::{CaptureAction, CaptureTarget};
+    let f = Fixture::start(None);
+    let s0 = f.core.snapshot();
+    let photo = f.vault.parent().unwrap().join("photo.jpg");
+    std::fs::write(&photo, "JPG").unwrap();
+    assert_eq!(f.core.capture_result(1), None);
+    f.send(Input::Capture {
+        request: 1,
+        action: CaptureAction::NewBlock {
+            text: Some("Hello\r\n".into()),
+            files: vec![photo.to_str().unwrap().into()],
+            title: Some("From: Shortcuts".into()),
+            open: false,
+        },
+    });
+    let r = capture_answer(&f.core, 1);
+    assert!(r.ok, "{r:?}");
+    let path = r.path.clone().unwrap();
+    let day = Path::new(&path).parent().unwrap().to_str().unwrap().to_string();
+    assert!(day.starts_with("daily/") && path.ends_with("/From- Shortcuts.md"), "{path}");
+    assert_eq!((r.link.as_deref(), r.paths.clone()), (Some("[[From- Shortcuts]]"), vec![format!("{day}/photo.jpg")]));
+    assert_eq!(f.disk(&path), "---\ntags:\n---\n\nHello\n\n![[photo.jpg]]\n");
+    assert_eq!(f.disk(&format!("{day}/photo.jpg")), "JPG");
+    let s1 = f.core.snapshot();
+    assert_ne!(s1.capture_version, s0.capture_version);
+    assert_eq!(note_of(&s1).map(|n| n.path.as_str()), Some("Other.md"), "nothing opened");
+
+    // Open Daily Note answers once the note shows; then Add to Today
+    // reaches its editor as an edit.
+    f.send(Input::Capture { request: 2, action: CaptureAction::OpenDailyNote { day: None } });
+    let r = capture_answer(&f.core, 2);
+    let note_path = r.path.clone().unwrap();
+    assert_eq!(Path::new(&note_path).parent().unwrap().to_str(), Some(day.as_str()));
+    let s = f.wait("today's note", |s| note_of(s).is_some_and(|n| n.path == note_path));
+    let before = note_of(&s).unwrap().clone();
+    f.send(Input::Capture {
+        request: 3,
+        action: CaptureAction::AddToToday { text: Some("captured".into()), files: vec![], target: CaptureTarget::DayNote },
+    });
+    let r = capture_answer(&f.core, 3);
+    assert!(r.ok, "{r:?}");
+    let s = f.wait("the edit", |s| note_of(s).is_some_and(|n| n.version > before.version));
+    let n = note_of(&s).unwrap();
+    assert_eq!(n.kind, ContentKind::Edit);
+    let old = f.core.note_text(n.id).unwrap();
+    assert!(old.ends_with("captured\n"), "{old:?}");
+    assert_eq!(f.disk(&note_path), old, "saved before the answer");
+
+    // A failure answers too.
+    f.send(Input::Capture { request: 4, action: CaptureAction::SaveToDayFolder { files: vec!["/nonexistent/x.pdf".into()] } });
+    let r = capture_answer(&f.core, 4);
+    assert_eq!((r.ok, r.message.as_deref()), (false, Some("Couldn’t copy “x.pdf”: no such file")));
+}
+
+#[test]
+fn a_capture_without_a_vault_says_so() {
+    use crate::input::CaptureAction;
+    let host = Arc::new(Recorder::default());
+    let options = StartOptions { support: SupportLocation::Ephemeral, vault: None, note: None, bridge: false, helper: None, approvals: false };
+    let core = Core::start(host, options);
+    core.send(Input::Capture { request: 9, action: CaptureAction::OpenDailyNote { day: None } });
+    let r = capture_answer(&core, 9);
+    assert_eq!((r.ok, r.message.as_deref(), r.path), (false, Some("Open a vault in Konijn first."), None));
+    core.shutdown();
+}
+
+#[test]
+fn a_shortcut_finds_its_agent_run_by_request() {
+    let f = Fixture::start(None);
+    fake_agent(&f, "fake-claude", "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"All done.\"}'\n");
+    assert!(f.core.agent_run(77).is_none());
+    let start = |request, folder: Option<&str>| crate::input::AgentInput::Start {
+        folder: folder.map(str::to_string),
+        skill: None,
+        prompt: Some("Do it".into()),
+        note: None,
+        request,
+    };
+    f.send(Input::Agent { input: start(Some(77), None) });
+    let deadline = Instant::now() + WAIT;
+    let run = loop {
+        if let Some(r) = f.core.agent_run(77).filter(|r| r.exit_code.is_some()) {
+            break r;
+        }
+        assert!(Instant::now() < deadline, "the run didn't end");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!((run.request, run.state, run.result.as_deref()), (Some(77), crate::snapshot::AgentRunState::Done { ok: true }, Some("All done.")));
+    // One that can't start answers as a failed run.
+    f.send(Input::Agent { input: start(Some(78), Some("nowhere")) });
+    let deadline = Instant::now() + WAIT;
+    let run = loop {
+        if let Some(r) = f.core.agent_run(78) {
+            break r;
+        }
+        assert!(Instant::now() < deadline, "no run");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(run.state, crate::snapshot::AgentRunState::Failed { message: "There’s no folder “nowhere” in the vault".into() });
 }

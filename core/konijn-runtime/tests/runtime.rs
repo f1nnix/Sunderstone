@@ -569,15 +569,22 @@ fn the_watcher_tells_structure_from_content() {
     f.settled();
     std::thread::sleep(Duration::from_millis(300));
 
-    // An edit in place is a content change, with the path as the core named
-    // the vault.
+    // An edit in place is reported with the path as the core named the
+    // vault: a content change where the system says what happened
+    // (inotify). FSEvents keeps a new file's ItemCreated flag on every event
+    // for it for several seconds (here 5 to 12 s; old.md is about 2 s old),
+    // so on macOS the edit comes as Create + Modify, a structural change,
+    // as any program's edit of a file it has just made does; the core
+    // checks the paths either way.
     {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().append(true).open(&old).unwrap();
         file.write_all(b" and more").unwrap();
     }
     let view = f.wait("the edit", |v| !changes(v).is_empty());
-    assert!(reported(&view, &f.s("old.md"), false), "{:?}", changes(&view));
+    let edit = f.s("old.md");
+    let as_content = reported(&view, &edit, false);
+    assert!(as_content || (cfg!(target_os = "macos") && reported(&view, &edit, true)), "{:?}", changes(&view));
 
     // A new file is a structure change.
     std::fs::write(f.root.join("new.md"), "new").unwrap();
@@ -949,6 +956,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Shipped.",
         skill: None,
         prompt: Some("Ship it".into()),
         note: Some("job/Spec.md".into()),
+        request: None,
     }));
     let run = loop {
         assert!(rt.settle(WAIT));

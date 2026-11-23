@@ -19,7 +19,8 @@
 //! * [`settings`]: settings.json, state.json, keymap.json;
 //! * [`urls`]: `konijn://` links;
 //! * [`daily`]: daily notes and blocks (the Daily Notes plugin, built in),
-//!   with [`dates`] (moment-style date patterns);
+//!   with [`dates`] (moment-style date patterns), and captures
+//!   ([`daily::capture`]: the Shortcuts actions, with no window needed);
 //! * [`panes`]: agents' panes (`.konijn/panes/*.md`) with live embeds that
 //!   edit the notes they show;
 //! * [`agents`]: agents in folders: the rules and skills of a folder, and
@@ -64,6 +65,7 @@ pub use crate::attachments::{Attached, Attachment};
 pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
+pub use crate::daily::{CaptureAction, CaptureResult, CaptureTarget};
 pub use crate::files::FileInput;
 pub use crate::ids::*;
 pub use crate::model::Model;
@@ -141,6 +143,10 @@ pub enum Event {
     /// The user answered an agent's question (`ViewModel::approvals`):
     /// allow the tool call or deny it.
     Approve { id: ApprovalId, allow: bool },
+    /// A Shortcuts action writes into the vault (or opens a daily note):
+    /// answered in `ViewModel::captures` with the shell's `request`
+    /// number, also when it fails ([`daily::capture`]).
+    Capture { request: u64, action: CaptureAction },
 
     // ----- answers from the runtime -----
     /// The agents' bridge: the socket is up, a request came, a connection

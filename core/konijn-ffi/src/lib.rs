@@ -46,8 +46,8 @@ use crate::host::{Host, HostUi, Notifier};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
 use crate::snapshot::{
-    AgentContext, AgentRun, CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow, Snapshot,
-    SwitcherRow, Trackers, TreeNode,
+    AgentContext, AgentRun, CaptureResult, CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow,
+    Snapshot, SwitcherRow, Trackers, TreeNode,
 };
 
 /// Where the core keeps settings.json, state.json and keymap.json.
@@ -265,6 +265,26 @@ impl Core {
     /// The agent runs, newest first (`Snapshot.runs_version`).
     pub fn agent_runs(&self) -> Vec<AgentRun> {
         self.view().runs.iter().map(snapshot::agent_run).collect()
+    }
+
+    /// The answer to `Input::Capture` number `request`, once it came
+    /// (`None` before; the last 16 are kept). Reads the core's state now,
+    /// not the last snapshot's, so a background intent can poll it without
+    /// taking snapshots: send the capture, then ask every ~50 ms (or when
+    /// `Snapshot.capture_version` moves) until it answers or the intent's
+    /// time is nearly up (say 10 s; a capture sent at launch first waits
+    /// for the vault to open).
+    pub fn capture_result(&self, request: u64) -> Option<CaptureResult> {
+        self.runtime.view().captures.iter().rev().find(|r| r.request == request).map(snapshot::capture_result)
+    }
+
+    /// The agent run started with `AgentInput::Start.request` = `request`
+    /// (`None` before it is made, or once it was dismissed or another vault
+    /// opened). Reads the core's state now, as `capture_result` does: a
+    /// Shortcuts action polls it until `state` is `Done`, `Failed` or
+    /// `Cancelled`, then hands `result` (the agent's final text) on.
+    pub fn agent_run(&self, request: u64) -> Option<AgentRun> {
+        self.runtime.view().runs.iter().find(|r| r.request == Some(request)).map(snapshot::agent_run)
     }
 
     /// What an agent started in window `window` gets: its note's folder

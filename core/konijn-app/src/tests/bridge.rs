@@ -299,7 +299,7 @@ fn without_a_shell_that_asks_approvals_are_denied_at_once() {
 // ----- agent runs -----------------------------------------------------------------------------
 
 fn start_run(shell: &mut Shell, prompt: &str) -> view::RunView {
-    shell.send(Event::Agent(AgentInput::Start { folder: Some("job".into()), skill: None, prompt: Some(prompt.into()), note: None }));
+    shell.send(Event::Agent(AgentInput::Start { folder: Some("job".into()), skill: None, prompt: Some(prompt.into()), note: None, request: None }));
     shell.view().runs[0].clone()
 }
 

@@ -122,6 +122,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::OpenUrl(url) => open_url(model, &url, out),
         Event::DismissNotice(id) => notices::expired(model, id),
         Event::Approve { id, allow } => bridge::answer(model, id, allow, out),
+        Event::Capture { request, action } => daily::capture(model, request, action),
         Event::Bridge(event) => bridge::event(model, event, out),
         Event::Shell(reply) => self::reply(model, *reply, out),
     }

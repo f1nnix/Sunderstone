@@ -35,12 +35,19 @@
 //! the template's text, which paths exist, modification times), and the job
 //! then runs again from the top, skipping what it knows.
 //!
+//! Capture ([`capture`]): what the app's Shortcuts actions write into the
+//! vault (a new block, text or files added to today, files saved in the
+//! day's folder, a voice note) and Open Daily Note for a day, as jobs of
+//! their own, each answered with a [`CaptureResult`] for its request.
+//!
 //! File times: a day's blocks are in the order they were made (the scan's
 //! creation times, `ScanEntry::birth_ns`), then by name (numbers by value:
 //! `Untitled`, `Untitled 1`, `Untitled 2`…), as the plugin had them; where
 //! the platform keeps no creation times, by name alone, which is the order
 //! New Block makes them in. "Changed last" is the modification time
 //! (`Stamp::mtime_ns`, by `FsOp::Stat`).
+
+pub mod capture;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -60,6 +67,8 @@ use crate::settings::{self, Settings};
 use crate::switcher::{self, SwitcherKind, SwitcherRow};
 use crate::windows::{self, OpenHow};
 use crate::{Out, notes, notices, vault};
+
+pub use self::capture::{CaptureAction, CaptureResult, CaptureTarget};
 
 /// What a new block starts as: an empty `tags` property, a blank line, the body.
 pub const BLOCK_TEMPLATE: &str = "---\ntags:\n---\n\n";
@@ -367,12 +376,19 @@ pub enum Action {
     /// Schedule Today (`push`: Push One Day) on the line of byte `head` of
     /// `note`, whose text was `base`.
     Schedule { note: NoteId, base: Arc<String>, head: usize, push: bool },
+    /// A capture (Shortcuts): answered with a [`CaptureResult`] for `request`.
+    Capture { request: u64, action: CaptureAction },
 }
 
 #[derive(Debug, Default)]
 pub struct Daily {
     queue: VecDeque<Job>,
     running: Option<Job>,
+    /// The vault's Daily Notes plugin settings are being looked for: jobs
+    /// wait for them (a capture right after launch must use them).
+    reading_plugin: bool,
+    /// The captures' answers, oldest first (the last [`capture::KEPT`]).
+    pub captures: Arc<Vec<CaptureResult>>,
 }
 
 #[derive(Debug)]
@@ -398,6 +414,8 @@ struct Job {
     was_shown: bool,
     /// Something failed (a notice said what): nothing more is done.
     failed: bool,
+    /// What a capture knows.
+    cap: capture::Facts,
 }
 
 /// Why a step stops.
@@ -431,6 +449,11 @@ enum What {
     MakeNote(String),
     Block,
     Time(String),
+    /// A capture copying its `n`-th file in.
+    Copy(usize),
+    /// A capture reading the note it adds to, and writing it.
+    ReadTarget,
+    WriteTarget,
 }
 
 #[derive(Debug)]
@@ -443,9 +466,13 @@ fn push(model: &mut Model, action: Action) {
     if model.vault.is_none() {
         return;
     }
-    let id = model.ids.serial();
-    model.daily.queue.push_back(Job {
-        id,
+    let job = new_job(model, action);
+    model.daily.queue.push_back(job);
+}
+
+fn new_job(model: &mut Model, action: Action) -> Job {
+    Job {
+        id: model.ids.serial(),
         action,
         in_flight: 0,
         clock: None,
@@ -458,7 +485,17 @@ fn push(model: &mut Model, action: Action) {
         opened: None,
         was_shown: false,
         failed: false,
-    });
+        cap: capture::Facts::default(),
+    }
+}
+
+impl Job {
+    fn capture(&self) -> Option<u64> {
+        match self.action {
+            Action::Capture { request, .. } => Some(request),
+            _ => None,
+        }
+    }
 }
 
 // ----- input -----------------------------------------------------------------------
@@ -481,6 +518,13 @@ pub fn command(model: &mut Model, id: &str) {
         }
         _ => {}
     }
+}
+
+/// A Shortcuts action ([`capture`]): queued with or without a vault (the
+/// queue decides when it runs, or that it fails).
+pub fn capture(model: &mut Model, request: u64, action: CaptureAction) {
+    let job = new_job(model, Action::Capture { request, action });
+    model.daily.queue.push_back(job);
 }
 
 /// Daily Note… opens (its rows need today).
@@ -544,26 +588,40 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
 
 /// Another vault opened: what was under way is dropped, and until the daily
 /// settings are the user's, the Daily Notes plugin's are looked for in it.
+/// Captures that haven't started yet stay: they were for whichever vault
+/// is open (one sent at launch waits for the first). The running one fails.
 pub fn vault_opened(model: &mut Model, out: &mut Out) {
-    model.daily.queue.clear();
-    model.daily.running = None;
-    if !model.settings.daily_saved {
+    model.daily.queue.retain(|j| j.capture().is_some());
+    if let Some(mut job) = model.daily.running.take() {
+        capture::give_up(&mut job, "Another vault opened meanwhile.");
+        finish(model, job);
+    }
+    model.daily.reading_plugin = !model.settings.daily_saved;
+    if model.daily.reading_plugin {
         read_plugin_settings(model, 0, out);
     }
 }
 
 fn read_plugin_settings(model: &mut Model, n: usize, out: &mut Out) {
-    let (Some(v), Some(rel)) = (model.vault.as_ref(), PLUGIN_SETTINGS.get(n)) else { return };
+    let (Some(v), Some(rel)) = (model.vault.as_ref(), PLUGIN_SETTINGS.get(n)) else {
+        model.daily.reading_plugin = false;
+        return;
+    };
     let generation = v.generation;
     out.fs(FsOp::Read { path: v.abs(rel) }, move |o| Reply::Daily(DailyReply(Kind::Plugin { generation, n, out: o })));
 }
 
 fn plugin_settings(model: &mut Model, generation: u64, n: usize, answer: FsOutput, out: &mut Out) {
-    if model.vault.as_ref().is_none_or(|v| v.generation != generation) || model.settings.daily_saved {
+    if model.vault.as_ref().is_none_or(|v| v.generation != generation) {
+        return;
+    }
+    if model.settings.daily_saved {
+        model.daily.reading_plugin = false;
         return;
     }
     match answer {
         FsOutput::Read(file) => {
+            model.daily.reading_plugin = false;
             let mut next = (*model.settings).clone();
             if next.take_daily_plugin(&file.text) {
                 settings::set(model, next, out);
@@ -651,6 +709,9 @@ fn took(model: &mut Model, job: &mut Job, what: What, answer: Answer, out: &mut 
         (What::Time(p), _) => {
             job.times.insert(p, i128::MIN);
         }
+        (What::Copy(n), Answer::Fs(answer)) => capture::copied(model, job, n, answer, out),
+        (What::ReadTarget, Answer::Fs(answer)) => capture::read(job, answer),
+        (What::WriteTarget, Answer::Fs(answer)) => capture::wrote(job, answer),
         (_, Answer::Time(_)) => job.failed = true,
     }
 }
@@ -664,17 +725,36 @@ fn why(answer: FsOutput) -> String {
     }
 }
 
+/// The job fails: a notice says why (a capture's answer does instead).
 fn fail(model: &mut Model, job: &mut Job, message: &str, out: &mut Out) {
     job.failed = true;
-    notices::show(model, message, out);
+    if job.capture().is_some() {
+        capture::give_up(job, message);
+    } else {
+        notices::show(model, message, out);
+    }
 }
 
 /// Runs the jobs (after every update): the one under way once its answers
 /// are in, then the next.
+/// Without a vault, captures wait while one is on its way (the settings
+/// are being read, a vault scanned) and fail otherwise; the rest is dropped.
 pub fn pump(model: &mut Model, out: &mut Out) {
     if model.quitting || model.vault.is_none() {
-        model.daily.queue.clear();
-        model.daily.running = None;
+        let coming = !model.quitting && (!model.ready || model.opening.is_some() || model.pending_vault.is_some());
+        let why = if model.quitting { capture::QUITTING } else { capture::NO_VAULT };
+        let jobs: Vec<Job> = model.daily.running.take().into_iter().chain(std::mem::take(&mut model.daily.queue)).collect();
+        for mut job in jobs {
+            if coming && job.capture().is_some() && job.clock.is_none() {
+                model.daily.queue.push_back(job);
+            } else {
+                capture::give_up(&mut job, why);
+                finish(model, job);
+            }
+        }
+        return;
+    }
+    if model.daily.reading_plugin {
         return;
     }
     loop {
@@ -682,15 +762,27 @@ pub fn pump(model: &mut Model, out: &mut Out) {
             return;
         }
         let Some(mut job) = model.daily.running.take().or_else(|| model.daily.queue.pop_front()) else { return };
+        job.cap.saving = false;
         let waiting = match advance(model, &mut job, out) {
             Ok(()) | Err(Halt::Done) => false,
-            // Waiting for answers, or for the note it opened to show.
-            Err(Halt::Wait) => job.in_flight > 0 || job.opened.as_deref().is_some_and(|p| windows::opening(model, p)),
+            // Waiting for answers, for the note it opened to show, or for a
+            // note it changed to be saved.
+            Err(Halt::Wait) => {
+                job.in_flight > 0 || job.opened.as_deref().is_some_and(|p| windows::opening(model, p)) || job.cap.saving
+            }
         };
         if waiting {
             model.daily.running = Some(job);
             return;
         }
+        finish(model, job);
+    }
+}
+
+/// A job is over: a capture's answer is kept for its request.
+fn finish(model: &mut Model, job: Job) {
+    if let Some(result) = capture::result(job) {
+        capture::keep(model, result);
     }
 }
 
@@ -772,11 +864,16 @@ fn ensure_day(model: &Model, job: &mut Job, cfg: &Config, day: LocalDate, now: M
 
 /// A new block in `dir` (`Untitled`, else `Untitled 1`…) with `text`.
 fn new_block(model: &Model, job: &mut Job, dir: &str, text: &str, out: &mut Out) -> Step<String> {
+    new_block_named(model, job, dir, "Untitled", text, out)
+}
+
+/// A new block in `dir` named `base` (else `base 1`, `base 2`…) with `text`.
+fn new_block_named(model: &Model, job: &mut Job, dir: &str, base: &str, text: &str, out: &mut Out) -> Step<String> {
     if let Some(b) = &job.block {
         return Ok(b.clone());
     }
     folders(model, job, dir, out)?;
-    let op = |v: &vault::Vault| FsOp::Create { dir: v.abs(dir), base: "Untitled".into(), ext: paths::NOTE_EXT.into(), text: text.into() };
+    let op = |v: &vault::Vault| FsOp::Create { dir: v.abs(dir), base: base.into(), ext: paths::NOTE_EXT.into(), text: text.into() };
     fs(model, job, op, What::Block, out).map(|_| String::new())
 }
 
@@ -928,6 +1025,7 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
             }
             Ok(())
         }
+        Action::Capture { action, .. } => capture::advance(model, job, &cfg, now, &action, out),
     }
 }
 

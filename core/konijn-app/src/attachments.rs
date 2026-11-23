@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 
 use crate::capabilities::*;
 use crate::ids::NoteId;
-use crate::index::{attachments_dir, pasted_image_name};
+use crate::index::{VaultIndex, attachments_dir, pasted_image_name};
 use crate::model::{Model, Reply};
 use crate::paths::{self, file_name, has_hidden_component, is_note, stem};
 use crate::{Out, notes, notices, vault};
@@ -237,14 +237,20 @@ fn failed(model: &mut Model, name: &str, answer: FsOutput, out: &mut Out) {
 /// The link for the vault's file at `rel`, added to the head request's.
 fn link(model: &mut Model, rel: &str) {
     let Some(vault) = model.vault.as_ref() else { return };
-    let index = &vault.index;
-    let text = match index.note(rel) {
+    let text = link_text(&vault.index, rel);
+    if let Some(batch) = model.attachments.queue.front_mut() {
+        batch.links.push(text);
+    }
+}
+
+/// How a note links the vault's file at `rel`: `[[Note]]` for a note (the
+/// shortest name that finds it), `![[name.png]]` for anything else (the
+/// vault-relative path where the name alone would find another file).
+pub fn link_text(index: &VaultIndex, rel: &str) -> String {
+    match index.note(rel) {
         Some(note) => format!("[[{}]]", index.link_name(note)),
         None if is_note(file_name(rel)) => format!("[[{}]]", stem(file_name(rel))),
         None => format!("![[{}]]", index.file_link_name(rel)),
-    };
-    if let Some(batch) = model.attachments.queue.front_mut() {
-        batch.links.push(text);
     }
 }
 
@@ -259,7 +265,7 @@ fn target_dir(model: &Model) -> Option<String> {
 /// `name`, or `stem-k3x9qa.ext` when another file of the vault has it
 /// (Swift `newAttachmentURL`); the runtime adds a suffix too if the folder
 /// has a file of that name the index doesn't know.
-fn free_name(model: &mut Model, name: &str) -> String {
+pub fn free_name(model: &mut Model, name: &str) -> String {
     let Some(index) = model.vault.as_ref().map(|v| v.index.clone()) else { return name.to_string() };
     let (st, ext) = (stem(name), paths::extension(name));
     let mut candidate = name.to_string();

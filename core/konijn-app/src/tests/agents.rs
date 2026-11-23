@@ -478,10 +478,10 @@ fn agent_links_and_skill_commands_start_runs_in_the_notes_folder() {
     // A skill's command, and a start with its own folder and note.
     shell.cmd("agent.skill:tidy");
     assert_eq!(shell.last_run().skill.as_deref(), Some("tidy"));
-    shell.send(Event::Agent(AgentInput::Start { folder: Some("/v/daily".into()), skill: None, prompt: Some("x".into()), note: Some(DAY.into()) }));
+    shell.send(Event::Agent(AgentInput::Start { folder: Some("/v/daily".into()), skill: None, prompt: Some("x".into()), note: Some(DAY.into()), request: None }));
     let run = shell.last_run();
     assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("daily", "/v/daily", Some(DAY)));
-    shell.send(Event::Agent(AgentInput::Start { folder: Some("nowhere".into()), skill: None, prompt: Some("x".into()), note: None }));
+    shell.send(Event::Agent(AgentInput::Start { folder: Some("nowhere".into()), skill: None, prompt: Some("x".into()), note: None, request: None }));
     assert_eq!(shell.runs().len(), 3);
     assert!(shell.notices().iter().any(|n| n.contains("nowhere")));
 }
