@@ -8,3 +8,6 @@ publish.workspace = true
 
 [dependencies]
 konijn-markdown.workspace = true
+# Grapheme clusters (Backspace deletes 👍🏽 whole) and UAX #29 words, which
+# the Swift editor gets from NSString.
+unicode-segmentation = "1"
