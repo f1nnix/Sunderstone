@@ -46,8 +46,8 @@ use crate::host::{Host, HostUi};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
 use crate::snapshot::{
-    CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow, Snapshot, SwitcherRow, Trackers,
-    TreeNode,
+    AgentContext, AgentRun, CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow, Snapshot,
+    SwitcherRow, Trackers, TreeNode,
 };
 
 /// Where the core keeps settings.json, state.json and keymap.json.
@@ -218,10 +218,25 @@ impl Core {
     }
 
     /// Pane `pane`'s document (when its `PaneItem.version` moves); `None`
-    /// for an unknown pane or one whose document isn't ready.
+    /// for an unknown pane or one whose document isn't ready. An agent
+    /// run's pane has the run as Markdown: the prompt, the steps, the
+    /// changed files as `[[links]]`, the result.
     pub fn pane_document(&self, pane: u64) -> Option<PaneDocument> {
         let view = self.view();
         view.panes.iter().find(|p| p.id.0 == pane).and_then(snapshot::pane_document)
+    }
+
+    /// The agent runs, newest first (`Snapshot.runs_version`).
+    pub fn agent_runs(&self) -> Vec<AgentRun> {
+        self.view().runs.iter().map(snapshot::agent_run).collect()
+    }
+
+    /// What an agent started in window `window` gets: its note's folder
+    /// chain with the rules files, and the skills there
+    /// (`WindowSnapshot.agent_version`). `None` for an unknown window.
+    pub fn agent_context(&self, window: u64) -> Option<AgentContext> {
+        let view = self.view();
+        view.windows.iter().find(|w| w.id.0 == window).map(|w| snapshot::agent_context(&w.agent))
     }
 
     /// Tells the core the app quits, waits for the last saves (up to ~20 s)

@@ -1,0 +1,1095 @@
+//! Agents in folders: what an agent started in a vault folder gets (the
+//! rules files and skills of that folder and the folders above it), and
+//! the runs themselves, shown as transient panes.
+//!
+//! Discovery. Walking up from a folder to the vault's root, every folder
+//! may hold rules (`AGENTS.md`, `CLAUDE.md`, any case: visible notes, so
+//! the vault index knows them) and skills (`.claude/skills/<name>/SKILL.md`
+//! in the Agent Skills format: YAML frontmatter with `name` and
+//! `description`). Skills are hidden from the vault scan, so the panes'
+//! scan (`FsOp::ScanPanes`) lists them too; their files are read when
+//! their stamps move, and the watcher reports them (`.claude`, its
+//! `skills` folder, the skill folders and their `SKILL.md`). A window's
+//! [`AgentContext`] is its note's folder chain with the rules present and
+//! the skills available, a folder's skill hiding one of the same name
+//! above it. The palette lists each available skill as "Skill: <name>"
+//! (category "Agents", command id `agent.skill:<name>`).
+//!
+//! Runs. `Event::Agent(AgentInput::Start)`, Ask Agent… (the `Prompt`
+//! switcher), a skill's palette entry or a `konijn://agent` link start one
+//! in a folder (the active note's unless given): the program and arguments
+//! come from the `agent_command` setting (Claude Code by default; see
+//! [`DEFAULT_COMMAND`]) and run as `AgentOp::Start`; the lines it writes
+//! are read here ([`stream`]) into steps (what it said, the tools it
+//! called, each in a line), the files it changed (from its edit tools,
+//! and, loosely, what the watcher or an open note saw change while it ran)
+//! and its result. A run is a transient pane (no file): "Run: <skill or the
+//! prompt's first words>", its document composed from the prompt, the
+//! steps, the changed files as `[[links]]` and the result. Closing it
+//! cancels it while it runs and dismisses it once it ended; the last
+//! [`KEEP`] runs are kept until dismissed (running ones always).
+
+pub mod stream;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+
+use crate::capabilities::*;
+use crate::ids::{PaneId, RunId};
+use crate::index::VaultIndex;
+use crate::model::{Model, Reply};
+use crate::panes::PaneInput;
+use crate::paths::{self, extension, file_name, has_hidden_component, is_hidden, is_note, parent, stem};
+use crate::{Out, notes, notices, panes, switcher, windows};
+
+use self::stream::{Outcome, StreamEvent};
+
+/// Where a folder keeps its skills.
+pub const SKILLS_DIR: &str = ".claude/skills";
+/// A skill's file in its folder.
+pub const SKILL_FILE: &str = "SKILL.md";
+/// The rules files agents read in each folder, in this order.
+pub const RULES_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+/// Command ids of skills (`agent.skill:day-picture`).
+pub const SKILL_COMMAND: &str = "agent.skill:";
+/// Finished runs kept (running ones are always kept).
+pub const KEEP: usize = 5;
+/// After a run ends, changes the watcher reports still count as its own
+/// for this long (they arrive a little after the program exits).
+pub const SETTLE_MS: u64 = 1500;
+/// Lines of standard error kept per run (the last ones).
+const STDERR_KEEP: usize = 20;
+/// Steps a run's pane lists (the last ones).
+const STEPS_SHOWN: usize = 40;
+/// The SF Symbol of runs' panes.
+pub const RUN_ICON: &str = "sparkles";
+
+/// The default `agent_command`: Claude Code in print mode, streaming JSON,
+/// with Konijn's context appended to its system prompt, editing files
+/// without asking (whatever else would ask is turned down in this mode).
+/// `{prompt}`, `{system}` and `{cwd}` (also `{vault}`, `{note}`, `{skill}`)
+/// are filled in per run.
+pub const DEFAULT_COMMAND: [&str; 10] = [
+    "claude",
+    "-p",
+    "{prompt}",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--append-system-prompt",
+    "{system}",
+    "--permission-mode",
+    "acceptEdits",
+];
+
+// ----- where skills are --------------------------------------------------------------
+
+/// The folder (`""`: the vault) and name of a skill file:
+/// `<folder>/.claude/skills/<name>/SKILL.md`, the folder and the name
+/// visible.
+pub fn skill_of(rel: &str) -> Option<(&str, &str)> {
+    let dir = rel.strip_suffix(SKILL_FILE)?.strip_suffix('/')?;
+    let name = file_name(dir);
+    if name.is_empty() || is_hidden(name) {
+        return None;
+    }
+    let skills = parent(dir);
+    let folder = if skills == SKILLS_DIR { "" } else { skills.strip_suffix(SKILLS_DIR)?.strip_suffix('/')? };
+    (folder.is_empty() || !has_hidden_component(folder)).then_some((folder, name))
+}
+
+/// A changed path discovery cares about: a skill file, or a `.claude`,
+/// `.claude/skills` or skill folder of a visible folder (made, removed,
+/// renamed).
+pub fn is_skill_path(rel: &str) -> bool {
+    if skill_of(rel).is_some() {
+        return true;
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    let Some(at) = parts.iter().position(|p| is_hidden(p)) else { return false };
+    if parts[at] != ".claude" {
+        return false;
+    }
+    match &parts[at + 1..] {
+        [] | ["skills"] => true,
+        ["skills", name] => !is_hidden(name),
+        _ => false,
+    }
+}
+
+/// `folder/name` (`name` at the top).
+fn child(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_string() } else { format!("{folder}/{name}") }
+}
+
+/// The folders from the vault down to `folder`: `""`, `a`, `a/b`.
+pub fn chain(folder: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut at = String::new();
+    for part in folder.split('/').filter(|p| !p.is_empty()) {
+        at = child(&at, part);
+        out.push(at.clone());
+    }
+    out
+}
+
+// ----- what a skill says --------------------------------------------------------------
+
+/// A skill of the vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skill {
+    /// Its frontmatter's `name`, else its folder's name.
+    pub name: String,
+    pub description: String,
+    /// The vault folder that has it (`""`: the vault).
+    pub folder: String,
+    /// Vault-relative path of its `SKILL.md`.
+    pub path: String,
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        return s[1..s.len() - 1].replace("\\\"", "\"").replace("\\n", "\n").replace("\\\\", "\\");
+    }
+    if s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'') {
+        return s[1..s.len() - 1].replace("''", "'");
+    }
+    s.to_string()
+}
+
+/// The `name` and `description` of a `SKILL.md`'s frontmatter: plain or
+/// quoted scalars (continued on indented lines), or block scalars (`>`
+/// folded, `|` literal).
+pub fn skill_meta(text: &str) -> (Option<String>, Option<String>) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return (None, None);
+    }
+    let body: Vec<&str> = lines.take_while(|l| !matches!(l.trim_end(), "---" | "...")).collect();
+    let indented = |l: &str| l.starts_with([' ', '\t']);
+    let value = |key: &str| -> Option<String> {
+        let i = body.iter().position(|l| !indented(l) && l.split_once(':').is_some_and(|(k, _)| k.trim() == key))?;
+        let first = body[i].split_once(':')?.1.trim();
+        let more: Vec<&str> = body[i + 1..].iter().take_while(|l| l.trim().is_empty() || indented(l)).map(|l| l.trim()).collect();
+        let fold = |parts: &[&str]| parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        let v = if first.starts_with('|') {
+            more.join("\n").trim().to_string()
+        } else if first.starts_with('>') {
+            fold(&more)
+        } else {
+            let mut parts = vec![first];
+            parts.extend(more);
+            unquote(&fold(&parts))
+        };
+        let v = v.trim().to_string();
+        (!v.is_empty()).then_some(v)
+    };
+    (value("name"), value("description"))
+}
+
+fn skill_from(path: &str, text: &str) -> Option<Skill> {
+    let (folder, dir) = skill_of(path)?;
+    let (name, description) = skill_meta(text);
+    Some(Skill {
+        name: name.unwrap_or_else(|| dir.to_string()),
+        description: description.unwrap_or_default(),
+        folder: folder.to_string(),
+        path: path.to_string(),
+    })
+}
+
+// ----- discovery -----------------------------------------------------------------------
+
+/// A skill file of the vault, as last seen.
+#[derive(Debug, Default)]
+struct SkillFile {
+    /// The stamp the last scan saw.
+    seen: Option<Stamp>,
+    /// The scan's stamp when the last read was asked for: what was read is
+    /// at least that new.
+    read: Option<Stamp>,
+    asked: Option<Stamp>,
+    skill: Option<Skill>,
+    reading: bool,
+    op: u64,
+}
+
+/// Agents of the open vault: its skills and the runs.
+#[derive(Debug, Default)]
+pub struct Agents {
+    /// The vault's generation: answers for another are dropped.
+    generation: u64,
+    files: BTreeMap<String, SkillFile>,
+    /// Every skill of the vault, by path.
+    pub skills: Arc<Vec<Skill>>,
+    /// Newest first.
+    pub runs: Vec<Run>,
+}
+
+impl Agents {
+    pub fn run(&self, id: RunId) -> Option<&Run> {
+        self.runs.iter().find(|r| r.id == id)
+    }
+
+    fn run_mut(&mut self, id: RunId) -> Option<&mut Run> {
+        self.runs.iter_mut().find(|r| r.id == id)
+    }
+
+    /// The run whose pane is `pane`.
+    pub fn by_pane(&self, pane: PaneId) -> Option<&Run> {
+        self.runs.iter().find(|r| r.pane == pane)
+    }
+}
+
+/// The folders' rules, and the skills, an agent in `folder` gets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentContext {
+    /// Where agents run (the note's folder; `""`: the vault).
+    pub folder: String,
+    /// From the vault down to `folder`, each with its rules files.
+    pub folders: Vec<RulesFolder>,
+    /// By name: those of `folder` and the folders above it, the nearest
+    /// one of a name winning.
+    pub skills: Vec<Skill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RulesFolder {
+    /// Vault-relative (`""`: the vault).
+    pub path: String,
+    /// Vault-relative paths of the rules files in it (`AGENTS.md`, then
+    /// `CLAUDE.md`).
+    pub rules: Vec<String>,
+}
+
+/// What an agent run in `folder` gets.
+pub fn context(index: &VaultIndex, skills: &[Skill], folder: &str) -> AgentContext {
+    let folders = chain(folder);
+    let mut by_name: BTreeMap<String, &Skill> = BTreeMap::new();
+    for f in &folders {
+        for s in skills.iter().filter(|s| s.folder == *f) {
+            by_name.insert(s.name.clone(), s);
+        }
+    }
+    let mut skills: Vec<Skill> = by_name.into_values().cloned().collect();
+    skills.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    AgentContext {
+        folder: folders.last().cloned().unwrap_or_default(),
+        folders: folders
+            .iter()
+            .map(|f| RulesFolder {
+                path: f.clone(),
+                rules: RULES_FILES.iter().filter_map(|name| index.file_any_case(&child(f, name)).map(str::to_string)).collect(),
+            })
+            .collect(),
+        skills,
+    }
+}
+
+/// The folder runs start in from window `window` (its note's; the vault
+/// without one).
+pub fn folder_of(model: &Model, window: Option<crate::ids::WindowId>) -> String {
+    window.and_then(|w| windows::note_path(model, w)).map(|p| parent(&p).to_string()).unwrap_or_default()
+}
+
+/// The context of the active window.
+pub fn active_context(model: &Model) -> AgentContext {
+    match model.vault.as_ref() {
+        Some(v) => context(&v.index, &model.agents.skills, &folder_of(model, model.active)),
+        None => AgentContext::default(),
+    }
+}
+
+/// Another vault opened: its skills are looked for (with its panes), and
+/// the runs of the one before go (running ones are cancelled).
+pub fn reset(model: &mut Model, out: &mut Out) {
+    let generation = model.vault.as_ref().map_or(0, |v| v.generation);
+    for r in model.agents.runs.iter().filter(|r| r.running()) {
+        out.agent_cancel(r.id);
+    }
+    model.agents = Agents { generation, ..Agents::default() };
+}
+
+/// The panes' scan answered: the skill files among its entries.
+pub fn scanned(model: &mut Model, generation: u64, entries: &[PaneEntry], out: &mut Out) {
+    if generation != model.agents.generation {
+        return;
+    }
+    let found: BTreeMap<&str, Stamp> = entries.iter().filter(|e| skill_of(&e.rel).is_some()).map(|e| (e.rel.as_str(), e.stamp)).collect();
+    model.agents.files.retain(|p, _| found.contains_key(p.as_str()));
+    for (path, stamp) in found {
+        model.agents.files.entry(path.to_string()).or_default().seen = Some(stamp);
+    }
+    kick(model, out);
+    rebuild(model);
+}
+
+/// Reads the skill files that are new or changed.
+fn kick(model: &mut Model, out: &mut Out) {
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    let generation = model.agents.generation;
+    for (path, f) in model.agents.files.iter_mut() {
+        if f.reading || (f.read.is_some() && f.read == f.seen) {
+            continue;
+        }
+        f.reading = true;
+        f.asked = f.seen;
+        f.op += 1;
+        let (op, path) = (f.op, path.clone());
+        out.fs(FsOp::Read { path: paths::join(&root, &path) }, move |o| Reply::Agents(AgentsReply::Skill { generation, path, op, out: o }));
+    }
+}
+
+/// The skills as the files say now; the palette follows.
+fn rebuild(model: &mut Model) {
+    let skills: Vec<Skill> = model.agents.files.values().filter_map(|f| f.skill.clone()).collect();
+    if *model.agents.skills != skills {
+        model.agents.skills = Arc::new(skills);
+        switcher::refresh(model);
+    }
+}
+
+fn skill_read(model: &mut Model, generation: u64, path: String, op: u64, answer: FsOutput, out: &mut Out) {
+    if generation != model.agents.generation {
+        return;
+    }
+    let Some(f) = model.agents.files.get_mut(&path).filter(|f| f.op == op) else { return };
+    f.reading = false;
+    match answer {
+        FsOutput::Read(file) => {
+            f.skill = skill_from(&path, &file.text);
+            f.read = f.asked.or(Some(file.stamp));
+        }
+        FsOutput::NotFound => {
+            model.agents.files.remove(&path);
+        }
+        // Unreadable: not a skill until it changes.
+        _ => {
+            f.skill = None;
+            f.read = f.asked;
+        }
+    }
+    kick(model, out);
+    rebuild(model);
+}
+
+/// The watcher saw `changed` (vault-relative): skills are looked for again
+/// if any is theirs; what the runs under way changed is noted.
+pub fn watched(model: &mut Model, changed: &[String], out: &mut Out) {
+    if changed.iter().any(|p| is_skill_path(p)) {
+        panes::rescan(model, out);
+    }
+    if !model.agents.runs.iter().any(Run::attributes) {
+        return;
+    }
+    let Some((root, index)) = model.vault.as_ref().map(|v| (v.root.clone(), v.index.clone())) else { return };
+    for p in changed {
+        // Open notes say themselves when the disk changed under them
+        // (`changed_on_disk`); our own saves don't count.
+        let open = model.notes.iter().any(|n| n.root == root && n.path == *p && !n.discarded);
+        let file = index.has_file(p) || (!index.has_folder(p) && !extension(file_name(p)).is_empty());
+        if !open && file && !has_hidden_component(p) {
+            changed_on_disk(model, p);
+        }
+    }
+}
+
+/// The note at `path` changed on disk, not by us: runs under way changed it.
+pub fn changed_on_disk(model: &mut Model, path: &str) {
+    let name = vault_name(model);
+    for r in model.agents.runs.iter_mut().filter(|r| r.attributes()) {
+        if r.add_changed(path.to_string()) {
+            r.refresh(&name);
+        }
+    }
+}
+
+// ----- runs -------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RunState {
+    /// Asked for; the program isn't running yet.
+    Starting,
+    Running,
+    /// It ended: `ok` unless its result says it failed.
+    Done { ok: bool },
+    Failed { message: String },
+    Cancelled,
+}
+
+/// One thing a run did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// What it said.
+    Text(String),
+    /// A tool it called (`name`), in a line: `Edit` / `daily/…/x.md`,
+    /// `Bash:` / `git status`.
+    Tool { id: Option<String>, name: String, label: String, detail: Option<String>, failed: bool },
+}
+
+impl Step {
+    /// The step in one line of plain text.
+    pub fn line(&self) -> String {
+        match self {
+            Step::Text(t) => stream::first_line(t, 200),
+            Step::Tool { label, detail, .. } => stream::Summary { label: label.clone(), detail: detail.clone() }.plain(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Run {
+    pub id: RunId,
+    /// Its transient pane.
+    pub pane: PaneId,
+    /// "Run: <skill>" or "Run: <the prompt's first words>".
+    pub title: String,
+    /// Vault-relative (`""`: the vault).
+    pub folder: String,
+    /// The folder, absolute: the program's working directory.
+    pub cwd: String,
+    pub skill: Option<String>,
+    pub prompt: Option<String>,
+    /// The note that was active (vault-relative).
+    pub note: Option<String>,
+    /// When it was started, once the clock answered.
+    pub started: Option<LocalTime>,
+    pub state: RunState,
+    /// Cancel was asked for: it is being stopped.
+    pub cancelling: bool,
+    pub pid: Option<u32>,
+    pub session: Option<String>,
+    pub model: Option<String>,
+    pub steps: Vec<Step>,
+    /// Files it changed: vault-relative, absolute outside the vault; in
+    /// the order they first changed.
+    pub changed: Vec<String>,
+    pub result: Option<Outcome>,
+    pub exit_code: Option<i32>,
+    /// The last lines of its standard error.
+    pub stderr: VecDeque<String>,
+    /// Edit tool calls not answered yet: tool id → file.
+    pending: HashMap<String, String>,
+    /// Ended a moment ago: the watcher's news still counts as its own.
+    settling: bool,
+    pub collapsed: bool,
+    /// The pane's document, and its version (moves when the text does).
+    pub text: Arc<String>,
+    pub version: u64,
+    /// Moves on every change of the run.
+    pub rev: u64,
+    vault_root: String,
+}
+
+impl Run {
+    /// Starting or running.
+    pub fn running(&self) -> bool {
+        matches!(self.state, RunState::Starting | RunState::Running)
+    }
+
+    /// Changes seen on disk now count as its own.
+    fn attributes(&self) -> bool {
+        self.running() || self.settling
+    }
+
+    /// `path` (as a tool gave it, or vault-relative) changed; false if it
+    /// was known.
+    fn add_changed(&mut self, path: String) -> bool {
+        let path = if path.starts_with('/') { paths::to_rel(&self.vault_root, &path).unwrap_or(path) } else { path };
+        if path.is_empty() || self.changed.contains(&path) {
+            return false;
+        }
+        self.changed.push(path);
+        true
+    }
+
+    /// The document again, after any change.
+    fn refresh(&mut self, vault_name: &str) {
+        self.rev += 1;
+        let text = compose(self, vault_name);
+        if *self.text != text {
+            self.text = Arc::new(text);
+            self.version += 1;
+        }
+    }
+
+    fn apply(&mut self, event: StreamEvent) {
+        match event {
+            StreamEvent::Init { session, model } => {
+                self.session = session.or(self.session.take());
+                self.model = model.or(self.model.take());
+            }
+            StreamEvent::Text { text, nested: false } => self.steps.push(Step::Text(text.trim().to_string())),
+            StreamEvent::Text { nested: true, .. } => {}
+            StreamEvent::ToolUse { id, name, input, .. } => {
+                let summary = stream::summarize(&name, &input, &self.vault_root, &self.cwd);
+                if let Some(file) = stream::edited_file(&name, &input) {
+                    let abs = if file.starts_with('/') { file } else { paths::join(&self.cwd, &file) };
+                    match &id {
+                        Some(id) => {
+                            self.pending.insert(id.clone(), abs);
+                        }
+                        None => {
+                            self.add_changed(abs);
+                        }
+                    }
+                }
+                self.steps.push(Step::Tool { id, name, label: summary.label, detail: summary.detail, failed: false });
+            }
+            StreamEvent::ToolResult { id: Some(id), is_error } => {
+                if let Some(Step::Tool { failed, .. }) =
+                    self.steps.iter_mut().rev().find(|s| matches!(s, Step::Tool { id: Some(x), .. } if *x == id))
+                {
+                    *failed = is_error;
+                }
+                if let Some(file) = self.pending.remove(&id)
+                    && !is_error
+                {
+                    self.add_changed(file);
+                }
+            }
+            StreamEvent::ToolResult { id: None, .. } => {}
+            StreamEvent::Result(outcome) => {
+                if self.session.is_none() {
+                    self.session = outcome.session.clone();
+                }
+                self.result = Some(outcome);
+            }
+        }
+    }
+
+    /// The program ended with `code`.
+    fn exited(&mut self, code: Option<i32>) {
+        self.exit_code = code;
+        // Edits it made without hearing back: they may well be on disk.
+        let mut pending: Vec<String> = self.pending.drain().map(|(_, f)| f).collect();
+        pending.sort();
+        for f in pending {
+            self.add_changed(f);
+        }
+        let last_err = || self.stderr.iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string());
+        self.state = if self.cancelling {
+            RunState::Cancelled
+        } else {
+            match (&self.result, code) {
+                (Some(r), Some(0)) => RunState::Done { ok: !r.is_error },
+                (Some(r), _) if r.is_error => RunState::Failed {
+                    message: r
+                        .text
+                        .as_deref()
+                        .map(|t| stream::first_line(t, 200))
+                        .or_else(last_err)
+                        .unwrap_or_else(|| r.subtype.clone().unwrap_or_else(|| "it failed".into())),
+                },
+                (_, Some(0)) => RunState::Done { ok: true },
+                (_, Some(c)) => RunState::Failed { message: last_err().unwrap_or_else(|| format!("it exited with code {c}")) },
+                (_, None) => RunState::Failed { message: last_err().unwrap_or_else(|| "it was stopped by a signal".into()) },
+            }
+        };
+    }
+}
+
+// ----- a run's pane --------------------------------------------------------------------------
+
+/// `s` as inline code.
+fn code(s: &str) -> String {
+    let s = s.replace('\n', " ");
+    if s.contains('`') { format!("`` {s} ``") } else { format!("`{s}`") }
+}
+
+/// A changed file in a run's pane: a link for the vault's visible files.
+fn changed_link(path: &str) -> String {
+    if path.starts_with('/') || has_hidden_component(path) || path.contains("]]") || path.contains('|') {
+        return code(path);
+    }
+    if is_note(file_name(path)) {
+        let dir = parent(path);
+        format!("[[{}]]", child(dir, stem(file_name(path))))
+    } else {
+        format!("[[{path}]]")
+    }
+}
+
+/// "Run: <skill>", else "Run: <the prompt's first words>".
+fn title(skill: Option<&str>, prompt: Option<&str>) -> String {
+    if let Some(s) = skill {
+        return format!("Run: {s}");
+    }
+    let line = prompt.unwrap_or("").trim().lines().next().unwrap_or("").trim();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let mut t = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
+    let mut cut = words.len() > 6 || prompt.unwrap_or("").trim().lines().nth(1).is_some();
+    if t.chars().count() > 40 {
+        t = t.chars().take(40).collect::<String>().trim_end().to_string();
+        cut = true;
+    }
+    if cut {
+        t.push('…');
+    }
+    format!("Run: {t}")
+}
+
+fn status(r: &Run) -> String {
+    match &r.state {
+        RunState::Starting if r.cancelling => "Cancelling…".into(),
+        RunState::Running if r.cancelling => "Cancelling…".into(),
+        RunState::Starting => "Starting…".into(),
+        RunState::Running => "Running…".into(),
+        RunState::Done { ok: true } => "Done".into(),
+        RunState::Done { ok: false } => "Finished with an error".into(),
+        RunState::Failed { message } => format!("Failed: {message}"),
+        RunState::Cancelled => "Cancelled".into(),
+    }
+}
+
+/// A run's pane document: what was asked, where and how it goes, the
+/// steps, the files it changed and its result.
+pub fn compose(r: &Run, vault_name: &str) -> String {
+    let mut s = String::new();
+    if let Some(p) = r.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        for line in p.lines() {
+            s.push_str(if line.trim().is_empty() { ">" } else { "> " });
+            s.push_str(line.trim_end());
+            s.push('\n');
+        }
+        s.push('\n');
+    }
+    let mut meta = Vec::new();
+    if let Some(k) = &r.skill {
+        meta.push(format!("Skill {}", code(k)));
+    }
+    meta.push(format!("in {}", if r.folder.is_empty() { code(vault_name) } else { code(&r.folder) }));
+    meta.push(status(r));
+    s.push_str(&meta.join(" · "));
+    s.push('\n');
+
+    let result = r.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
+    // The result is the last thing it said: not twice.
+    let steps: Vec<&Step> = r.steps.iter().filter(|st| !matches!(st, Step::Text(t) if Some(t.trim()) == result)).collect();
+    if !steps.is_empty() {
+        s.push('\n');
+        let skip = steps.len().saturating_sub(STEPS_SHOWN);
+        if skip > 0 {
+            s.push_str(&format!("- … {skip} earlier {}\n", if skip == 1 { "step" } else { "steps" }));
+        }
+        for st in &steps[skip..] {
+            s.push_str("- ");
+            match st {
+                Step::Text(t) => s.push_str(&stream::first_line(t, 200)),
+                Step::Tool { label, detail, failed, .. } => {
+                    s.push_str(label);
+                    if let Some(d) = detail {
+                        s.push(' ');
+                        s.push_str(&code(d));
+                    }
+                    if *failed {
+                        s.push_str(" — failed");
+                    }
+                }
+            }
+            s.push('\n');
+        }
+    }
+    if !r.changed.is_empty() {
+        s.push_str("\n**Changed**\n");
+        for p in &r.changed {
+            s.push_str("- ");
+            s.push_str(&changed_link(p));
+            s.push('\n');
+        }
+    }
+    if let Some(t) = result {
+        s.push_str("\n**Result**\n");
+        s.push_str(t);
+        s.push('\n');
+    }
+    let mut stats = Vec::new();
+    if let Some(o) = &r.result {
+        if let Some(ms) = o.duration_ms {
+            stats.push(format!("{:.1} s", ms as f64 / 1000.0));
+        }
+        if let Some(c) = o.cost_usd {
+            stats.push(format!("${c:.4}"));
+        }
+        if let Some(n) = o.turns {
+            stats.push(format!("{n} {}", if n == 1 { "turn" } else { "turns" }));
+        }
+    }
+    if !stats.is_empty() {
+        s.push_str(&format!("\n_{}_\n", stats.join(" · ")));
+    }
+    s
+}
+
+// ----- starting, cancelling, dismissing ------------------------------------------------------
+
+/// What `Event::Agent` asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentInput {
+    /// Start a run in `folder` (vault-relative or absolute; `None`: the
+    /// active note's folder) with a skill, a prompt or both; `note` is the
+    /// note it is about (`None`: the active one).
+    Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String> },
+    /// Stop a run under way.
+    Cancel(RunId),
+    /// Drop a run and its pane (one under way is cancelled first).
+    Dismiss(RunId),
+}
+
+pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
+    match input {
+        AgentInput::Start { folder, skill, prompt, note } => start(model, folder, skill, prompt, note, out),
+        AgentInput::Cancel(run) => cancel(model, run, out),
+        AgentInput::Dismiss(run) => dismiss(model, run, out),
+    }
+}
+
+fn vault_name(model: &Model) -> String {
+    model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_default()
+}
+
+/// Konijn's context for the agent (`{system}`).
+pub fn system_prompt(root: &str, cwd: &str, note: Option<&str>) -> String {
+    let mut s = format!(
+        "You were started from Konijn, the app the user views and edits their notes in. Their vault (a folder of Markdown notes) is {root}; you run in {cwd}."
+    );
+    if let Some(n) = note {
+        s.push_str(&format!(" The user is looking at the note {n}."));
+    }
+    s.push_str(
+        " Notes link each other with [[wiki links]] by name; change notes in place and keep their frontmatter. \
+Konijn shows panes beside the note: the Markdown files in a .konijn/panes folder (the vault's, everywhere; a folder's, while a note in that folder is open). \
+A pane's frontmatter may set title, pinned (true or false), order (a number) and icon (an SF Symbol name). \
+A line that is only ![[note#^block-id]], ![[note#Heading]] or ![[note]] shows that part of the note live, and edits there go into the note; \
+a block id is a ^id at the end of a list item or paragraph.",
+    );
+    s
+}
+
+/// `arg` with `{key}` placeholders filled from `vars` in one pass (a value
+/// that holds a placeholder isn't filled again); unknown ones stay.
+pub fn expand(arg: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(arg.len());
+    let mut rest = arg;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('}').and_then(|close| vars.iter().find(|(k, _)| *k == &after[..close]).map(|(_, v)| (close, v))) {
+            Some((close, value)) => {
+                out.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The prompt the program gets: the user's, after the skill to use.
+pub fn prompt_text(skill: Option<&str>, prompt: Option<&str>) -> String {
+    match (skill, prompt) {
+        (Some(s), Some(p)) => format!("Use the “{s}” skill.\n\n{p}"),
+        (Some(s), None) => format!("Use the “{s}” skill."),
+        (None, Some(p)) => p.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+fn clean(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn start(model: &mut Model, folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String>, out: &mut Out) {
+    let (skill, prompt) = (clean(skill), clean(prompt));
+    let Some(vault) = model.vault.as_ref() else { return out.platform(PlatformOp::Beep) };
+    if skill.is_none() && prompt.is_none() {
+        return out.platform(PlatformOp::Beep);
+    }
+    let (root, name) = (vault.root.clone(), vault.name.clone());
+    let note = match note {
+        Some(n) => vault.rel(&n).filter(|n| !n.is_empty()),
+        None => windows::active_path(model),
+    };
+    let folder = match folder {
+        Some(f) => match vault.rel(&f) {
+            Some(f) if f.is_empty() || vault.is_folder(&f) => f,
+            _ => return notices::show(model, &format!("There’s no folder “{f}” in the vault"), out),
+        },
+        None => note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(),
+    };
+    let cwd = paths::join(&root, &folder);
+    let note_abs = note.as_deref().map(|n| paths::join(&root, n));
+    let id = model.ids.run();
+    let pane = model.ids.pane();
+
+    let system = system_prompt(&root, &cwd, note_abs.as_deref());
+    let text = prompt_text(skill.as_deref(), prompt.as_deref());
+    let vars = [
+        ("prompt", text.as_str()),
+        ("system", system.as_str()),
+        ("cwd", cwd.as_str()),
+        ("vault", root.as_str()),
+        ("note", note_abs.as_deref().unwrap_or("")),
+        ("skill", skill.as_deref().unwrap_or("")),
+    ];
+    let template = model.settings.agent_command();
+    let mut args = template.iter().map(|a| expand(a, &vars));
+    let program = args.next().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let args: Vec<String> = args.collect();
+
+    let mut run = Run {
+        id,
+        pane,
+        title: title(skill.as_deref(), prompt.as_deref()),
+        folder,
+        cwd: cwd.clone(),
+        skill,
+        prompt,
+        note,
+        started: None,
+        state: RunState::Starting,
+        cancelling: false,
+        pid: None,
+        session: None,
+        model: None,
+        steps: Vec::new(),
+        changed: Vec::new(),
+        result: None,
+        exit_code: None,
+        stderr: VecDeque::new(),
+        pending: HashMap::new(),
+        settling: false,
+        collapsed: false,
+        text: Arc::default(),
+        version: 0,
+        rev: 0,
+        vault_root: root.clone(),
+    };
+    let Some(program) = program else {
+        run.state = RunState::Failed { message: "the agent_command setting names no program".into() };
+        run.refresh(&name);
+        return add(model, run);
+    };
+    run.refresh(&name);
+    add(model, run);
+    // The agent reads the notes from disk: what the core has goes there first.
+    notes::save_all(model, out);
+    out.time(TimeOp::Now, move |o| Reply::Agents(AgentsReply::Now { run: id, out: o }));
+    let mut env = vec![("KONIJN_VAULT".to_string(), root), ("KONIJN_RUN".to_string(), id.0.to_string())];
+    if let Some(n) = note_abs {
+        env.push(("KONIJN_NOTE".into(), n));
+    }
+    out.agent_start(id, AgentOp::Start { run: id.0, cwd, program, args, env });
+}
+
+/// A new run first.
+fn add(model: &mut Model, run: Run) {
+    model.agents.runs.insert(0, run);
+    trim(&mut model.agents.runs);
+}
+
+/// Finished runs past [`KEEP`] go, the oldest first.
+fn trim(runs: &mut Vec<Run>) {
+    while runs.iter().filter(|r| !r.running()).count() > KEEP {
+        let Some(at) = runs.iter().rposition(|r| !r.running()) else { break };
+        runs.remove(at);
+    }
+}
+
+pub fn cancel(model: &mut Model, id: RunId, out: &mut Out) {
+    let name = vault_name(model);
+    let Some(r) = model.agents.run_mut(id) else { return };
+    if !r.running() || r.cancelling {
+        return;
+    }
+    r.cancelling = true;
+    r.refresh(&name);
+    out.agent_cancel(id);
+}
+
+pub fn dismiss(model: &mut Model, id: RunId, out: &mut Out) {
+    if model.agents.run(id).is_some_and(Run::running) {
+        out.agent_cancel(id);
+    }
+    model.agents.runs.retain(|r| r.id != id);
+}
+
+/// Input for pane `pane` if it is a run's (true then): closing cancels a
+/// run under way and dismisses one that ended; it can't be edited, pinned,
+/// moved or opened.
+pub fn pane_input(model: &mut Model, pane: PaneId, input: &PaneInput, out: &mut Out) -> bool {
+    let Some(id) = model.agents.by_pane(pane).map(|r| r.id) else { return false };
+    let running = model.agents.run(id).is_some_and(Run::running);
+    match input {
+        PaneInput::Close if running => cancel(model, id, out),
+        PaneInput::Close => dismiss(model, id, out),
+        PaneInput::Cancel => cancel(model, id, out),
+        PaneInput::SetCollapsed(c) => {
+            if let Some(r) = model.agents.run_mut(id) {
+                r.collapsed = *c;
+                r.rev += 1;
+            }
+        }
+        PaneInput::Edit { .. } | PaneInput::TextChanged { .. } => {
+            // Shown already: the document comes again as it is.
+            if let Some(r) = model.agents.run_mut(id) {
+                r.version += 1;
+                r.rev += 1;
+            }
+            out.platform(PlatformOp::Beep);
+        }
+        PaneInput::Pin(_) | PaneInput::Move { .. } | PaneInput::Open { .. } => out.platform(PlatformOp::Beep),
+    }
+    true
+}
+
+// ----- answers ---------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum AgentsReply {
+    /// A skill file read.
+    Skill { generation: u64, path: String, op: u64, out: FsOutput },
+    /// What run `run` did.
+    Run { run: RunId, event: AgentEvent },
+    /// The time run `run` started.
+    Now { run: RunId, out: TimeOutput },
+    /// Run `run` ended a while ago.
+    Settled { run: RunId },
+}
+
+pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
+    let name = vault_name(model);
+    match reply {
+        AgentsReply::Skill { generation, path, op, out: answer } => skill_read(model, generation, path, op, answer, out),
+        AgentsReply::Run { run, event } => {
+            let Some(r) = model.agents.run_mut(run) else { return };
+            if !r.running() {
+                return;
+            }
+            match event {
+                AgentEvent::Started { pid } => {
+                    r.pid = Some(pid);
+                    r.state = RunState::Running;
+                }
+                AgentEvent::Line(line) => {
+                    let events = stream::parse(&line);
+                    if events.is_empty() {
+                        return;
+                    }
+                    for e in events {
+                        r.apply(e);
+                    }
+                }
+                AgentEvent::Stderr(line) => {
+                    r.stderr.push_back(line);
+                    while r.stderr.len() > STDERR_KEEP {
+                        r.stderr.pop_front();
+                    }
+                }
+                AgentEvent::Exited { code } => {
+                    r.exited(code);
+                    r.settling = true;
+                    out.time(TimeOp::Sleep { ms: SETTLE_MS }, move |_| Reply::Agents(AgentsReply::Settled { run }));
+                }
+                AgentEvent::Failed(message) => {
+                    r.state = if r.cancelling { RunState::Cancelled } else { RunState::Failed { message } };
+                }
+            }
+            r.refresh(&name);
+            if !r.running() {
+                trim(&mut model.agents.runs);
+            }
+        }
+        AgentsReply::Now { run, out: answer } => {
+            if let (Some(r), TimeOutput::Now(t)) = (model.agents.run_mut(run), answer) {
+                r.started = Some(t);
+                r.rev += 1;
+            }
+        }
+        AgentsReply::Settled { run } => {
+            if let Some(r) = model.agents.run_mut(run) {
+                r.settling = false;
+            }
+        }
+    }
+}
+
+/// A run's id from its command (`agent.skill:<name>`): the skill's name.
+pub fn skill_command(id: &str) -> Option<&str> {
+    id.strip_prefix(SKILL_COMMAND).filter(|s| !s.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skills_and_their_folders() {
+        assert_eq!(skill_of(".claude/skills/day-picture/SKILL.md"), Some(("", "day-picture")));
+        assert_eq!(skill_of("job/X/.claude/skills/review/SKILL.md"), Some(("job/X", "review")));
+        assert_eq!(skill_of(".claude/skills/.hidden/SKILL.md"), None);
+        assert_eq!(skill_of(".claude/skills/SKILL.md"), None);
+        assert_eq!(skill_of(".claude/skills/a/b/SKILL.md"), None);
+        assert_eq!(skill_of(".claude/skills/a/skill.md"), None);
+        assert_eq!(skill_of(".git/.claude/skills/a/SKILL.md"), None);
+        assert_eq!(skill_of("notes/SKILL.md"), None);
+        assert!(is_skill_path(".claude"));
+        assert!(is_skill_path("job/.claude/skills"));
+        assert!(is_skill_path("job/.claude/skills/review"));
+        assert!(is_skill_path("job/.claude/skills/review/SKILL.md"));
+        assert!(!is_skill_path("job/.claude/settings.json"));
+        assert!(!is_skill_path("job/.claude/skills/review/notes.md"));
+        assert!(!is_skill_path(".git/.claude"));
+        assert!(!is_skill_path("job/claude"));
+        assert_eq!(chain("a/b"), ["", "a", "a/b"]);
+        assert_eq!(chain(""), [""]);
+    }
+
+    #[test]
+    fn a_skills_frontmatter() {
+        let plain = "---\nname: day-picture\ndescription: Builds the day's pane from the daily note. Use when asked for the day.\n---\n# Day picture\n";
+        assert_eq!(
+            skill_meta(plain),
+            (Some("day-picture".into()), Some("Builds the day's pane from the daily note. Use when asked for the day.".into()))
+        );
+        let quoted = "---\nname: \"review\"\ndescription: 'Reviews a note: it''s thorough'\nallowed-tools: Read, Grep\n---\n";
+        assert_eq!(skill_meta(quoted), (Some("review".into()), Some("Reviews a note: it's thorough".into())));
+        let folded = "---\nname: weekly\ndescription: >\n  Writes the weekly review\n  from the daily notes.\nlicense: MIT\n---\n";
+        assert_eq!(skill_meta(folded).1.as_deref(), Some("Writes the weekly review from the daily notes."));
+        let literal = "---\ndescription: |\n  Line one\n  Line two\n---\n";
+        assert_eq!(skill_meta(literal), (None, Some("Line one\nLine two".into())));
+        let continued = "---\ndescription: Starts here\n  and goes on\nname: x\n---\n";
+        assert_eq!(skill_meta(continued), (Some("x".into()), Some("Starts here and goes on".into())));
+        assert_eq!(skill_meta("# No frontmatter\nname: x\n"), (None, None));
+        let s = skill_from("job/.claude/skills/tidy/SKILL.md", "no frontmatter").unwrap();
+        assert_eq!((s.name.as_str(), s.description.as_str(), s.folder.as_str()), ("tidy", "", "job"));
+    }
+
+    #[test]
+    fn placeholders_fill_in_one_pass() {
+        let vars = [("prompt", "say {cwd}"), ("cwd", "/v/job")];
+        assert_eq!(expand("{prompt}", &vars), "say {cwd}");
+        assert_eq!(expand("--dir={cwd}/x {other} {", &vars), "--dir=/v/job/x {other} {");
+        assert_eq!(prompt_text(Some("tidy"), Some("only today")), "Use the “tidy” skill.\n\nonly today");
+        assert_eq!(prompt_text(None, Some("hi")), "hi");
+    }
+
+    #[test]
+    fn titles_say_the_skill_or_the_first_words() {
+        assert_eq!(title(Some("day-picture"), Some("x")), "Run: day-picture");
+        assert_eq!(title(None, Some("Summarize the week")), "Run: Summarize the week");
+        assert_eq!(title(None, Some("one two three four five six seven")), "Run: one two three four five six…");
+        assert_eq!(title(None, Some("first line\nsecond")), "Run: first line…");
+        assert_eq!(changed_link("daily/2026-11-23/2026-11-23.md"), "[[daily/2026-11-23/2026-11-23]]");
+        assert_eq!(changed_link("img.png"), "[[img.png]]");
+        assert_eq!(changed_link(".konijn/panes/day.md"), "`.konijn/panes/day.md`");
+        assert_eq!(changed_link("/elsewhere/x.md"), "`/elsewhere/x.md`");
+        assert_eq!(code("a`b"), "`` a`b ``");
+    }
+}

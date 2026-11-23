@@ -9,16 +9,17 @@
 
 use std::sync::Arc;
 
+use crate::agents::{self, AgentContext, Run, RunState};
 use crate::attachments::Attached;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
-use crate::ids::{NoteId, PaneId, WindowId};
+use crate::ids::{NoteId, PaneId, RunId, WindowId};
 use crate::index::VaultIndex;
 use crate::keys::{self, KeyTable};
 use crate::merge::TextEdit;
 use crate::model::Model;
 use crate::notes::{BannerAction, BannerSymbol, ContentKind, Note};
 use crate::notices::Notice;
-use crate::panes::{self, AgentRequest, Embed};
+use crate::panes::{self, Embed};
 use crate::paths::{self, file_name, parent};
 use crate::settings::Settings;
 use crate::sidebar::{self, SidebarRow};
@@ -53,11 +54,49 @@ pub struct ViewModel {
     /// Saving before the app ends.
     pub quitting: bool,
     /// The vault's panes, in the inspector's order (a window shows those
-    /// its `WindowView::panes` names).
+    /// its `WindowView::panes` names): agent runs' first, newest first.
     pub panes: Arc<Vec<PaneView>>,
-    /// The last agent run a `konijn://agent` link asked for (show it once
-    /// per serial: agents don't run here yet).
-    pub agent_request: Option<AgentRequest>,
+    /// Agent runs, newest first (each is also a transient pane).
+    pub runs: Arc<Vec<RunView>>,
+}
+
+/// An agent run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunView {
+    pub id: RunId,
+    pub pane: PaneId,
+    pub title: String,
+    /// Vault-relative (`""`: the vault).
+    pub folder: String,
+    /// The folder, absolute: the program's working directory.
+    pub cwd: String,
+    pub skill: Option<String>,
+    pub prompt: Option<String>,
+    /// The note that was active (vault-relative).
+    pub note: Option<String>,
+    /// When it started (Unix ms), once the clock said.
+    pub started_ms: Option<i64>,
+    pub state: RunState,
+    pub cancelling: bool,
+    pub session: Option<String>,
+    /// What it did, each in a line.
+    pub steps: Vec<StepView>,
+    /// Files it changed: vault-relative, absolute outside the vault.
+    pub changed: Vec<String>,
+    pub result: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub duration_ms: Option<u64>,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepView {
+    /// The tool it called (`Edit`, `Bash`, `mcp__x__y`), `None` for what
+    /// it said.
+    pub tool: Option<String>,
+    /// The step in one line (`Edit daily/…/x.md`).
+    pub text: String,
+    pub failed: bool,
 }
 
 /// A pane of the inspector.
@@ -84,6 +123,11 @@ pub struct PaneView {
     /// it (`None` until the notes it shows are read).
     pub text: Option<Arc<String>>,
     pub embeds: Arc<Vec<Embed>>,
+    /// An agent run's pane (no file; read-only): its run.
+    pub run: Option<RunId>,
+    /// The run is under way (Close cancels it; once it ended, Close
+    /// dismisses the pane).
+    pub running: bool,
 }
 
 impl PartialEq for PaneView {
@@ -98,6 +142,8 @@ impl PartialEq for PaneView {
             && self.order.map(f64::to_bits) == o.order.map(f64::to_bits)
             && self.collapsed == o.collapsed
             && self.read_only == o.read_only
+            && self.run == o.run
+            && self.running == o.running
             && match (&self.text, &o.text) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -128,9 +174,12 @@ pub struct WindowView {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
-    /// The panes its inspector shows, in order: the vault's, and those of
-    /// the folders its note is in.
+    /// The panes its inspector shows, in order: the agent runs', the
+    /// vault's, and those of the folders its note is in.
     pub panes: Vec<PaneId>,
+    /// What an agent started here gets: the rules and skills of its note's
+    /// folder and the folders above (kept while unchanged).
+    pub agent: Arc<AgentContext>,
 }
 
 /// The note a window shows. When `id` differs from what the editor shows,
@@ -248,6 +297,9 @@ pub struct Derived {
     commands_key: Option<CommandsKey>,
     notices: Arc<Vec<Notice>>,
     panes: Arc<Vec<PaneView>>,
+    runs: Arc<Vec<RunView>>,
+    /// What `runs` was built from: each run's id, revision.
+    runs_key: Vec<(RunId, u64)>,
 }
 
 /// Everything commands' state depends on.
@@ -308,11 +360,74 @@ pub fn refresh(model: &mut Model) {
 
     let panes = pane_views(model);
     keep(&mut model.derived.panes, panes);
+
+    let runs_key: Vec<(RunId, u64)> = model.agents.runs.iter().map(|r| (r.id, r.rev)).collect();
+    if model.derived.runs_key != runs_key {
+        model.derived.runs_key = runs_key;
+        let runs = model.agents.runs.iter().map(run_view).collect();
+        keep(&mut model.derived.runs, runs);
+    }
+}
+
+fn run_view(r: &Run) -> RunView {
+    RunView {
+        id: r.id,
+        pane: r.pane,
+        title: r.title.clone(),
+        folder: r.folder.clone(),
+        cwd: r.cwd.clone(),
+        skill: r.skill.clone(),
+        prompt: r.prompt.clone(),
+        note: r.note.clone(),
+        started_ms: r.started.map(|t| t.unix_ms),
+        state: r.state.clone(),
+        cancelling: r.cancelling,
+        session: r.session.clone(),
+        steps: r
+            .steps
+            .iter()
+            .map(|s| StepView {
+                tool: match s {
+                    agents::Step::Tool { name, .. } => Some(name.clone()),
+                    agents::Step::Text(_) => None,
+                },
+                text: s.line(),
+                failed: matches!(s, agents::Step::Tool { failed: true, .. }),
+            })
+            .collect(),
+        changed: r.changed.clone(),
+        result: r.result.as_ref().and_then(|o| o.text.clone()),
+        cost_usd: r.result.as_ref().and_then(|o| o.cost_usd),
+        duration_ms: r.result.as_ref().and_then(|o| o.duration_ms),
+        exit_code: r.exit_code,
+    }
+}
+
+/// The address an agent run's pane has instead of a file.
+pub fn run_pane_path(id: RunId) -> String {
+    format!("konijn://agent/run/{}", id.0)
 }
 
 fn pane_views(model: &Model) -> Vec<PaneView> {
     let Some(vault) = model.vault.as_ref() else { return Vec::new() };
-    model
+    let runs = model.agents.runs.iter().map(|r| PaneView {
+        id: r.pane,
+        path: run_pane_path(r.id),
+        abs_path: run_pane_path(r.id),
+        scope: String::new(),
+        title: r.title.clone(),
+        icon: Some(agents::RUN_ICON.to_string()),
+        pinned: false,
+        order: None,
+        collapsed: r.collapsed,
+        read_only: true,
+        version: r.version,
+        text: Some(r.text.clone()),
+        embeds: Arc::default(),
+        run: Some(r.id),
+        running: r.running(),
+    });
+    let files = model
         .panes
         .list
         .iter()
@@ -331,18 +446,30 @@ fn pane_views(model: &Model) -> Vec<PaneView> {
             version: p.version,
             text: p.doc.as_ref().map(|d| d.text.clone()),
             embeds: p.doc.as_ref().map(|d| d.embeds.clone()).unwrap_or_default(),
-        })
-        .collect()
+            run: None,
+            running: false,
+        });
+    runs.chain(files).collect()
 }
 
 fn window_views(model: &Model) -> Vec<WindowView> {
     let fallback = model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| "Konijn".into());
+    let before = &model.derived.windows;
     model
         .windows
         .iter()
         .map(|w| {
             let note = w.note.and_then(|n| crate::notes::find(model, n)).map(note_view);
             let panes = panes::visible(model, note.as_ref().map(|n| n.folder.as_str()));
+            let agent = match model.vault.as_ref() {
+                Some(v) => agents::context(&v.index, &model.agents.skills, note.as_ref().map_or("", |n| n.folder.as_str())),
+                None => AgentContext::default(),
+            };
+            // The same context keeps its `Arc` (the FFI versions it by address).
+            let agent = match before.iter().find(|b| b.id == w.id) {
+                Some(b) if *b.agent == agent => b.agent.clone(),
+                _ => Arc::new(agent),
+            };
             WindowView {
                 id: w.id,
                 title: note.as_ref().map(|n| n.title.clone()).unwrap_or_else(|| fallback.clone()),
@@ -354,6 +481,7 @@ fn window_views(model: &Model) -> Vec<WindowView> {
                 rename_requests: w.rename_requests,
                 focus_requests: w.focus_requests,
                 panes,
+                agent,
             }
         })
         .collect()
@@ -437,7 +565,7 @@ pub fn view(model: &Model) -> ViewModel {
         run_request: model.run_request.clone(),
         quitting: model.quitting,
         panes: model.derived.panes.clone(),
-        agent_request: model.agent_request.clone(),
+        runs: model.derived.runs.clone(),
     }
 }
 

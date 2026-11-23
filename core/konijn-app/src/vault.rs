@@ -15,7 +15,7 @@ use crate::capabilities::*;
 use crate::index::VaultIndex;
 use crate::model::{Model, Reply};
 use crate::paths::{self, display_name, file_name, has_hidden_component, is_note, parent};
-use crate::{Out, files, notes, panes, sidebar, switcher, windows};
+use crate::{Out, agents, files, notes, panes, sidebar, switcher, windows};
 
 /// The open note is checked this often; every tenth tick rescans.
 pub const POLL_MS: u64 = 1000;
@@ -283,6 +283,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     crate::settings::set(model, next, out);
     start_watching(model, out);
     start_polling(model, out);
+    agents::reset(model, out);
     panes::reset(model, out);
 
     let Some(vault) = model.vault.as_ref() else { return };
@@ -403,10 +404,12 @@ fn watched(model: &mut Model, generation: u64, event: WatchEvent, out: &mut Out)
                 && changed.iter().all(|p| {
                     (vault.index.has_file(p) && model.notes.iter().any(|n| n.root == root && n.path == *p))
                         || panes::is_pane_path(p)
+                        || agents::is_skill_path(p)
                         || (vault.index.has_file(p) && model.panes.knows(p))
                 });
             notes::check_paths(model, &changed, out);
             panes::watched(model, &changed, out);
+            agents::watched(model, &changed, out);
             if structure && !only_open_notes {
                 rescan(model, out);
             }

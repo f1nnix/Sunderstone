@@ -124,6 +124,32 @@ fn panes_are_found_in_every_visible_folder() {
 }
 
 #[test]
+fn skills_are_found_with_the_panes() {
+    let d = Dir::new();
+    d.write(".claude/skills/day-picture/SKILL.md", "---\nname: day-picture\n---\n");
+    d.write(".claude/skills/day-picture/reference.md", "");
+    d.write(".claude/skills/.draft/SKILL.md", "");
+    d.write(".claude/skills/empty/notes.md", "");
+    d.write(".claude/settings.json", "{}");
+    d.write("job/.claude/skills/review/SKILL.md", "review");
+    d.write(".hidden/.claude/skills/no/SKILL.md", "");
+    // A skill linked from elsewhere is followed.
+    let outside = d._tmp.path().join("shared-skill");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("SKILL.md"), "shared").unwrap();
+    symlink(&outside, d.path("job/.claude/skills/shared")).unwrap();
+    d.write("job/.konijn/panes/run.md", "run");
+    let FsOutput::Panes(mut entries) = run(FsOp::ScanPanes { root: d.s("") }) else { panic!() };
+    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let rels: Vec<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
+    assert_eq!(
+        rels,
+        [".claude/skills/day-picture/SKILL.md", "job/.claude/skills/review/SKILL.md", "job/.claude/skills/shared/SKILL.md", "job/.konijn/panes/run.md"]
+    );
+    assert_eq!(entries[1].stamp, stat(&d.s("job/.claude/skills/review/SKILL.md")));
+}
+
+#[test]
 fn scan_follows_symlinked_files_but_not_folders() {
     let d = Dir::new();
     let outside = d._tmp.path().join("outside");

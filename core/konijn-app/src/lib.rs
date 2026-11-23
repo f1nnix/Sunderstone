@@ -21,12 +21,15 @@
 //! * [`daily`]: daily notes and blocks (the Daily Notes plugin, built in),
 //!   with [`dates`] (moment-style date patterns);
 //! * [`panes`]: agents' panes (`.konijn/panes/*.md`) with live embeds that
-//!   edit the notes they show.
+//!   edit the notes they show;
+//! * [`agents`]: agents in folders: the rules and skills of a folder, and
+//!   runs (Claude Code by default) shown as transient panes.
 //!
-//! Still to come here: running agents, and the context bridge for them.
+//! Still to come here: the context bridge for agents (`konijn mcp`).
 //!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
+pub mod agents;
 pub mod attachments;
 pub mod capabilities;
 pub mod commands;
@@ -54,6 +57,7 @@ use crux_core::macros::effect;
 use crux_core::render::{RenderOperation, render};
 use crux_core::{App, Command};
 
+pub use crate::agents::AgentInput;
 pub use crate::attachments::{Attached, Attachment};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
@@ -78,6 +82,7 @@ pub enum Effect {
     Store(StoreOp),
     Time(TimeOp),
     Platform(PlatformOp),
+    Agent(AgentOp),
 }
 
 /// A command returned from `update`.
@@ -123,6 +128,8 @@ pub enum Event {
     Keys(KeysEdit),
     /// A pane in the inspector (edits of its document, pin, move, close…).
     Pane(PaneId, PaneInput),
+    /// Agent runs: start, cancel, dismiss.
+    Agent(AgentInput),
     /// A `konijn://` link opened the app.
     OpenUrl(String),
     /// A notice's close button.
@@ -192,6 +199,19 @@ impl Out {
     /// Ends the watch of `generation` (a notification: it has no answer).
     pub fn watch_stop(&mut self, generation: u64) {
         self.push(Command::notify_shell(WatchOp::Stop { generation }).into());
+    }
+
+    /// Starts agent run `run` (`AgentOp::Start`); what it does comes back
+    /// tagged with `run`.
+    pub fn agent_start(&mut self, run: RunId, op: AgentOp) {
+        self.push(Command::stream_from_shell(op).then_send(move |event| {
+            Event::Shell(Box::new(model::Reply::Agents(agents::AgentsReply::Run { run, event })))
+        }));
+    }
+
+    /// Stops agent run `run` (a notification: its stream says when it ended).
+    pub fn agent_cancel(&mut self, run: RunId) {
+        self.push(Command::notify_shell(AgentOp::Cancel { run: run.0 }).into());
     }
 
     pub fn is_empty(&self) -> bool {

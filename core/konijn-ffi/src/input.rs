@@ -49,10 +49,41 @@ pub enum Input {
     Pane { pane: u64, input: PaneInput },
     /// A `konijn://` link opened the app (or was clicked in a pane:
     /// `konijn://open?path=…&line=…` opens a note at a line,
-    /// `konijn://agent?…` sets `Snapshot.agent_request`).
+    /// `konijn://agent?skill=…&prompt=…` starts an agent run in the active
+    /// note's folder).
     OpenUrl { url: String },
     /// A notice's close button.
     DismissNotice { id: u64 },
+    /// Agent runs (`Core::agent_runs`).
+    Agent { input: AgentInput },
+}
+
+/// Agent runs. Ask Agent… needs no input of its own: the command
+/// `agent.ask` opens the prompt (the switcher), and Return there starts the
+/// run; a skill's command is `agent.skill:<name>`.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum AgentInput {
+    /// Start a run in `folder` (vault-relative or absolute; `None`: the
+    /// active note's folder) with a skill, a prompt or both (neither:
+    /// a beep); `note`: the note it is about (`None`: the active one). It
+    /// shows as a transient pane at once.
+    Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String> },
+    /// Stop run `run` (SIGTERM, then SIGKILL after 3 s); it ends as
+    /// cancelled.
+    Cancel { run: u64 },
+    /// Drop run `run` and its pane (one under way is cancelled first).
+    Dismiss { run: u64 },
+}
+
+impl From<AgentInput> for app::AgentInput {
+    fn from(i: AgentInput) -> Self {
+        use app::AgentInput as A;
+        match i {
+            AgentInput::Start { folder, skill, prompt, note } => A::Start { folder, skill, prompt, note },
+            AgentInput::Cancel { run } => A::Cancel(app::RunId(run)),
+            AgentInput::Dismiss { run } => A::Dismiss(app::RunId(run)),
+        }
+    }
 }
 
 impl From<Input> for app::Event {
@@ -77,6 +108,7 @@ impl From<Input> for app::Event {
             Input::Pane { pane, input } => E::Pane(PaneId(pane), input.into()),
             Input::OpenUrl { url } => E::OpenUrl(url),
             Input::DismissNotice { id } => E::DismissNotice(NoticeId(id)),
+            Input::Agent { input } => E::Agent(input.into()),
         }
     }
 }
@@ -304,8 +336,11 @@ pub enum PaneInput {
     /// an unpinned one, it is unpinned.
     Move { target: u64, after: bool },
     /// The close button of an unpinned pane: its file goes to the Trash
-    /// (pinned ones beep).
+    /// (pinned ones beep). A run's pane (`PaneItem.transient`): cancels the
+    /// run while it runs, dismisses the pane once it ended.
     Close,
+    /// A run's pane: stop the run (other panes: nothing).
+    Cancel,
     /// Open its file as a note.
     Open { new_window: bool },
     SetCollapsed { collapsed: bool },
@@ -321,6 +356,7 @@ impl From<PaneInput> for app::PaneInput {
             PaneInput::Pin { pinned } => P::Pin(pinned),
             PaneInput::Move { target, after } => P::Move { target: PaneId(target), after },
             PaneInput::Close => P::Close,
+            PaneInput::Cancel => P::Cancel,
             PaneInput::Open { new_window } => P::Open { new_window },
             PaneInput::SetCollapsed { collapsed } => P::SetCollapsed(collapsed),
         }
@@ -424,6 +460,9 @@ impl From<app::SwitcherKind> for SwitcherKind {
             app::SwitcherKind::Notes => SwitcherKind::Notes,
             app::SwitcherKind::Commands => SwitcherKind::Commands,
             app::SwitcherKind::Days => SwitcherKind::Days,
+            // A panel like the palette's; `SwitcherSnapshot.prompt` says
+            // which (a kind of its own would break the shells' switches).
+            app::SwitcherKind::Prompt => SwitcherKind::Commands,
         }
     }
 }
@@ -484,6 +523,9 @@ pub enum SettingsEdit {
     DailyFormat { format: String },
     /// Daily notes: the note a new one copies (empty: none).
     DailyTemplate { template: String },
+    /// The agent command: program and arguments with `{prompt}`,
+    /// `{system}`, `{cwd}` placeholders; `None`: Claude Code's default.
+    AgentCommand { command: Option<Vec<String>> },
 }
 
 impl From<SettingsEdit> for app::SettingsEdit {
@@ -503,6 +545,7 @@ impl From<SettingsEdit> for app::SettingsEdit {
             SettingsEdit::DailyFolder { folder } => S::DailyFolder(folder),
             SettingsEdit::DailyFormat { format } => S::DailyFormat(format),
             SettingsEdit::DailyTemplate { template } => S::DailyTemplate(template),
+            SettingsEdit::AgentCommand { command } => S::AgentCommand(command),
         }
     }
 }

@@ -60,6 +60,11 @@ pub struct Settings {
     /// over from the Daily Notes plugin's settings in the vault): written to
     /// the file, and the plugin's are no longer looked for.
     pub daily_saved: bool,
+    /// The program agents run as and its arguments, with `{prompt}`,
+    /// `{system}`, `{cwd}` (and `{vault}`, `{note}`, `{skill}`) filled in
+    /// per run; `None`: Claude Code ([`crate::agents::DEFAULT_COMMAND`]).
+    /// In the file: a list of strings, or one string split at spaces.
+    pub agent_command: Option<Vec<String>>,
     /// Every other key of the file, kept as it was.
     pub extra: Map<String, Value>,
 }
@@ -82,6 +87,7 @@ impl Default for Settings {
             daily_format: DAILY_FORMAT.into(),
             daily_template: DAILY_TEMPLATE.into(),
             daily_saved: false,
+            agent_command: None,
             extra: Map::new(),
         }
     }
@@ -147,6 +153,17 @@ impl Settings {
         take_str(&mut map, "daily_folder", &mut s.daily_folder);
         take_str(&mut map, "daily_format", &mut s.daily_format);
         take_str(&mut map, "daily_template", &mut s.daily_template);
+        s.agent_command = match map.remove("agent_command") {
+            Some(Value::Array(items)) => {
+                let list: Vec<String> = items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+                (list.len() == items.len() && list.first().is_some_and(|p| !p.trim().is_empty())).then_some(list)
+            }
+            Some(Value::String(line)) => {
+                let list: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+                (!list.is_empty()).then_some(list)
+            }
+            _ => None,
+        };
         s.text_scale = s.text_scale.clamp(0.5, 2.0);
         s.extra = map;
         Some(s)
@@ -170,6 +187,9 @@ impl Settings {
             fields.insert("daily_folder".into(), self.daily_folder.clone().into());
             fields.insert("daily_format".into(), self.daily_format.clone().into());
             fields.insert("daily_template".into(), self.daily_template.clone().into());
+        }
+        if let Some(command) = &self.agent_command {
+            fields.insert("agent_command".into(), Value::Array(command.iter().cloned().map(Value::String).collect()));
         }
         write(fields)
     }
@@ -203,6 +223,14 @@ impl Settings {
 
     pub fn opens_in_reading(&self) -> bool {
         self.default_view == "reading"
+    }
+
+    /// The agent command template in effect.
+    pub fn agent_command(&self) -> Vec<String> {
+        match &self.agent_command {
+            Some(c) if !c.is_empty() => c.clone(),
+            _ => crate::agents::DEFAULT_COMMAND.iter().map(|a| a.to_string()).collect(),
+        }
     }
 }
 
@@ -361,6 +389,8 @@ pub enum SettingsEdit {
     DailyFolder(String),
     DailyFormat(String),
     DailyTemplate(String),
+    /// The agent command template; `None`: back to Claude Code.
+    AgentCommand(Option<Vec<String>>),
 }
 
 pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
@@ -381,6 +411,7 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         SettingsEdit::DailyFolder(f) => (next.daily_folder, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
+        SettingsEdit::AgentCommand(c) => next.agent_command = c.filter(|c| c.first().is_some_and(|p| !p.trim().is_empty())),
     }
     set(model, next, out);
 }

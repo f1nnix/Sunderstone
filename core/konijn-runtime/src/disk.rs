@@ -530,12 +530,16 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
 
 /// Where a folder keeps its panes.
 pub const PANES_DIR: &str = ".konijn/panes";
+/// Where a folder keeps its agent skills (`<name>/SKILL.md`).
+pub const SKILLS_DIR: &str = ".claude/skills";
 
 /// Every pane file under `root`: the visible `.md` files of the
 /// `.konijn/panes` folder of `root` and of every folder [`scan`] visits
 /// (hidden folders and `node_modules` skipped, symlinked folders not
-/// followed), with their stamps (symlinked files followed). Only an
-/// unreadable root is an error.
+/// followed), with their stamps (symlinked files followed). And every skill
+/// of those folders: `.claude/skills/<name>/SKILL.md`, the name visible (a
+/// symlinked skill folder is followed). Only an unreadable root is an
+/// error.
 pub fn scan_panes(root: &Path) -> io::Result<Vec<PaneEntry>> {
     check_absolute(root)?;
     let names = read_names(root)?;
@@ -545,6 +549,23 @@ pub fn scan_panes(root: &Path) -> io::Result<Vec<PaneEntry>> {
 }
 
 fn panes_in(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<PaneEntry>) {
+    let skills = dir.join(SKILLS_DIR);
+    if let Ok(found) = read_names(&skills) {
+        for name in found {
+            let Some(name) = name.to_str() else { continue };
+            if is_hidden(name) {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(skills.join(name).join("SKILL.md")) else { continue };
+            if meta.is_file() {
+                let rel = format!("{SKILLS_DIR}/{name}/SKILL.md");
+                out.push(PaneEntry {
+                    rel: if prefix.is_empty() { rel } else { format!("{prefix}/{rel}") },
+                    stamp: stamp(&meta),
+                });
+            }
+        }
+    }
     let panes = dir.join(PANES_DIR);
     if fs::metadata(&panes).is_ok_and(|m| m.is_dir())
         && let Ok(files) = read_names(&panes)

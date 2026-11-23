@@ -53,6 +53,9 @@ struct Shell {
     hold: fn(&FsOp) -> bool,
     held: Vec<Request<FsOp>>,
     ops: Vec<FsOp>,
+    /// Agent runs started (their streams) and cancelled.
+    agent_runs: Vec<(u64, Request<AgentOp>)>,
+    agent_cancels: Vec<u64>,
 }
 
 fn store_key(f: StoreFile) -> &'static str {
@@ -104,6 +107,8 @@ impl Shell {
             hold: never,
             held: Vec::new(),
             ops: Vec::new(),
+            agent_runs: Vec::new(),
+            agent_cancels: Vec::new(),
         };
         for (path, text) in files {
             shell.put(&format!("{ROOT}/{path}"), text);
@@ -187,7 +192,7 @@ impl Shell {
                     .files
                     .keys()
                     .filter_map(|p| p.strip_prefix(&prefix))
-                    .filter(|rel| crate::panes::scope_of(rel).is_some())
+                    .filter(|rel| crate::panes::scope_of(rel).is_some() || crate::agents::skill_of(rel).is_some())
                     .map(|rel| PaneEntry { rel: rel.to_string(), stamp: self.stamp(&format!("{prefix}{rel}")).unwrap() })
                     .collect();
                 FsOutput::Panes(entries)
@@ -385,6 +390,13 @@ impl Shell {
                 }
                 Effect::Platform(req) => {
                     self.platform.push(req.operation.clone());
+                    vec![]
+                }
+                Effect::Agent(req) => {
+                    match req.operation.clone() {
+                        AgentOp::Start { run, .. } => self.agent_runs.push((run, req)),
+                        AgentOp::Cancel { run } => self.agent_cancels.push(run),
+                    }
                     vec![]
                 }
             };
@@ -1334,6 +1346,7 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
     assert!(shell.window().reading, "a new window opens as the settings say");
 }
 
+mod agents;
 mod attachments;
 mod daily;
 mod editing;

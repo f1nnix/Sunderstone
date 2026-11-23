@@ -7,8 +7,8 @@
 //!
 //! Panes' action links: `konijn://open?path=<note>[&line=<n>]` opens a
 //! note (vault-relative or absolute, `.md` optional) with the caret at the
-//! start of line `n` (1-based); `konijn://agent?skill=…&prompt=…` asks for
-//! an agent run (recorded for the shell until agents run in the app).
+//! start of line `n` (1-based); `konijn://agent?skill=…&prompt=…` starts
+//! an agent run in the active note's folder ([`crate::agents`]).
 //!
 //! The other routes Swift had were for removed features: other plugins'
 //! handlers (`konijn://plugin/<id>/<path>`) and Reminders tasks

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::agents::{self, Agents, AgentsReply};
 use crate::attachments::{self, AttachReply, Attachments};
 use crate::capabilities::*;
 use crate::commands::{self, Focus, Source};
@@ -13,7 +14,7 @@ use crate::ids::{Ids, NoteId, NoticeId, WindowId};
 use crate::keys::KeyTable;
 use crate::notes::{self, Note, NoteReply};
 use crate::notices::{self, Notice};
-use crate::panes::{self, AgentRequest, Panes, PanesReply};
+use crate::panes::{self, Panes, PanesReply};
 use crate::settings::{self, AppState, Settings, Store};
 use crate::sidebar::{self, Sidebar};
 use crate::switcher::{self, Switcher};
@@ -58,8 +59,8 @@ pub struct Model {
     pub daily: Daily,
     /// The agents' panes of the vault.
     pub panes: Panes,
-    /// The last agent run a `konijn://agent` link asked for.
-    pub agent_request: Option<AgentRequest>,
+    /// Agents: the vault's skills, and the runs.
+    pub agents: Agents,
     /// The app is about to quit: saving what is pending.
     pub quitting: bool,
     /// `PlatformOp::Quit` went out.
@@ -88,6 +89,7 @@ pub enum Reply {
     Attach(AttachReply),
     Daily(DailyReply),
     Panes(PanesReply),
+    Agents(AgentsReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
     Nothing,
@@ -112,6 +114,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Settings(edit) => settings::edit(model, edit, out),
         Event::Keys(edit) => commands::edit_keys(model, edit, out),
         Event::Pane(id, input) => panes::input(model, id, input, out),
+        Event::Agent(input) => agents::input(model, input, out),
         Event::OpenUrl(url) => open_url(model, &url, out),
         Event::DismissNotice(id) => notices::expired(model, id),
         Event::Shell(reply) => self::reply(model, *reply, out),
@@ -151,6 +154,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Attach(reply) => attachments::reply(model, reply, out),
         Reply::Daily(reply) => daily::reply(model, reply, out),
         Reply::Panes(reply) => panes::reply(model, reply, out),
+        Reply::Agents(reply) => agents::reply(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}
     }
@@ -189,18 +193,14 @@ fn finish_quit(model: &mut Model, out: &mut Out) {
 }
 
 /// `konijn://` links: daily notes' and the Daily Notes plugin's, panes'
-/// actions (open a note at a line; ask for an agent run, which the shell
-/// answers for now); the routes of removed features are recognized and
-/// left alone.
+/// actions (open a note at a line; start an agent run in the active note's
+/// folder); the routes of removed features are recognized and left alone.
 fn open_url(model: &mut Model, url: &str, out: &mut Out) {
     match urls::parse(url) {
         Some(urls::Route::Daily { action, day }) => daily::open_url(model, &action, day),
         Some(urls::Route::Plugin { id, path }) if id == "daily-notes" => daily::open_url(model, &path, urls::query(url, "day")),
         Some(urls::Route::Open { path, line }) => windows::open_location(model, &path, line, out),
-        Some(urls::Route::Agent { skill, prompt }) => {
-            let serial = model.ids.serial();
-            model.agent_request = Some(AgentRequest { url: url.to_string(), skill, prompt, serial });
-        }
+        Some(urls::Route::Agent { skill, prompt }) => agents::start(model, None, skill, prompt, None, out),
         Some(urls::Route::Task(_)) | Some(urls::Route::Plugin { .. }) | None => {}
     }
 }

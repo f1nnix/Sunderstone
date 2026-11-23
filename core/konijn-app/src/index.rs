@@ -156,6 +156,15 @@ impl VaultIndex {
         self.folders.contains(path)
     }
 
+    /// The file at `path` in any case (`agents.md` for `AGENTS.md`), as
+    /// the vault spells it.
+    pub fn file_any_case(&self, path: &str) -> Option<&str> {
+        if let Some(p) = self.paths.get(path) {
+            return Some(p);
+        }
+        self.paths_lower.get(&*lower(path)).map(String::as_str)
+    }
+
     /// The file (note or attachment) with this identity.
     pub fn file_with_id(&self, id: FileId) -> Option<&str> {
         self.file_ids.get(&id).map(String::as_str)

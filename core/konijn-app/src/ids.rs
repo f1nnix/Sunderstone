@@ -35,6 +35,12 @@ id!(
     PaneId
 );
 
+id!(
+    /// An agent run: a program started in a vault folder, shown as a
+    /// transient pane until it is dismissed.
+    RunId
+);
+
 /// Hands out ids in order. The seed (from `Event::Start`) is for anything
 /// that must differ between runs (random file name suffixes).
 #[derive(Clone, Debug, Default)]
@@ -78,6 +84,10 @@ impl Ids {
 
     pub fn pane(&mut self) -> PaneId {
         PaneId(self.bump())
+    }
+
+    pub fn run(&mut self) -> RunId {
+        RunId(self.bump())
     }
 
     /// Six characters of `[a-z0-9]`, from the seed and the counter (Swift's

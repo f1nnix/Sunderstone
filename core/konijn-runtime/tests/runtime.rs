@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crux_core::render::render;
 use crux_core::{App, Command};
 use konijn_app::{
-    Effect, FsOp, FsOutput, LocalTime, PlatformOp, StoreFile, StoreOp, StoreOutput, TextFormat, TimeOp, TimeOutput,
-    WatchEvent, WatchOp,
+    AgentEvent, AgentOp, Effect, FsOp, FsOutput, LocalTime, PlatformOp, StoreFile, StoreOp, StoreOutput, TextFormat,
+    TimeOp, TimeOutput, WatchEvent, WatchOp,
 };
 use konijn_runtime::{Config, CoreApp, FileSystem, LocalFs, Runtime, Ui};
 use parking_lot::Mutex;
@@ -27,6 +27,10 @@ enum Step {
     /// A one-way request: `WatchOp::Stop`.
     Notify(WatchOp),
     Platform(PlatformOp),
+    /// An agent run (a stream).
+    Agent(&'static str, AgentOp),
+    /// `AgentOp::Cancel`.
+    NotifyAgent(AgentOp),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +39,7 @@ enum Answer {
     Store(StoreOutput),
     Time(TimeOutput),
     Watch(WatchEvent),
+    Agent(AgentEvent),
 }
 
 #[derive(Debug)]
@@ -86,6 +91,8 @@ fn command(step: Step) -> Command<Effect, Ev> {
         Step::Watch(label, op) => Command::stream_from_shell(op).then_send(move |o| Ev::Got(label, Answer::Watch(o))),
         Step::Notify(op) => Command::notify_shell(op).into(),
         Step::Platform(op) => Command::notify_shell(op).into(),
+        Step::Agent(label, op) => Command::stream_from_shell(op).then_send(move |o| Ev::Got(label, Answer::Agent(o))),
+        Step::NotifyAgent(op) => Command::notify_shell(op).into(),
     }
 }
 
@@ -758,4 +765,208 @@ fn a_panic_in_update_ends_the_app() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{:?}\n{stderr}", out.status);
     assert!(stderr.contains("the core failed on purpose"), "{stderr}");
+}
+
+// ----- agents ---------------------------------------------------------------------------------------------------
+
+/// An executable script in the fixture's folder (outside the vault).
+fn script(f: &Fixture, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f.tmp.path().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+fn agent_events(view: &View, label: &str) -> Vec<AgentEvent> {
+    view.answers(label)
+        .into_iter()
+        .filter_map(|a| match a {
+            Answer::Agent(e) => Some(e.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ended(view: &View, label: &str) -> bool {
+    agent_events(view, label).iter().any(|e| matches!(e, AgentEvent::Exited { .. } | AgentEvent::Failed(_)))
+}
+
+fn start_agent(f: &Fixture, label: &'static str, run: u64, program: String, args: &[&str]) {
+    f.run(vec![Step::Agent(
+        label,
+        AgentOp::Start {
+            run,
+            cwd: f.s(""),
+            program,
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: vec![("KONIJN_TEST".into(), "yes".into())],
+        },
+    )]);
+}
+
+#[test]
+fn an_agent_runs_in_its_folder_and_its_lines_come_back_in_order() {
+    let f = Fixture::start();
+    let program = script(
+        &f,
+        "agent.sh",
+        r#"echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo "cwd=$(pwd -P)"
+echo "arg=$1"
+echo "env=$KONIJN_TEST"
+echo 'a warning' >&2
+printf 'caf\303\251 \377 end'
+exit 3
+"#,
+    );
+    start_agent(&f, "run", 1, program, &["hello world"]);
+    let view = f.wait("the agent's end", |v| ended(v, "run"));
+    let events = agent_events(&view, "run");
+    assert!(matches!(events[0], AgentEvent::Started { pid } if pid > 0), "{events:?}");
+    assert_eq!(events.last(), Some(&AgentEvent::Exited { code: Some(3) }));
+    let lines: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Line(l) => Some(l.as_str()),
+            _ => None,
+        })
+        .collect();
+    let real = std::fs::canonicalize(&f.root).unwrap();
+    assert_eq!(
+        lines,
+        [
+            r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
+            &format!("cwd={}", real.display()),
+            "arg=hello world",
+            "env=yes",
+            "café \u{fffd} end",
+        ]
+    );
+    assert!(events.contains(&AgentEvent::Stderr("a warning".into())));
+}
+
+#[test]
+fn a_cancelled_agent_stops_with_what_it_started() {
+    let f = Fixture::start();
+    let marker = f.tmp.path().join("child-still-here");
+    // It starts a child of its own that would leave a mark if it lived.
+    let body = format!("(sleep 2; touch '{}') &\necho ready\nsleep 30\n", marker.display());
+    start_agent(&f, "run", 7, script(&f, "slow.sh", &body), &[]);
+    f.wait("ready", |v| agent_events(v, "run").contains(&AgentEvent::Line("ready".into())));
+    let asked = Instant::now();
+    f.run(vec![Step::NotifyAgent(AgentOp::Cancel { run: 7 })]);
+    let view = f.wait("the end", |v| ended(v, "run"));
+    assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
+    assert_eq!(agent_events(&view, "run").last(), Some(&AgentEvent::Exited { code: None }), "a signal ended it");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!marker.exists(), "its process group went with it");
+    // Cancelling a run that ended does nothing.
+    f.run(vec![Step::NotifyAgent(AgentOp::Cancel { run: 7 })]);
+    f.settled();
+}
+
+#[test]
+fn an_agent_that_ignores_sigterm_is_killed() {
+    let f = Fixture::start();
+    start_agent(&f, "run", 8, script(&f, "stubborn.sh", "trap '' TERM\necho ready\nsleep 30\n"), &[]);
+    f.wait("ready", |v| agent_events(v, "run").contains(&AgentEvent::Line("ready".into())));
+    let asked = Instant::now();
+    f.run(vec![Step::NotifyAgent(AgentOp::Cancel { run: 8 })]);
+    f.wait("the end", |v| ended(v, "run"));
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_millis(2500) && took < Duration::from_secs(8), "{took:?}");
+}
+
+#[test]
+fn an_agent_that_cannot_start_says_why() {
+    let f = Fixture::start();
+    start_agent(&f, "missing", 1, f.s("no-such-agent"), &[]);
+    start_agent(&f, "unknown", 2, "konijn-no-such-agent-program".into(), &[]);
+    let view = f.wait("both", |v| ended(v, "missing") && ended(v, "unknown"));
+    let [AgentEvent::Failed(why)] = &agent_events(&view, "missing")[..] else { panic!("{view:?}") };
+    assert!(why.contains("no-such-agent"), "{why}");
+    let [AgentEvent::Failed(why)] = &agent_events(&view, "unknown")[..] else { panic!("{view:?}") };
+    assert!(why.contains("couldn’t find “konijn-no-such-agent-program”"), "{why}");
+}
+
+#[test]
+fn shutdown_stops_the_agents() {
+    let f = Fixture::start();
+    let marker = f.tmp.path().join("survived");
+    let body = format!("echo ready\nsleep 3\ntouch '{}'\n", marker.display());
+    start_agent(&f, "run", 1, script(&f, "long.sh", &body), &[]);
+    f.wait("ready", |v| agent_events(v, "run").contains(&AgentEvent::Line("ready".into())));
+    let started = Instant::now();
+    f.rt.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(!marker.exists(), "the agent didn't outlive the app");
+}
+
+/// The Konijn core with a fake Claude Code: a run started in a folder
+/// edits a note, and the core reads its stream into the run's pane.
+#[test]
+fn the_konijn_core_runs_a_fake_agent() {
+    use konijn_app::agents::RunState;
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("vault");
+    std::fs::create_dir_all(vault.join("job")).unwrap();
+    std::fs::write(vault.join("job/Spec.md"), "- [ ] ship it\n").unwrap();
+    let vault_s = vault.to_str().unwrap().to_string();
+    let agent = tmp.path().join("fake-claude");
+    let body = r#"#!/bin/sh
+# A stand-in for `claude -p <prompt> --output-format stream-json --verbose`.
+note="$2/Spec.md"
+echo '{"type":"system","subtype":"init","session_id":"fake-1","model":"fake"}'
+echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Asked: $1\"}]},\"parent_tool_use_id\":null}"
+echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Edit\",\"input\":{\"file_path\":\"$note\",\"old_string\":\"[ ]\",\"new_string\":\"[x]\"}}]},\"parent_tool_use_id\":null}"
+printf -- '- [x] ship it\n' > "$note"
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Shipped.","duration_ms":1500,"num_turns":2,"total_cost_usd":0.01,"session_id":"fake-1"}'
+"#;
+    std::fs::write(&agent, body).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let support = tmp.path().join("support");
+    std::fs::create_dir_all(&support).unwrap();
+    let settings = format!(
+        r#"{{"vault": "{vault_s}", "agent_command": ["{}", "{{prompt}}", "{{cwd}}"]}}"#,
+        agent.display()
+    );
+    std::fs::write(support.join("settings.json"), settings).unwrap();
+    let ui = Arc::new(Recorder::default());
+    let rt = Runtime::start(Config::at(&support), ui);
+    let deadline = Instant::now() + WAIT;
+    while rt.view().vault.is_none() {
+        assert!(Instant::now() < deadline, "the vault didn't open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    rt.dispatch(konijn_app::Event::Agent(konijn_app::AgentInput::Start {
+        folder: Some("job".into()),
+        skill: None,
+        prompt: Some("Ship it".into()),
+        note: Some("job/Spec.md".into()),
+    }));
+    let run = loop {
+        assert!(rt.settle(WAIT));
+        let view = rt.view();
+        if let Some(run) = view.runs.first().filter(|r| !matches!(r.state, RunState::Starting | RunState::Running)) {
+            break run.clone();
+        }
+        assert!(Instant::now() < deadline, "the run didn't end: {:?}", view.runs);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(run.state, RunState::Done { ok: true }, "{run:?}");
+    assert_eq!(run.session.as_deref(), Some("fake-1"));
+    assert_eq!(run.changed, ["job/Spec.md"]);
+    assert_eq!(run.steps[0].text, "Asked: Ship it");
+    assert_eq!(std::fs::read_to_string(vault.join("job/Spec.md")).unwrap(), "- [x] ship it\n");
+    let view = rt.view();
+    let pane = view.panes.iter().find(|p| p.run == Some(run.id)).unwrap();
+    let text = pane.text.as_ref().unwrap();
+    assert!(text.contains("- Edit `job/Spec.md`\n") && text.contains("- [[job/Spec]]\n") && text.contains("**Result**\nShipped.\n"), "{text}");
+    rt.shutdown();
 }

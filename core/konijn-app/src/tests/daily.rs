@@ -92,7 +92,19 @@ fn daily_notes_registers_its_commands() {
     };
     assert_eq!(
         menu("Go"),
-        ["go.back", "go.forward", "daily.today", "daily.previous", "daily.next", "daily.pick", "daily.resume-block", "daily.previous-block", "daily.next-block"]
+        [
+            "go.back",
+            "go.forward",
+            "daily.today",
+            "daily.previous",
+            "daily.next",
+            "daily.pick",
+            "daily.resume-block",
+            "daily.previous-block",
+            "daily.next-block",
+            "agent.ask"
+        ],
+        "Ask Agent… ends the Go menu"
     );
     assert_eq!(menu("File").last(), Some(&"daily.new-block"));
     assert_eq!(menu("Edit").last(), Some(&"daily.extract-block"));

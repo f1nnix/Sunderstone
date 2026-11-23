@@ -13,6 +13,14 @@
 //! changed (`Core::panes`: titles, icons, order, versions); each window
 //! lists the panes it shows (`WindowSnapshot.panes`, in order); a pane's
 //! document comes from `Core::pane_document` when its `version` moves.
+//!
+//! Agents: every agent run is a transient pane (`PaneItem.transient`, its
+//! `run` id; first in every window) whose document is the run as Markdown;
+//! `Core::agent_runs` has the runs themselves when `Snapshot.runs_version`
+//! moves. A window's agent context (the rules and skills of its note's
+//! folder chain) comes from `Core::agent_context` when its
+//! `WindowSnapshot.agent_version` moves. Ask Agent… is the switcher with
+//! `SwitcherSnapshot.prompt` set (its `kind` says `Commands`).
 
 use konijn_app as app;
 use konijn_app::view::ViewModel;
@@ -61,11 +69,19 @@ pub struct Snapshot {
     /// Moves when a pane came, went, or changed (its frontmatter, its
     /// collapsed state, its document's version).
     pub panes_version: u64,
-    /// The last agent run a `konijn://agent` link asked for. Agents don't
-    /// run in the app yet: say so once per `serial`.
+    /// Superseded: `konijn://agent` links start runs in the core now
+    /// (`Core::agent_runs`). Always `None`.
     pub agent_request: Option<AgentRequest>,
+    /// How many agent runs are kept (`Core::agent_runs`): running ones and
+    /// the last few that ended, until dismissed.
+    pub run_count: u32,
+    /// How many of them are running.
+    pub running_runs: u32,
+    /// Moves when a run came, went or changed (`Core::agent_runs`).
+    pub runs_version: u64,
 }
 
+/// Superseded (see `Snapshot.agent_request`).
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct AgentRequest {
     /// The link as clicked.
@@ -103,6 +119,107 @@ pub struct PaneItem {
     pub version: u64,
     /// The document is there (`false` while the notes it embeds are read).
     pub ready: bool,
+    /// An agent run's pane: no file (`path` is `konijn://agent/run/<id>`),
+    /// read-only, can't be pinned, moved or opened. `PaneInput::Close`
+    /// cancels the run while it runs (`running`) and dismisses the pane
+    /// once it ended; `PaneInput::Cancel` only cancels.
+    pub transient: bool,
+    /// Its run (`AgentRun.id`), for a transient pane.
+    pub run: Option<u64>,
+    /// Its run is under way: show a Cancel button.
+    pub running: bool,
+}
+
+/// An agent run (`Core::agent_runs`, newest first).
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct AgentRun {
+    pub id: u64,
+    /// Its transient pane in `Core::panes`.
+    pub pane: u64,
+    /// "Run: <skill>" or "Run: <the prompt's first words>".
+    pub title: String,
+    /// The vault folder it runs in (`""`: the vault).
+    pub folder: String,
+    /// That folder, absolute: the program's working directory.
+    pub cwd: String,
+    pub skill: Option<String>,
+    pub prompt: Option<String>,
+    /// The note that was active (vault-relative).
+    pub note: Option<String>,
+    /// When it started (Unix ms).
+    pub started_ms: Option<i64>,
+    pub state: AgentRunState,
+    /// Cancel was asked for: it is being stopped.
+    pub cancelling: bool,
+    /// The agent's session id (Claude Code's `session_id`: `claude
+    /// --resume <id>` continues it).
+    pub session: Option<String>,
+    /// What it did, in order.
+    pub steps: Vec<AgentStep>,
+    /// Files it changed: vault-relative (absolute outside the vault).
+    pub changed: Vec<String>,
+    /// Its final text.
+    pub result: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub duration_ms: Option<u64>,
+    /// The program's exit code (`None` while it runs, or if a signal ended it).
+    pub exit_code: Option<i32>,
+}
+
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum AgentRunState {
+    /// Asked for; the program isn't running yet.
+    Starting,
+    Running,
+    /// It ended; `ok` unless its result says it failed.
+    Done { ok: bool },
+    Failed { message: String },
+    Cancelled,
+}
+
+/// One thing a run did, in a line.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AgentStep {
+    /// The tool it called (`Edit`, `Bash`, `Read`…); `None` for what it said.
+    pub tool: Option<String>,
+    /// `Edit daily/…/x.md`, `Bash: git status`, or the first line of what
+    /// it said.
+    pub text: String,
+    /// The tool call failed (or was turned down).
+    pub failed: bool,
+}
+
+/// What an agent started in a window gets (`Core::agent_context`): the
+/// rules files of its note's folder and the folders above it, and the
+/// skills available there.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AgentContext {
+    /// The folder runs start in (the note's; `""`: the vault).
+    pub folder: String,
+    /// From the vault down to `folder`.
+    pub folders: Vec<AgentFolder>,
+    /// By name; a folder's skill hides one of the same name above it.
+    pub skills: Vec<AgentSkill>,
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AgentFolder {
+    /// Vault-relative (`""`: the vault).
+    pub path: String,
+    /// Its rules files (`AGENTS.md`, `CLAUDE.md`), vault-relative.
+    pub rules: Vec<String>,
+}
+
+/// A skill (`.claude/skills/<name>/SKILL.md`); run it with
+/// `AgentInput::Start { skill }` or the command `agent.skill:<name>`.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AgentSkill {
+    pub name: String,
+    pub description: String,
+    /// The folder that has it (`""`: the vault).
+    pub folder: String,
+    /// Its `SKILL.md`, vault-relative.
+    pub path: String,
 }
 
 /// A pane's document (`Core::pane_document`): its text after the
@@ -169,8 +286,10 @@ pub struct WindowSnapshot {
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
     /// The panes its inspector shows (ids of `Core::panes`), in order: the
-    /// vault's, and those of the folders its note is in.
+    /// agent runs', the vault's, and those of the folders its note is in.
     pub panes: Vec<u64>,
+    /// Moves when its agent context changed (`Core::agent_context`).
+    pub agent_version: u64,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -326,6 +445,11 @@ pub struct SwitcherSnapshot {
     pub row_count: u32,
     /// Moves when the rows changed (`Core::switcher_rows`).
     pub rows_version: u64,
+    /// Ask Agent… (`kind` says `Commands`): the query is free text for the
+    /// agent; its one row says what Return does (the query, and in
+    /// `detail` the folder the run starts in); Return starts the run, with
+    /// nothing typed it does nothing. Opened by the command `agent.ask`.
+    pub prompt: bool,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -417,6 +541,12 @@ pub struct SettingsSnapshot {
     pub daily_format: String,
     /// Daily notes: the note a new one copies (empty: none).
     pub daily_template: String,
+    /// The program agents run as and its arguments (`{prompt}`, `{system}`,
+    /// `{cwd}`, `{vault}`, `{note}`, `{skill}` filled in per run): the
+    /// user's, else Claude Code's.
+    pub agent_command: Vec<String>,
+    /// `agent_command` is the user's (`SettingsEdit::AgentCommand`).
+    pub agent_command_custom: bool,
 }
 
 // ----- building ------------------------------------------------------------------
@@ -433,6 +563,9 @@ pub(crate) struct Trackers {
     keys: Tracker<usize>,
     settings: Tracker<usize>,
     panes: Tracker<usize>,
+    runs: Tracker<usize>,
+    /// Per window: its agent context.
+    agent: std::collections::HashMap<u64, Tracker<usize>>,
 }
 
 pub(crate) fn u32_of(n: usize) -> u32 {
@@ -446,7 +579,10 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         vault: view.vault.as_ref().map(|v| VaultSnapshot { root: v.root.clone(), name: v.name.clone() }),
         // Without a vault the view makes a fresh empty index every time.
         index_version: t.index.version(if view.vault.is_none() { 0 } else { addr(&view.index) }),
-        windows: view.windows.iter().map(window).collect(),
+        windows: {
+            t.agent.retain(|id, _| view.windows.iter().any(|w| w.id.0 == *id));
+            view.windows.iter().map(|w| window(w, t.agent.entry(w.id.0).or_default().version(addr(&w.agent)))).collect()
+        },
         active_window: view.active_window.map(|w| w.0),
         sidebar: SidebarSnapshot {
             visible: s.visible,
@@ -465,6 +601,7 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
             empty: w.empty.map(str::to_string),
             row_count: u32_of(w.rows.len()),
             rows_version: t.switcher_rows.version(list_key(&w.rows)),
+            prompt: w.kind == app::SwitcherKind::Prompt,
         }),
         notice_count: u32_of(view.notices.len()),
         notices_version: t.notices.version(list_key(&view.notices)),
@@ -475,16 +612,16 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         quitting: view.quitting,
         pane_count: u32_of(view.panes.len()),
         panes_version: t.panes.version(list_key(&view.panes)),
-        agent_request: view.agent_request.as_ref().map(|a| AgentRequest {
-            url: a.url.clone(),
-            skill: a.skill.clone(),
-            prompt: a.prompt.clone(),
-            serial: a.serial,
-        }),
+        agent_request: None,
+        run_count: u32_of(view.runs.len()),
+        running_runs: u32_of(
+            view.runs.iter().filter(|r| matches!(r.state, app::agents::RunState::Starting | app::agents::RunState::Running)).count(),
+        ),
+        runs_version: t.runs.version(list_key(&view.runs)),
     }
 }
 
-fn window(w: &app::view::WindowView) -> WindowSnapshot {
+fn window(w: &app::view::WindowView, agent_version: u64) -> WindowSnapshot {
     WindowSnapshot {
         id: w.id.0,
         title: w.title.clone(),
@@ -496,6 +633,7 @@ fn window(w: &app::view::WindowView) -> WindowSnapshot {
         rename_requests: w.rename_requests,
         focus_requests: w.focus_requests,
         panes: w.panes.iter().map(|p| p.0).collect(),
+        agent_version,
     }
 }
 
@@ -543,6 +681,51 @@ pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
         read_only: p.read_only,
         version: p.version,
         ready: p.text.is_some(),
+        transient: p.run.is_some(),
+        run: p.run.map(|r| r.0),
+        running: p.running,
+    }
+}
+
+pub(crate) fn agent_run(r: &app::view::RunView) -> AgentRun {
+    use app::agents::RunState as S;
+    AgentRun {
+        id: r.id.0,
+        pane: r.pane.0,
+        title: r.title.clone(),
+        folder: r.folder.clone(),
+        cwd: r.cwd.clone(),
+        skill: r.skill.clone(),
+        prompt: r.prompt.clone(),
+        note: r.note.clone(),
+        started_ms: r.started_ms,
+        state: match &r.state {
+            S::Starting => AgentRunState::Starting,
+            S::Running => AgentRunState::Running,
+            S::Done { ok } => AgentRunState::Done { ok: *ok },
+            S::Failed { message } => AgentRunState::Failed { message: message.clone() },
+            S::Cancelled => AgentRunState::Cancelled,
+        },
+        cancelling: r.cancelling,
+        session: r.session.clone(),
+        steps: r.steps.iter().map(|s| AgentStep { tool: s.tool.clone(), text: s.text.clone(), failed: s.failed }).collect(),
+        changed: r.changed.clone(),
+        result: r.result.clone(),
+        cost_usd: r.cost_usd,
+        duration_ms: r.duration_ms,
+        exit_code: r.exit_code,
+    }
+}
+
+pub(crate) fn agent_context(c: &app::agents::AgentContext) -> AgentContext {
+    AgentContext {
+        folder: c.folder.clone(),
+        folders: c.folders.iter().map(|f| AgentFolder { path: f.path.clone(), rules: f.rules.clone() }).collect(),
+        skills: c
+            .skills
+            .iter()
+            .map(|s| AgentSkill { name: s.name.clone(), description: s.description.clone(), folder: s.folder.clone(), path: s.path.clone() })
+            .collect(),
     }
 }
 
@@ -660,5 +843,7 @@ pub(crate) fn settings(s: &app::settings::Settings) -> SettingsSnapshot {
         daily_folder: s.daily_folder.clone(),
         daily_format: s.daily_format.clone(),
         daily_template: s.daily_template.clone(),
+        agent_command: s.agent_command(),
+        agent_command_custom: s.agent_command.is_some(),
     }
 }

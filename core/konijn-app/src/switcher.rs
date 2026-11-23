@@ -9,17 +9,21 @@
 //! * Daily Note… (Days): the days with notes, newest first, today selected
 //!   (rows from [`crate::daily`]); typing filters them by title (+10) or
 //!   detail, best first.
+//! * Ask Agent… (Prompt): free text; one row says what Return does (the
+//!   query, in the folder the run starts in); Return starts a run with it
+//!   in the active note's folder. The palette lists the skills of that
+//!   folder too, as "Skill: <name>" ([`crate::agents`]).
 //! * Opening the kind that is open closes it; typing selects the first row.
 
 use std::sync::Arc;
 
-use crate::commands::{self, Focus, Owner, Source};
+use crate::commands::{self, CommandSpec, Focus, Owner, Source};
 use crate::ids::WindowId;
 use crate::index::fuzzy_score;
 use crate::keys;
 use crate::model::Model;
 use crate::windows::OpenHow;
-use crate::{Out, daily, files, windows};
+use crate::{Out, agents, daily, files, windows};
 
 /// How many notes Quick Open lists.
 pub const NOTE_LIMIT: usize = 12;
@@ -30,6 +34,8 @@ pub enum SwitcherKind {
     Commands,
     /// Daily Note…: a day to open (rows' ids are `YYYY-MM-DD`).
     Days,
+    /// Ask Agent…: what an agent should do (the query); Return starts it.
+    Prompt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +72,7 @@ impl SwitcherKind {
             SwitcherKind::Notes => "Search Notes",
             SwitcherKind::Commands => "Search Commands",
             SwitcherKind::Days => "Find a day…",
+            SwitcherKind::Prompt => "What should the agent do?",
         }
     }
 }
@@ -158,16 +165,82 @@ pub fn refresh(model: &mut Model) {
             (rows, empty)
         }
         SwitcherKind::Commands => {
-            let rows = commands::palette(model, s.origin, &s.query)
+            enum Item {
+                Command(&'static CommandSpec),
+                /// Ranked by its own name, shown as "Skill: <name>".
+                Skill { id: String, name: String, title: String, folder: String },
+            }
+            let skills = match model.vault.as_ref() {
+                Some(v) => agents::context(&v.index, &model.agents.skills, &agents::folder_of(model, s.window)).skills,
+                None => Vec::new(),
+            };
+            let items: Vec<Item> = commands::palette_commands(model, s.origin)
                 .into_iter()
-                .map(|c| SwitcherRow {
-                    id: c.id.to_string(),
-                    title: c.name.to_string(),
-                    subtitle: Some(c.category.to_string()),
-                    detail: model.keys.hotkeys(c.id).first().map(|k| keys::display(k)),
+                .map(Item::Command)
+                .chain(skills.into_iter().map(|k| Item::Skill {
+                    id: format!("{}{}", agents::SKILL_COMMAND, k.name),
+                    title: format!("Skill: {}", k.name),
+                    name: k.name,
+                    folder: k.folder,
+                }))
+                .collect();
+            let id = |i: &Item| match i {
+                Item::Command(c) => c.id.to_string(),
+                Item::Skill { id, .. } => id.clone(),
+            };
+            let ranked = commands::rank(
+                items,
+                &s.query,
+                &model.recent,
+                |i| match i {
+                    Item::Command(c) => c.id,
+                    Item::Skill { id, .. } => id,
+                },
+                |i| match i {
+                    Item::Command(c) => c.name,
+                    Item::Skill { name, .. } => name,
+                },
+                |i| match i {
+                    Item::Command(c) => c.title(),
+                    Item::Skill { title, .. } => format!("{}: {title}", commands::AGENTS),
+                },
+            );
+            let rows = ranked
+                .into_iter()
+                .map(|i| SwitcherRow {
+                    id: id(&i),
+                    title: match &i {
+                        Item::Command(c) => c.name.to_string(),
+                        Item::Skill { title, .. } => title.clone(),
+                    },
+                    subtitle: Some(match &i {
+                        Item::Command(c) => c.category.to_string(),
+                        Item::Skill { .. } => commands::AGENTS.to_string(),
+                    }),
+                    detail: match &i {
+                        Item::Command(c) => model.keys.hotkeys(c.id).first().map(|k| keys::display(k)),
+                        // A folder's skill says which folder.
+                        Item::Skill { folder, .. } => Some(folder.clone()).filter(|f| !f.is_empty()),
+                    },
                 })
                 .collect();
             (rows, None)
+        }
+        SwitcherKind::Prompt => {
+            let query = s.query.trim();
+            if query.is_empty() {
+                (Vec::new(), Some("Describe the task, then press Return"))
+            } else {
+                let folder = agents::folder_of(model, s.window);
+                let place = if folder.is_empty() { model.vault.as_ref().map(|v| v.name.clone()) } else { Some(folder) };
+                let row = SwitcherRow {
+                    id: "agent.ask".into(),
+                    title: query.lines().next().unwrap_or(query).to_string(),
+                    subtitle: Some("Ask Agent".into()),
+                    detail: place,
+                };
+                (vec![row], None)
+            }
         }
         SwitcherKind::Days if s.query.is_empty() => ((*s.items).clone(), None),
         SwitcherKind::Days => {
@@ -201,6 +274,22 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
     match (s.kind, row) {
         (SwitcherKind::Notes, Some(row)) => windows::open(model, window, &row.id, OpenHow::new_window(new_window), out),
         (SwitcherKind::Notes, None) if !s.query.trim().is_empty() => files::open_link(model, window, &s.query, new_window, out),
+        (SwitcherKind::Prompt, _) => {
+            let prompt = s.query.trim().to_string();
+            if prompt.is_empty() {
+                // Nothing to ask yet: it stays.
+                model.switcher = Some(s);
+                return;
+            }
+            model.focus = s.origin;
+            let note = windows::note_path(model, window);
+            let folder = agents::folder_of(model, Some(window));
+            agents::start(model, Some(folder), None, Some(prompt), note, out);
+        }
+        (SwitcherKind::Commands, Some(row)) if agents::skill_command(&row.id).is_some() => {
+            model.focus = s.origin;
+            commands::run(model, &row.id, Source::Palette, out);
+        }
         (SwitcherKind::Commands, Some(row)) => {
             // Focus goes back where it was; then the command runs there.
             model.focus = s.origin;

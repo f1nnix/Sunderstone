@@ -17,19 +17,26 @@
 //! * `konijn-store`: reads and writes the support folder's files in order.
 //! * `konijn-timer`: `TimeOp::Sleep`.
 //! * `konijn-watch`: gathers a vault watcher's events into batches.
+//! * `konijn-agent` (one per agent run) and `konijn-agent-out` (its
+//!   output's readers).
 //!
 //! How each operation is carried out:
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
 //!   same path run one after another in the order they were asked for.
-//! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, and
-//!   the `.konijn/panes` folders' files); batches resolve the stream until
-//!   `Stop` with its generation, a newer `Start`, or the core dropping the
-//!   stream.
+//! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, the
+//!   `.konijn/panes` folders' files and the agent skills); batches resolve
+//!   the stream until `Stop` with its generation, a newer `Start`, or the
+//!   core dropping the stream.
 //! * `StoreOp`: on the store thread, in order; a save that changes nothing
 //!   writes nothing.
 //! * `TimeOp::Now` at once (the user's time zone), `Sleep` on the timer.
 //! * `PlatformOp` and `Render`: the shell's [`Ui`], on the runtime thread.
+//! * `AgentOp::Start`: a child process on threads of its own ([`agent`]);
+//!   its events resolve the stream until it exited. `Cancel`: SIGTERM to
+//!   its process group, SIGKILL three seconds later. Runs don't count as
+//!   activity for `settle` (like idle watchers); their events do.
 
+pub mod agent;
 pub mod disk;
 mod exec;
 mod meta;
@@ -49,8 +56,8 @@ use std::time::{Duration, Instant};
 
 use crux_core::{App, Core, Request, RequestHandle, Resolvable, ResolveError};
 use konijn_app::{
-    Effect, Event, FsOp, FsOutput, Konijn, LocalTime, PlatformOp, StoreOp, StoreOutput, TimeOp, TimeOutput, WatchEvent,
-    WatchOp,
+    AgentEvent, AgentOp, Effect, Event, FsOp, FsOutput, Konijn, LocalTime, PlatformOp, StoreOp, StoreOutput, TimeOp,
+    TimeOutput, WatchEvent, WatchOp,
 };
 use parking_lot::Mutex;
 
@@ -203,6 +210,7 @@ impl<A: CoreApp> Runtime<A> {
             store_pending: 0,
             watch: None,
             watch_serial: 0,
+            agents: HashMap::new(),
             effects: VecDeque::new(),
             render: false,
             draining: None,
@@ -349,6 +357,12 @@ struct WatchEntry {
     _watching: watch::Watching,
 }
 
+/// An agent run under way.
+struct AgentEntry {
+    handle: RequestHandle<AgentEvent>,
+    proc: Arc<agent::Proc>,
+}
+
 /// Shutdown has begun: the last work is being finished.
 struct Drain {
     ack: mpsc::Sender<()>,
@@ -371,6 +385,8 @@ pub(crate) struct Rt<A: CoreApp> {
     store_pending: usize,
     watch: Option<WatchEntry>,
     watch_serial: u64,
+    /// Agent runs under way, by the core's run id.
+    agents: HashMap<u64, AgentEntry>,
     /// Effects still to be carried out, in the order the core issued them.
     effects: VecDeque<Effect>,
     /// The core asked for a render in this batch.
@@ -541,6 +557,7 @@ impl<A: CoreApp> Rt<A> {
             Effect::Store(request) => self.store(request),
             Effect::Time(request) => self.time(request),
             Effect::Platform(request) => self.platform(request),
+            Effect::Agent(request) => self.agent(request),
         }
     }
 
@@ -680,6 +697,64 @@ impl<A: CoreApp> Rt<A> {
         self.resolve(&mut handle, ());
     }
 
+    // ----- agents -----
+
+    fn agent(&mut self, request: Request<AgentOp>) {
+        let (op, mut handle) = request.split();
+        match op {
+            AgentOp::Start {
+                run,
+                cwd,
+                program,
+                args,
+                env,
+            } => {
+                if self.draining.is_some() {
+                    self.resolve(&mut handle, AgentEvent::Failed("the app is quitting".into()));
+                    return;
+                }
+                let proc = Arc::new(agent::Proc::default());
+                let spec = agent::Spec {
+                    cwd,
+                    program,
+                    args,
+                    env,
+                };
+                if !agent::start(run, spec, proc.clone(), self.inbox.clone()) {
+                    self.resolve(&mut handle, AgentEvent::Failed("couldn’t start a thread for it".into()));
+                    return;
+                }
+                if let Some(old) = self.agents.insert(run, AgentEntry { handle, proc }) {
+                    old.proc.terminate();
+                }
+            }
+            AgentOp::Cancel { run } => {
+                if let Some(entry) = self.agents.get(&run) {
+                    entry.proc.terminate();
+                    self.timer.after(agent::KILL_AFTER, false, move |rt| {
+                        if let Some(entry) = rt.agents.get(&run) {
+                            entry.proc.kill();
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    /// What run `run` did; its stream ends with `Exited` or `Failed`.
+    pub(crate) fn agent_event(&mut self, run: u64, event: AgentEvent) {
+        let last = matches!(event, AgentEvent::Exited { .. } | AgentEvent::Failed(_));
+        let Some(entry) = self.agents.get_mut(&run) else { return };
+        let open = resolve_into(&self.core, &mut self.effects, &mut entry.handle, event);
+        if (last || !open)
+            && let Some(entry) = self.agents.remove(&run)
+            && !last
+        {
+            // Nobody reads it any more.
+            entry.proc.terminate();
+        }
+    }
+
     // ----- shutdown -----
 
     fn begin_drain(&mut self, ack: mpsc::Sender<()>) {
@@ -692,11 +767,17 @@ impl<A: CoreApp> Rt<A> {
         });
         self.watch = None;
         self.timer.stop();
+        // Agents don't outlive the app.
+        for entry in self.agents.values() {
+            entry.proc.terminate();
+        }
     }
 
     fn finish(mut self, rx: &mpsc::Receiver<Msg<A>>) {
         self.store.flush();
         self.watch = None;
+        agent::kill_all(self.agents.values().map(|e| &e.proc));
+        self.agents.clear();
         self.timer.stop();
         self.pool.close();
         if self.ephemeral

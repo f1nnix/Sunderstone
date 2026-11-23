@@ -9,6 +9,12 @@
 //! Removed with their features: the planner's, Mark as Checklist. Daily
 //! notes' (`daily.*`) were the Daily Notes plugin's; they keep its names,
 //! keys and menu places (the end of the File, Edit, Format and Go menus).
+//!
+//! Agents: Ask Agent… (`agent.ask`, ⌘J, the end of the Go menu: one item
+//! isn't worth a menu of its own) opens the prompt; every skill the active
+//! note's folder has is a command of its own, `agent.skill:<name>`, listed
+//! in the palette as "Skill: <name>" ([`crate::agents`]). ⌘J was Jump to
+//! Selection's, which keeps its menu item without a default key.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +24,7 @@ use crate::keys::{self, CommandKeys, KeyTable};
 use crate::model::Model;
 use crate::paths;
 use crate::settings::{self, SettingsEdit};
-use crate::{Out, daily, files, notes, sidebar, switcher, windows};
+use crate::{Out, agents, daily, files, notes, sidebar, switcher, windows};
 
 /// Who carries a command out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,6 +102,8 @@ const fn in_editor(mut c: CommandSpec) -> CommandSpec {
 
 /// The category daily notes' commands are listed under.
 const DAILY: &str = "Daily Notes";
+/// Ask Agent… and the skills.
+pub const AGENTS: &str = "Agents";
 
 const fn quiet(mut c: CommandSpec) -> CommandSpec {
     c.palette = false;
@@ -141,7 +149,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.find-next", "Find Next", "Edit", &["cmd-g"], FIND, sub("Edit", "find", "Find")),
     shell("edit.find-previous", "Find Previous", "Edit", &["cmd-shift-g"], FIND, sub("Edit", "find", "Find")),
     shell("edit.use-selection-for-find", "Use Selection for Find", "Edit", &["cmd-e"], ED, sub("Edit", "find", "Find")),
-    shell("edit.jump-to-selection", "Jump to Selection", "Edit", &["cmd-j"], ED, sub("Edit", "find", "Find")),
+    shell("edit.jump-to-selection", "Jump to Selection", "Edit", &[], ED, sub("Edit", "find", "Find")),
     shell("edit.upper-case", "Make Upper Case", "Edit", &[], ED, sub("Edit", "find", "Transformations")),
     shell("edit.lower-case", "Make Lower Case", "Edit", &[], ED, sub("Edit", "find", "Transformations")),
     shell("edit.capitalize", "Capitalize", "Edit", &[], ED, sub("Edit", "find", "Transformations")),
@@ -192,6 +200,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("daily.resume-block", "Resume Last Block", DAILY, &["cmd-shift-j"], m("Go", "blocks")),
     core("daily.previous-block", "Previous Block", DAILY, &[], m("Go", "blocks")),
     core("daily.next-block", "Next Block", DAILY, &[], m("Go", "blocks")),
+    core("agent.ask", "Ask Agent…", AGENTS, &["cmd-j"], m("Go", "agents")),
     shell("window.minimize", "Minimize", "Window", &["cmd-m"], None, m("Window", "window")),
     shell("window.zoom", "Zoom", "Window", &[], None, m("Window", "window")),
     core("window.previous-tab", "Show Previous Tab", "Window", &["cmd-shift-[", "ctrl-shift-tab"], m("Window", "tabs")),
@@ -356,6 +365,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
+        "agent.ask" => vault,
         "daily.previous-block" | "daily.next-block" => note,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
@@ -396,6 +406,14 @@ pub enum Source {
 /// Runs a core command by id; records it among the recent ones. Returns
 /// false for unknown, disabled and the shell's commands.
 pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
+    if let Some(skill) = agents::skill_command(id) {
+        if model.vault.is_none() {
+            return false;
+        }
+        note_recent(model, id);
+        agents::start(model, None, Some(skill.to_string()), None, None, out);
+        return true;
+    }
     let Some(c) = spec(id) else { return false };
     let _ = source;
     note_recent(model, id);
@@ -474,6 +492,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             windows::select_number(model, n, out);
         }
         id if id.starts_with("daily.") => daily::command(model, id),
+        "agent.ask" => switcher::toggle(model, switcher::SwitcherKind::Prompt),
         _ => return false,
     }
     true
@@ -513,9 +532,12 @@ pub fn rank<T>(
 /// What the palette offers, judged from where the keyboard was when it
 /// opened; it doesn't offer itself.
 pub fn palette(model: &Model, origin: Focus, query: &str) -> Vec<&'static CommandSpec> {
-    let items: Vec<&'static CommandSpec> =
-        COMMANDS.iter().filter(|c| c.palette && c.id != "file.command-palette" && enabled(model, c, origin)).collect();
-    rank(items, query, &model.recent, |c| c.id, |c| c.name, |c| c.title())
+    rank(palette_commands(model, origin), query, &model.recent, |c| c.id, |c| c.name, |c| c.title())
+}
+
+/// The commands the palette offers, in registry order.
+pub fn palette_commands(model: &Model, origin: Focus) -> Vec<&'static CommandSpec> {
+    COMMANDS.iter().filter(|c| c.palette && c.id != "file.command-palette" && enabled(model, c, origin)).collect()
 }
 
 #[cfg(test)]

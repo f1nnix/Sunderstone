@@ -160,7 +160,9 @@ pub(crate) fn classify(event: &notify::Event) -> Kind {
 /// Inside a hidden folder or a hidden file (`.git`, `.obsidian`, `.trash`,
 /// the runtime's own temporary files, `node_modules`): not shown, and noisy.
 /// Except panes: a `.konijn` folder of a visible folder, its `panes`
-/// folder and the visible files in that (agents write panes there).
+/// folder and the visible files in that (agents write panes there); and
+/// skills: a `.claude` folder of a visible folder, its `skills` folder, the
+/// visible folders in that and their `SKILL.md`.
 pub(crate) fn is_hidden_rel(rel: &Path) -> bool {
     let names: Vec<Option<&str>> = rel
         .components()
@@ -178,7 +180,15 @@ pub(crate) fn is_hidden_rel(rel: &Path) -> bool {
             3 => rest[1] == Some("panes") && rest[2].is_some_and(|n| !is_hidden(n)),
             _ => false,
         };
-    !pane
+    let skill = rest.first() == Some(&Some(".claude"))
+        && match rest.len() {
+            1 => true,
+            2 => rest[1] == Some("skills"),
+            3 => rest[1] == Some("skills") && rest[2].is_some_and(|n| !is_hidden(n)),
+            4 => rest[1] == Some("skills") && rest[2].is_some_and(|n| !is_hidden(n)) && rest[3] == Some("SKILL.md"),
+            _ => false,
+        };
+    !(pane || skill)
 }
 
 #[derive(Default)]
@@ -322,6 +332,30 @@ mod tests {
             Some(WatchEvent::Changed {
                 structure: true,
                 paths: vec!["/var/v/.konijn/panes/Today.md".into(), "/var/v/job/.konijn".into(), "/var/v/job/.konijn/panes/run.md".into()]
+            })
+        );
+    }
+
+    #[test]
+    fn skills_are_reported_and_the_rest_of_claude_isnt() {
+        let mut batch = Batch::default();
+        let create = EventKind::Create(CreateKind::File);
+        assert!(batch.add(&paths(), event(create, "/var/v/.claude/skills/day/SKILL.md")));
+        assert!(batch.add(&paths(), event(create, "/var/v/job/.claude/skills/review")));
+        assert!(batch.add(&paths(), event(create, "/var/v/job/.claude")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.claude/settings.local.json")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.claude/skills/day/notes.md")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.claude/skills/.tmp/SKILL.md")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.git/.claude/skills/x/SKILL.md")));
+        assert_eq!(
+            batch.finish(),
+            Some(WatchEvent::Changed {
+                structure: true,
+                paths: vec![
+                    "/var/v/.claude/skills/day/SKILL.md".into(),
+                    "/var/v/job/.claude".into(),
+                    "/var/v/job/.claude/skills/review".into()
+                ]
             })
         );
     }

@@ -432,12 +432,14 @@ fn action_links_open_notes_and_ask_for_agents() {
     shell.send(Event::OpenUrl(format!("konijn://open?path={ROOT}/{RUN_PANE}")));
     assert_eq!(shell.note_path().as_deref(), Some(RUN_PANE));
 
-    assert_eq!(shell.view().agent_request, None);
+    // An agent link starts a run (see `tests/agents.rs`); every click is a new one.
+    assert!(shell.view().runs.is_empty());
     shell.send(Event::OpenUrl("konijn://agent?skill=day-picture&prompt=again".into()));
-    let ask = shell.view().agent_request.unwrap();
-    assert_eq!((ask.skill.as_deref(), ask.prompt.as_deref()), (Some("day-picture"), Some("again")));
     shell.send(Event::OpenUrl("konijn://agent?skill=day-picture&prompt=again".into()));
-    assert!(shell.view().agent_request.unwrap().serial > ask.serial, "every request is a new one");
+    let runs = shell.view().runs.clone();
+    assert_eq!(runs.len(), 2);
+    assert_eq!((runs[0].skill.as_deref(), runs[0].prompt.as_deref()), (Some("day-picture"), Some("again")));
+    assert_eq!(shell.agent_runs.len(), 2);
 }
 
 #[test]

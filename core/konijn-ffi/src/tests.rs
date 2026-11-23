@@ -544,11 +544,93 @@ fn panes_come_by_version_and_edit_the_notes_they_show() {
     let s4 = f.wait("the folder's pane", |s| window_of(s).panes.len() == 2);
     // `run` has an order now, `Today` none: `run` first.
     assert_eq!(window_of(&s4).panes, [panes[1].id, today.id]);
+    assert_eq!(s4.agent_request, None, "superseded by runs");
+}
 
-    // An agent asked for by a link: the shell says it's not here yet.
-    assert_eq!(s4.agent_request, None);
-    f.send(Input::OpenUrl { url: "konijn://agent?skill=day-picture".into() });
-    let s5 = f.wait("the agent request", |s| s.agent_request.is_some());
-    let ask = s5.agent_request.unwrap();
-    assert_eq!((ask.skill.as_deref(), ask.prompt.as_deref(), ask.url.as_str()), (Some("day-picture"), None, "konijn://agent?skill=day-picture"));
+/// A fake agent (never the real `claude`): `agent_command` names a script
+/// in the test's folder that writes Claude Code's stream-json.
+fn fake_agent(f: &Fixture, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f._tmp.path().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = path.to_str().unwrap().to_string();
+    f.send(Input::Settings { edit: SettingsEdit::AgentCommand { command: Some(vec![program.clone(), "{prompt}".into(), "{cwd}".into()]) } });
+    f.wait("the agent command", |_| f.core.settings().agent_command.first() == Some(&program));
+    program
+}
+
+#[test]
+fn agent_runs_come_as_transient_panes() {
+    let f = Fixture::start(Some("Projects/Old.md"));
+    // Skills and rules of the note's folder chain.
+    std::fs::create_dir_all(f.vault.join("Projects/.claude/skills/tidy")).unwrap();
+    std::fs::write(f.vault.join("Projects/.claude/skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Tidies the project.\n---\n").unwrap();
+    std::fs::write(f.vault.join("AGENTS.md"), "Rules.\n").unwrap();
+    let before = f.core.snapshot();
+    f.send(Input::Activated);
+    let s = f.wait("the skill", |s| window_of(s).agent_version != window_of(&before).agent_version
+        && f.core.agent_context(window_of(s).id).is_some_and(|c| !c.skills.is_empty() && !c.folders[0].rules.is_empty()));
+    let context = f.core.agent_context(window_of(&s).id).unwrap();
+    assert_eq!(context.folder, "Projects");
+    assert_eq!(context.folders.iter().map(|x| (x.path.as_str(), x.rules.clone())).collect::<Vec<_>>(), [("", vec!["AGENTS.md".to_string()]), ("Projects", vec![])]);
+    assert_eq!((context.skills[0].name.as_str(), context.skills[0].description.as_str()), ("tidy", "Tidies the project."));
+    assert_eq!(f.core.agent_context(999_999), None);
+
+    // Ask Agent… is the switcher, marked as the prompt.
+    f.send(Input::Command { id: "agent.ask".into() });
+    let s = f.wait("the prompt", |s| s.switcher.as_ref().is_some_and(|w| w.prompt));
+    assert_eq!(s.switcher.as_ref().map(|w| (w.kind, w.placeholder.as_str())), Some((SwitcherKind::Commands, "What should the agent do?")));
+    f.send(Input::Switcher { input: SwitcherInput::Close });
+
+    // A run that finishes.
+    let note = f.vault.join("Projects/Old.md");
+    let body = format!(
+        r#"echo '{{"type":"system","subtype":"init","session_id":"fake-ffi"}}'
+echo '{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"Edit","input":{{"file_path":"{note}"}}}}]}}}}'
+printf 'one\ntwo\nthree\nfour\n' > '{note}'
+echo '{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1"}}]}}}}'
+echo '{{"type":"result","subtype":"success","is_error":false,"result":"Added four.","duration_ms":10,"total_cost_usd":0.001}}'
+"#,
+        note = note.display()
+    );
+    fake_agent(&f, "fake-claude", &body);
+    let s0 = f.core.snapshot();
+    f.send(Input::OpenUrl { url: "konijn://agent?prompt=Add%20four".into() });
+    let s1 = f.wait("the run's end", |s| {
+        s.run_count == 1 && s.running_runs == 0 && f.core.agent_runs().first().is_some_and(|r| r.exit_code.is_some())
+    });
+    assert!(s1.runs_version != s0.runs_version && s1.panes_version != s0.panes_version);
+    let run = f.core.agent_runs().remove(0);
+    assert_eq!(run.state, crate::snapshot::AgentRunState::Done { ok: true });
+    assert_eq!((run.title.as_str(), run.folder.as_str(), run.session.as_deref()), ("Run: Add four", "Projects", Some("fake-ffi")));
+    assert_eq!(run.changed, ["Projects/Old.md"]);
+    assert_eq!((run.steps[0].tool.as_deref(), run.steps[0].text.as_str()), (Some("Edit"), "Edit Projects/Old.md"));
+    assert_eq!(run.result.as_deref(), Some("Added four."));
+    let pane = f.core.panes().remove(0);
+    assert_eq!((pane.id, pane.transient, pane.run, pane.running, pane.read_only), (run.pane, true, Some(run.id), false, true));
+    assert_eq!(pane.icon.as_deref(), Some("sparkles"));
+    assert_eq!(window_of(&s1).panes.first(), Some(&pane.id), "first in the window");
+    let doc = f.core.pane_document(pane.id).unwrap();
+    assert!(doc.text.starts_with("> Add four\n\nin `Projects` · Done\n") && doc.text.contains("- [[Projects/Old]]"), "{}", doc.text);
+    // The open note took the agent's change.
+    f.wait("the note", |s| note_of(s).is_some_and(|n| f.core.note_text(n.id).as_deref() == Some("one\ntwo\nthree\nfour\n")));
+    // Close on a finished run dismisses it.
+    f.send(Input::Pane { pane: pane.id, input: PaneInput::Close });
+    f.wait("dismissed", |s| s.run_count == 0 && !window_of(s).panes.contains(&pane.id));
+
+    // A run that is cancelled: Close while it runs.
+    fake_agent(&f, "slow-claude", "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"slow\"}'\nsleep 30\n");
+    f.send(Input::Agent { input: crate::input::AgentInput::Start { folder: None, skill: Some("tidy".into()), prompt: None, note: None } });
+    f.wait("running", |s| s.running_runs == 1 && f.core.agent_runs().first().is_some_and(|r| r.session.is_some()));
+    let run = f.core.agent_runs().remove(0);
+    assert_eq!((run.skill.as_deref(), run.title.as_str()), (Some("tidy"), "Run: tidy"));
+    assert!(f.core.panes()[0].running);
+    let asked = Instant::now();
+    f.send(Input::Pane { pane: run.pane, input: PaneInput::Close });
+    f.wait("cancelled", |s| s.running_runs == 0);
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert_eq!(f.core.agent_runs()[0].state, crate::snapshot::AgentRunState::Cancelled);
+    f.send(Input::Agent { input: crate::input::AgentInput::Dismiss { run: run.id } });
+    f.wait("dismissed", |s| s.run_count == 0);
 }
