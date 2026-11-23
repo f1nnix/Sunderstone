@@ -16,8 +16,6 @@ use crate::input::Focus;
 pub enum BindingLayer {
     /// Konijn's defaults.
     Builtin,
-    /// A plugin's defaults.
-    Plugin,
     /// keymap.json.
     User,
 }
@@ -46,7 +44,6 @@ pub(crate) fn table(t: &KeyTable) -> Vec<KeyBindingItem> {
             display: core::display(&b.keys),
             layer: match b.layer {
                 core::KeyLayer::Builtin => BindingLayer::Builtin,
-                core::KeyLayer::Plugin => BindingLayer::Plugin,
                 core::KeyLayer::User => BindingLayer::User,
             },
             conflict: b.conflict.clone(),

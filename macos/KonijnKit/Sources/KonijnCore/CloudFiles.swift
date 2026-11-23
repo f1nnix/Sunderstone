@@ -2,10 +2,10 @@
 // iOS a folder there holds them as placeholders (".Name.md.icloud") or as
 // files with no data yet, until something asks for them; a vault opened on a
 // new device can be nearly all placeholders. The app asks for every note,
-// and for everything in its own folder (.konijn: plugins and their
-// settings), when the vault opens and while they arrive, so the list, the
-// links and the plugins have them all. Other files (pictures, PDFs) come when
-// opened.
+// and for everything in its own folder (.konijn: the agents' panes, the old
+// Daily Notes plugin's settings), when the vault opens and while they
+// arrive, so the list, the links and the panes have them all. Other files
+// (pictures, PDFs) come when opened.
 
 public import Foundation
 

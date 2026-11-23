@@ -241,10 +241,10 @@ expect:Some |text
 run:view.reading
 mode:editing
 
-name:checkboxes and properties still edit in reading view (via menu: mark as checklist)
+name:the note still takes edits from outside the text in reading view (a property set)
 text:a|
 run:view.reading
-run:file.mark-checklist
+property:checklist=true
 expect:---\nchecklist: true\n---\na|
 run:view.reading
 

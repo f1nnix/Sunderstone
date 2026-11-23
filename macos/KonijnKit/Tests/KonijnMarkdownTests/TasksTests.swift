@@ -121,21 +121,6 @@ private func d(_ s: String) -> LocalDate { LocalDate(s)! }
     #expect(t.text == "- [ ] Line one line two")
 }
 
-@Test func titlesFromRemindersKeepMarkdownAndTags() {
-    var t = Tasks.TaskLine("- [ ] Call [[Bob Smith|Bob]] #family ⏳ 2026-11-14 ^id")!
-    t.setTitle("Call Bob #family tomorrow")
-    #expect(t.text == "- [ ] Call [[Bob Smith|Bob]] #family tomorrow ⏳ 2026-11-14 ^id")
-    t.setTitle("Today: Call Bob #family tomorrow")
-    #expect(t.description == "Today: Call [[Bob Smith|Bob]] #family tomorrow")
-    // Reminders dropped the tag (it turns typed hashtags into tags): kept.
-    t.setTitle("Ring Bob")
-    #expect(t.description == "Ring Bob #family")
-    // Unchanged plain title: the Markdown stays as it is.
-    t = Tasks.TaskLine("- [ ] **Pay** rent")!
-    t.setTitle("Pay rent")
-    #expect(t.text == "- [ ] **Pay** rent")
-}
-
 @Test func doneAndUndone() {
     var t = Tasks.TaskLine("- [ ] A ⏳ 2026-11-14 ^id")!
     t.setDone(true, on: d("2026-11-13"))
@@ -238,11 +223,11 @@ private func d(_ s: String) -> LocalDate { LocalDate(s)! }
     #expect(c.next == "- [ ] Daily 🔁 every day 🏁 delete 📅 2026-11-14")
 }
 
-@Test func titleOnABareBox() {
+@Test func textOnABareBox() {
     // Rust panics here (the edited line would read `- [x]New`); Swift adds
     // the missing space.
     var t = Tasks.TaskLine("- [x]")!
-    t.setTitle("New title")
+    t.setDescription("New title")
     #expect(t.text == "- [x] New title")
     t = Tasks.TaskLine("1. [ ]")!
     t.setDescription("Text")

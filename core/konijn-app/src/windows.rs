@@ -7,7 +7,9 @@
 //! * Opening a note puts it in the active window; "in a new window" (⌘ on
 //!   the Mac) and New Tab make a window right after the active one.
 //! * Closing a window brings the one to its right forward (the left one at
-//!   the end); closing the last one quits.
+//!   the end); closing the last one quits. Close Window closes the active
+//!   window's native window, every tab of it (just the active window while
+//!   the shell hasn't reported its groups).
 //! * Windows follow renames and moves of their notes; trashing a note closes
 //!   its windows (one stays).
 //! * The windows' notes are kept per vault in state.json (`open_tabs`).
@@ -316,25 +318,59 @@ pub fn new_tab(model: &mut Model, out: &mut Out) {
     activate(model, id, out);
 }
 
-/// Close a window (the last one quits).
+/// Close a window, a tab (the last one quits).
 pub fn close(model: &mut Model, id: WindowId, out: &mut Out) {
-    let Some(i) = index_of(model, id) else { return };
-    let w = model.windows.remove(i);
-    if let Some(note) = w.note {
-        notes::kick(model, note, out);
+    close_all(model, &[id], out);
+}
+
+/// File ▸ Close Window: the active window's native window, all of its
+/// tabs; while the shell hasn't said how its windows are grouped
+/// ([`Model::windows_grouped`]), just the active window. Closing the last
+/// ones quits.
+pub fn close_window(model: &mut Model, out: &mut Out) {
+    let Some(active) = active_window(model) else { return model::quit(model, out) };
+    let (id, group) = (active.id, active.group);
+    let ids: Vec<WindowId> =
+        if model.windows_grouped { model.windows.iter().filter(|w| w.group == group).map(|w| w.id).collect() } else { vec![id] };
+    close_all(model, &ids, out);
+}
+
+/// Close windows `ids` (the last ones quit): their notes finish saving in
+/// the background; if the active one closes, the tab to its right in its
+/// group comes forward, else the one to its left, else (its whole group
+/// closed) the window after it.
+fn close_all(model: &mut Model, ids: &[WindowId], out: &mut Out) {
+    let active = model.active.and_then(|a| index_of(model, a).map(|i| (i, model.windows[i].group)));
+    let closing_active = model.active.is_some_and(|a| ids.contains(&a));
+    // Where the active window was, among the windows that stay.
+    let at = active.map_or(0, |(i, _)| model.windows[..i].iter().filter(|w| !ids.contains(&w.id)).count());
+    let mut closed = Vec::new();
+    let mut i = 0;
+    while i < model.windows.len() {
+        if ids.contains(&model.windows[i].id) {
+            closed.push(model.windows.remove(i));
+        } else {
+            i += 1;
+        }
     }
-    if model.switcher.as_ref().is_some_and(|s| s.window == Some(id)) {
-        model.switcher = None;
+    if closed.is_empty() {
+        return;
+    }
+    for w in &closed {
+        if let Some(note) = w.note {
+            notes::kick(model, note, out);
+        }
+        if model.switcher.as_ref().is_some_and(|s| s.window == Some(w.id)) {
+            model.switcher = None;
+        }
     }
     if model.windows.is_empty() {
         model.active = None;
         return model::quit(model, out);
     }
-    if model.active == Some(id) {
-        // The tab to its right in its window, else the one to its left,
-        // else (its window closed) the window after it.
-        let same = |j: &usize| model.windows.get(*j).is_some_and(|x| x.group == w.group);
-        let j = Some(i).filter(same).or(i.checked_sub(1).filter(same)).unwrap_or(i.min(model.windows.len() - 1));
+    if closing_active && let Some((_, group)) = active {
+        let same = |j: &usize| model.windows.get(*j).is_some_and(|x| x.group == group);
+        let j = Some(at).filter(same).or(at.checked_sub(1).filter(same)).unwrap_or(at.min(model.windows.len() - 1));
         let next = model.windows[j].id;
         model.active = None;
         activate(model, next, out);
@@ -358,6 +394,7 @@ pub fn arranged(model: &mut Model, groups: Vec<Vec<WindowId>>, out: &mut Out) {
     if order.is_empty() {
         return;
     }
+    model.windows_grouped = true;
     let old: Vec<WindowId> = model.windows.iter().map(|w| w.id).collect();
     for (i, id) in old.iter().enumerate() {
         if order.iter().any(|(o, _)| o == id) {

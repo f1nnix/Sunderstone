@@ -395,5 +395,14 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// The `konijn` helper of the running app (`Konijn.app/Contents/Helpers/konijn`):
+/// the MCP server agent runs get when `StartOptions.helper` names none,
+/// and what Claude Code outside Konijn is set up with. `None` when this
+/// copy of the app has none (a test binary, a build without helpers).
+#[uniffi::export]
+pub fn bundled_helper() -> Option<String> {
+    konijn_runtime::bridge::bundled_helper().map(|p| p.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests;

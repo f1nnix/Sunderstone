@@ -1,7 +1,7 @@
 // Wiki-link completion's text side (docs/spec-editor.md §6.3), for both
 // platforms: the query typed after `[[`, and the edit that accepts a name.
 
-public import Foundation
+import Foundation
 
 extension TextModel {
     /// `[[` before the caret on its line, and the query after it (no `]]`,

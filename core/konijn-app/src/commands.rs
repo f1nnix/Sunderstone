@@ -6,9 +6,9 @@
 //! shell's (text editing, clipboard, AppKit's window and app actions): the
 //! core lists them for menus, the palette and the key table, and when the
 //! palette picks one it asks the shell to run it (`ViewModel::run_request`).
-//! Removed with their features: the planner's, Mark as Checklist. Daily
-//! notes' (`daily.*`) were the Daily Notes plugin's; they keep its names,
-//! keys and menu places (the end of the File, Edit, Format and Go menus).
+//! Daily notes' (`daily.*`) were the Daily Notes plugin's; they keep its
+//! names, keys and menu places (the end of the File, Edit, Format and Go
+//! menus).
 //!
 //! Agents: Ask Agent… (`agent.ask`, ⌘J, the end of the Go menu: one item
 //! isn't worth a menu of its own) opens the prompt; every skill the active
@@ -307,7 +307,6 @@ pub fn rebuild_keys(model: &mut Model) {
                     id: c.id.to_string(),
                     defaults: c.defaults.iter().map(|k| k.to_string()).collect(),
                     context: c.context.map(str::to_string),
-                    is_plugin: false,
                 },
                 c.menu.is_some(),
             )
@@ -438,7 +437,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             Some(w) => windows::close(model, w, out),
             None => crate::model::quit(model, out),
         },
-        "file.close-window" => crate::model::quit(model, out),
+        "file.close-window" => windows::close_window(model, out),
         "file.save" => {
             if let Some(note) = windows::active_note(model) {
                 if let Some(n) = notes::find_mut(model, note)
@@ -560,7 +559,6 @@ mod tests {
             }
         }
         assert_eq!(spec("format.toggle-task").unwrap().defaults, ["cmd-l", "cmd-enter"]);
-        assert!(spec("view.planner").is_none(), "the planner is gone");
     }
 
     #[test]

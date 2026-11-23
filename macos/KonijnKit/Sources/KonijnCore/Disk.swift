@@ -1,4 +1,6 @@
-// Reading and writing note files.
+// Reading and writing note files the way the core's runtime does
+// (`konijn-runtime` `disk.rs`), for what the Swift side does with files
+// itself: FolderCheck tries a folder with them before it becomes a vault.
 //
 // * Reads retry while another program is still writing the file, so a
 //   half-written note is never loaded.
@@ -13,9 +15,8 @@
 //   on iOS vaults live in iCloud Drive or File Provider folders (OpenCloud
 //   and the like), where coordination downloads a file that is only a
 //   placeholder before it is read and tells the provider about a write.
-//   It is off for now everywhere: on the iOS simulator many concurrent
-//   coordinated writes (the sync tests) sometimes stall for seconds. The
-//   iOS app turns it on once that is understood and checked on a device.
+//   Off by default: the notes themselves go through the core, which the iOS
+//   app coordinates (`CoordinatedFiles`).
 
 public import Foundation
 import Darwin
@@ -259,34 +260,5 @@ public enum Disk {
         try handle.synchronize()
         try handle.close()
         _ = try fm.replaceItemAt(url, withItemAt: tmp)
-    }
-
-    /// Move a file or folder to the Trash.
-    public static func moveToTrash(_ url: URL) throws {
-        try coordinate(url, writing: .forDeleting, coordinated: coordinated, presenter: presenter) {
-            try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-        }
-    }
-
-    /// `Note (conflict 2026-11-12 15.30.12).md` next to `url`, not yet taken.
-    public static func conflictCopy(of url: URL) -> URL {
-        let dir = url.deletingLastPathComponent()
-        let stem = url.deletingPathExtension().lastPathComponent
-        let ext = url.pathExtension.isEmpty ? "md" : url.pathExtension
-        let stamp = localTimestamp()
-        var candidate = dir.appending(path: "\(stem) (conflict \(stamp)).\(ext)")
-        var n = 2
-        while FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
-            candidate = dir.appending(path: "\(stem) (conflict \(stamp) \(n)).\(ext)")
-            n += 1
-        }
-        return candidate
-    }
-
-    /// Local date and time as `2026-11-12 15.30.12` (safe in file names).
-    public static func localTimestamp(_ date: Date = Date()) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        func two(_ v: Int?) -> String { String(format: "%02d", v ?? 0) }
-        return "\(String(format: "%04d", c.year ?? 0))-\(two(c.month))-\(two(c.day)) \(two(c.hour)).\(two(c.minute)).\(two(c.second))"
     }
 }

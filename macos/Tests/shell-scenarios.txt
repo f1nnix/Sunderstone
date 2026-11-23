@@ -6,6 +6,7 @@
 # bannerexpect: SYMBOL|MESSAGE (its start)|BUTTONS, or "-" for none
 # windowsexpect: CORE WINDOWS|NATIVE TAB GROUPS|KEY WINDOW'S TITLE|ITS TABS (titles, in order)
 # barexpect: tabs|THE CORE'S WINDOWS (titles, in its order)|ACTIVE (from 1)
+# settings…, clipboardexpect, agentcommandexpect: Settings (ScriptRunner.settingsCommand)
 
 wait:600
 
@@ -199,6 +200,36 @@ name:Open in New Tab from the sidebar's menu
 sbmenu:Latin|Open in New Tab
 note:Latin.md
 windowsexpect:3|1|Latin
+
+name:Settings ▸ Agents shows the agent command, and edits it
+settings:Agents
+settingspage:Agents
+settingsfield:Command|claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__approve
+settingsbutton:Reset to Default|disabled
+settingstext:/Contents/Helpers/konijn
+settingstype:Command|my-agent --task {prompt} "in {cwd}"
+agentcommandexpect:my-agent --task {prompt} in {cwd}|custom
+settingsfield:Command|my-agent --task {prompt} "in {cwd}"
+settingsbutton:Reset to Default|enabled
+settingsclick:Reset to Default
+agentcommandexpect:claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__approve|default
+settingsbutton:Reset to Default|disabled
+
+name:Settings ▸ Agents copies the setup of Konijn's tools for Claude Code
+settingsclick:Copy Setup for Claude Code
+clipboardexpect:claude mcp add --scope user --transport stdio konijn -- "{app}/Contents/Helpers/konijn" mcp
+winaction:performClose:
+
+name:Close Window (⇧⌘W) closes the active window with all its tabs, and the app goes on
+opentab:Projects/Gamma.md
+winaction:moveTabToNewWindow:
+windowsexpect:4|2|Gamma|Gamma
+opentab:Locked/Delta.md
+windowsexpect:5|2|Delta|Gamma,Delta
+keys:cmd-shift-w
+windowsexpect:3|1|Latin|Alpha,Beta,Latin
+barexpect:tabs|Alpha,Beta,Latin|3
+note:Latin.md
 
 summary
 quit

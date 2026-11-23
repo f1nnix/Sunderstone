@@ -211,14 +211,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
 
     // MARK: - Drawing
 
-    /// The Dataview table row under the pointer (text container coordinates).
-    public var hoveredRow: NSRect? = nil
-
     public override func drawBackground(forGlyphRange gr: NSRange, at origin: NSPoint) {
-        if let r = hoveredRow {
-            EditorColors.tableHeaderBackground.setFill()
-            NSBezierPath(roundedRect: r.offsetBy(dx: origin.x, dy: origin.y), xRadius: 6, yRadius: 6).fill()
-        }
         drawBlocks(gr, origin)
         drawClippingTables(gr, origin) { drawPills($0, origin) }
         drawLineDecorations(gr, origin)

@@ -74,5 +74,7 @@ let package = Package(
         .testTarget(name: "KonijnCoreTests", dependencies: ["KonijnCore"]),
         .testTarget(name: "KonijnEditorTests", dependencies: ["KonijnEditor"]),
         .testTarget(name: "KonijnDesignTests", dependencies: ["KonijnDesign"]),
+        // The Mac shell's own logic that needs no window (macOS).
+        .testTarget(name: "KonijnUITests", dependencies: ["KonijnUI"]),
     ]
 )

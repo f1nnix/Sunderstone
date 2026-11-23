@@ -1,7 +1,7 @@
-//! Date patterns in the moment.js style the Daily Notes plugin used
+//! Date patterns in the moment.js style daily notes are named with
 //! (`YYYY-MM-DD/YYYY-MM-DD`, `dddd, D MMMM YYYY`, `[week] WW`): a day (or a
-//! moment) formatted, and a day parsed back. A port of the plugin host's
-//! `app.date.format` / `app.date.parse` (`KonijnPlugins/JS/prelude.js`).
+//! moment) formatted, and a day parsed back, as the Daily Notes plugin of
+//! earlier versions did (so its vaults' names still parse).
 //!
 //! Tokens: `YYYY YY MMMM MMM MM M Do DD D dddd ddd dd d E HH H hh h mm m ss
 //! s A a WW W`; `[text]` is literal. Names are English: the core has no
@@ -41,7 +41,8 @@ pub const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "
 pub const WEEKDAYS_SHORT: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS_MIN: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// The tokens, in the order the plugin's regex tries them at a position.
+/// The tokens, in the order they are tried at a position (longest first,
+/// as the plugin's pattern had them).
 const TOKENS: [&str; 26] = [
     "YYYY", "YY", "MMMM", "MMM", "MM", "M", "Do", "DD", "D", "dddd", "ddd", "dd", "d", "E", "HH", "H", "hh", "h", "mm", "m",
     "ss", "s", "A", "a", "WW", "W",

@@ -122,9 +122,10 @@ into the vault run in the background without showing a window.
 Konijn ▸ Settings… (⌘,): General (the vault, where new notes and
 attachments go), Appearance (theme, text size, readable line length, serif
 headings), Editor (the view notes open in, auto-pairing, indentation),
-Daily Notes, Keyboard (every command's shortcuts; changes go to
-`keymap.json`). View ▸ Zoom In / Out / Actual Size (⌘+ / ⌘− / ⌘0) change
-the text size.
+Daily Notes, Agents (the program agents run as, and a copy of the setup
+that gives Claude Code in a terminal Konijn's tools), Keyboard (every
+command's shortcuts; changes go to `keymap.json`). View ▸ Zoom In / Out /
+Actual Size (⌘+ / ⌘− / ⌘0) change the text size.
 
 Konijn keeps its own files in `~/Library/Application Support/Konijn/`:
 `settings.json`, `state.json` (open tabs, window frames), `keymap.json`,

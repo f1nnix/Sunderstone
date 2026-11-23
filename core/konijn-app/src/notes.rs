@@ -625,8 +625,9 @@ enum After {
     Nothing,
     Missing { saving: bool },
     Created { path: String, id: FileId },
-    /// Someone else changed the file (an agent run, perhaps).
-    External { path: String },
+    /// Someone else changed the file (an agent run, perhaps), at
+    /// `changed_ns` (its status-change time).
+    External { path: String, changed_ns: i128 },
 }
 
 pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
@@ -651,7 +652,7 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
         (Io::Stat, _) => {}
         (Io::Read, NoteAnswer::Fs(FsOutput::Read(file))) => {
             if file.text != *note.base && vault.as_ref().is_some_and(|(root, _)| *root == note.root) {
-                after = After::External { path: note.path.clone() };
+                after = After::External { path: note.path.clone(), changed_ns: file.stamp.ctime_ns };
             }
             note.took(file, out);
         }
@@ -748,7 +749,7 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
                 v.insert(&path, false, file);
             }
         }
-        After::External { path } => crate::agents::changed_on_disk(model, &path),
+        After::External { path, changed_ns } => crate::agents::changed_on_disk(model, &path, Some(changed_ns)),
     }
 }
 

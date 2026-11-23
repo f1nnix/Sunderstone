@@ -617,31 +617,6 @@ public enum Tasks {
             replace(task.statusRange, with: String(first))
         }
 
-        /// Take a new plain-text title (from Reminders, which shows titles
-        /// without Markdown) without losing more of the description than
-        /// needed: text added before or after the old title keeps the old
-        /// Markdown (links, emphasis), and the note's `#tags` are always kept.
-        public mutating func setTitle(_ title: String) {
-            let raw = description
-            let old = Array(Tasks.plainText(raw).utf16)
-            let new = collapseWhitespace(Array(title.utf16))
-            if new == old { return }
-            var next: [UInt16]
-            if !old.isEmpty && new.starts(with: old) {
-                next = Array(raw.utf16) + new[old.count...]
-            } else if !old.isEmpty && new.count >= old.count && Array(new[(new.count - old.count)...]) == old {
-                next = Array(new[..<(new.count - old.count)]) + Array(raw.utf16)
-            } else {
-                next = new
-            }
-            let have = Tasks.tags(String(decoding: next, as: UTF16.self))
-            for tag in Tasks.tags(raw) where !have.contains(where: { sameBytes($0, tag) }) {
-                next.append(U.space)
-                next.append(contentsOf: tag.utf16)
-            }
-            setDescription(String(decoding: next, as: UTF16.self))
-        }
-
         /// Replace the description, keeping every field. The new text is put
         /// on one line, and a trailing part that would read as a field stays
         /// text.

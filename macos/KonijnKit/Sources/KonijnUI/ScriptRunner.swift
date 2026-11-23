@@ -5,10 +5,12 @@
 //
 // Commands: wait:MS · run:COMMAND-ID · open:PATH · opentab:PATH · caret:N ·
 // select:A-B · type:TEXT · key:SELECTOR · keys:KEY KEY… (real key events) ·
-// undo · redo · state · png:PATH · echo:TEXT · menus · quit ·
-// shot:NAME[|panel|settings] (prints `SHOT NAME WINDOW-NUMBER` and waits,
-// for a capture by window id) · disk…:PATH|… (files in the vault, behind
-// the app's back) · winaction:SELECTOR (an AppKit window action) · pane…
+// undo · redo · property:KEY=VALUE · state · png:PATH · echo:TEXT · menus ·
+// quit · shot:NAME[|panel|settings] (prints `SHOT NAME WINDOW-NUMBER` and
+// waits, for a capture by window id) · disk…:PATH|… (files in the vault,
+// behind the app's back) · winaction:SELECTOR (an AppKit window action) ·
+// settings:PAGE, settings…, clipboardexpect, agentcommandexpect (the
+// Settings window: see `settingsCommand`) · pane…
 // (the inspector's panes: see `paneCommand`) · agent:PROMPT, approval…,
 // notify…, background:yes/no (agents and the bridge: see `bridgeCommand`) ·
 // intent…, windowsvisible, headlessexpect, reopen, diskexists,
@@ -106,11 +108,7 @@ enum ScriptRunner {
                 if ProcessInfo.processInfo.environment["KONIJN_SCRIPT_TRACE"] != nil { FileHandle.standardError.write(Data("> \(c)\n".utf8)) }
                 switch name {
                 case "run":
-                    if arg == "file.mark-checklist" {
-                        // Mark as Checklist left the app with the planner; the
-                        // scenario checks an edit in Reading view, made here.
-                        editor.toggleChecklistNote()
-                    } else if !store.run(arg) {
+                    if !store.run(arg) {
                         print("konijn script: can't run \(arg)")
                     }
                     await settle(store)
@@ -131,8 +129,12 @@ enum ScriptRunner {
                     } else {
                         print("konijn script: unknown setting \(arg)")
                     }
-                case "plannerselect", "plannerdump":
-                    print("konijn script: the planner is gone (\(name))")
+                case "property":
+                    // `property:KEY=VALUE` (no value: removed): the note's
+                    // frontmatter changed from outside the text, as a pane
+                    // or the core changes it, in Reading view too.
+                    let kv = arg.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                    editor.setPropertyAnywhere(kv[0], kv.count > 1 ? kv[1] : "")
                 case "caret": tv.setSelectedRange(NSRange(location: Int(arg) ?? 0, length: 0))
                 case "tablescroll":
                     // `tablescroll:DX`: scroll the wide table at the caret sideways.
@@ -476,13 +478,15 @@ enum ScriptRunner {
                     print("SHOT \(shot) \(w?.windowNumber ?? 0)")
                     try? await Task.sleep(for: .milliseconds(1500))
                 case "settings":
-                    // Open Settings on page N (0-based).
+                    // Open Settings on page N (0-based) or the page titled ARG.
                     if let app = NSApp.delegate as? AppDelegate {
                         app.showSettings(nil)
-                        if let n = Int(arg), let tabs = app.settingsWindow?.contentViewController as? NSTabViewController,
-                           n < tabs.tabViewItems.count {
+                        if let tabs = app.settingsWindow?.contentViewController as? NSTabViewController,
+                           let n = Int(arg) ?? tabs.tabViewItems.firstIndex(where: { $0.label == arg }), n < tabs.tabViewItems.count {
                             tabs.selectedTabViewItemIndex = n
                         }
+                        _ = await poll(2) { app.settingsWindow?.window?.isKeyWindow == true }
+                        try? await Task.sleep(for: .milliseconds(300))
                     }
                 case "debug":
                     let w = main.window!
@@ -608,6 +612,8 @@ enum ScriptRunner {
                         }
                         dump(top.submenu, "  ")
                     }
+                case _ where name.hasPrefix("settings") || name == "clipboardexpect" || name == "agentcommandexpect":
+                    await settingsCommand(name, arg, store: store, pass: pass, fail: fail)
                 case _ where name.hasPrefix("pane") || name == "inspector":
                     await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
                 case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
@@ -618,6 +624,154 @@ enum ScriptRunner {
                 try? await Task.sleep(for: .milliseconds(30))
             }
         }
+    }
+
+    /// The Settings window, as drawn (`settings:PAGE` opens it):
+    /// `settingspage:TITLE` (the page shown) · `settingsfield:LABEL|TEXT`
+    /// (the text field LABEL shows TEXT) · `settingstype:LABEL|TEXT` (the
+    /// field's text replaced by TEXT, typed, then Return) ·
+    /// `settingsbutton:TITLE|enabled/disabled` · `settingsclick:TITLE` (the
+    /// button pressed) · `settingstext:TEXT` (the page shows TEXT) ·
+    /// `settingsdump` (its controls, for writing checks). And around it:
+    /// `clipboardexpect:TEXT` (the clipboard's text; `{app}` is the running
+    /// app's bundle) · `agentcommandexpect:LINE|custom/default` (the core's
+    /// `agent_command`, its arguments joined by spaces).
+    static func settingsCommand(_ name: String, _ arg: String, store: AppStore,
+                                pass: (String) -> Void, fail: (String) -> Void) async {
+        let parts = arg.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let window = (NSApp.delegate as? AppDelegate)?.settingsWindow?.window
+        let tabs = window?.contentViewController as? NSTabViewController
+        var page: NSTabViewItem?
+        if let tabs, tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex) { page = tabs.tabViewItems[tabs.selectedTabViewItemIndex] }
+        let controls: () -> [SettingsControl] = {
+            guard let view = page?.viewController?.view else { return [] }
+            return settingsControls(view)
+        }
+        switch name {
+        case "settingspage":
+            var got = "-"
+            let ok = await poll(2) {
+                got = window?.isVisible == true ? (page?.label ?? "-") : "-"
+                return got == arg && window?.title == arg
+            }
+            if ok { pass("settings page \(arg)") } else { fail("want settings page \(arg)\n  got  \(got) (window \(window?.title ?? "-"))") }
+        case "settingsfield":
+            guard parts.count == 2 else { return fail("settingsfield needs LABEL|TEXT") }
+            var got = "-"
+            let ok = await poll(2) {
+                got = controls().first { $0.kind == .field && $0.label == parts[0] }?.text ?? "-"
+                return got == parts[1]
+            }
+            if ok { pass("settings field \(parts[0])") } else { fail("want field \(parts[0]): \(parts[1].debugDescription)\n  got  \(got.debugDescription)") }
+        case "settingstype":
+            guard parts.count == 2, let window, let field = controls().first(where: { $0.kind == .field && $0.label == parts[0] }) else {
+                return fail("no settings field \(parts.first ?? "")")
+            }
+            field.focus(window)
+            _ = await poll(1) { window.firstResponder is NSTextView }
+            if let editor = window.firstResponder as? NSTextView {
+                editor.selectAll(nil)
+                editor.insertText(parts[1], replacementRange: editor.selectedRange())
+            }
+            KeyPoster.post("enter", window: window)
+            try? await Task.sleep(for: .milliseconds(100))
+            await settle(store)
+        case "settingsbutton":
+            guard parts.count == 2 else { return fail("settingsbutton needs TITLE|enabled/disabled") }
+            var got = "-"
+            let ok = await poll(2) {
+                got = controls().first { $0.kind == .button && $0.label == parts[0] }.map { $0.enabled ? "enabled" : "disabled" } ?? "-"
+                return got == parts[1]
+            }
+            if ok { pass("settings button \(arg)") } else { fail("want button \(arg)\n  got  \(got)") }
+        case "settingsclick":
+            if let button = controls().first(where: { $0.kind == .button && $0.label == arg }) {
+                button.press()
+                try? await Task.sleep(for: .milliseconds(100))
+                await settle(store)
+            } else {
+                fail("no settings button \(arg)")
+            }
+        case "settingstext":
+            var got: [String] = []
+            let ok = await poll(2) {
+                got = controls().filter { $0.kind == .text }.map(\.text)
+                return got.contains { $0.contains(arg) }
+            }
+            if ok { pass("settings text \(arg)") } else { fail("want \(arg.debugDescription) on the page\n  got  \(got)") }
+        case "settingsdump":
+            for c in controls() { print("SETTINGS \(c.kind) \(c.label.debugDescription) \(c.text.debugDescription) \(c.enabled ? "enabled" : "disabled") \(c.made)") }
+            let responder = window?.firstResponder
+            print("SETTINGS first responder \(responder.map { String(describing: type(of: $0)) } ?? "-") \((responder as? NSTextView)?.string.debugDescription ?? "")")
+        case "clipboardexpect":
+            let want = arg.replacingOccurrences(of: "{app}", with: Bundle.main.bundlePath)
+            let got = NSPasteboard.general.string(forType: .string) ?? "-"
+            if got == want { pass("clipboard") } else { fail("want clipboard \(want.debugDescription)\n  got  \(got.debugDescription)") }
+        case "agentcommandexpect":
+            var got: [String] = []
+            let ok = await poll(2) {
+                got = [store.settings.agentCommand.joined(separator: " "), store.settings.agentCommandCustom ? "custom" : "default"]
+                return matches(parts, got)
+            }
+            if ok { pass("agent command \(arg)") } else { fail("want agent command \(arg)\n  got  \(got.joined(separator: "|"))") }
+        default: break
+        }
+    }
+
+    /// A control of a Settings page, as AppKit or accessibility sees it.
+    struct SettingsControl {
+        enum Kind { case field, button, text }
+        var kind: Kind
+        var label: String
+        var text: String
+        var enabled: Bool
+        var focus: (NSWindow) -> Void
+        var press: () -> Void
+        /// The class AppKit or SwiftUI made it of (`settingsdump`).
+        var made = ""
+    }
+
+    /// The controls of a page: AppKit's views where SwiftUI draws with them,
+    /// else the accessibility elements SwiftUI makes (read by key: they may
+    /// be of any class); a control without a label of its own takes its
+    /// row's, the text before it.
+    static func settingsControls(_ root: NSView) -> [SettingsControl] {
+        var out: [SettingsControl] = []
+        var lastText = ""
+        func ax<T>(_ o: NSObject, _ getter: String, _ key: String? = nil) -> T? {
+            o.responds(to: Selector(getter)) ? o.value(forKey: key ?? getter) as? T : nil
+        }
+        func visit(_ element: Any) {
+            guard let e = element as? NSObject else { return }
+            let role: String = ax(e, "accessibilityRole") ?? ""
+            let title: String = ax(e, "accessibilityTitle") ?? ""
+            let axLabel: String = ax(e, "accessibilityLabel") ?? ""
+            let name = !axLabel.isEmpty ? axLabel : !title.isEmpty ? title : lastText
+            let enabled: Bool = ax(e, "isAccessibilityEnabled", "accessibilityEnabled") ?? true
+            // A text field may come as its cell (SwiftUI's), its view behind it.
+            let field = e as? NSTextField ?? (e as? NSCell)?.controlView as? NSTextField
+            let value: String? = field?.stringValue ?? ax(e, "accessibilityValue")
+            let textField = NSAccessibility.Role.textField.rawValue, staticText = NSAccessibility.Role.staticText.rawValue
+            if role == textField, field?.isEditable ?? true {
+                out.append(SettingsControl(kind: .field, label: name, text: value ?? "", enabled: enabled, focus: { window in
+                    if let field { window.makeFirstResponder(field) } else { e.setValue(true, forKey: "accessibilityFocused") }
+                }, press: {}))
+            } else if role == NSAccessibility.Role.button.rawValue || role == NSAccessibility.Role.link.rawValue {
+                out.append(SettingsControl(kind: .button, label: name, text: name, enabled: enabled, focus: { _ in }, press: {
+                    let press = #selector(NSAccessibilityElement.accessibilityPerformPress)
+                    if let b = e as? NSButton { b.performClick(nil) } else if e.responds(to: press) { _ = e.perform(press) }
+                }))
+            } else if role == staticText || role == textField {
+                let text = value ?? axLabel
+                out.append(SettingsControl(kind: .text, label: name, text: text, enabled: enabled, focus: { _ in }, press: {}))
+                lastText = text
+            }
+            if !out.isEmpty, out[out.count - 1].made.isEmpty { out[out.count - 1].made = String(describing: type(of: e)) }
+            let children: [Any] = ax(e, "accessibilityChildren") ?? []
+            for child in children { visit(child) }
+        }
+        visit(root)
+        return out
     }
 
     /// The inspector's panes, in the key window:
@@ -1208,6 +1362,21 @@ enum KeyPoster {
             code = letters[Character(ch.lowercased())] ?? 0
             chars = stroke.shift ? stroke.key.uppercased() : stroke.key
         }
+        // ⇧ with ⌘ or ⌃ on a character key (⇧⌘W): AppKit's menus match such
+        // a press on its key code as the keyboard layout reads it, so it
+        // comes as the system makes it from the key code.
+        if stroke.shift, stroke.command || stroke.control, stroke.key.count == 1, letters[Character(stroke.key)] != nil {
+            var cgFlags: CGEventFlags = [.maskShift]
+            if stroke.command { cgFlags.insert(.maskCommand) }
+            if stroke.option { cgFlags.insert(.maskAlternate) }
+            if stroke.control { cgFlags.insert(.maskControl) }
+            for down in [true, false] {
+                guard let cg = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: code, keyDown: down) else { continue }
+                cg.flags = cgFlags
+                if let e = NSEvent(cgEvent: cg) { NSApp.postEvent(e, atStart: false) }
+            }
+            return
+        }
         let typed = (stroke.command || stroke.control) ? stroke.key : chars
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -1247,18 +1416,12 @@ enum MousePoster {
 }
 
 extension EditorController {
-    /// The note is marked `checklist: true` (Mark as Checklist, now only a
-    /// scenario's: the command left with the planner).
-    var isChecklist: Bool {
-        url != nil && parseProperties(noteText).isTrue("checklist")
-    }
-
-    /// Add or remove `checklist: true`, in Reading view too, without
+    /// Set frontmatter property `key` to `value` (empty: remove it) as an
+    /// edit from outside the text makes it, in Reading view too, without
     /// moving the view.
-    func toggleChecklistNote() {
+    func setPropertyAnywhere(_ key: String, _ value: String) {
         let text = noteText
-        let next = isChecklist ? removeProperty(text, key: "checklist") : setProperty(text, key: "checklist", value: "true")
-        applyAnywhere(next)
+        applyAnywhere(value.isEmpty ? removeProperty(text, key: key) : setProperty(text, key: key, value: value))
     }
 }
 

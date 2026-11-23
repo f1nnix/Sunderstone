@@ -19,13 +19,5 @@
 	</array>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Konijn transcribes the voice notes you add with Shortcuts, on this Mac.</string>
-	<key>NSRemindersUsageDescription</key>
-	<string>Konijn keeps the tasks in your notes that have a day in sync with Reminders.</string>
-	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Konijn keeps the tasks in your notes that have a day in sync with Reminders.</string>
-	<key>NSCalendarsUsageDescription</key>
-	<string>Konijn shows each day's events in the planner.</string>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Konijn shows each day's events in the planner.</string>
 </dict>
 </plist>

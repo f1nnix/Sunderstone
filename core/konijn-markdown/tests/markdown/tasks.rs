@@ -141,22 +141,6 @@ fn description_edits_keep_fields() {
 }
 
 #[test]
-fn titles_from_reminders_keep_markdown_and_tags() {
-    let mut t = line("- [ ] Call [[Bob Smith|Bob]] #family ⏳ 2026-11-14 ^id");
-    t.set_title("Call Bob #family tomorrow");
-    assert_eq!(t.text(), "- [ ] Call [[Bob Smith|Bob]] #family tomorrow ⏳ 2026-11-14 ^id");
-    t.set_title("Today: Call Bob #family tomorrow");
-    assert_eq!(t.description(), "Today: Call [[Bob Smith|Bob]] #family tomorrow");
-    // Reminders dropped the tag (it turns typed hashtags into tags): kept.
-    t.set_title("Ring Bob");
-    assert_eq!(t.description(), "Ring Bob #family");
-    // Unchanged plain title: the Markdown stays as it is.
-    t = line("- [ ] **Pay** rent");
-    t.set_title("Pay rent");
-    assert_eq!(t.text(), "- [ ] **Pay** rent");
-}
-
-#[test]
 fn done_and_undone() {
     let mut t = line("- [ ] A ⏳ 2026-11-14 ^id");
     t.set_done(true, d("2026-11-13"));
@@ -270,11 +254,11 @@ fn delete_on_completion() {
 }
 
 #[test]
-fn title_on_a_bare_box() {
+fn text_on_a_bare_box() {
     // The old Rust code panicked here (the edited line would read
     // `- [x]New`); Swift and this port add the missing space.
     let mut t = line("- [x]");
-    t.set_title("New title");
+    t.set_description("New title");
     assert_eq!(t.text(), "- [x] New title");
     t = line("1. [ ]");
     t.set_description("Text");

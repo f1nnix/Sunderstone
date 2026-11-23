@@ -222,13 +222,6 @@ func collapseWhitespace(_ u: [UInt16]) -> [UInt16] {
     return out
 }
 
-/// Byte-wise equality, as Rust compares strings (Swift's `==` uses canonical
-/// equivalence instead).
-@inline(__always)
-func sameBytes(_ a: String, _ b: String) -> Bool {
-    a.utf8.elementsEqual(b.utf8)
-}
-
 /// Rust `str::eq_ignore_ascii_case`.
 func equalIgnoringASCIICase(_ a: String, _ b: String) -> Bool {
     let x = a.utf8, y = b.utf8

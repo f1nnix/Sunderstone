@@ -11,8 +11,8 @@ public struct EditorStyle: Sendable {
     /// From the top of the text view to the first line (the note's name is
     /// in the window's bar, not over the text).
     public var topInset: CGFloat = 30
-    /// Headings 1–3 (and the planner's title) in New York
-    /// (docs/design-crest.md §3.4).
+    /// Headings 1–3 in New York, the system serif (Settings ▸ Appearance ▸
+    /// Serif headings).
     public var serifHeadings = true
 
     public init(scale: CGFloat = 1, topInset: CGFloat = 30, serifHeadings: Bool = true) {
@@ -90,13 +90,6 @@ public struct EditorStyle: Sendable {
     public func headingFont(_ level: Int) -> NSFont {
         serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
     }
-    /// A title in the note's voice (the planner's): Large Title, scaled
-    /// with the text size.
-    public var titleFont: NSFont {
-        let size = NSFont.style(.largeTitle).pointSize * scale
-        return serifHeadings ? Self.serif(size) : .systemFont(ofSize: size, weight: .bold)
-    }
-
     /// New York semibold (the system serif; a serif bold is too heavy at
     /// these sizes).
     static func serif(_ size: CGFloat) -> NSFont {

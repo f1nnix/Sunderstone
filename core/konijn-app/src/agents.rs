@@ -408,11 +408,17 @@ fn skill_read(model: &mut Model, generation: u64, path: String, op: u64, answer:
 
 /// The watcher saw `changed` (vault-relative): skills are looked for again
 /// if any is theirs; what the runs under way changed is noted.
+///
+/// The watcher's news can come late (FSEvents takes its time, more so on a
+/// busy Mac): a file written just before a run started may be reported
+/// while it runs. So each file is looked at first, and counts only for the
+/// runs it changed after they started ([`Run::changed_before_start`]).
 pub fn watched(model: &mut Model, changed: &[String], out: &mut Out) {
     if changed.iter().any(|p| is_skill_path(p)) {
         panes::rescan(model, out);
     }
-    if !model.agents.runs.iter().any(Run::attributes) {
+    let runs = attributing(model);
+    if runs.is_empty() {
         return;
     }
     let Some((root, index)) = model.vault.as_ref().map(|v| (v.root.clone(), v.index.clone())) else { return };
@@ -422,15 +428,33 @@ pub fn watched(model: &mut Model, changed: &[String], out: &mut Out) {
         let open = model.notes.iter().any(|n| n.root == root && n.path == *p && !n.discarded);
         let file = index.has_file(p) || (!index.has_folder(p) && !extension(file_name(p)).is_empty());
         if !open && file && !has_hidden_component(p) {
-            changed_on_disk(model, p);
+            let (path, runs) = (p.clone(), runs.clone());
+            out.fs(FsOp::Stat { path: paths::join(&root, p) }, move |o| Reply::Agents(AgentsReply::Changed { path, runs, out: o }));
         }
     }
 }
 
-/// The note at `path` changed on disk, not by us: runs under way changed it.
-pub fn changed_on_disk(model: &mut Model, path: &str) {
+/// The note at `path` changed on disk, not by us, at `changed_ns` (its
+/// status-change time, when known): runs under way changed it.
+pub fn changed_on_disk(model: &mut Model, path: &str, changed_ns: Option<i128>) {
+    let runs = attributing(model);
+    attribute(model, path, &runs, changed_ns);
+}
+
+/// The runs that changes seen on disk count for now.
+fn attributing(model: &Model) -> Vec<RunId> {
+    model.agents.runs.iter().filter(|r| r.attributes()).map(|r| r.id).collect()
+}
+
+/// `path` changed (at `changed_ns`, when known): one of `runs` did it,
+/// unless that was before it started. A file that is gone by the time it
+/// is looked at counts: when it went can't be told.
+fn attribute(model: &mut Model, path: &str, runs: &[RunId], changed_ns: Option<i128>) {
     let name = vault_name(model);
-    for r in model.agents.runs.iter_mut().filter(|r| r.attributes()) {
+    for r in model.agents.runs.iter_mut().filter(|r| runs.contains(&r.id)) {
+        if changed_ns.is_some_and(|ns| r.changed_before_start(ns)) {
+            continue;
+        }
         if r.add_changed(path.to_string()) {
             r.refresh(&name);
         }
@@ -530,6 +554,21 @@ impl Run {
     /// Changes seen on disk now count as its own.
     fn attributes(&self) -> bool {
         self.running() || self.settling
+    }
+
+    /// A file whose status-change time (`st_ctime`, which every write,
+    /// rename and copy moves and nothing can set back, unlike the
+    /// modification time `cp -p`, `mv` or `rsync -t` keep) is `ns` changed
+    /// before this run started: not its doing. The start is the clock's
+    /// before the program was spawned, so whatever the program changes is
+    /// at or after it. A time of whole seconds may be a file system that
+    /// keeps no more (HFS+, FAT, some network volumes), rounded down by up
+    /// to two seconds. Not known before the clock answered: not before.
+    fn changed_before_start(&self, ns: i128) -> bool {
+        let Some(started) = self.started else { return false };
+        let start = i128::from(started.unix_ms) * 1_000_000;
+        let slack = if ns % 1_000_000_000 == 0 { 2_000_000_000 } else { 0 };
+        ns + slack < start
     }
 
     /// `path` (as a tool gave it, or vault-relative) changed; false if it
@@ -1124,6 +1163,9 @@ pub enum AgentsReply {
     Settled { run: RunId },
     /// Run `run`'s `mcp.json` was written: it can start.
     Configured { run: RunId, out: StoreOutput },
+    /// A file the watcher reported while `runs` attributed changes, looked
+    /// at (`Stat`): when it changed.
+    Changed { path: String, runs: Vec<RunId>, out: FsOutput },
 }
 
 pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
@@ -1175,6 +1217,13 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
                 r.started = Some(t);
                 r.rev += 1;
             }
+        }
+        AgentsReply::Changed { path, runs, out: answer } => {
+            let changed_ns = match answer {
+                FsOutput::Stat(stamp) => Some(stamp.ctime_ns),
+                _ => None,
+            };
+            attribute(model, &path, &runs, changed_ns);
         }
         AgentsReply::Settled { run } => {
             if let Some(r) = model.agents.run_mut(run) {

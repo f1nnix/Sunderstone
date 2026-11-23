@@ -2,11 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Hardened runtime: Reminders and Calendar through EventKit. -->
-	<key>com.apple.security.personal-information.calendars</key>
-	<true/>
-	<!-- JavaScriptCore runs plugins and DataviewJS blocks. -->
-	<key>com.apple.security.cs.allow-jit</key>
-	<true/>
+	<!-- The hardened runtime with nothing more: Konijn isn't sandboxed (it
+	     opens any folder as a vault, starts agents and listens on a local
+	     socket), runs no JIT, and transcribes voice notes from files, not
+	     the microphone. -->
 </dict>
 </plist>

@@ -1,8 +1,8 @@
-// Konijn's design tokens (docs/design-crest.md §3.9): one spacing scale,
-// corner radii, opacities and motion durations shared by the macOS and
-// iOS interfaces. CoreGraphics and Foundation only, so both use it.
-// Behaviour-bound constants (the Rust app's sidebar and editor metrics)
-// stay where they are: they are parity, not style.
+// Konijn's design tokens: one spacing scale, corner radii, opacities and
+// motion durations for interfaces of Konijn's own drawing (the system's
+// controls bring their own). CoreGraphics and Foundation only, so the macOS
+// and iOS sides can both use it. Behaviour-bound constants (the editor's
+// metrics) stay where they are: they are parity, not style.
 
 public import CoreGraphics
 public import Foundation
@@ -24,8 +24,9 @@ public enum Spacing {
 public enum RadiusToken {
     /// Code blocks, callouts, small chips.
     public static let compact: CGFloat = 8
-    /// Controls and the fallback for cards without a window corner.
+    /// Controls.
     public static let control: CGFloat = 12
+    /// Larger surfaces.
     public static let card: CGFloat = 16
     /// Floating panels (Quick Open, the palette).
     public static let panel: CGFloat = 24
@@ -36,8 +37,8 @@ public enum RadiusToken {
         max(outer - inset, 0)
     }
 
-    /// A selection inside a panel (Crest's rule): concentric with the
-    /// panel, but never more than half the row's height.
+    /// A selection inside a panel: concentric with the panel, but never
+    /// more than half the row's height.
     public static func selection(panel: CGFloat, inset: CGFloat, rowHeight: CGFloat) -> CGFloat {
         min(concentric(panel, inset: inset), rowHeight / 2)
     }
@@ -48,7 +49,7 @@ public enum OpacityToken {
     public static let selection: Double = 0.13
     public static let border: Double = 0.12
     public static let shadow: Double = 0.11
-    /// The card under a floating panel.
+    /// What is under a floating panel.
     public static let scrim: Double = 0.18
 }
 
@@ -69,17 +70,4 @@ public enum Motion {
     public static let appearScale: CGFloat = 0.97
     /// A notice rises this far as it appears.
     public static let appearRise: CGFloat = 8
-}
-
-/// The note card in the window (docs/design-crest.md §3.1).
-public enum CardMetrics {
-    /// The backdrop around the card: from the window's edges and the sidebar.
-    public static let margin: CGFloat = 8
-    /// The window's corner radius where AppKit can't tell (macOS 26); the
-    /// card's radius is concentric with it.
-    public static let fallbackWindowRadius: CGFloat = 16
-    /// The title strip's height: a compact toolbar's, with the traffic
-    /// lights on its middle line. The note's bar fills it, the card and the
-    /// sidebar's first row start under it.
-    public static let titleStrip: CGFloat = 40
 }

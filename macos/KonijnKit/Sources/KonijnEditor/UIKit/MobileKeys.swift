@@ -10,12 +10,12 @@ import KonijnCore
 extension MobileEditorController {
     /// Commands iOS adds to the shared ones.
     static let extraKeys: [CommandKeys] = [
-        CommandKeys(id: "text.outdent", defaults: ["shift-tab"], context: "Editor", isPlugin: false),
+        CommandKeys(id: "text.outdent", defaults: ["shift-tab"], context: "Editor"),
     ]
 
     /// The active shortcuts, resolved once per controller.
     static func resolveKeys() -> [KeyBinding] {
-        let shared = EditorCommands.all.map { CommandKeys(id: $0.id, defaults: $0.defaults, context: "Editor", isPlugin: false) }
+        let shared = EditorCommands.all.map { CommandKeys(id: $0.id, defaults: $0.defaults, context: "Editor") }
         return Keymap.resolve(shared + extraKeys, user: Keymap.loadUser()).filter(\.active)
     }
 

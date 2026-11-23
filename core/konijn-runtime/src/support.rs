@@ -51,8 +51,8 @@ pub fn legacy_dirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// On the first launch after a rename: copies the newest old folder there
-/// is (settings, state, shortcuts, the Reminders sync's records) to
-/// `target`, so everything carries on. The old folder is left as it was.
+/// is (settings, state, shortcuts, whatever else it holds) to `target`, so
+/// everything carries on. The old folder is left as it was.
 /// Nothing once `target` exists. Returns whether a folder was copied.
 /// The copy is made beside `target` and renamed into place, so a copy cut
 /// short is tried again on the next launch.
@@ -119,12 +119,12 @@ mod tests {
     fn the_first_launch_after_the_rename_copies_the_old_folder() {
         let base = tempfile::tempdir().unwrap();
         let (legacy, current) = (base.path().join("Safire"), base.path().join("Konijn"));
-        fs::create_dir_all(legacy.join("Reminders")).unwrap();
+        fs::create_dir_all(legacy.join("Old")).unwrap();
         fs::write(legacy.join("settings.json"), r#"{"vault":"/v"}"#).unwrap();
-        fs::write(legacy.join("Reminders/abc.json"), "{}").unwrap();
+        fs::write(legacy.join("Old/abc.json"), "{}").unwrap();
         assert!(adopt_legacy_folder(&current, &[base.path().join("Larch"), legacy.clone()]));
         assert_eq!(fs::read_to_string(current.join("settings.json")).unwrap(), r#"{"vault":"/v"}"#);
-        assert!(current.join("Reminders/abc.json").exists());
+        assert!(current.join("Old/abc.json").exists(), "folders and all");
         assert!(legacy.join("settings.json").exists());
         // Once the new folder exists, it is left alone.
         fs::write(current.join("settings.json"), r#"{"vault":"/w"}"#).unwrap();

@@ -821,38 +821,6 @@ impl TaskLine {
         self.replace(r, status.encode_utf16(&mut buf));
     }
 
-    /// Take a new plain-text title (from Reminders, which shows titles
-    /// without Markdown) without losing more of the description than
-    /// needed: text added before or after the old title keeps the old
-    /// Markdown (links, emphasis), and the note's `#tags` are always kept.
-    pub fn set_title(&mut self, title: &str) {
-        let raw = self.description();
-        let raw_units = utf16(&raw);
-        let old = utf16(&plain_text(&raw));
-        let new = collapse_whitespace(&utf16(title));
-        if new == old {
-            return;
-        }
-        let mut next: Vec<u16>;
-        if !old.is_empty() && new.starts_with(&old) {
-            next = raw_units;
-            next.extend_from_slice(&new[old.len()..]);
-        } else if !old.is_empty() && new.ends_with(&old) {
-            next = new[..new.len() - old.len()].to_vec();
-            next.extend_from_slice(&raw_units);
-        } else {
-            next = new;
-        }
-        let have = tags(&String::from_utf16_lossy(&next));
-        for tag in tags(&raw) {
-            if !have.contains(&tag) {
-                next.push(SPACE);
-                next.extend(tag.encode_utf16());
-            }
-        }
-        self.set_description(&String::from_utf16_lossy(&next));
-    }
-
     /// Replace the description, keeping every field. The new text is put on
     /// one line, and a trailing part that would read as a field stays text.
     pub fn set_description(&mut self, text: &str) {

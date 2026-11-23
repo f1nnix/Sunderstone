@@ -14,7 +14,8 @@ import os
 @MainActor
 public protocol KonijnIntentHost: AnyObject {
     /// Wait (up to a few seconds) until a vault is open and, if given, the
-    /// command is registered (plugin commands come a moment after launch).
+    /// command is registered (a skill's command comes once the vault's
+    /// agent skills are found, a moment after it opens).
     func waitUntilReady(command: String?) async -> Bool
     /// The commands the palette lists: id and "Category: Name".
     func commands() -> [(id: String, title: String)]

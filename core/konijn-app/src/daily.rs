@@ -1,5 +1,6 @@
-//! Daily notes and blocks: the Daily Notes plugin, built into the core
-//! (`KonijnPlugins/JS/plugins/daily-notes/main.js`; spec-app.md §8.5).
+//! Daily notes and blocks (spec-app.md §8): what the Daily Notes plugin of
+//! earlier versions did, built into the core, with its commands, links and
+//! settings.
 //!
 //! A note for every day, made from a template, and the day's other notes
 //! ("blocks", one per topic) next to it. The note name is a date pattern

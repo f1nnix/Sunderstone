@@ -40,6 +40,7 @@ enum SettingsPages {
             SettingsPage(title: "Appearance", symbol: "paintbrush", controller: host(AppearancePage(model: model))),
             SettingsPage(title: "Editor", symbol: "character.cursor.ibeam", controller: host(EditorPage(model: model))),
             SettingsPage(title: "Daily Notes", symbol: "calendar", controller: host(DailyNotesPage(model: model))),
+            SettingsPage(title: "Agents", symbol: "sparkles", controller: host(AgentsPage(model: model))),
             SettingsPage(title: "Keyboard", symbol: "keyboard", controller: host(KeyboardPage(model: KeyboardModel(store: store)), fixed: true)),
         ]
     }
@@ -204,14 +205,125 @@ struct DailyNotesPage: View {
     }
 }
 
+/// The program agents run as (`agent_command`), and the setup of Konijn's
+/// tools for Claude Code outside the app (docs/agents-guide.md).
+struct AgentsPage: View {
+    @Bindable var model: SettingsModel
+    /// The helper beside this copy of Konijn (`Contents/Helpers/konijn`).
+    let helper = bundledHelper()
+
+    var body: some View {
+        Form {
+            Section {
+                DraftField("Command", value: AgentCommandLine.join(model.settings.agentCommand)) {
+                    model.store.edit(.agentCommand(command: AgentCommandLine.split($0)))
+                }
+                .help(AgentCommandLine.join(model.settings.agentCommand))
+                HStack {
+                    Spacer()
+                    Button("Reset to Default") { model.store.edit(.agentCommand(command: nil)) }
+                        .disabled(!model.settings.agentCommandCustom)
+                }
+            } header: {
+                Text("Agent")
+            } footer: {
+                Text("The program Ask Agent… and the skills run, in the note’s folder, and its arguments; {prompt}, {system}, {cwd}, {vault}, {note}, {skill} and {mcp_config} are filled in for each run. Empty: Claude Code.")
+            }
+            Section {
+                LabeledContent("Helper") {
+                    Text(helper.map { NSString(string: $0).abbreviatingWithTildeInPath } ?? "Not in this copy of Konijn")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(helper ?? "")
+                }
+                HStack {
+                    Button("Agents in Konijn Help") { model.store.run("help.konijn-help") }
+                        .buttonStyle(.link)
+                    Spacer()
+                    Button("Copy Setup for Claude Code") {
+                        guard let helper else { return }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(AgentCommandLine.claudeSetup(helper: helper), forType: .string)
+                    }
+                    .disabled(helper == nil)
+                }
+            } header: {
+                Text("Claude Code Outside Konijn")
+            } footer: {
+                Text("Konijn’s runs get its tools (what you’re looking at, panes, notifications, approvals) by themselves. For Claude Code in a terminal, paste the setup there once.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// An agent command as one line of text: arguments separated by spaces,
+/// one with spaces (or quotes, or nothing) in double quotes, `\` escaping
+/// `"` and `\` there; single quotes keep what they hold as it is.
+enum AgentCommandLine {
+    static func join(_ args: [String]) -> String {
+        args.map { a in
+            guard a.isEmpty || a.contains(where: { $0.isWhitespace || "\"'\\".contains($0) }) else { return a }
+            return "\"" + a.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }.joined(separator: " ")
+    }
+
+    static func split(_ line: String) -> [String] {
+        var args: [String] = []
+        var current = "", started = false
+        var quote: Character?
+        var escaped = false
+        for c in line {
+            if escaped {
+                current.append(c)
+                escaped = false
+            } else if c == "\\" && quote != "'" {
+                escaped = true
+                started = true
+            } else if let q = quote {
+                if c == q { quote = nil } else { current.append(c) }
+            } else if c == "\"" || c == "'" {
+                quote = c
+                started = true
+            } else if c.isWhitespace {
+                if started { args.append(current) }
+                current = ""
+                started = false
+            } else {
+                current.append(c)
+                started = true
+            }
+        }
+        if started { args.append(current) }
+        return args
+    }
+
+    /// The agents guide's line that adds Konijn's MCP server to Claude
+    /// Code for every folder.
+    static func claudeSetup(helper: String) -> String {
+        let quoted = helper.reduce(into: "") { out, c in
+            if "\"\\$`".contains(c) { out.append("\\") }
+            out.append(c)
+        }
+        return "claude mcp add --scope user --transport stdio konijn -- \"\(quoted)\" mcp"
+    }
+}
+
 /// A text setting edited as a draft and committed on Return or when the
-/// field loses focus (so a half-typed value never takes effect).
+/// field loses focus (so a half-typed value never takes effect). What was
+/// committed shows until the core's value comes back; a field being edited
+/// keeps its own text (AppKit's field editor), so when the value changes
+/// (the commit came back, Reset to Default) the field lets go of the
+/// keyboard and shows it.
 struct DraftField: View {
     let title: String
     let value: String
     let prompt: String?
     let commit: (String) -> Void
     @State private var draft: String?
+    /// Committed, until the core's value comes back.
+    @State private var sent: String?
     @FocusState private var focused: Bool
 
     init(_ title: String, value: String, prompt: String? = nil, commit: @escaping (String) -> Void) {
@@ -222,14 +334,28 @@ struct DraftField: View {
     }
 
     var body: some View {
-        TextField(title, text: Binding(get: { draft ?? value }, set: { draft = $0 }), prompt: prompt.map { Text($0) })
+        TextField(title, text: Binding(get: { draft ?? sent ?? value }, set: { draft = $0 }), prompt: prompt.map { Text($0) })
             .focused($focused)
             .onSubmit(done)
             .onChange(of: focused) { if !focused { done() } }
+            .onChange(of: value) {
+                draft = nil
+                sent = nil
+                focused = false
+            }
+            .task(id: sent) {
+                // A commit the core took as it was (or turned down): its value again.
+                guard sent != nil else { return }
+                try? await Task.sleep(for: .seconds(1))
+                sent = nil
+            }
     }
 
     private func done() {
-        if let draft, draft != value { commit(draft) }
+        if let draft, draft != value {
+            commit(draft)
+            sent = draft
+        }
         draft = nil
     }
 }

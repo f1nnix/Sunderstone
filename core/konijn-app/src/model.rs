@@ -76,6 +76,10 @@ pub struct Model {
     pub pending_vault: Option<(String, Option<String>)>,
     /// In tab order.
     pub windows: Vec<windows::Window>,
+    /// The shell has said how its windows are grouped into native windows
+    /// (`WindowsArranged`), so `Window::group` means something: Close
+    /// Window closes the active window's group, else just the active window.
+    pub windows_grouped: bool,
     pub active: Option<WindowId>,
     /// Notes shown in windows, and closed ones still saving.
     pub notes: Vec<Note>,

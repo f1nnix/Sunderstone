@@ -137,7 +137,8 @@ scenarios `name:`, `text:`/`expect:` (`|` caret, `«…»` selection),
 `paste:`, `pastefile:`, `dropfile:`, `mark:`/`unmark`, `undo`/`redo`,
 `swipe:`, `tablescroll:`, `tableexpect:`; the sidebar and windows
 (`sbclick:`, `sbdouble:`, `sbexpect:`, `sbmenu:`, `clicktitle`,
-`titleexpect:`, `tab:`, `tabmove:`, `windowsexpect:`), the disk behind the
+`titleexpect:`, `tab:`, `tabmove:`, `windowsexpect:`), Settings
+(`settings:PAGE`, `settingsfield:`, `settingstype:`, `settingsclick:`…), the disk behind the
 app's back (`diskwrite:`, `diskdelete:`, `diskexpect:`), notices and
 banners (`noticeexpect:`, `bannerexpect:`, `bannerclick:`), panes
 (`paneexpect:`, `panetext:`, `paneclickbox:`, `panetype:`, `panemenu:`,
@@ -166,7 +167,7 @@ actions, performed in-process (`intent:NAME key=value|…`, `intentexpect:`,
 | KonijnRust | the Rust core's bindings (generated) |
 | KonijnMarkdown | the Markdown model the editor styles from (the core's parse), Tasks lines, properties |
 | KonijnHighlight | code highlighting and TeX → Unicode (the core's) |
-| KonijnCore | vault locations and folders (iOS), the file presenter, disk helpers, merge, settings, key strokes |
+| KonijnCore | vault locations and folders (iOS), the file presenter, disk helpers, text edits, the editors' settings, key strokes |
 | KonijnPlatform | AppKit's drawing and text names on iOS |
 | KonijnDesign | spacing, radii, opacities, motion |
 | KonijnEditor | the TextKit 1 editor with Live Preview (AppKit and UIKit) |

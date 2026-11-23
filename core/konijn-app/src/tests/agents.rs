@@ -461,6 +461,34 @@ fn changes_on_disk_during_a_run_count_as_its_own_loosely() {
 }
 
 #[test]
+fn a_late_report_of_a_change_from_before_the_run_isnt_its_own() {
+    let mut shell = start_shell();
+    shell.go("job/Spec.md");
+    // Written just before the run starts; the watcher (and the open note's
+    // check) only tell once it runs.
+    shell.put("/v/job/Rules.md", "rules\n");
+    shell.put("/v/job/Spec.md", "Spec\nedited elsewhere\n");
+    shell.advance(50);
+    shell.ask("Do things");
+    let run = shell.last_run();
+    shell.agent(&run, AgentEvent::Started { pid: 9 });
+    shell.watch(true, &["job/Rules.md"]);
+    shell.watch(false, &["job/Spec.md"]);
+    assert_eq!(*shell.note().text, "Spec\nedited elsewhere\n", "the note took it all the same");
+    assert!(shell.last_run().changed.is_empty(), "{:?}", shell.last_run().changed);
+    // What changes once it runs is its own, a file whose modification time
+    // was put back (mv, rsync -t) too: its change time moved.
+    shell.advance(10);
+    shell.put_keeping_mtime("/v/job/Rules.md", "rules\nmore\n");
+    shell.watch(false, &["job/Rules.md"]);
+    shell.put("/v/job/Spec.md", "Spec\nby the agent\n");
+    shell.watch(false, &["job/Spec.md"]);
+    // A file gone by the time it is looked at: when it went can't be told.
+    shell.watch(true, &["job/Gone.md"]);
+    assert_eq!(shell.last_run().changed, ["job/Rules.md", "job/Spec.md", "job/Gone.md"]);
+}
+
+#[test]
 fn agent_links_and_skill_commands_start_runs_in_the_notes_folder() {
     let mut shell = start_shell();
     shell.go("job/deep/Inner.md");

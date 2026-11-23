@@ -1,12 +1,10 @@
 //! Shortcuts: parsing and writing them the way keymap.json stores them,
 //! showing them in menus, and resolving the layers (Konijn's defaults <
-//! plugin defaults < the user's keymap.json) into active bindings (Swift
-//! `Keymap.swift`, and the key table of `Commands.swift`).
+//! the user's keymap.json) into active bindings, and the key table the
+//! shells dispatch keys with.
 //!
-//! A shortcut taken by a stronger layer is removed from the weaker ones
-//! wherever both would apply, so a key always does one thing. Plugins never
-//! take the standard macOS shortcuts (⌘C, ⌘Q, …) by default; only the user
-//! can reassign those.
+//! A shortcut taken by a stronger layer is removed from the weaker one
+//! wherever both would apply, so a key always does one thing.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -155,8 +153,9 @@ pub fn display(keys: &str) -> String {
 /// The layer a shortcut comes from, weakest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyLayer {
+    /// Konijn's defaults.
     Builtin,
-    Plugin,
+    /// keymap.json.
     User,
 }
 
@@ -168,7 +167,6 @@ pub struct CommandKeys {
     /// Where its shortcuts apply (`None`: everywhere). Context names:
     /// `Workspace`, `Editor`, `FindBar`; `Editor || FindBar`.
     pub context: Option<String>,
-    pub is_plugin: bool,
 }
 
 /// One shortcut of one command, after resolving the layers.
@@ -182,16 +180,6 @@ pub struct KeyBinding {
     /// displaced it (when not).
     pub conflict: Option<String>,
     pub active: bool,
-}
-
-/// The standard macOS shortcuts plugins can't take by default.
-pub const PROTECTED: &[&str] = &[
-    "cmd-q", "cmd-w", "cmd-h", "alt-cmd-h", "cmd-m", "cmd-,", "cmd-z", "cmd-shift-z", "cmd-x", "cmd-c", "cmd-v", "cmd-a",
-    "cmd-s", "cmd-p", "cmd-o", "cmd-n", "cmd-f",
-];
-
-fn is_protected(keys: &str) -> bool {
-    PROTECTED.contains(&keys)
 }
 
 fn context_names(s: &str) -> impl Iterator<Item = &str> {
@@ -219,7 +207,7 @@ pub fn resolve(commands: &[CommandKeys], user: &BTreeMap<String, Vec<String>>) -
     for (ix, c) in commands.iter().enumerate() {
         let (keys, layer) = match user.get(&c.id) {
             Some(keys) => (keys, KeyLayer::User),
-            None => (&c.defaults, if c.is_plugin { KeyLayer::Plugin } else { KeyLayer::Builtin }),
+            None => (&c.defaults, KeyLayer::Builtin),
         };
         for k in keys {
             if let Some(keys) = normalize(k) {
@@ -232,15 +220,8 @@ pub fn resolve(commands: &[CommandKeys], user: &BTreeMap<String, Vec<String>>) -
     for cand in &candidates {
         let c = &commands[cand.command];
         let mut b = KeyBinding { command: c.id.clone(), keys: cand.keys.clone(), layer: cand.layer, conflict: None, active: true };
-        if cand.layer == KeyLayer::Plugin && is_protected(&cand.keys) {
-            b.active = false;
-        }
         let stronger = candidates.iter().find(|o| {
-            o.keys == cand.keys
-                && o.command != cand.command
-                && o.layer > cand.layer
-                && !(o.layer == KeyLayer::Plugin && is_protected(&o.keys))
-                && overlap(ctx(o.command), c.context.as_deref())
+            o.keys == cand.keys && o.command != cand.command && o.layer > cand.layer && overlap(ctx(o.command), c.context.as_deref())
         });
         let weaker = candidates.iter().find(|o| {
             o.keys == cand.keys && o.command != cand.command && o.layer < cand.layer && overlap(ctx(o.command), c.context.as_deref())
@@ -248,12 +229,6 @@ pub fn resolve(commands: &[CommandKeys], user: &BTreeMap<String, Vec<String>>) -
         if let Some(o) = stronger {
             b.active = false;
             b.conflict = Some(commands[o.command].id.clone());
-        } else if !b.active {
-            // A protected shortcut: Konijn's own command keeps it.
-            b.conflict = candidates
-                .iter()
-                .find(|o| o.keys == cand.keys && o.layer == KeyLayer::Builtin)
-                .map(|o| commands[o.command].id.clone());
         } else if let Some(o) = weaker {
             b.conflict = Some(commands[o.command].id.clone());
         }
@@ -268,7 +243,7 @@ pub fn resolve(commands: &[CommandKeys], user: &BTreeMap<String, Vec<String>>) -
 /// it needs ⌘, ⌃, ⌥ or fn (⇧ alone isn't enough) or must be an F-key,
 /// except for text editing commands.
 pub fn acceptable(stroke: &KeyStroke, command: &str) -> bool {
-    if command.starts_with("text.") || command.starts_with("planner.") {
+    if command.starts_with("text.") {
         return true;
     }
     stroke.has_command_modifier() || stroke.is_function_key()
@@ -453,10 +428,10 @@ mod tests {
     #[test]
     fn contexts_overlap() {
         assert!(overlap(None, Some("Editor")));
-        assert!(overlap(Some("Workspace"), Some("PlannerList")));
+        assert!(overlap(Some("Workspace"), Some("FindBar")));
         assert!(overlap(Some("Editor || FindBar"), Some("FindBar")));
-        assert!(!overlap(Some("Editor"), Some("PlannerList")));
-        assert!(!overlap(Some("PlannerList || PlannerFilter"), Some("Editor")));
+        assert!(!overlap(Some("Editor"), Some("FindBar")));
+        assert!(!overlap(Some("FindBar"), Some("Editor")));
     }
 
     #[test]
@@ -467,30 +442,25 @@ mod tests {
         assert!(ok("f2", "file.rename"));
         assert!(!ok("d", "file.new-note"));
         assert!(!ok("shift-d", "daily-notes.today"));
-        assert!(ok("space", "planner.toggle-done"));
+        assert!(ok("space", "text.indent"));
         assert!(ok("shift-home", "text.select-line-start"));
     }
 
-    fn ck(id: &str, defaults: &[&str], context: Option<&str>, is_plugin: bool) -> CommandKeys {
-        CommandKeys {
-            id: id.into(),
-            defaults: defaults.iter().map(|s| s.to_string()).collect(),
-            context: context.map(str::to_string),
-            is_plugin,
-        }
+    fn ck(id: &str, defaults: &[&str], context: Option<&str>) -> CommandKeys {
+        CommandKeys { id: id.into(), defaults: defaults.iter().map(|s| s.to_string()).collect(), context: context.map(str::to_string) }
     }
 
     #[test]
     fn stronger_layers_displace_weaker_ones() {
         let commands = [
-            ck("text.select-line-start", &["cmd-shift-left", "shift-home"], Some("Editor"), false),
-            ck("daily-notes.previous", &["cmd-shift-left"], Some("Workspace"), true),
-            ck("planner.close", &["escape"], Some("PlannerList || PlannerFilter"), false),
-            ck("text.cancel", &["escape"], Some("Editor"), false),
-            ck("file.save", &["cmd-s"], None, false),
-            ck("greedy.save", &["cmd-s"], Some("Workspace"), true),
+            ck("text.select-line-start", &["cmd-shift-left", "shift-home"], Some("Editor")),
+            ck("daily-notes.previous", &["alt-cmd-left"], Some("Workspace")),
+            ck("find.close", &["escape"], Some("FindBar")),
+            ck("text.cancel", &["escape"], Some("Editor")),
+            ck("file.save", &["cmd-s"], None),
         ];
-        let b = resolve(&commands, &BTreeMap::new());
+        let user: BTreeMap<String, Vec<String>> = [("daily-notes.previous".to_string(), vec!["cmd-shift-left".to_string()])].into_iter().collect();
+        let b = resolve(&commands, &user);
         let find = |id: &str, k: &str| b.iter().find(|x| x.command == id && x.keys == k).unwrap().clone();
         assert!(!find("text.select-line-start", "cmd-shift-left").active);
         assert_eq!(find("text.select-line-start", "cmd-shift-left").conflict.as_deref(), Some("daily-notes.previous"));
@@ -498,26 +468,24 @@ mod tests {
         assert!(find("daily-notes.previous", "cmd-shift-left").active);
         assert_eq!(find("daily-notes.previous", "cmd-shift-left").conflict.as_deref(), Some("text.select-line-start"));
         // Different contexts don't meet.
-        assert!(find("planner.close", "escape").active);
+        assert!(find("find.close", "escape").active);
         assert!(find("text.cancel", "escape").active);
-        // Plugins can't take ⌘S.
-        assert!(!find("greedy.save", "cmd-s").active);
-        assert_eq!(find("greedy.save", "cmd-s").conflict.as_deref(), Some("file.save"));
-        assert!(find("file.save", "cmd-s").active);
+        assert_eq!(find("text.cancel", "escape").conflict, None);
         // Layer order.
         let layers: Vec<KeyLayer> = b.iter().map(|x| x.layer).collect();
         let mut sorted = layers.clone();
         sorted.sort();
         assert_eq!(layers, sorted);
+        assert_eq!(layers.last(), Some(&KeyLayer::User));
     }
 
     #[test]
     fn the_user_layer_wins() {
         let commands = [
-            ck("daily-notes.today", &["cmd-shift-enter"], Some("Workspace"), true),
-            ck("format.toggle-task", &["cmd-l", "cmd-enter"], Some("Editor"), false),
-            ck("greedy.save", &["cmd-s"], Some("Workspace"), true),
-            ck("file.save", &["cmd-s"], None, false),
+            ck("daily-notes.today", &["cmd-shift-enter"], Some("Workspace")),
+            ck("format.toggle-task", &["cmd-l", "cmd-enter"], Some("Editor")),
+            ck("greedy.save", &[], Some("Workspace")),
+            ck("file.save", &["cmd-s"], None),
         ];
         let user: BTreeMap<String, Vec<String>> = [
             ("daily-notes.today".to_string(), vec!["alt-cmd-enter".to_string()]),
@@ -530,7 +498,7 @@ mod tests {
         let keys: Vec<&str> = b.iter().filter(|x| x.command == "daily-notes.today").map(|x| x.keys.as_str()).collect();
         assert_eq!(keys, ["alt-cmd-enter"]);
         assert!(b.iter().all(|x| x.command != "format.toggle-task"));
-        // Only the user can take a protected key.
+        // The user can take any key, a standard one too.
         assert!(b.iter().find(|x| x.command == "greedy.save").unwrap().active);
         assert!(!b.iter().find(|x| x.command == "file.save").unwrap().active);
     }
@@ -549,10 +517,10 @@ mod tests {
     #[test]
     fn the_table_dispatches_by_context_and_chords() {
         let commands = vec![
-            (ck("go.back", &["cmd-["], None, false), true),
-            (ck("edit.second", &["cmd-k cmd-d"], Some("Editor"), false), false),
-            (ck("text.move-left", &["left"], Some("Editor"), false), false),
-            (ck("window.next-tab", &["cmd-shift-]", "ctrl-tab"], None, false), true),
+            (ck("go.back", &["cmd-["], None), true),
+            (ck("edit.second", &["cmd-k cmd-d"], Some("Editor")), false),
+            (ck("text.move-left", &["left"], Some("Editor")), false),
+            (ck("window.next-tab", &["cmd-shift-]", "ctrl-tab"], None), true),
         ];
         let table = KeyTable::build(&commands, &BTreeMap::new(), 1);
         let keys = |s: &str| vec![s.to_string()];

@@ -76,21 +76,6 @@ private func tempDir(_ name: String) -> URL {
     #expect(a != (try Stamp.of(url)))
 }
 
-@Test func conflictCopiesGetUniqueNames() throws {
-    let dir = tempDir("conflict")
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let url = dir.appending(path: "Note.md")
-    let first = Disk.conflictCopy(of: url)
-    try Data("x".utf8).write(to: first)
-    let second = Disk.conflictCopy(of: url)
-    #expect(first != second)
-    #expect(first.lastPathComponent.hasPrefix("Note (conflict "))
-}
-
-@Test func timestampShape() {
-    #expect(Disk.localTimestamp().count == 19)
-}
-
 @Test func fileIDEncodesAsPair() throws {
     let data = try JSONEncoder().encode(FileID(dev: 1, ino: 2))
     #expect(String(decoding: data, as: UTF8.self) == "[1,2]")

@@ -18,7 +18,15 @@ public enum KonijnApp {
 }
 
 /// Command-line arguments (for scripted runs and development):
-/// `Konijn [VAULT] [--open NOTE] [--size WxH] [--light|--dark] [--script CMDS|@FILE] [--background-launch]`.
+/// `Konijn [VAULT] [--open NOTE] [--size WxH] [--light|--dark] [--script CMDS|@FILE] [--background-launch]`
+/// (a value may also come as `--open=NOTE`).
+///
+/// Anything else is left alone: an argument `-Name value` is a user
+/// default for this run (Foundation's argument domain: Xcode passes
+/// `-NSDocumentRevisionsDebugMode YES`, and `-AppleLanguages (en)` is
+/// another), skipped with its value; `-psn_…` (a process serial number, from
+/// old launchers) and unknown `--flags` are skipped alone. A bare argument
+/// (not starting with `-`) is the vault, the last one if there are several.
 public struct LaunchArguments: Sendable {
     /// A vault folder to open instead of the settings' one.
     var vault: String?
@@ -36,26 +44,39 @@ public struct LaunchArguments: Sendable {
 
     init(_ args: [String] = CommandLine.arguments) {
         any = args.count > 1
-        var it = args.dropFirst().makeIterator()
-        while let a = it.next() {
-            switch a {
-            case "--open": open = it.next()
-            case "--script": script = it.next()
+        var rest = args.dropFirst()[...]
+        while let a = rest.popFirst() {
+            // `--name=value`, or the value in the next argument.
+            var name = a, inline: String?
+            if a.hasPrefix("--"), let eq = a.firstIndex(of: "=") {
+                name = String(a[..<eq])
+                inline = String(a[a.index(after: eq)...])
+            }
+            func value() -> String? { inline ?? rest.popFirst() }
+            switch name {
+            case "--open": open = value()
+            case "--script": script = value()
+            case "--size": size = value().flatMap(Self.size)
             case "--background-launch": backgroundLaunch = true
-            case "--size":
-                if let s = it.next() {
-                    let p = s.split(separator: "x").compactMap { Double($0) }
-                    if p.count == 2 { size = NSSize(width: p[0], height: p[1]) }
-                }
             case "--dark": appearance = "dark"
             case "--light": appearance = "light"
+            case _ where a.hasPrefix("--") || a.hasPrefix("-psn_") || a == "-":
+                break
+            case _ where a.hasPrefix("-"):
+                // A user default for this run: its value goes with it.
+                _ = rest.popFirst()
             default:
-                if !a.hasPrefix("-") {
-                    vault = URL(filePath: a).standardizedFileURL.path(percentEncoded: false)
-                    while let v = vault, v.count > 1, v.hasSuffix("/") { vault = String(v.dropLast()) }
-                }
+                var path = URL(filePath: a).standardizedFileURL.path(percentEncoded: false)
+                while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+                vault = path
             }
         }
+    }
+
+    /// `1180x780`.
+    static func size(_ s: String) -> NSSize? {
+        let p = s.split(separator: "x").compactMap { Double($0) }
+        return p.count == 2 ? NSSize(width: p[0], height: p[1]) : nil
     }
 }
 

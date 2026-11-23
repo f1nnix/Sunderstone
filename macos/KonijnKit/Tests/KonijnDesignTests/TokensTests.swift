@@ -4,7 +4,7 @@ import Testing
 @Test func concentricRadii() {
     #expect(RadiusToken.concentric(16, inset: 8) == 8)
     #expect(RadiusToken.concentric(6, inset: 8) == 0)
-    // Crest's rule: concentric with the panel, at most half the row.
+    // Concentric with the panel, at most half the row.
     #expect(RadiusToken.selection(panel: 26, inset: 8, rowHeight: 44) == 18)
     #expect(RadiusToken.selection(panel: 26, inset: 8, rowHeight: 28) == 14)
     #expect(RadiusToken.selection(panel: 18, inset: 8, rowHeight: 28) == 10)

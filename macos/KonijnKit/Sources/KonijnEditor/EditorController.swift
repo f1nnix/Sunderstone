@@ -409,7 +409,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func restyleAll() {
         guard textView != nil else { return }
-        textView.layoutManagerTK.hoveredRow = nil
         session.restyleAll()
     }
 

@@ -28,33 +28,21 @@ import Testing
 
 @Test func contextsOverlap() {
     #expect(Keymap.overlap(nil, "Editor"))
-    #expect(Keymap.overlap("Workspace", "PlannerList"))
+    #expect(Keymap.overlap("Workspace", "FindBar"))
     #expect(Keymap.overlap("Editor || FindBar", "FindBar"))
-    #expect(!Keymap.overlap("Editor", "PlannerList"))
-    #expect(!Keymap.overlap("PlannerList || PlannerFilter", "Editor"))
-}
-
-@Test func shortcutsNeedAModifier() {
-    func ok(_ k: String, _ id: String) -> Bool { Keymap.acceptable(KeyStroke(parsing: k)!, for: id) }
-    #expect(ok("cmd-d", "file.new-note"))
-    #expect(ok("shift-cmd-enter", "daily-notes.today"))
-    #expect(ok("f2", "file.rename"))
-    #expect(!ok("d", "file.new-note"))
-    #expect(!ok("shift-d", "daily-notes.today"))
-    #expect(ok("space", "planner.toggle-done"))
-    #expect(ok("shift-home", "text.select-line-start"))
+    #expect(!Keymap.overlap("Editor", "FindBar"))
+    #expect(!Keymap.overlap("FindBar", "Editor"))
 }
 
 @Test func strongerLayersDisplaceWeakerOnes() {
     let commands = [
-        CommandKeys(id: "text.select-line-start", defaults: ["cmd-shift-left", "shift-home"], context: "Editor", isPlugin: false),
-        CommandKeys(id: "daily-notes.previous", defaults: ["cmd-shift-left"], context: "Workspace", isPlugin: true),
-        CommandKeys(id: "planner.close", defaults: ["escape"], context: "PlannerList || PlannerFilter", isPlugin: false),
-        CommandKeys(id: "text.cancel", defaults: ["escape"], context: "Editor", isPlugin: false),
-        CommandKeys(id: "file.save", defaults: ["cmd-s"], context: nil, isPlugin: false),
-        CommandKeys(id: "greedy.save", defaults: ["cmd-s"], context: "Workspace", isPlugin: true),
+        CommandKeys(id: "text.select-line-start", defaults: ["cmd-shift-left", "shift-home"], context: "Editor"),
+        CommandKeys(id: "daily-notes.previous", defaults: ["alt-cmd-left"], context: "Workspace"),
+        CommandKeys(id: "find.close", defaults: ["escape"], context: "FindBar"),
+        CommandKeys(id: "text.cancel", defaults: ["escape"], context: "Editor"),
+        CommandKeys(id: "file.save", defaults: ["cmd-s"], context: nil),
     ]
-    let b = Keymap.resolve(commands, user: [:])
+    let b = Keymap.resolve(commands, user: ["daily-notes.previous": ["cmd-shift-left"]])
     func find(_ id: String, _ k: String) -> KeyBinding { b.first { $0.command == id && $0.keys == k }! }
     #expect(!find("text.select-line-start", "cmd-shift-left").active)
     #expect(find("text.select-line-start", "cmd-shift-left").conflict == "daily-notes.previous")
@@ -62,27 +50,24 @@ import Testing
     #expect(find("daily-notes.previous", "cmd-shift-left").active)
     #expect(find("daily-notes.previous", "cmd-shift-left").conflict == "text.select-line-start")
     // Different contexts don't meet.
-    #expect(find("planner.close", "escape").active)
+    #expect(find("find.close", "escape").active)
     #expect(find("text.cancel", "escape").active)
-    // Plugins can't take ⌘S.
-    #expect(!find("greedy.save", "cmd-s").active)
-    #expect(find("greedy.save", "cmd-s").conflict == "file.save")
-    #expect(find("file.save", "cmd-s").active)
     // Layer order.
     #expect(b.map(\.layer) == b.map(\.layer).sorted())
+    #expect(b.last?.layer == .user)
 }
 
 @Test func theUserLayerWins() {
     let commands = [
-        CommandKeys(id: "daily-notes.today", defaults: ["cmd-shift-enter"], context: "Workspace", isPlugin: true),
-        CommandKeys(id: "format.toggle-task", defaults: ["cmd-l", "cmd-enter"], context: "Editor", isPlugin: false),
-        CommandKeys(id: "greedy.save", defaults: ["cmd-s"], context: "Workspace", isPlugin: true),
-        CommandKeys(id: "file.save", defaults: ["cmd-s"], context: nil, isPlugin: false),
+        CommandKeys(id: "daily-notes.today", defaults: ["cmd-shift-enter"], context: "Workspace"),
+        CommandKeys(id: "format.toggle-task", defaults: ["cmd-l", "cmd-enter"], context: "Editor"),
+        CommandKeys(id: "greedy.save", defaults: [], context: "Workspace"),
+        CommandKeys(id: "file.save", defaults: ["cmd-s"], context: nil),
     ]
     let b = Keymap.resolve(commands, user: ["daily-notes.today": ["alt-cmd-enter"], "format.toggle-task": [], "greedy.save": ["cmd-s"]])
     #expect(b.filter { $0.command == "daily-notes.today" }.map(\.keys) == ["alt-cmd-enter"])
     #expect(b.filter { $0.command == "format.toggle-task" }.isEmpty)
-    // Only the user can take a protected key.
+    // The user can take any key, a standard one too.
     #expect(b.first { $0.command == "greedy.save" }!.active)
     #expect(!b.first { $0.command == "file.save" }!.active)
 }

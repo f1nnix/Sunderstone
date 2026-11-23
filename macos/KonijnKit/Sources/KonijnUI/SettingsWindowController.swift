@@ -1,6 +1,6 @@
 #if os(macOS)
 // Konijn ▸ Settings… (⌘,): General, Appearance, Editor, Daily Notes,
-// Keyboard (docs/spec-app.md §4.4), all the core's settings.
+// Agents, Keyboard (docs/spec-app.md §4.4), all the core's settings.
 //
 // A toolbar of panes, as in Apple's own apps: the window takes the selected
 // pane's name as its title, every pane has the same width, and the window's

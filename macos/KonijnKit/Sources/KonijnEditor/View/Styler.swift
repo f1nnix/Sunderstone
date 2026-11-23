@@ -622,8 +622,8 @@ public struct Styler {
         if list.task != nil { taskFields(l, s) }
     }
 
-    /// Obsidian Tasks fields shown the quiet way, as the planner shows them:
-    /// `21 Nov`, `Due 20 Nov` (red when overdue), `↻ every month`, `!!!`.
+    /// Obsidian Tasks fields shown the quiet way, as words rather than
+    /// emoji: `21 Nov`, `Due 20 Nov` (red when overdue), `↻ every month`, `!!!`.
     /// Created dates and ids are hidden. A field shows as written while the
     /// caret touches it.
     func taskFields(_ l: Line, _ s: NSMutableAttributedString) {

@@ -1,6 +1,6 @@
 // The vaults opened on this device, newest first, for the vault picker.
 
-public import Foundation
+import Foundation
 
 public struct RecentVault: Codable, Hashable, Sendable, Identifiable {
     public var location: VaultLocation

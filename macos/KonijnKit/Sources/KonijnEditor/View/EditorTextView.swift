@@ -602,14 +602,6 @@ public final class EditorTextView: NSTextView {
         super.resetCursorRects()
     }
 
-    public override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        if let r = layoutManagerTK.hoveredRow {
-            layoutManagerTK.hoveredRow = nil
-            setNeedsDisplay(r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y).insetBy(dx: -2, dy: -2))
-        }
-    }
-
     public override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let inText = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)

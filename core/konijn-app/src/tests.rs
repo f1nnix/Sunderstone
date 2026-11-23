@@ -143,7 +143,10 @@ impl Shell {
             self.next_ino += 1;
             (self.next_ino, self.tick)
         });
-        self.files.insert(path.to_string(), File { raw: raw.to_string(), lossy: false, ino, mtime: self.tick, ctime: self.tick, birth });
+        // At the clock's time, as a real file system has it (agent runs
+        // compare it with when they started); the tick keeps stamps apart.
+        let at = i128::from(self.clock) * 1_000_000 + self.tick;
+        self.files.insert(path.to_string(), File { raw: raw.to_string(), lossy: false, ino, mtime: at, ctime: at, birth });
     }
 
     /// Another program writes a file and puts its old modification time
@@ -868,6 +871,68 @@ fn windows_follow_the_tabs_as_the_user_arranges_them() {
     // Nothing known: nothing changes.
     shell.send(Event::WindowsArranged(vec![vec![], vec![WindowId(999)]]));
     assert_eq!(ids(&shell), [c, b, d]);
+}
+
+#[test]
+fn close_window_closes_every_tab_of_the_active_window() {
+    let mut shell = Shell::new(&vault());
+    let a = shell.window().id;
+    let open = |shell: &mut Shell, path: &str| {
+        shell.send(Event::Window(shell.window().id, WindowInput::Open { path: path.into(), new_window: true }));
+        shell.window().id
+    };
+    let ids = |shell: &Shell| shell.view().windows.iter().map(|w| w.id).collect::<Vec<_>>();
+    let quits = |shell: &Shell| shell.platform.iter().filter(|p| **p == PlatformOp::Quit).count();
+    let b = open(&mut shell, "Welcome.md");
+    open(&mut shell, "Projects/Old.md");
+
+    // The shell hasn't said how its windows are grouped: the active one.
+    shell.cmd("file.close-window");
+    assert_eq!(ids(&shell), [a, b]);
+    assert_eq!(shell.window().id, b, "the tab to its left");
+    assert_eq!(quits(&shell), 0);
+
+    // Three native windows: [a], [b, c], [d]. Close Window in the middle
+    // one closes both its tabs; the window after it comes forward.
+    let c = open(&mut shell, "Projects/Old.md");
+    shell.cmd("file.new-tab");
+    let d = shell.window().id;
+    assert_ne!(c, d);
+    shell.send(Event::WindowsArranged(vec![vec![a], vec![b, c], vec![d]]));
+    shell.send(Event::Window(b, WindowInput::Focused));
+    shell.type_text("Hello again\n");
+    shell.cmd("file.close-window");
+    assert_eq!(ids(&shell), [a, d]);
+    assert_eq!(shell.window().id, d);
+    assert_eq!(quits(&shell), 0);
+    assert_eq!(shell.disk("Welcome.md"), "Hello again\n", "its notes are saved");
+    // The last window of the group list: the one before it comes forward.
+    shell.cmd("file.close-window");
+    assert_eq!(ids(&shell), [a]);
+    assert_eq!(shell.window().id, a);
+    assert_eq!(quits(&shell), 0);
+
+    // The last window: quits once its note is saved.
+    shell.hold = |op| matches!(op, FsOp::Write { .. });
+    shell.type_text("unsaved\n");
+    shell.cmd("file.close-window");
+    assert!(shell.view().windows.is_empty());
+    assert_eq!(quits(&shell), 0, "not before the note is saved");
+    shell.release();
+    assert_eq!(shell.disk("Other.md"), "unsaved\n");
+    assert_eq!(quits(&shell), 1);
+}
+
+#[test]
+fn close_window_of_the_only_native_window_quits() {
+    let mut shell = Shell::new(&vault());
+    let a = shell.window().id;
+    shell.send(Event::Window(a, WindowInput::Open { path: "Welcome.md".into(), new_window: true }));
+    let b = shell.window().id;
+    shell.send(Event::WindowsArranged(vec![vec![a, b]]));
+    shell.cmd("file.close-window");
+    assert!(shell.view().windows.is_empty());
+    assert_eq!(shell.platform.iter().filter(|p| **p == PlatformOp::Quit).count(), 1);
 }
 
 #[test]

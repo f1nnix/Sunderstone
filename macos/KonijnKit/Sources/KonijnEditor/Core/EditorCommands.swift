@@ -3,7 +3,7 @@
 // them (with `action`, the selector the text view implements); on iOS they
 // become key commands and the keyboard bar's buttons.
 
-public import Foundation
+import Foundation
 
 public struct EditorCommand: Sendable {
     public var id: String
