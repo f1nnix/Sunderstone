@@ -32,6 +32,9 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 BUILD=$(git rev-list --count HEAD)
 
+# The Rust core and its Swift bindings (KonijnKit/Frameworks, Sources/KonijnRust).
+../core/build-apple.sh --release
+
 echo "Archiving (build $BUILD)…"
 if ! xcodebuild -project Konijn.xcodeproj -scheme Konijn -configuration Release -archivePath "$ARCHIVE" \
     -destination 'generic/platform=macOS' \

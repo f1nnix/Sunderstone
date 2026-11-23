@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Build Konijn.app (Release) from the Swift sources into macos/build/Konijn.app.
+# Build Konijn.app (Release) from the Rust core (core/build-apple.sh) and the
+# Swift sources into macos/build/Konijn.app.
 #
 # Signed with the first "Apple Development" identity when there is one, so
 # macOS remembers Reminders/Calendar access across rebuilds (an ad-hoc
@@ -10,6 +11,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DERIVED=${KONIJN_DERIVED_DATA:-build/DerivedData}
 mkdir -p build
+# The Rust core and its Swift bindings (KonijnKit/Frameworks, Sources/KonijnRust).
+../core/build-apple.sh --release
 LOG=build/xcodebuild.log
 # A failed build must not package the previous build's app.
 if ! xcodebuild -project Konijn.xcodeproj -scheme Konijn -configuration Release -derivedDataPath "$DERIVED" build >"$LOG" 2>&1; then

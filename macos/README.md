@@ -17,7 +17,14 @@ plugins and `larch://` and `safire://` links.
 script/bundle.sh            # Release build → macos/build/Konijn.app (signed)
 ```
 
-or open `Konijn.xcodeproj` in Xcode. The iOS app is the scheme "Konijn iOS"
+or open `Konijn.xcodeproj` in Xcode after `../core/build-apple.sh` (which
+`bundle.sh` runs first). KonijnKit links the Rust core (`core/`) as the
+binary target `KonijnRustFFI` (`KonijnKit/Frameworks/KonijnRustFFI.xcframework`)
+with its generated Swift bindings (`KonijnKit/Sources/KonijnRust`); both are
+generated and not in git, so run the script after checking out and after
+changing Rust code. It builds the iOS slices only when the Rust iOS targets
+are installed (`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`);
+without them the iOS app and tests don't link. The iOS app is the scheme "Konijn iOS"
 (run it on a simulator with ⌘R; `--open-sample` and `--open NOTE` as launch
 arguments open the sample vault and a note):
 
@@ -53,6 +60,7 @@ supported and how to write one.
 ## Test
 
 ```sh
+../core/build-apple.sh              # the Rust core and its bindings, first
 cd KonijnKit && swift test          # unit tests of every module
 # the same on iOS (KonijnUI and the editor's AppKit view build empty there):
 cd KonijnKit && xcodebuild test -scheme KonijnKit-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'

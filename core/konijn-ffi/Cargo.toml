@@ -8,9 +8,13 @@ publish.workspace = true
 
 [lib]
 name = "konijn_ffi"
+# The static library is what the Apple apps link (core/build-apple.sh packs
+# it into KonijnRustFFI.xcframework); the rlib is for the tests and the
+# bindings generator below.
 crate-type = ["staticlib", "rlib"]
 
 [[bin]]
+# Writes the Swift bindings from the built library (core/build-apple.sh).
 name = "uniffi-bindgen-swift"
 path = "src/bin/uniffi-bindgen-swift.rs"
 required-features = ["cli"]
@@ -20,4 +24,13 @@ cli = ["uniffi/cli"]
 
 [dependencies]
 konijn-markdown.workspace = true
+konijn-app.workspace = true
+konijn-runtime.workspace = true
 uniffi = "0.32"
+log.workspace = true
+parking_lot.workspace = true
+# Logs to stderr (the scripted runs' log, Console for a terminal launch).
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -325,6 +325,34 @@ func tok(_ r: Range<Int>, _ kind: TokenKind) -> HighlightToken {
         #expect(fromString == fromBuffer)
     }
 
+    @Test func aBlockAtOnceMatchesItsLinesOneByOne() {
+        let lines = ["/* open", "still comment */ let s = \"x\";", "fn f() -> u32 { 42 } // 🦔", "", "let r = r#\"raw", "\"#;"]
+        let text = lines.joined(separator: "\n")
+        let units = Array(text.utf16)
+        var ranges: [Range<Int>] = []
+        var at = 0
+        for l in lines {
+            ranges.append(at..<(at + l.utf16.count))
+            at += l.utf16.count + 1
+        }
+        var one = HighlightState()
+        let expected = lines.map { highlightLine($0, lang: "rust", state: &one) }
+        var all = HighlightState()
+        let got = units.withUnsafeBufferPointer { highlightLines(utf16: $0, lines: ranges, lang: "rust", state: &all) }
+        #expect(got == expected)
+        #expect(all == one)
+        // A subset of the lines (as the editor passes a block's code lines).
+        var some = HighlightState()
+        let tail = units.withUnsafeBufferPointer { highlightLines(utf16: $0, lines: Array(ranges[2...]), lang: "rust", state: &some) }
+        var fresh = HighlightState()
+        #expect(tail == lines[2...].map { highlightLine($0, lang: "rust", state: &fresh) })
+        // A bridged NSString substring gives what a native string gives.
+        let ns = NSMutableString(string: text)
+        var bridged = HighlightState(), native = HighlightState()
+        #expect(highlightLine(ns.substring(with: NSRange(location: ranges[2].lowerBound, length: ranges[2].count)), lang: "rust", state: &bridged)
+            == highlightLine(lines[2], lang: "rust", state: &native))
+    }
+
     @Test func loneSurrogatesAreTolerated() {
         // A lone lead surrogate, then ` "a"`.
         var st = HighlightState()

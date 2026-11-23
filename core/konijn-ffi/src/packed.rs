@@ -288,6 +288,20 @@ pub fn parse_markdown_packed(text: String) -> Vec<u8> {
     pack(&md::parse(&text))
 }
 
+/// [`parse_markdown_packed`] for a note given as UTF-16 code units,
+/// little-endian (an odd last byte is ignored). For an `NSString`, whose
+/// characters copy out at memory speed: no UTF-8 on either side, and lone
+/// surrogates stay as they are.
+#[uniffi::export]
+pub fn parse_markdown_packed_utf16(units: Vec<u8>) -> Vec<u8> {
+    pack(&md::parse_utf16(&utf16(&units)))
+}
+
+/// Little-endian UTF-16 bytes as code units.
+pub(crate) fn utf16(bytes: &[u8]) -> Vec<u16> {
+    bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +320,17 @@ mod tests {
         assert_eq!(w[3] as usize, doc.blocks.len());
         // "rust" (fence line), "rust" (block), "Note", "Head", "http://x".
         assert!(w[4] >= 4);
+    }
+
+    #[test]
+    fn utf16_input_packs_the_same() {
+        let text = "# Tïtle 🎉\n- [ ] a [[Note]] $x$\n```rust\nfn x() {}\n```\n";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(parse_markdown_packed_utf16(bytes), parse_markdown_packed(text.into()));
+        // A lone surrogate is one unit, as in the editor's text.
+        let lone: Vec<u8> = [0x61u16, 0xD800, 0x0A, 0x62].iter().flat_map(|u| u.to_le_bytes()).collect();
+        let w = words(&parse_markdown_packed_utf16(lone));
+        assert_eq!(w[2], 2, "two lines");
     }
 
     #[test]

@@ -19,7 +19,7 @@ plan in `docs/` for the product direction.
 | `konijn-editor` | Editing rules as pure functions (text + selection → edit plan). Port of Swift `KonijnEditor/Core`. | markdown |
 | `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
 | `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage. | app |
-| `konijn-ffi` (later) | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor. | app, runtime, editor |
+| `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
 | `konijn-cli` (later) | `konijn …` and `konijn mcp`. | app, runtime |
 
 The Swift code in `macos/KonijnKit` is the specification: port its
@@ -68,4 +68,8 @@ is an older version of the same algorithms; use it only as a reference.
 - `konijn-runtime`: integration tests on temp folders.
 
 Build: `cargo test --offline` in `core/` (crates are cached; ask before
-adding a dependency that is not).
+adding a dependency that is not). The Apple apps: `core/build-apple.sh
+[--release]` builds `konijn-ffi` for macOS (and iOS when those Rust targets
+are installed) into `macos/KonijnKit/Frameworks/KonijnRustFFI.xcframework`
+and writes the Swift bindings (module `KonijnRust`) to
+`macos/KonijnKit/Sources/KonijnRust/`; both are generated, not in git.

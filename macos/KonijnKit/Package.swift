@@ -5,6 +5,12 @@
 //
 // On iOS, KonijnUI and the AppKit half of KonijnEditor (EditorController,
 // View/) build empty (`#if os(macOS)`) until their UIKit counterparts exist.
+//
+// The Rust core comes in through KonijnRust: run `core/build-apple.sh` first
+// (macos/script/*.sh do). It builds Frameworks/KonijnRustFFI.xcframework and
+// writes the UniFFI bindings to Sources/KonijnRust/KonijnRust.swift; both are
+// generated and gitignored. The xcframework has a macOS slice, and iOS ones
+// only when the Rust iOS targets are installed.
 import PackageDescription
 
 let strict: [SwiftSetting] = [
@@ -21,10 +27,25 @@ let package = Package(
         .library(name: "KonijnMobileUI", targets: ["KonijnMobileUI"]),
     ],
     targets: [
-        // The Obsidian-flavoured Markdown model: parse, tasks, properties. Foundation only.
-        .target(name: "KonijnMarkdown", swiftSettings: strict),
-        // Code-block syntax highlighting and TeX → Unicode. Foundation only.
-        .target(name: "KonijnHighlight", swiftSettings: strict),
+        // The Rust core (core/konijn-ffi) as a static library, with its C header and module map.
+        .binaryTarget(name: "KonijnRustFFI", path: "Frameworks/KonijnRustFFI.xcframework"),
+        // The generated UniFFI bindings over it: Core, Host, Snapshot, and the editors' helpers.
+        .target(
+            name: "KonijnRust",
+            dependencies: ["KonijnRustFFI"],
+            // What the Rust standard library and the runtime's crates (notify, trash, chrono) call.
+            linkerSettings: [
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("CoreServices", .when(platforms: [.macOS])),
+                .linkedFramework("Foundation"),
+                .linkedLibrary("iconv"),
+                .linkedLibrary("objc"),
+            ]
+        ),
+        // The Obsidian-flavoured Markdown model: parse (Rust, over KonijnRust), tasks, properties.
+        .target(name: "KonijnMarkdown", dependencies: ["KonijnRust"], swiftSettings: strict),
+        // Code-block syntax highlighting and TeX → Unicode (Rust, over KonijnRust).
+        .target(name: "KonijnHighlight", dependencies: ["KonijnRust"], swiftSettings: strict),
         // Vault model, metadata, merge, dates, settings: Foundation only.
         .target(name: "KonijnCore", dependencies: ["KonijnMarkdown"], swiftSettings: strict),
         // AppKit's drawing and text types on iOS too (UIKit underneath).

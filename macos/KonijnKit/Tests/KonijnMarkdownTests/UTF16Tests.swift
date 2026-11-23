@@ -70,3 +70,29 @@ private func ns(_ text: String, _ r: Range<Int>) -> String {
     #expect(a.lines.count == 3)
     #expect(a.lines[2].range == 42..<42)
 }
+
+@Test func everyInputFormParsesAlike() {
+    // The parser is Rust's: String crosses as UTF-8, NSString and [UInt16]
+    // as UTF-16; the model must not depend on which.
+    let t = "---\ntags: [a]\n---\n# Tïtle 🎉\n- [ ] task [[Note#H|🦔]] $x^2$\n```swift\nlet x = 1\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    let fromString = Markdown.parse(t)
+    #expect(Markdown.parse(t as NSString) == fromString)
+    #expect(Markdown.parse(NSTextStorageLike(t).string) == fromString)
+    #expect(Markdown.parse(utf16: Array(t.utf16)) == fromString)
+    #expect(fromString.lines.count == t.split(separator: "\n", omittingEmptySubsequences: false).count)
+}
+
+@Test func loneSurrogatesKeepTheirUnit() {
+    // A lone lead surrogate, then **b**: offsets count it as one unit.
+    let units: [UInt16] = [0xD83C, 0x20, 0x2A, 0x2A, 0x62, 0x2A, 0x2A]
+    let d = Markdown.parse(utf16: units)
+    #expect(d.lines.count == 1)
+    #expect(d.lines[0].range == 0..<7)
+    #expect(d.lines[0].inlines.map(\.range) == [2..<7])
+}
+
+/// An NSMutableString, like the text storage's string the editor parses.
+private struct NSTextStorageLike {
+    let string: NSString
+    init(_ text: String) { string = NSMutableString(string: text) }
+}

@@ -1,36 +1,47 @@
 import Foundation
 
-/// Reads the packed document `konijn-ffi` (packed.rs) produces.
+/// Reads the packed document `konijn-ffi` produces (`core/konijn-ffi/src/packed.rs`
+/// documents the layout): little-endian `u32` words, then a table of strings.
 enum PackedDocument {
     static let magic: UInt32 = 0x4B4D_4450
     static let none: UInt32 = .max
 
     static func decode(_ data: Data) -> Document? {
         data.withUnsafeBytes { raw -> Document? in
-            let count = raw.count / 4
-            guard count >= 5 else { return nil }
-            let w = raw.bindMemory(to: UInt32.self)
-            guard w[0] == magic, w[1] == 1 else { return nil }
-            var reader = Reader(w: w, n: count, i: 5)
-            let lineCount = Int(w[2]), blockCount = Int(w[3]), stringCount = Int(w[4])
-            var strings: [String] = []
-            strings.reserveCapacity(stringCount)
-            for _ in 0..<stringCount {
-                let len = Int(reader.next())
-                let start = reader.i * 4
-                guard start + len <= raw.count else { return nil }
-                strings.append(String(decoding: UnsafeRawBufferPointer(rebasing: raw[start..<start + len]), as: UTF8.self))
-                reader.i += (len + 3) / 4
+            if let base = raw.baseAddress, Int(bitPattern: base) % MemoryLayout<UInt32>.alignment == 0 {
+                return decode(raw)
             }
-            reader.strings = strings
-            var lines: [Line] = []
-            lines.reserveCapacity(lineCount)
-            for _ in 0..<lineCount { lines.append(reader.line()) }
-            var blocks: [Block] = []
-            blocks.reserveCapacity(blockCount)
-            for _ in 0..<blockCount { blocks.append(reader.block()) }
-            return reader.bad ? nil : Document(lines: lines, blocks: blocks)
+            // Data's heap storage is aligned; a small or sliced one may not be.
+            var words = [UInt32](repeating: 0, count: (raw.count + 3) / 4)
+            words.withUnsafeMutableBytes { $0.copyMemory(from: raw) }
+            return words.withUnsafeBytes { decode(UnsafeRawBufferPointer(rebasing: $0[0..<raw.count])) }
         }
+    }
+
+    private static func decode(_ raw: UnsafeRawBufferPointer) -> Document? {
+        let count = raw.count / 4
+        guard count >= 5 else { return nil }
+        let w = raw.bindMemory(to: UInt32.self)
+        guard w[0] == magic, w[1] == 1 else { return nil }
+        var reader = Reader(w: w, n: count, i: 5)
+        let lineCount = Int(w[2]), blockCount = Int(w[3]), stringCount = Int(w[4])
+        var strings: [String] = []
+        strings.reserveCapacity(stringCount)
+        for _ in 0..<stringCount {
+            let len = Int(reader.next())
+            let start = reader.i * 4
+            guard start + len <= raw.count else { return nil }
+            strings.append(String(decoding: UnsafeRawBufferPointer(rebasing: raw[start..<start + len]), as: UTF8.self))
+            reader.i += (len + 3) / 4
+        }
+        reader.strings = strings
+        var lines: [Line] = []
+        lines.reserveCapacity(lineCount)
+        for _ in 0..<lineCount { lines.append(reader.line()) }
+        var blocks: [Block] = []
+        blocks.reserveCapacity(blockCount)
+        for _ in 0..<blockCount { blocks.append(reader.block()) }
+        return reader.bad ? nil : Document(lines: lines, blocks: blocks)
     }
 
     struct Reader {

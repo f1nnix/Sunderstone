@@ -16,9 +16,9 @@ name: CI
 on:
   push:
     branches: [swift, main]
-    paths: ["macos/**", ".github/workflows/ci.yml"]
+    paths: ["macos/**", "core/**", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["macos/**", ".github/workflows/ci.yml"]
+    paths: ["macos/**", "core/**", ".github/workflows/ci.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -41,6 +41,12 @@ jobs:
 
       - name: Xcode
         run: xcodebuild -version
+
+      # KonijnKit links the Rust core: the xcframework and the Swift bindings
+      # are generated (gitignored). Its iOS slices are built only when the
+      # runner's Rust has the iOS targets; without them the iOS steps fail.
+      - name: Rust core (KonijnRustFFI.xcframework)
+        run: ../core/build-apple.sh --release
 
       - name: Unit tests (macOS)
         working-directory: macos/KonijnKit

@@ -816,20 +816,26 @@ public struct Styler {
     }
 
     /// Syntax colours for a code line, carrying the highlighter's state from
-    /// the block's first code line.
+    /// the block's first code line. The block's code lines are highlighted
+    /// together once per pass (one call into the Rust highlighter).
     func highlightCode(_ li: Int, block b: Block, lang: String, _ s: NSMutableAttributedString) {
-        var state = HighlightState()
-        for i in b.lines {
-            let l = doc.lines[i]
-            guard case .code = l.kind else { continue }
-            let lineText = slice(l.range)
-            let tokens = highlightLine(lineText, lang: lang, state: &state)
-            guard i == li else { continue }
-            for t in tokens {
-                guard let c = CodeColors.color(t.kind, dark: input.dark) else { continue }
-                color((l.range.lowerBound + t.range.lowerBound)..<(l.range.lowerBound + t.range.upperBound), c, s)
+        let l = doc.lines[li]
+        guard let bi = l.block else { return }
+        let byLine: [Int: [HighlightToken]]
+        if let cached = cache.codeTokens[bi] {
+            byLine = cached
+        } else {
+            let code = b.lines.filter { i in if case .code = doc.lines[i].kind { true } else { false } }
+            var state = HighlightState()
+            let tokens = cache.units.withUnsafeBufferPointer { units in
+                highlightLines(utf16: units, lines: code.map { doc.lines[$0].range }, lang: lang, state: &state)
             }
-            return
+            byLine = Dictionary(uniqueKeysWithValues: zip(code, tokens))
+            cache.codeTokens[bi] = byLine
+        }
+        for t in byLine[li] ?? [] {
+            guard let c = CodeColors.color(t.kind, dark: input.dark) else { continue }
+            color((l.range.lowerBound + t.range.lowerBound)..<(l.range.lowerBound + t.range.upperBound), c, s)
         }
     }
 
@@ -1340,6 +1346,8 @@ final class StylerCache {
     var blockHashes: [Int?]
     var exists: [String: Bool] = [:]
     var paragraphStyles: [ParaKey: NSParagraphStyle] = [:]
+    /// A code block's highlighted lines, by block index, then line index.
+    var codeTokens: [Int: [Int: [HighlightToken]]] = [:]
     private var converted: [FontTraitKey: NSFont] = [:]
 
     struct FontTraitKey: Hashable {

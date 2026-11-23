@@ -22,6 +22,9 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
 print(best[1] if best else "")
 ' "$NAME")
 [[ -n "$UDID" ]] || { echo "no simulator called $NAME"; exit 1; }
+# The Rust core and its Swift bindings; the app links only once the
+# xcframework has iOS slices (rustup target add aarch64-apple-ios-sim …).
+../core/build-apple.sh
 if ! xcodebuild -project Konijn.xcodeproj -scheme "Konijn iOS" -destination "platform=iOS Simulator,id=$UDID" \
      -derivedDataPath "$DERIVED" build > build/ios-xcodebuild.log 2>&1; then
   grep -E "error:" build/ios-xcodebuild.log | sort -u || true

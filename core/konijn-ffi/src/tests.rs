@@ -1,0 +1,377 @@
+//! The FFI layer over the real runtime and the real core, on a temporary
+//! vault with an ephemeral support folder: what the snapshot and the
+//! fetches say, and when the versions move.
+//!
+//! `Runtime::settle` cannot be used once a vault is open (the vault's poll
+//! timer always counts as activity), so the tests poll snapshots.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+
+use crate::host::Host;
+use crate::input::{EditorInput, Focus, FocusArea, Input, KeysEdit, SettingsEdit, SidebarInput, SwitcherInput, SwitcherKind, WindowInput};
+use crate::keys::BindingLayer;
+use crate::snapshot::{ContentKind, NoteSnapshot, Snapshot, WindowSnapshot};
+use crate::{Core, StartOptions, SupportLocation};
+
+#[derive(Default)]
+struct Recorder {
+    changed: AtomicUsize,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Host for Recorder {
+    fn changed(&self) {
+        self.changed.fetch_add(1, Ordering::SeqCst);
+    }
+    fn open_url(&self, url: String) {
+        self.calls.lock().push(format!("open_url {url}"));
+    }
+    fn reveal(&self, path: String) {
+        self.calls.lock().push(format!("reveal {path}"));
+    }
+    fn write_clipboard(&self, text: String) {
+        self.calls.lock().push(format!("clipboard {text}"));
+    }
+    fn beep(&self) {
+        self.calls.lock().push("beep".into());
+    }
+    fn quit(&self) {
+        self.calls.lock().push("quit".into());
+    }
+}
+
+const WAIT: Duration = Duration::from_secs(15);
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    vault: PathBuf,
+    host: Arc<Recorder>,
+    core: Arc<Core>,
+}
+
+fn files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Welcome.md", "Hello\n"),
+        ("Projects/Old.md", "one\ntwo\nthree\n"),
+        ("Other.md", "See [[Old]].\n"),
+        (".obsidian/app.json", "{}"),
+    ]
+}
+
+impl Fixture {
+    fn start(note: Option<&str>) -> Fixture {
+        Fixture::start_with(SupportLocation::Ephemeral, note, None)
+    }
+
+    fn start_with(support: SupportLocation, note: Option<&str>, tmp: Option<tempfile::TempDir>) -> Fixture {
+        let tmp = tmp.unwrap_or_else(|| tempfile::tempdir().unwrap());
+        let vault = tmp.path().canonicalize().unwrap().join("Vault");
+        for (rel, text) in files() {
+            let path = vault.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let host = Arc::new(Recorder::default());
+        let options = StartOptions {
+            support,
+            vault: Some(vault.to_str().unwrap().to_string()),
+            note: note.map(str::to_string),
+        };
+        let core = Core::start(host.clone(), options);
+        let f = Fixture { _tmp: tmp, vault, host, core };
+        f.wait("the vault and its note", |s| s.ready && s.vault.is_some() && note_of(s).is_some());
+        f
+    }
+
+    fn wait(&self, what: &str, done: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let snap = self.core.snapshot();
+            if done(&snap) {
+                return snap;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}: {snap:#?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn send(&self, input: Input) {
+        self.core.send(input);
+    }
+
+    fn disk(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.vault.join(rel)).unwrap_or_default()
+    }
+
+    fn row_names(&self) -> Vec<String> {
+        self.core.sidebar_rows(0, 100).into_iter().map(|r| r.name).collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.core.shutdown();
+    }
+}
+
+fn window_of(s: &Snapshot) -> &WindowSnapshot {
+    let id = s.active_window.expect("an active window");
+    s.windows.iter().find(|w| w.id == id).expect("the active window is listed")
+}
+
+fn note_of(s: &Snapshot) -> Option<&NoteSnapshot> {
+    s.active_window.and_then(|id| s.windows.iter().find(|w| w.id == id)).and_then(|w| w.note.as_ref())
+}
+
+fn apply(text: &str, edits: &[crate::snapshot::NoteEdit]) -> String {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    // In order, against the old text: apply from the last one.
+    for e in edits.iter().rev() {
+        units.splice(e.start as usize..e.end as usize, e.text.encode_utf16());
+    }
+    String::from_utf16(&units).unwrap()
+}
+
+#[test]
+fn starts_ready_with_the_vault_from_the_options() {
+    let f = Fixture::start(None);
+    let s = f.core.snapshot();
+    assert!(s.ready);
+    let vault = s.vault.as_ref().unwrap();
+    assert_eq!(vault.name, "Vault");
+    assert_eq!(Path::new(&vault.root), f.vault);
+    assert_eq!(s.windows.len(), 1);
+    // No last note: the first note, a level's notes first.
+    let note = note_of(&s).unwrap();
+    assert_eq!((note.path.as_str(), note.title.as_str(), note.folder.as_str()), ("Other.md", "Other", ""));
+    assert_eq!(note.kind, ContentKind::Load);
+    assert_eq!(window_of(&s).title, "Other");
+    assert_eq!(f.core.note_text(note.id).as_deref(), Some("See [[Old]].\n"));
+    assert_eq!(f.core.note_text(note.id + 1000), None);
+
+    // The sidebar: rows by range, the tree depth first; hidden folders skipped.
+    assert_eq!(s.sidebar.row_count, 3);
+    assert_eq!(f.row_names(), ["Projects", "Other", "Welcome"]);
+    assert_eq!(f.core.sidebar_rows(1, 1)[0].name, "Other");
+    assert!(f.core.sidebar_rows(5, 10).is_empty());
+    let rows = f.core.sidebar_rows(0, 3);
+    assert!(rows[1].selected && rows[1].active && !rows[0].expanded && rows[0].folder);
+    let tree = f.core.sidebar_tree();
+    let shape: Vec<(&str, u32, u32)> = tree.iter().map(|n| (n.path.as_str(), n.depth, n.descendants)).collect();
+    assert_eq!(shape, [("Projects", 0, 1), ("Projects/Old.md", 1, 0), ("Other.md", 0, 0), ("Welcome.md", 0, 0)]);
+
+    // Commands, keys, settings.
+    let commands = f.core.commands();
+    let new_note = commands.iter().find(|c| c.id == "file.new-note").unwrap();
+    assert_eq!((new_note.shortcut.as_deref(), new_note.enabled), (Some("⌘N"), true));
+    assert_eq!(new_note.menu.as_ref().unwrap().menu, "File");
+    assert!(f.core.key_table().iter().any(|b| b.command == "go.back" && b.keys == "cmd-[" && b.active));
+    let settings = f.core.settings();
+    assert_eq!((settings.theme.as_str(), settings.text_scale), ("system", 1.0));
+    assert!(f.core.notices().is_empty());
+    assert!(f.host.changed.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn the_note_from_the_options_opens() {
+    let f = Fixture::start(Some("Projects/Old.md"));
+    let s = f.core.snapshot();
+    let note = note_of(&s).unwrap();
+    assert_eq!((note.path.as_str(), note.folder.as_str()), ("Projects/Old.md", "Projects"));
+    assert_eq!(f.core.note_text(note.id).as_deref(), Some("one\ntwo\nthree\n"));
+}
+
+#[test]
+fn text_comes_by_version_and_typing_saves() {
+    let f = Fixture::start(None);
+    let s = f.core.snapshot();
+    let window = window_of(&s).id;
+    let first = note_of(&s).unwrap().clone();
+
+    // Typing: the editor's text goes to the file; the core's version stays.
+    f.send(Input::Editor {
+        note: first.id,
+        input: EditorInput::TextChanged { text: "See [[Old]].\nmore\n".into(), seen: first.version },
+    });
+    let saved = f.wait("the save", |s| note_of(s).is_some_and(|n| !n.unsaved) && f.disk("Other.md") == "See [[Old]].\nmore\n");
+    assert_eq!(note_of(&saved).unwrap().version, first.version);
+
+    // Another note: a new id, loaded whole.
+    f.send(Input::Window { window, input: WindowInput::Open { path: "Projects/Old.md".into(), new_window: false } });
+    let s = f.wait("Old.md", |s| note_of(s).is_some_and(|n| n.path == "Projects/Old.md"));
+    let old = note_of(&s).unwrap().clone();
+    assert_ne!(old.id, first.id);
+    assert_eq!(old.kind, ContentKind::Load);
+    assert_eq!(f.core.note_text(old.id).as_deref(), Some("one\ntwo\nthree\n"));
+    assert!(window_of(&s).can_go_back);
+
+    // A change on disk to a note the editor hasn't touched: a new version,
+    // with the edits that turn the editor's text into it.
+    std::fs::write(f.vault.join("Projects/Old.md"), "one\nTWO\nthree\nfour\n").unwrap();
+    f.send(Input::Activated);
+    let s = f.wait("the change on disk", |s| note_of(s).is_some_and(|n| n.version > old.version));
+    let changed = note_of(&s).unwrap();
+    let text = f.core.note_text(changed.id).unwrap();
+    assert_eq!(text, "one\nTWO\nthree\nfour\n");
+    assert_eq!(changed.kind, ContentKind::Edit);
+    let edits = f.core.note_edits(changed.id);
+    assert_eq!(edits.len() as u32, changed.edit_count);
+    assert_eq!(apply("one\ntwo\nthree\n", &edits), text);
+    f.send(Input::Editor { note: changed.id, input: EditorInput::Applied { version: changed.version } });
+
+    // Back: the first note again, with what was typed.
+    f.send(Input::Window { window, input: WindowInput::Back });
+    let s = f.wait("back", |s| note_of(s).is_some_and(|n| n.path == "Other.md"));
+    assert_eq!(f.core.note_text(note_of(&s).unwrap().id).as_deref(), Some("See [[Old]].\nmore\n"));
+}
+
+#[test]
+fn versions_move_only_when_their_data_does() {
+    let f = Fixture::start(None);
+    let a = f.core.snapshot();
+    let b = f.core.snapshot();
+    assert_eq!(a, b, "nothing changed: the same snapshot");
+    let versions = |s: &Snapshot| {
+        (s.sidebar.tree_version, s.sidebar.rows_version, s.commands_version, s.keys_version, s.settings_version, s.notices_version)
+    };
+
+    // The keyboard moves to the editor: commands' states change, nothing else.
+    f.send(Input::Focus { focus: Focus { area: FocusArea::Editor, in_table: false } });
+    let s = f.wait("the focus", |s| s.commands_version != a.commands_version);
+    assert_eq!(
+        (s.sidebar.tree_version, s.sidebar.rows_version, s.keys_version, s.settings_version),
+        (a.sidebar.tree_version, a.sidebar.rows_version, a.keys_version, a.settings_version)
+    );
+    let bold = f.core.commands().into_iter().find(|c| c.id == "format.bold").unwrap();
+    assert!(bold.enabled);
+
+    // A folder opens: the rows change, the tree doesn't.
+    f.send(Input::Sidebar { input: SidebarInput::SetExpanded { path: "Projects".into(), expanded: true } });
+    let s2 = f.wait("the folder", |s| s.sidebar.row_count == 4);
+    assert_ne!(s2.sidebar.rows_version, s.sidebar.rows_version);
+    assert_eq!(s2.sidebar.tree_version, s.sidebar.tree_version);
+    assert_eq!(f.row_names(), ["Projects", "Old", "Other", "Welcome"]);
+
+    // A setting: only the settings.
+    f.send(Input::Settings { edit: SettingsEdit::Theme { theme: "dark".into() } });
+    let s3 = f.wait("the theme", |s| s.settings_version != s2.settings_version);
+    assert_eq!(f.core.settings().theme, "dark");
+    assert_eq!((s3.keys_version, s3.sidebar.rows_version), (s2.keys_version, s2.sidebar.rows_version));
+
+    // A shortcut: the keys and the commands that show it.
+    f.send(Input::Keys { edit: KeysEdit::Set { command: "file.new-note".into(), keys: Some(vec!["alt-cmd-n".into()]) } });
+    let s4 = f.wait("the shortcut", |s| s.keys_version != s3.keys_version);
+    assert_ne!(s4.commands_version, s3.commands_version);
+    assert_eq!(s4.settings_version, s3.settings_version);
+    let binding = f.core.key_table().into_iter().find(|b| b.command == "file.new-note").unwrap();
+    assert_eq!((binding.keys.as_str(), binding.display.as_str(), binding.layer), ("alt-cmd-n", "⌥⌘N", BindingLayer::User));
+    let new_note = f.core.commands().into_iter().find(|c| c.id == "file.new-note").unwrap();
+    assert!(new_note.customized);
+
+    // Quick Open: its rows by version; moving the selection keeps them.
+    f.send(Input::Switcher { input: SwitcherInput::Open { kind: SwitcherKind::Notes } });
+    f.send(Input::Switcher { input: SwitcherInput::Query { query: "o".into() } });
+    let s5 = f.wait("Quick Open", |s| s.switcher.as_ref().is_some_and(|w| w.query == "o" && w.row_count >= 2));
+    let switcher = s5.switcher.clone().unwrap();
+    assert_eq!((switcher.kind, switcher.placeholder.as_str(), switcher.selected), (SwitcherKind::Notes, "Search Notes", Some(0)));
+    let rows = f.core.switcher_rows(0, 100);
+    assert_eq!(rows.len() as u32, switcher.row_count);
+    assert!(rows.iter().any(|r| r.id == "Projects/Old.md"), "{rows:?}");
+    f.send(Input::Switcher { input: SwitcherInput::Move { delta: 1 } });
+    let s6 = f.wait("the selection", |s| s.switcher.as_ref().is_some_and(|w| w.selected == Some(1)));
+    assert_eq!(s6.switcher.as_ref().unwrap().rows_version, switcher.rows_version);
+    f.send(Input::Switcher { input: SwitcherInput::Close });
+    let s7 = f.wait("closed", |s| s.switcher.is_none());
+    assert_eq!(versions(&s7).0, versions(&a).0, "the tree never changed");
+}
+
+#[test]
+fn key_lookups_follow_the_focus() {
+    let f = Fixture::start(None);
+    let k = |s: &str| vec![s.to_string()];
+    let other = Focus { area: FocusArea::Other, in_table: false };
+    let editor = Focus { area: FocusArea::Editor, in_table: false };
+    // A command without a menu item: the table's.
+    assert_eq!(f.core.command_for_keys(k("alt-cmd-2"), other).as_deref(), Some("window.tab-2"));
+    // A menu item's own key: the menu bar's.
+    assert_eq!(f.core.command_for_keys(k("cmd-n"), other), None);
+    // Editor commands only in the editor.
+    assert_eq!(f.core.command_for_keys(k("ctrl-cmd-space"), other), None);
+    assert_eq!(f.core.command_for_keys(k("ctrl-cmd-space"), editor).as_deref(), Some("edit.emoji"));
+    // Text keys stay with the text system.
+    assert_eq!(f.core.command_for_keys(k("left"), editor), None);
+
+    // A chord the user set: its first stroke waits for the second, except
+    // where a one-stroke shortcut takes it (⌘K is Link in the editor).
+    let before = f.core.snapshot().keys_version;
+    f.send(Input::Keys { edit: KeysEdit::Set { command: "window.tab-1".into(), keys: Some(vec!["cmd-k cmd-1".into()]) } });
+    f.wait("the chord", |s| s.keys_version != before);
+    assert_eq!(f.core.chord_start(k("cmd-k"), other).as_deref(), Some("cmd-k"));
+    assert_eq!(f.core.chord_start(k("cmd-k"), editor), None);
+    assert_eq!(f.core.command_for_keys(k("cmd-k cmd-1"), other).as_deref(), Some("window.tab-1"));
+}
+
+#[test]
+fn key_spelling_helpers() {
+    assert_eq!(crate::keys::normalize_keys("shift-cmd-D".into()).as_deref(), Some("cmd-shift-d"));
+    assert_eq!(crate::keys::normalize_keys("cmd-".into()), None);
+    assert_eq!(crate::keys::display_keys("cmd-k cmd-s".into()), "⌘K ⌘S");
+    assert!(crate::keys::shortcut_acceptable("f2".into(), "file.rename".into()));
+    assert!(!crate::keys::shortcut_acceptable("d".into(), "file.new-note".into()));
+    assert!(crate::keys::shortcut_acceptable("escape".into(), "text.cancel".into()));
+    assert!(!crate::keys::shortcut_acceptable("".into(), "file.new-note".into()));
+}
+
+#[test]
+fn changed_is_coalesced_until_the_next_snapshot() {
+    let f = Fixture::start(None);
+    f.core.snapshot();
+    let before = f.host.changed.load(Ordering::SeqCst);
+    // Many inputs, no snapshot: at most one `changed()`.
+    for i in 0..50 {
+        f.send(Input::Sidebar { input: SidebarInput::Resized { width: 200.0 + f64::from(i) } });
+    }
+    let deadline = Instant::now() + WAIT;
+    while f.host.changed.load(Ordering::SeqCst) == before {
+        assert!(Instant::now() < deadline, "no changed()");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(f.host.changed.load(Ordering::SeqCst), before + 1);
+    // A snapshot re-arms it.
+    let s = f.core.snapshot();
+    assert_eq!(s.sidebar.width, 249.0);
+    f.send(Input::Sidebar { input: SidebarInput::Resized { width: 300.0 } });
+    while f.host.changed.load(Ordering::SeqCst) == before + 1 {
+        assert!(Instant::now() < deadline, "no second changed()");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn quitting_saves_and_asks_the_host_to_quit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let support = tmp.path().canonicalize().unwrap().join("Support");
+    let f = Fixture::start_with(SupportLocation::At { path: support.to_str().unwrap().into() }, None, Some(tmp));
+    f.send(Input::Settings { edit: SettingsEdit::TextScale { scale: 1.2 } });
+    f.wait("the scale", |_| f.core.settings().text_scale == 1.2);
+    let s = f.core.snapshot();
+    let note = note_of(&s).unwrap().clone();
+    f.send(Input::Editor { note: note.id, input: EditorInput::TextChanged { text: "bye\n".into(), seen: note.version } });
+    f.send(Input::Quitting);
+    let deadline = Instant::now() + WAIT;
+    while !f.host.calls.lock().iter().any(|c| c == "quit") {
+        assert!(Instant::now() < deadline, "no quit: {:?}", f.host.calls.lock());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(f.core.snapshot().quitting);
+    f.core.shutdown();
+    assert_eq!(f.disk("Other.md"), "bye\n");
+    let settings = std::fs::read_to_string(support.join("settings.json")).unwrap();
+    assert!(settings.contains("\"text_scale\": 1.2"), "{settings}");
+}
