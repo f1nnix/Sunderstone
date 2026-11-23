@@ -5,6 +5,8 @@ import KonijnUI
 @main
 enum Main {
     @MainActor static func main() {
+        // Scripted runs perform the actions in-process (`intent:` commands).
+        ScriptedIntents.install()
         KonijnApp.run()
     }
 }

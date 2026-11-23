@@ -10,7 +10,12 @@
 // for a capture by window id) · disk…:PATH|… (files in the vault, behind
 // the app's back) · winaction:SELECTOR (an AppKit window action) · pane…
 // (the inspector's panes: see `paneCommand`) · agent:PROMPT, approval…,
-// notify…, background:yes/no (agents and the bridge: see `bridgeCommand`).
+// notify…, background:yes/no (agents and the bridge: see `bridgeCommand`) ·
+// intent…, windowsvisible, headlessexpect, reopen, diskexists,
+// diskcontains, stagedexpect (Shortcuts actions, performed in-process: see
+// `intentCommand`) · skipunless:speech|nospeech (the rest of the scenario
+// only where Konijn may (not) transcribe). `{today}` in a command is
+// today's date (YYYY-MM-DD), `{yesterday}` the day before.
 //
 // Scenarios (one command per line, `#` comments): `name:NAME` ·
 // `text:TEXT` (sets the note; `\n` newlines, `|` caret, `«…»` selection) ·
@@ -23,6 +28,7 @@ import KonijnRust
 import KonijnEditor
 import KonijnCore
 import KonijnMarkdown
+import KonijnIntents
 
 @MainActor
 enum ScriptRunner {
@@ -44,15 +50,53 @@ enum ScriptRunner {
             print("FAIL \(scenario)\n  \(details)")
         }
         Task { @MainActor in
-            // The vault and its note come from the core first.
-            _ = await poll(15) { store.activeWindow?.content.hasNote == true || (store.snapshot.ready && store.snapshot.vault == nil && store.activeWindow != nil) }
-            // Launched from a shell, the app isn't active, so menu actions
-            // find no key window; scripted runs take focus.
-            NSApp.activate(ignoringOtherApps: true)
-            store.activeWindow?.window?.makeKeyAndOrderFront(nil)
+            if store.headless {
+                // A background launch (`--background-launch`): nothing is
+                // shown or brought forward; the vault is enough.
+                _ = await poll(15) { store.snapshot.ready && (store.snapshot.vault != nil || store.launch.vault == nil) }
+            } else {
+                // The vault and its note come from the core first.
+                _ = await poll(15) { store.activeWindow?.content.hasNote == true || (store.snapshot.ready && store.snapshot.vault == nil && store.activeWindow != nil) }
+                // Launched from a shell, the app isn't active, so menu actions
+                // find no key window; scripted runs take focus.
+                NSApp.activate(ignoringOtherApps: true)
+                store.activeWindow?.window?.makeKeyAndOrderFront(nil)
+            }
             try? await Task.sleep(for: .milliseconds(700))
-            for c in commands {
+            let days = scriptDays()
+            var skipping = false
+            for raw in commands {
+                let c = raw.replacingOccurrences(of: "{today}", with: days.today).replacingOccurrences(of: "{yesterday}", with: days.yesterday)
                 let (name, arg) = c.split(separator: ":", maxSplits: 1).map(String.init).splitPair()
+                // `skipunless`: the rest of the scenario is left out.
+                if name == "name" { skipping = false }
+                if skipping, name != "summary", name != "quit" { continue }
+                if name == "skipunless" {
+                    if let why = await skipReason(arg) {
+                        skipping = true
+                        print("SKIP \(scenario): \(why)")
+                    }
+                    continue
+                }
+                // Shortcuts actions need no window (a background launch shows none).
+                if ["intent", "intentexpect", "windowsvisible", "headlessexpect", "diskexists", "diskcontains", "stagedexpect", "reopen"].contains(name) {
+                    await intentCommand(name, arg, store: store, pass: pass, fail: fail)
+                    try? await Task.sleep(for: .milliseconds(30))
+                    continue
+                }
+                // Nor do these (a run without a vault may have no window).
+                switch name {
+                case "name": scenario = arg
+                case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
+                case "quit": AppDelegate.terminateSoon()
+                case "echo": print(arg)  // a marker in the log (screenshot sweeps wait for it)
+                case "wait": try? await Task.sleep(for: .milliseconds(Int(arg) ?? 100))
+                default: break
+                }
+                if ["name", "summary", "quit", "echo", "wait"].contains(name) {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    continue
+                }
                 guard let main = store.activeWindow ?? store.orderedWindows.first else {
                     print("konijn script: no window for \(c)")
                     continue
@@ -61,7 +105,6 @@ enum ScriptRunner {
                 let tv = editor.textView!
                 if ProcessInfo.processInfo.environment["KONIJN_SCRIPT_TRACE"] != nil { FileHandle.standardError.write(Data("> \(c)\n".utf8)) }
                 switch name {
-                case "wait": try? await Task.sleep(for: .milliseconds(Int(arg) ?? 100))
                 case "run":
                     if arg == "file.mark-checklist" {
                         // Mark as Checklist left the app with the planner; the
@@ -448,7 +491,6 @@ enum ScriptRunner {
                     if let p = store.switcher, p.isVisible {
                         print("DEBUG switcher frame=\(p.frame) fitting=\(p.contentView?.fittingSize ?? .zero) list=\(p.scroll.frame) field=\(p.field.frame) rows=\(p.rows.count) parent=\(main.window?.frame ?? .zero)")
                     }
-                case "name": scenario = arg
                 case "platform": break  // `platform:mac`: not on iOS (yet); runs here
                 case "text":
                     let (t, sel) = unmark(arg)
@@ -550,7 +592,6 @@ enum ScriptRunner {
                         editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
                     }
                     if there { pass("file \(arg)") } else { fail("want file \(arg) next to the note") }
-                case "echo": print(arg)  // a marker in the log (screenshot sweeps wait for it)
                 case "menus":
                     // The menu bar: each item with its key equivalent and state.
                     for top in NSApp.mainMenu?.items ?? [] {
@@ -572,8 +613,6 @@ enum ScriptRunner {
                 case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
                     || name.hasPrefix("attention"):
                     await bridgeCommand(name, arg, store: store, pass: pass, fail: fail)
-                case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
-                case "quit": AppDelegate.terminateSoon()
                 default: print("konijn script: unknown command \(name)")
                 }
                 try? await Task.sleep(for: .milliseconds(30))
@@ -857,6 +896,141 @@ enum ScriptRunner {
         default:
             print("konijn script: unknown command \(name)")
         }
+    }
+
+    /// Shortcuts actions, performed in-process as Shortcuts would
+    /// (macos/Intents/ScriptedIntents.swift): `intent:NAME KEY=VALUE|KEY=VALUE`
+    /// (`\n` newlines; prints `INTENT NAME = VALUE` or `INTENT NAME ! MESSAGE`) ·
+    /// `intentexpect:WANT`, the last one's value: TEXT exactly (`=TEXT` if
+    /// it starts with one of these marks), `^TEXT` its start, `~TEXT` in it,
+    /// `-` none, `error:TEXT` it failed with a message starting so;
+    /// `dialog:WANT`: what it said besides (Add Voice Note) ·
+    /// `windowsvisible:N` (windows on screen) · `headlessexpect:yes/no` (a
+    /// background launch still hiding its windows) · `reopen` (the Dock
+    /// icon clicked) · `diskexists:PATH|yes/no`
+    /// · `diskcontains:PATH|TEXT` · `stagedexpect:N` (temporary folders of
+    /// files from Shortcuts left).
+    static func intentCommand(_ name: String, _ arg: String, store: AppStore,
+                              pass: (String) -> Void, fail: (String) -> Void) async {
+        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n") }
+        switch name {
+        case "intent":
+            let (intent, rest) = arg.split(separator: " ", maxSplits: 1).map(String.init).splitPair()
+            var parameters: [String: String] = [:]
+            for part in rest.split(separator: "|") {
+                let (k, v) = part.split(separator: "=", maxSplits: 1).map(String.init).splitPair()
+                parameters[k.trimmingCharacters(in: .whitespaces)] = unescape(v)
+            }
+            guard let perform = KonijnIntents.scripted else {
+                print("konijn script: no intents in this app")
+                return
+            }
+            do {
+                let r = try await perform(intent, parameters)
+                lastIntent = (r.value, r.dialog, nil)
+                print("INTENT \(intent) = \((r.value ?? "-").debugDescription)\(r.dialog.map { " (\($0.debugDescription))" } ?? "")")
+            } catch {
+                let message = (error as? KonijnIntentError)?.message ?? error.localizedDescription
+                lastIntent = (nil, nil, message)
+                print("INTENT \(intent) ! \(message)")
+            }
+        case "intentexpect":
+            guard let last = lastIntent else { return fail("no intent ran") }
+            let dialog = arg.hasPrefix("dialog:")
+            let want = unescape(dialog ? String(arg.dropFirst(7)) : arg)
+            let got = dialog ? last.dialog : last.value
+            let ok: Bool
+            if want.hasPrefix("error:") {
+                ok = last.error?.hasPrefix(String(want.dropFirst(6))) == true
+            } else if last.error != nil {
+                ok = false
+            } else if want.hasPrefix("=") {
+                ok = got == String(want.dropFirst())
+            } else if want == "-" {
+                ok = got == nil || got == ""
+            } else if want.hasPrefix("^") {
+                ok = got?.hasPrefix(String(want.dropFirst())) == true
+            } else if want.hasPrefix("~") {
+                ok = got?.contains(String(want.dropFirst())) == true
+            } else {
+                ok = got == want
+            }
+            let shown = last.error.map { "failed: \($0)" } ?? (got ?? "-")
+            if ok { pass("intent \(arg)") } else { fail("want intent \(want.debugDescription)\n  got  \(shown.debugDescription)") }
+        case "windowsvisible":
+            var got: [NSWindow] = []
+            let ok = await poll(1) {
+                got = NSApp.windows.filter(\.isVisible)
+                return got.count == Int(arg)
+            }
+            if ok { pass("\(arg) windows on screen") } else { fail("want \(arg) windows on screen\n  got  \(got.map { "\(type(of: $0)) \($0.title.debugDescription)" })") }
+        case "reopen":
+            // The Dock icon clicked: macOS sends the app a reopen event (to
+            // itself here), then it comes forward.
+            let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                                               targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID),
+                                               transactionID: AETransactionID(kAnyTransactionID))
+            do { _ = try event.sendEvent(options: [.noReply], timeout: 2) } catch { print("konijn script: no reopen: \(error)") }
+            _ = await poll(3) { !store.headless }
+            NSApp.activate(ignoringOtherApps: true)
+            await settle(store)
+        case "headlessexpect":
+            let want = arg == "yes"
+            if store.headless == want { pass("headless \(arg)") } else { fail("want headless \(arg)\n  got  \(store.headless ? "yes" : "no")") }
+        case "diskcontains":
+            // PATH|TEXT: the file on disk has TEXT (`\n` newlines) somewhere.
+            let (path, text) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+            let want = unescape(text)
+            var got = "-"
+            let ok = await poll(4) {
+                got = vaultURL(store, path).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "-"
+                return got.contains(want)
+            }
+            if ok { pass("disk \(path) has \(text)") } else { fail("want \(want.debugDescription) in \(path)\n  got  \(got.debugDescription)") }
+        case "stagedexpect":
+            // N folders of files handed over from Shortcuts (their data) left behind.
+            let dir = FileManager.default.temporaryDirectory
+            let left = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
+                .filter { $0.hasPrefix("Konijn-shortcut-") }
+            if left.count == Int(arg) { pass("\(arg) staged") } else { fail("want \(arg) staged folders\n  got  \(left)") }
+        case "diskexists":
+            let (path, wanted) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+            var there = false
+            let ok = await poll(4) {
+                there = vaultURL(store, path).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
+                return there == (wanted != "no")
+            }
+            if ok { pass("disk \(path) \(wanted)") } else { fail("want \(path) on disk: \(wanted)\n  got  \(there ? "yes" : "no")") }
+        default:
+            print("konijn script: unknown command \(name)")
+        }
+    }
+
+    /// The last `intent:`: its value, what it said, or why it failed.
+    static var lastIntent: (value: String?, dialog: String?, error: String?)?
+
+    /// `skipunless:WHAT`: why the rest of the scenario can't run here, or
+    /// nil. `speech`: Konijn may transcribe on this Mac (allowed, a model
+    /// installed); `nospeech`: it may not be allowed.
+    static func skipReason(_ what: String) async -> String? {
+        switch what {
+        case "speech":
+            return await VoiceTranscriber.unavailable()
+        case "nospeech":
+            return VoiceTranscriber.allowed ? "Konijn is allowed to use speech recognition here" : nil
+        default:
+            return "unknown condition \(what)"
+        }
+    }
+
+    /// Today and yesterday, `YYYY-MM-DD` (local time), for `{today}` / `{yesterday}`.
+    static func scriptDays() -> (today: String, yesterday: String) {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let now = Date()
+        return (f.string(from: now), f.string(from: Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now))
     }
 
     /// The pane menu `panemenushow` opened.

@@ -156,7 +156,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
         if ws.renameRequests != seenRename {
             seenRename = ws.renameRequests
-            beginRename()
+            // (Not in a window not shown yet: a background launch.)
+            if !store.headless { beginRename() }
         }
     }
 

@@ -157,6 +157,7 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     static func bringForward() {
+        AppStore.shared?.leaveHeadless()
         NSApp.activate()
         let store = AppStore.shared
         let window = store?.approvals.sheetParent ?? store?.activeWindow?.window ?? store?.orderedWindows.first?.window

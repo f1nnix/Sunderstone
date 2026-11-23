@@ -18,7 +18,7 @@ public enum KonijnApp {
 }
 
 /// Command-line arguments (for scripted runs and development):
-/// `Konijn [VAULT] [--open NOTE] [--size WxH] [--light|--dark] [--script CMDS|@FILE]`.
+/// `Konijn [VAULT] [--open NOTE] [--size WxH] [--light|--dark] [--script CMDS|@FILE] [--background-launch]`.
 public struct LaunchArguments: Sendable {
     /// A vault folder to open instead of the settings' one.
     var vault: String?
@@ -28,13 +28,20 @@ public struct LaunchArguments: Sendable {
     /// "light" or "dark", over the settings' theme.
     var appearance: String?
     var script: String?
+    /// Start as macOS starts Konijn for a Shortcuts action in the
+    /// background: no window until one is needed (BackgroundLaunch.swift).
+    var backgroundLaunch = false
+    /// Any argument was given (a launch from a shell or Xcode, not by macOS).
+    var any = false
 
     init(_ args: [String] = CommandLine.arguments) {
+        any = args.count > 1
         var it = args.dropFirst().makeIterator()
         while let a = it.next() {
             switch a {
             case "--open": open = it.next()
             case "--script": script = it.next()
+            case "--background-launch": backgroundLaunch = true
             case "--size":
                 if let s = it.next() {
                     let p = s.split(separator: "x").compactMap { Double($0) }
@@ -62,6 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var terminating = false
     private var coreDone = false
     private var finished = false
+    /// `konijn://` links that came before the store (a launch to open one).
+    private var pendingURLs: [String] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
@@ -72,18 +81,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        store = AppStore.start(args)
+        KonijnIntents.isScripted = args.script != nil
+        // macOS launched Konijn only for an action in the background: not a
+        // default launch and no Apple event (a normal launch, one for an
+        // action in the foreground and one from a shell are default, with
+        // `oapp`), no link, no action that shows Konijn already, and as
+        // launchd starts apps: no arguments (Xcode gives some).
+        let isDefault = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let background = args.backgroundLaunch
+            || (isDefault == false && event == nil && pendingURLs.isEmpty && !AppIntentHost.foregroundBegun
+                && !args.any && getppid() == 1)
+        KonijnIntents.note("launch: default \(isDefault.map(String.init) ?? "nil"), apple event \(Self.fourCC(event?.eventClass))/\(Self.fourCC(event?.eventID)), background \(background)")
+        store = AppStore.start(args, headless: background)
         keys.install()
-        NSApp.activate()
+        if !background { NSApp.activate() }
         KonijnIntents.note("launch: core \(coreVersion()) started")
+        for url in pendingURLs { openLink(url) }
+        pendingURLs.removeAll()
         if let script = args.script { ScriptRunner.run(script, store: store) }
+    }
+
+    private static func fourCC(_ code: UInt32?) -> String {
+        guard let code else { return "-" }
+        return String(decoding: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }, as: UTF8.self)
     }
 
     /// The core decides: closing the last window quits through it.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // The user brought a Konijn launched in the background forward.
+        store?.leaveHeadless()
         store?.send(.activated)
+    }
+
+    /// The Dock icon clicked: the windows (if Konijn was launched in the background).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        store?.leaveHeadless()
+        return true
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -147,10 +183,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
+        // A launch to open a link gets it before the store is made.
+        guard store != nil else {
+            pendingURLs.append(s)
+            return
+        }
+        openLink(s)
+    }
+
+    private func openLink(_ url: String) {
+        store?.leaveHeadless()
         NSApp.activate()
         store?.activeWindow?.window?.makeKeyAndOrderFront(nil)
         store?.flushEditors()
-        store?.send(.openUrl(url: s))
+        store?.send(.openUrl(url: url))
     }
 
     // MARK: - Actions

@@ -68,6 +68,12 @@ final class ApprovalPresenter {
         }
         if let b = background, b.id != wanted?.id { endBackground() }
         guard let wanted, !closed else { return }
+        // Launched for a Shortcuts action, no window shown yet: only the
+        // notification and the Dock; the sheet comes with the windows.
+        if store.headless {
+            if background?.id != wanted.id { inBackground(wanted) }
+            return
+        }
         present(wanted, waiting: waiting)
     }
 

@@ -62,6 +62,16 @@ public final class AppStore {
     private var tabObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
     private var started = false
 
+    /// Launched only for a Shortcuts action in the background: the core's
+    /// windows are made but not shown (nor grouped into tabs, nor told to
+    /// the core as arranged) until `leaveHeadless` — the user brings Konijn
+    /// forward, an action shows it, a link opens. See BackgroundLaunch.swift.
+    public internal(set) var headless = false
+    /// The timer that quits a Konijn nobody saw.
+    var idleTimer: Timer?
+    /// Windows made while headless: in no tab group, never shown.
+    var unplaced: Set<UInt64> = []
+
     private struct Seen {
         var tree: UInt64 = 0
         var rows: UInt64 = 0
@@ -81,10 +91,12 @@ public final class AppStore {
 
     /// Starts the core (`Core.start` returns at once) and takes the first
     /// snapshot right away: the first `changed()` may come before.
-    public static func start(_ launch: LaunchArguments) -> AppStore {
+    public static func start(_ launch: LaunchArguments, headless: Bool = false) -> AppStore {
         let store = AppStore(launch)
         shared = store
+        store.headless = headless
         store.apply(store.snapshot, initial: true)
+        if headless { store.scheduleIdleQuit() }
         return store
     }
 
@@ -247,6 +259,7 @@ public final class AppStore {
         let ids = Set(next.windows.map(\.id))
         for (id, w) in windows where !ids.contains(id) {
             windows[id] = nil
+            unplaced.remove(id)
             w.closeFromCore()
         }
         var made: [UInt64] = []
@@ -258,16 +271,7 @@ public final class AppStore {
             let w = NoteWindowController(store: self, window: ws)
             windows[ws.id] = w
             made.append(ws.id)
-            // In the tab group, after its left neighbour (or before its right one).
-            let left = next.windows[..<i].reversed().lazy.compactMap { self.windows[$0.id] }.first { $0 !== w }
-            let right = next.windows[(i + 1)...].lazy.compactMap { self.windows[$0.id] }.first
-            if let left, let lw = left.window, let nw = w.window {
-                lw.addTabbedWindow(nw, ordered: .above)
-            } else if let right, let rw = right.window, let nw = w.window {
-                rw.addTabbedWindow(nw, ordered: .below)
-            } else {
-                w.showWindow(nil)
-            }
+            if headless { unplaced.insert(ws.id) } else { place(w, at: i, in: next.windows) }
             w.update(ws)
         }
         var activeChanged = old == nil || old?.activeWindow != next.activeWindow || made.contains { $0 == next.activeWindow }
@@ -277,6 +281,9 @@ public final class AppStore {
             if i < focusSent.count - 1 { activeChanged = false }
             focusSent.removeFirst(i + 1)
         }
+        // Hidden (a background launch): nothing comes forward, and the
+        // windows, not in their tab group yet, aren't an arrangement.
+        guard !headless else { return }
         if activeChanged, let id = next.activeWindow, let w = windows[id], let window = w.window {
             if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
         }
@@ -284,6 +291,21 @@ public final class AppStore {
             windows[id]?.focusEditorSoon()
         }
         scheduleArrangement()
+    }
+
+    /// A new window in the tab group, after its left neighbour (or before
+    /// its right one), else on its own.
+    func place(_ w: NoteWindowController, at i: Int, in list: [WindowSnapshot]) {
+        let placed = { (o: NoteWindowController) in !self.unplaced.contains(o.id) }
+        let left = list[..<i].reversed().lazy.compactMap { self.windows[$0.id] }.first { $0 !== w && placed($0) }
+        let right = list[(i + 1)...].lazy.compactMap { self.windows[$0.id] }.first { $0 !== w && placed($0) }
+        if let left, let lw = left.window, let nw = w.window {
+            lw.addTabbedWindow(nw, ordered: .above)
+        } else if let right, let rw = right.window, let nw = w.window {
+            rw.addTabbedWindow(nw, ordered: .below)
+        } else {
+            w.showWindow(nil)
+        }
     }
 
     // MARK: - Tab order
@@ -307,7 +329,7 @@ public final class AppStore {
 
     /// Once AppKit is done moving tabs (one turn of the run loop).
     func scheduleArrangement() {
-        guard !arrangeScheduled else { return }
+        guard !arrangeScheduled, !headless else { return }
         arrangeScheduled = true
         DispatchQueue.main.async {
             MainActor.assumeIsolated {

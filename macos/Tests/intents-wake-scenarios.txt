@@ -1,0 +1,19 @@
+# A Konijn launched in the background shows its windows as a normal launch
+# does (the core's tabs in one window, the active one key) once an action
+# that shows Konijn runs.
+#   Konijn <copy of macos/Tests/IntentsVault> --open Home.md --size 1000x640 --background-launch --script @Tests/intents-wake-scenarios.txt
+
+name:launched in the background, the tabs the core opens stay hidden
+opentab:Projects/Plan.md
+note:Plan.md
+headlessexpect:yes
+windowsvisible:0
+
+name:an action in the foreground shows them, in one window, the active tab key
+intent:OpenDailyNote
+note:{today}.md
+headlessexpect:no
+windowsexpect:2|1|{today}|Home,{today}
+
+summary
+quit

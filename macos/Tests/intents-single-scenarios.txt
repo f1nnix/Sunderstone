@@ -1,0 +1,38 @@
+# Shortcuts actions with a note a day and no folders (Daily Notes' note
+# name YYYY-MM-DD in journal/, from the vault's plugin settings): blocks
+# can't be made, today's note and its files can. As intents-scenarios.txt:
+#   Konijn <copy of macos/Tests/IntentsSingleVault> --open Home.md --size 1000x640 --script @Tests/intents-single-scenarios.txt
+
+wait:300
+
+name:without a folder for each day, the actions that make a block fail saying why, and write nothing
+intent:NewBlock text=x
+intentexpect:error:Blocks need a folder for each day
+intent:AddToToday text=x
+intentexpect:error:Blocks need a folder for each day
+intent:AddToToday text=x|target=lastBlock
+intentexpect:error:Blocks need a folder for each day
+intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no
+intentexpect:error:Blocks need a folder for each day
+diskexists:journal/{today}.md|no
+stagedexpect:0
+
+name:Add to Today's note writes it from the template, files next to it
+intent:AddToToday text=Bought milk|files=Tests/Fixtures/attachment.pdf|target=dayNote
+intentexpect:[[{today}]]
+diskexpect:journal/{today}.md|# {today}\n\nBought milk\n\n![[attachment.pdf]]\n
+diskexists:journal/attachment.pdf|yes
+
+name:Save to Day Folder puts files where today's note's attachments go
+intent:SaveToDayFolder files=data:Tests/Fixtures/receipt.txt
+intentexpect:=![[receipt.txt]]
+diskexpect:journal/receipt.txt|Receipt: 4.20
+stagedexpect:0
+
+name:Open Daily Note opens a day's note, made from the template
+intent:OpenDailyNote day=2026-01-02
+note:2026-01-02.md
+diskexpect:journal/2026-01-02.md|# 2026-01-02\n
+
+summary
+quit

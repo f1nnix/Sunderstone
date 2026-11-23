@@ -1,0 +1,183 @@
+# Konijn's Shortcuts actions (App Intents), each performed in-process as
+# Shortcuts would (macos/Intents/ScriptedIntents.swift constructs the intent
+# and calls perform()), on a copy of Tests/IntentsVault (a folder for each
+# day). Files come from Tests/Fixtures: a path is handed over as a file,
+# `data:PATH` as its data (as Shortcuts hands over what has no file). Agent
+# runs use Tests/Fixtures/fake-agent.sh, never the real `claude`.
+#   Konijn <copy of macos/Tests/IntentsVault> --open Home.md --size 1000x640 --script @Tests/intents-scenarios.txt
+# intentexpect: VALUE (exactly; =VALUE if it starts with a mark), ^START, ~PART, - (none), error:MESSAGE (it failed
+# so); dialog:… what it said besides.
+# {today} is today's date (YYYY-MM-DD).
+
+wait:300
+
+name:Get Current Vault gives the vault's folder
+intent:GetVault
+intentexpect:^/
+intentexpect:~IntentsVault
+
+name:New Block makes a block in today's folder with its text, gives its link, and shows nothing
+intent:NewBlock text=Hello\nworld|title=Call Anna
+intentexpect:[[Call Anna]]
+diskexpect:daily/{today}/Call Anna.md|---\ntags:\n---\n\nHello\nworld\n
+diskexpect:daily/{today}/{today}.md|# {today}\n
+note:Home.md
+windowsexpect:1|1|Home|Home
+
+name:New Block with no title is Untitled; files (a file, and data) are copied in and linked, the data's folder removed
+intent:NewBlock files=Tests/Fixtures/attachment.pdf,data:Tests/Fixtures/memo.txt
+intentexpect:[[Untitled]]
+diskexpect:daily/{today}/Untitled.md|---\ntags:\n---\n\n![[attachment.pdf]]\n![[memo.txt]]\n
+diskexpect:daily/{today}/memo.txt|Remember the milk.
+diskexists:daily/{today}/attachment.pdf|yes
+stagedexpect:0
+
+name:a file that isn't there fails before Konijn writes anything
+intent:NewBlock text=x|files=Tests/Fixtures/missing.pdf
+intentexpect:error:no file Tests/Fixtures/missing.pdf
+
+name:New Block with Open shows it, in editing, ready for typing
+intent:NewBlock text=An idea|title=Idea|open=yes
+intentexpect:[[Idea]]
+note:Idea.md
+mode:editing
+
+name:Add to Today adds to a new block by default
+open:Home.md
+intent:AddToToday text=first thought
+intentexpect:[[Untitled 1]]
+diskexpect:daily/{today}/Untitled 1.md|---\ntags:\n---\n\nfirst thought\n
+note:Home.md
+
+name:… to the block changed last today
+intent:AddToToday text=second thought|target=lastBlock
+intentexpect:[[Untitled 1]]
+diskexpect:daily/{today}/Untitled 1.md|---\ntags:\n---\n\nfirst thought\n\nsecond thought\n
+
+name:… or to today's note, with a file (a name the vault has gets a suffix)
+intent:AddToToday text=paid|files=Tests/Fixtures/attachment.pdf|target=dayNote
+intentexpect:[[{today}]]
+diskexpect:daily/{today}/{today}.md|# {today}\n\npaid\n\n![[attachment-
+
+name:Add to Today with nothing to add fails, asking nothing in a scripted run
+intent:AddToToday
+intentexpect:error:Give text or files to add.
+
+name:Add to Today into a note open in an editor goes through the editor
+open:daily/{today}/{today}.md
+intent:AddToToday text=from my phone|target=dayNote
+intentexpect:[[{today}]]
+notecontains:paid
+notecontains:\n\nfrom my phone\n
+diskcontains:daily/{today}/{today}.md|\n\nfrom my phone\n
+
+name:Save to Day Folder copies files and gives their links
+open:Home.md
+intent:SaveToDayFolder files=Tests/Fixtures/receipt.txt,data:Tests/Fixtures/attachment.pdf
+intentexpect:^![[receipt.txt]]\n![[attachment-
+diskexpect:daily/{today}/receipt.txt|Receipt: 4.20
+stagedexpect:0
+
+name:Save to Day Folder with no files fails
+intent:SaveToDayFolder
+intentexpect:error:Give files to save.
+
+name:Add Voice Note without a transcript: the recording in today's folder, a block with it
+intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no|title=Voice 14:32
+intentexpect:[[Voice 14-32]]
+intentexpect:dialog:Saved without a transcript.
+diskexpect:daily/{today}/Voice 14-32.md|---\ntags:\n---\n\n![[voice.m4a]]\n
+diskexists:daily/{today}/voice.m4a|yes
+
+name:Add Voice Note transcribing, where Konijn may not use speech recognition: no transcript, and it says why
+skipunless:nospeech
+intent:AddVoiceNote audio=data:Tests/Fixtures/voice.m4a|title=Unheard
+intentexpect:[[Unheard]]
+intentexpect:dialog:^No transcript: Konijn hasn’t been allowed to use speech recognition
+diskexpect:daily/{today}/Unheard.md|---\ntags:\n---\n\n![[voice-
+stagedexpect:0
+
+name:Add Voice Note transcribing on this Mac puts the transcript under the recording
+skipunless:speech
+intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|title=Heard
+intentexpect:[[Heard]]
+intentexpect:dialog:~milk
+diskcontains:daily/{today}/Heard.md|milk
+
+name:Open Daily Note opens today's note
+intent:OpenDailyNote
+note:{today}.md
+
+name:… or another day's, made from the template
+intent:OpenDailyNote day=2026-01-02
+note:2026-01-02.md
+diskexpect:daily/2026-01-02/2026-01-02.md|# 2026-01-02\n
+
+name:Resume Last Block opens today's block changed last
+intent:NewBlock text=the latest|title=Latest
+intentexpect:[[Latest]]
+intent:ResumeLastBlock
+note:Latest.md
+mode:editing
+
+name:Run Command runs a command of the palette
+intent:RunCommand command=daily.today
+note:{today}.md
+
+name:the Skill parameter lists the skills of the active note's folder and the vault's
+open:Home.md
+intent:Skills
+intentexpect:summarize
+open:Projects/Plan.md
+intent:Skills
+intentexpect:plan-week,summarize
+
+name:Ask Agent runs the agent and gives its answer
+setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
+open:Home.md
+intent:AskAgent prompt=write it down
+intentexpect:Wrote Agent.md.
+diskexpect:Agent.md|Written by the agent.
+paneclose:Run: write it down
+
+name:… with a skill, in a folder of the vault
+intent:AskAgent skill=summarize|folder=Projects|prompt=echo
+intentexpect:Echo: the summarize skill in Projects.
+paneclose:Run: summarize
+
+name:… in the vault itself (folder /)
+intent:AskAgent prompt=echo|folder=/
+intentexpect:Echo: a prompt in IntentsVault.
+paneclose:Run: echo
+
+name:a run that fails fails the action with what the agent said
+intent:AskAgent prompt=fail now
+intentexpect:error:Something broke.
+paneclose:Run: fail now
+
+name:a folder that isn't there fails it, saying so
+intent:AskAgent prompt=echo|folder=Nowhere
+intentexpect:error:There’s no folder “Nowhere” in the vault
+paneclose:Run: echo
+
+name:nothing asked fails it, asking nothing in a scripted run
+intent:AskAgent
+intentexpect:error:Say what the agent should do: a prompt or a skill.
+
+name:a run longer than the timeout goes on in Konijn, and the answer says so
+intent:AskAgent prompt=slow walk|timeout=2
+intentexpect:Still running in Konijn after 2 s: Run: slow walk.
+panerunning:Run: slow walk|yes
+panecancel:Run: slow walk
+panerunning:Run: slow walk|no
+paneclose:Run: slow walk
+
+name:without waiting, the answer comes once the run is under way
+intent:AskAgent prompt=slow stroll|wait=no
+intentexpect:Running in Konijn: Run: slow stroll.
+panerunning:Run: slow stroll|yes
+panecancel:Run: slow stroll
+paneclose:Run: slow stroll
+
+summary
+quit

@@ -1,0 +1,48 @@
+# A background launch (`--background-launch`: as macOS launches Konijn for
+# a Shortcuts action in the background): the core opens the vault and its
+# tabs, but no window shows; the actions run; once nothing has happened for
+# 15 s, Konijn quits by itself (no `quit` here: script/scenarios.sh waits
+# for it, and checks that no window was shown).
+#   Konijn <copy of macos/Tests/IntentsVault> --open Home.md --background-launch --script @Tests/intents-headless-scenarios.txt
+
+name:launched in the background, Konijn shows no window
+headlessexpect:yes
+windowsvisible:0
+
+name:an action in the background writes without showing anything
+intent:AddToToday text=from the background
+intentexpect:[[Untitled]]
+diskexpect:daily/{today}/Untitled.md|---\ntags:\n---\n\nfrom the background\n
+headlessexpect:yes
+windowsvisible:0
+
+name:… also into a note open in a hidden tab, through its editor
+open:daily/{today}/{today}.md
+intent:AddToToday text=while hidden|target=dayNote
+intentexpect:[[{today}]]
+notecontains:\n\nwhile hidden\n
+diskcontains:daily/{today}/{today}.md|\n\nwhile hidden\n
+windowsvisible:0
+
+name:an agent asked in the background answers, and nothing shows
+setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
+intent:AskAgent prompt=echo|folder=/
+intentexpect:Echo: a prompt in IntentsVault.
+headlessexpect:yes
+windowsvisible:0
+
+name:an agent's question in the background posts a notification and bounces the Dock icon, no sheet, until it goes
+setting:agent_command=Tests/Fixtures/fake-bridge-agent.sh {prompt} {cwd} {mcp_config}
+intent:AskAgent prompt=slow|wait=no|folder=/
+intentexpect:Running in Konijn: Run: slow.
+notifyexpect:Allow the agent to run a command?|Run: slow|Bash: git push origin main|yes
+attentionexpect:1
+approvalexpect:-
+windowsvisible:0
+panecancel:Run: slow
+notifyexpect:Allow the agent to run a command?|Run: slow|Bash: git push origin main|no
+attentionexpect:0
+headlessexpect:yes
+windowsvisible:0
+
+summary

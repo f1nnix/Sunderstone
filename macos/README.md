@@ -111,7 +111,10 @@ Scripts (`--script "cmd;cmd"` or `@file`) also drive screenshots and sweeps:
 `sbclick:`/`sbdouble:`/`sbfocus`/`sbscroll:`/`sbexpect:`/`sbresize:`/`sbwidth:`, `clicktitle` and
 `titleexpect:`; for wide tables `swipe:` (a sideways trackpad scroll), `tablescroll:`,
 `tableoffset` and `tableexpect:`; for attachments `pastefile:` and `fileexpect:`; for the planner `plannerselect:`/`plannerdump`, and
-`setting:key=value` (one setting for the run). `KONIJN_DEBUG_REMINDERS`
+`setting:key=value` (one setting for the run); for the Shortcuts actions
+`intent:NAME key=value|…` (performed in-process) and `intentexpect:`, and
+`--background-launch` starts Konijn as macOS does for an action in the
+background (no window; it quits by itself once idle). `KONIJN_DEBUG_REMINDERS`
 (debug builds) gives the planner stand-in "other reminders".
 
 ## Modules

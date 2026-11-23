@@ -1,0 +1,34 @@
+# Shortcuts actions with no vault open (a scripted run given none): each
+# fails saying so, and none asks anything.
+#   Konijn --size 900x560 --script @Tests/intents-novault-scenarios.txt
+
+wait:300
+
+name:a capture without a vault fails saying so
+intent:NewBlock text=x
+intentexpect:error:Open a vault in Konijn first.
+intent:AddToToday text=x|target=dayNote
+intentexpect:error:Open a vault in Konijn first.
+intent:SaveToDayFolder files=Tests/Fixtures/receipt.txt
+intentexpect:error:Open a vault in Konijn first.
+intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no
+intentexpect:error:Open a vault in Konijn first.
+stagedexpect:0
+
+name:so do the actions that show a note
+intent:OpenDailyNote
+intentexpect:error:Open a vault in Konijn first.
+intent:ResumeLastBlock
+intentexpect:error:Open a vault in Konijn first.
+
+name:an agent can't start without a vault
+setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
+intent:AskAgent prompt=echo
+intentexpect:error:Open a vault in Konijn first.
+
+name:and there is no vault to give
+intent:GetVault
+intentexpect:error:Open a vault in Konijn first.
+
+summary
+quit
