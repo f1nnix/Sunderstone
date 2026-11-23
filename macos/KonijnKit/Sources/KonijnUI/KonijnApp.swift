@@ -1,11 +1,9 @@
 #if os(macOS)
 public import AppKit
-import KonijnCore
-import KonijnSync
-import KonijnEditor
+import KonijnRust
 import KonijnIntents
 
-/// Starts the app: the delegate owns windows, menus and services.
+/// Starts the app: the delegate starts the Rust core and its shell.
 public enum KonijnApp {
     @MainActor public static func run() {
         let app = NSApplication.shared
@@ -19,16 +17,17 @@ public enum KonijnApp {
     }
 }
 
-/// Command-line arguments (for scripted runs and development).
-struct LaunchArguments {
-    var vault: URL?
+/// Command-line arguments (for scripted runs and development):
+/// `Konijn [VAULT] [--open NOTE] [--size WxH] [--light|--dark] [--script CMDS|@FILE]`.
+public struct LaunchArguments: Sendable {
+    /// A vault folder to open instead of the settings' one.
+    var vault: String?
     /// A note path, relative to the vault or absolute.
     var open: String?
     var size: NSSize?
+    /// "light" or "dark", over the settings' theme.
     var appearance: String?
     var script: String?
-    /// `--reminders-selftest LOG`: no window, just the sync self-test.
-    var selftest: URL?
 
     init(_ args: [String] = CommandLine.arguments) {
         var it = args.dropFirst().makeIterator()
@@ -41,11 +40,13 @@ struct LaunchArguments {
                     let p = s.split(separator: "x").compactMap { Double($0) }
                     if p.count == 2 { size = NSSize(width: p[0], height: p[1]) }
                 }
-            case "--reminders-selftest": selftest = it.next().map { URL(filePath: $0) }
             case "--dark": appearance = "dark"
             case "--light": appearance = "light"
             default:
-                if !a.hasPrefix("-") { vault = URL(filePath: a) }
+                if !a.hasPrefix("-") {
+                    vault = URL(filePath: a).standardizedFileURL.path(percentEncoded: false)
+                    while let v = vault, v.count > 1, v.hasSuffix("/") { vault = String(v.dropLast()) }
+                }
             }
         }
     }
@@ -53,157 +54,109 @@ struct LaunchArguments {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, AppActions {
-    var main: MainWindowController!
+    var store: AppStore!
+    let keys = KeyMonitor()
     var settingsWindow: SettingsWindowController?
-    var keyMonitor: Any?
-    /// The first stroke of a multi-stroke shortcut, waiting for the second.
-    var pendingChord: (first: String, at: Date)?
     let args = LaunchArguments()
+    /// Quitting: the core is saving; `Host.quit` says it is done.
+    private var terminating = false
+    private var coreDone = false
+    private var finished = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        if args.script != nil {
-            // Scripted runs (scenarios, CI) start from the defaults: none of
-            // the user's settings, shortcuts or state, and nothing is saved.
-            SupportFolder.ephemeral = true
-            SupportFolder.root = FileManager.default.temporaryDirectory
-                .appending(path: "konijn-script-\(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory)
-        }
-        SupportFolder.adoptLegacyFolder()
-        SupportFolder.adoptLegacyDefaults()
-        // PROTOTYPE: how was Konijn launched (by the user, a link, an intent)?
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        KonijnIntents.note("launch: will finish, apple event \(Self.fourCC(event?.eventClass))/\(Self.fourCC(event?.eventID)), args \(CommandLine.arguments.dropFirst())")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
-    }
-
-    static func fourCC(_ code: UInt32?) -> String {
-        guard let code else { return "none" }
-        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
-        return String(decoding: bytes, as: UTF8.self)
+        // Tabs come from the core (File ▸ New Tab); the system's own window
+        // tabbing stays on for the tab bar and its menu items.
+        NSWindow.allowsAutomaticWindowTabbing = true
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let isDefault = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        KonijnIntents.note("launch: did finish, default launch \(isDefault.map(String.init) ?? "nil"), apple event \(Self.fourCC(event?.eventClass))/\(Self.fourCC(event?.eventID))")
-        if let log = args.selftest {
-            // No window, no vault: the test against the real Reminders (a
-            // throwaway list it deletes), then quit.
-            Task {
-                await RemindersSelfTest.runInBackground(log: log)
-                NSApp.terminate(nil)
-            }
-            return
-        }
-        let services = AppServices.shared
-        if let a = args.appearance { services.settings.theme = a }
-        services.startSync()
-        URLRouter.shared.taskHandler = { id in services.showTask(blockID: id) }
-        services.applyTheme()
-        let registry = CommandRegistry.shared
-        registry.onChange = { services.refreshMenus() }
-        services.refreshMenus()
-
-        main = MainWindowController()
-        services.main = main
-        main.setEditorSettings(services.settings)
-        if let size = args.size { main.window?.setContentSize(size) }
-        main.showWindow(nil)
-        installKeyMonitor()
-        services.startPlugins(main: main)
-
-        // A scripted run opens only the vault it is given, never the user's.
-        let vaultURL = args.vault ?? (args.script == nil ? services.settings.vault.map { URL(filePath: $0) } : nil)
-        var isDir: ObjCBool = false
-        if let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
-            let note = args.open.map { $0.hasPrefix("/") ? URL(filePath: $0) : vaultURL.appending(path: $0) }
-            main.openVault(vaultURL, note: note.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
-        } else {
-            main.content.updateEmptyState(hasVault: false, hasNote: false)
-        }
+        store = AppStore.start(args)
+        keys.install()
         NSApp.activate()
-        KonijnIntents.note("launch: vault open, \(CommandRegistry.shared.commands.count) commands")
-        if let script = args.script { ScriptRunner.run(script, main: main) }
+        KonijnIntents.note("launch: core \(coreVersion()) started")
+        if let script = args.script { ScriptRunner.run(script, store: store) }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// The core decides: closing the last window quits through it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        main?.saveAll()
-        AppServices.shared.plugins?.shutdown()
+    func applicationDidBecomeActive(_ notification: Notification) {
+        store?.send(.activated)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    // MARK: - Quitting
+
+    /// Quit, ⌘Q, logging out: the editors hand their text over, the core
+    /// writes what is pending and says so (`Host.quit`); then the runtime
+    /// stops, off the main thread, and the app ends.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store else { return .terminateNow }
+        if finished { return .terminateNow }
+        if !terminating {
+            terminating = true
+            store.flushEditors()
+            store.send(.quitting)
+            // However long the saves take, the app ends (the runtime's own
+            // shutdown waits ~20 s for them).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                MainActor.assumeIsolated { self?.finish() }
+            }
+        }
+        if coreDone { finish() }
+        return .terminateLater
+    }
+
+    /// `Host.quit`: the core saved everything (Quit, or the last window closed).
+    func coreSaidQuit() {
+        coreDone = true
+        if terminating {
+            finish()
+        } else {
+            Self.terminateSoon()
+        }
+    }
+
+    /// `NSApp.terminate` from the run loop, not from a main-queue block (a
+    /// Task, a snapshot): while it waits for the core (`.terminateLater`),
+    /// the main queue must drain, and it can't inside one of its blocks.
+    static func terminateSoon() {
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+    }
+
+    private func finish() {
+        guard !finished, let store else { return }
+        finished = true
+        store.shutdown {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
     // MARK: - URLs
 
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue, let url = URL(string: s) else { return }
-        main?.window?.makeKeyAndOrderFront(nil)
+        guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
         NSApp.activate()
-        URLRouter.shared.handle(url)
-    }
-
-    // MARK: - Keys
-
-    /// Shortcuts that aren't a menu item's key equivalent: second shortcuts,
-    /// plugin commands, and text commands the user moved.
-    func installKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            let handled = MainActor.assumeIsolated { self.handleKey(event) }
-            return handled ? nil : event
-        }
-    }
-
-    func handleKey(_ event: NSEvent) -> Bool {
-        guard let window = event.window else { return false }
-        let responder = window.firstResponder
-        if let tv = responder as? NSTextView, tv.hasMarkedText() { return false }
-        var contexts: Set<String> = []
-        if window === main?.window { contexts.insert("Workspace") }
-        if responder is any KonijnEditorResponder { contexts.insert("Editor") }
-        if let tv = responder as? NSTextView, tv.isFieldEditor, window === main?.window,
-           (tv.delegate as? NSView)?.enclosingScrollView?.findBarView?.isDescendant(of: window.contentView!) == true {
-            contexts.insert("FindBar")
-        }
-        if responder is any PlannerResponder { contexts.insert("PlannerList") }
-        // Text fields keep their editing keys: only commands with modifiers.
-        if let tv = responder as? NSTextView, tv.isFieldEditor, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
-            return false
-        }
-        let keys = KeyStroke.candidates(event)
-        let registry = CommandRegistry.shared
-        // The second stroke of a multi-stroke shortcut (`cmd-k cmd-d`):
-        // its command, or nothing (the stroke is used up either way).
-        if let chord = pendingChord {
-            pendingChord = nil
-            if Date().timeIntervalSince(chord.at) < 2 {
-                if let c = registry.command(for: keys.map { "\(chord.first) \($0)" }, contexts: contexts) {
-                    return registry.run(c.id, source: .hotkey)
-                }
-                NSSound.beep()
-                return true
-            }
-        }
-        let found = registry.command(for: keys, contexts: contexts)
-        // The first stroke of one, when no shortcut of its own takes it.
-        if found == nil, let first = registry.chordStart(keys, contexts: contexts) {
-            pendingChord = (first, Date())
-            return true
-        }
-        if ProcessInfo.processInfo.environment["KONIJN_KEY_DEBUG"] != nil {
-            print("KEY \(keys) contexts=\(contexts.sorted()) -> \(found?.id ?? "none") active=\(keys.map { k in CommandRegistry.shared.bindings.filter { b in b.keys == k }.map { b in "\(b.command):\(b.active)" } })")
-        }
-        guard let c = found else { return false }
-        return registry.run(c.id, source: .hotkey)
+        store?.activeWindow?.window?.makeKeyAndOrderFront(nil)
+        store?.flushEditors()
+        store?.send(.openUrl(url: s))
     }
 
     // MARK: - Actions
 
+    /// A core command's menu item.
+    @objc func runCoreCommand(_ sender: Any?) {
+        guard let id = (sender as? NSMenuItem)?.representedObject as? String else { return }
+        store?.run(id)
+    }
+
     @objc func showSettings(_ sender: Any?) {
-        if settingsWindow == nil { settingsWindow = SettingsWindowController() }
+        if settingsWindow == nil { settingsWindow = SettingsWindowController(store: store) }
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
@@ -211,35 +164,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showKonijnHelp(_ sender: Any?) {
         if let url = Bundle.main.url(forResource: "README", withExtension: "md") {
             NSWorkspace.shared.open(url)
-        } else {
-            NSWorkspace.shared.open(URL(string: "https://github.com")!)
         }
     }
 
-    @objc func runPluginCommand(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        CommandRegistry.shared.run(id, source: .menu)
-    }
-
+    /// File ▸ Open Folder…: a folder to use as the vault.
     @objc func openFolder(_ sender: Any?) {
-        main?.openFolder(sender)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open Vault"
+        let open: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.store.flushEditors()
+            self?.store.send(.openVault(path: url.path(percentEncoded: false), note: nil))
+        }
+        if let window = store?.activeWindow?.window {
+            panel.beginSheetModal(for: window) { r in MainActor.assumeIsolated { open(r) } }
+        } else {
+            open(panel.runModal())
+        }
     }
 
-    /// Plugin commands grey out while they can't run (disabled, or their
-    /// `when` doesn't hold) and show their checkmark.
+    /// Core commands: the title, checkmark and state the core gives them.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard item.action == #selector(runPluginCommand(_:)), let id = item.representedObject as? String else { return true }
-        let registry = CommandRegistry.shared
-        guard let c = registry.command(id) else { return false }
+        guard item.action == #selector(runCoreCommand(_:)), let id = item.representedObject as? String else { return true }
+        guard let c = store?.commandsByID[id] else { return false }
+        if item.title != c.title { item.title = c.title }
         item.state = c.checked ? .on : .off
-        return c.enabled && registry.whenHolds(c.when)
+        return c.enabled
     }
 }
-
-/// Marks the editor's text view for key contexts.
-@MainActor public protocol KonijnEditorResponder {}
-/// Marks the planner's lists for key contexts.
-@MainActor public protocol PlannerResponder {}
-
-extension EditorTextView: KonijnEditorResponder {}
 #endif

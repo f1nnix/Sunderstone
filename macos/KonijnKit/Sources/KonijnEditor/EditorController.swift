@@ -1,24 +1,22 @@
 #if os(macOS)
 // The editor: an NSScrollView with the note's text view, the parsed
-// document, Live Preview styling, disk sync and autosave. (The note's name
-// is the window's: its bar shows it, and renames the note.)
+// document and Live Preview styling. The note's text lives here; the Rust
+// core keeps the file in step (KonijnUI hands the text over on autosave and
+// gives back loads and edits), so nothing here reads or writes files except
+// pasted and dropped attachments.
 
 public import AppKit
 public import KonijnCore
 public import KonijnMarkdown
-import KonijnDesign
-import KonijnDataview
 
 @MainActor
 public protocol EditorControllerDelegate: AnyObject {
     func editor(_ editor: EditorController, open link: LinkTarget.Kind)
+    /// The text changed since it was last handed over or loaded: hand it
+    /// over now (autosave, 600 ms after typing stops; before the note
+    /// changes). The delegate calls `markSynced()` once it has.
+    func editorWantsSave(_ editor: EditorController)
     func editorDidEdit(_ editor: EditorController)
-    func editorDidSave(_ editor: EditorController)
-    /// A deleted note's banner ▸ Discard.
-    func editorDidDiscard(_ editor: EditorController)
-    func editor(_ editor: EditorController, openFile url: URL)
-    /// A task in another note changed from here (a Dataview checkbox).
-    func editorDidToggleTaskElsewhere(_ editor: EditorController)
     func editorSelectionChanged(_ editor: EditorController)
 }
 
@@ -26,7 +24,7 @@ public enum EditorMode: Sendable { case editing, reading }
 
 @MainActor
 public final class EditorController: NSViewController, NSTextViewDelegate,
-    EditorTextViewDelegate, NoteTextHost, EditorSessionHost {
+    EditorTextViewDelegate, EditorSessionHost {
     public weak var delegate: (any EditorControllerDelegate)?
     public private(set) var scrollView: NSScrollView!
     public private(set) var textView: EditorTextView!
@@ -35,7 +33,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     var storage: NSTextStorage { session.storage }
     var layout: EditorLayoutManager { session.layout }
     var container: EditorTextContainer { session.container }
-    var banner: GlassCapsule?
 
     /// The note's parse, kept in step with the text.
     public var doc: Document { session.doc }
@@ -53,10 +50,16 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         didSet { applySettings(old: oldValue) }
     }
     public private(set) var mode: EditorMode = .editing
-    public private(set) var sync: NoteSync?
-    public var url: URL? { sync?.url }
+    /// The note's file (attachments go next to it); nil: no note.
+    public var url: URL?
+    /// Not UTF-8: shown, never edited (the core keeps it from the file).
+    public var readOnly = false {
+        didSet { if readOnly != oldValue { updateEditable() } }
+    }
+    /// Bumped on every change of the text.
     public private(set) var version = 0
-    var savedVersion = 0
+    /// `version` when the text was last loaded or handed over.
+    var syncedVersion = 0
     var saveTimer: Timer?
     var restyling: Bool { session.restyling }
 
@@ -110,8 +113,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
         scrollView = sv
         textView = tv
-        // A plain container, so overlays (the banner) can use Auto Layout
-        // above the scroll view, which lays out its own subviews by frame.
+        // A plain container for the scroll view (which lays out its own
+        // subviews by frame).
         let root = NSView()
         sv.frame = root.bounds
         sv.autoresizingMask = [.width, .height]
@@ -119,7 +122,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         view = root
         applySettings(old: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: tv)
-        NotificationCenter.default.addObserver(self, selector: #selector(dataviewChanged), name: DataviewService.outputDidChange, object: nil)
         tv.postsFrameChangedNotifications = true
     }
 
@@ -127,14 +129,9 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         EditorSession.baseAttributes(textView?.style ?? EditorStyle())
     }
 
-    /// Where the text starts in the card: a little below its top, lower
-    /// while a banner shows above it.
-    var textTop: CGFloat { 30 + bannerSpace }
-
-    /// Room a banner takes above the text: the note moves down while it shows.
-    var bannerSpace: CGFloat = 0 {
-        didSet { if bannerSpace != oldValue { view.needsLayout = true } }
-    }
+    /// Where the text starts: a little below the top of the scroll view's
+    /// content (under the toolbar).
+    var textTop: CGFloat { 30 }
 
     public override func viewDidLayout() {
         super.viewDidLayout()
@@ -176,37 +173,46 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         }
     }
 
-    // MARK: - Opening
+    // MARK: - Content from the core
 
-    /// Open `url` (nil: no note). `caret` defaults to after the frontmatter.
-    public func open(_ url: URL?, caret: Int? = nil) {
-        saveNow()
+    /// Show `text` (a note opened, or reloaded): no undo, nothing to hand
+    /// over. `caret` nil: after the front matter, the view at the top.
+    public func load(_ text: String, url: URL?, caret: Int? = nil) {
         saveTimer?.invalidate()
+        saveTimer = nil
         folded.removeAll()
-        guard let url, let file = try? Disk.readNote(url) else {
-            sync = nil
-            replaceAll("")
-            showBanner(nil)
-            return
-        }
-        let s = NoteSync(url: url, file: file)
-        s.host = self
-        s.onIssue = { [weak self] issue in self?.showBanner(issue) }
-        s.onSaved = { [weak self] in
-            guard let self else { return }
-            self.delegate?.editorDidSave(self)
-        }
-        sync = s
-        replaceAll(file.text, caret: caret)
+        self.url = url
+        replaceAll(text, caret: caret)
         textView.undoManager?.removeAllActions()
         restyleForSelection(force: true)
-        textView.scrollToBeginningOfDocument(nil)
-        showBanner(s.issue)
+        if caret == nil {
+            textView.scrollToBeginningOfDocument(nil)
+        } else {
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
     }
 
-    /// Tests: replace the note's text (no undo, unsaved) and set the selection.
+    /// The core changed the text: `edits` (UTF-16 ranges of the text now,
+    /// in order) as one undoable step that works in Reading view too and
+    /// keeps the view where it is; the caret goes to `caret` if given.
+    /// The text then agrees with the core's: nothing to hand over.
+    public func applyCoreEdits(_ edits: [TextEdit], caret: Int?) {
+        if !edits.isEmpty {
+            apply(edits, selection: caret.map { Selection($0, $0) }, scroll: caret != nil)
+        } else if let caret {
+            let at = min(max(caret, 0), storage.length)
+            textView.setSelectedRange(NSRange(location: at, length: 0))
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
+        markSynced()
+    }
+
+    /// Tests: replace the note's text (no undo) and set the selection; the
+    /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
         replaceAll(text, caret: selection.location)
+        syncedVersion = version - 1
+        scheduleSave()
         textView.undoManager?.removeAllActions()
         textView.setSelectedRange(selection)
         restyleForSelection(force: true)
@@ -287,7 +293,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         let at = session.replaceAll(text, caret: caret)
         textView.setSelectedRange(NSRange(location: at, length: 0))
         version += 1
-        savedVersion = version
+        syncedVersion = version
     }
 
     // MARK: - Styling (EditorSession)
@@ -331,7 +337,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         version += 1
         scheduleSave()
         delegate?.editorDidEdit(self)
-
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
@@ -348,21 +353,23 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func undoManager(for view: NSTextView) -> UndoManager? { nil }
 
-    // MARK: - NoteTextHost
+    // MARK: - The text
 
     public var noteText: String { storage.string }
 
-    public var isDirty: Bool { version != savedVersion }
+    /// The text changed since it was last loaded or handed over.
+    public var isDirty: Bool { version != syncedVersion }
 
-    public func markSaved() { savedVersion = version }
-
-    public func applyExternal(_ text: String) {
-        applyAnywhere(text)
+    /// The text was handed over (or agrees with the core's again).
+    public func markSynced() {
+        syncedVersion = version
+        saveTimer?.invalidate()
+        saveTimer = nil
     }
 
     /// Replace the text with `text` as one undoable step of minimal line
     /// edits that works in Reading view too and doesn't move the view
-    /// (disk merges, property checkboxes, Mark as Checklist, plugins).
+    /// (property checkboxes, Mark as Checklist).
     public func applyAnywhere(_ text: String, selection: Selection? = nil, scroll: Bool = false) {
         let edits = Merge.edits(from: storage.string, to: text).map { TextEdit($0.range, $0.text) }
         guard !edits.isEmpty else { return }
@@ -394,17 +401,12 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     @objc func autosave() { saveNow() }
 
+    /// Hand the text over now if it changed (the delegate sends it).
     public func saveNow() {
         saveTimer?.invalidate()
         saveTimer = nil
-        guard let sync else { return }
-        sync.save()
-    }
-
-    /// Check the file for outside changes (cheap when unchanged).
-    @discardableResult
-    public func syncWithDisk() -> DiskStatus {
-        sync?.syncWithDisk() ?? .unchanged
+        guard isDirty, url != nil else { return }
+        delegate?.editorWantsSave(self)
     }
 
     // MARK: - Modes
@@ -412,10 +414,16 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public func setMode(_ m: EditorMode) {
         guard m != mode else { return }
         mode = m
-        textView.isEditable = m == .editing
-        textView.isSelectable = true
+        updateEditable()
         restyleAll()
-        view.window?.makeFirstResponder(textView)
+        if view.window?.firstResponder === textView || view.window?.isKeyWindow == true {
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    func updateEditable() {
+        textView.isEditable = mode == .editing && !readOnly
+        textView.isSelectable = true
     }
 
     // MARK: - Moving
@@ -423,11 +431,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public func focusBody() {
         view.window?.makeFirstResponder(textView)
         textView.setSelectedRange(NSRange(location: firstBodyOffset, length: 0))
-    }
-
-    /// The note follows a move or rename done elsewhere.
-    public func followMove(to url: URL) {
-        sync?.url = url
     }
 
     // MARK: - EditorTextViewDelegate
@@ -463,19 +466,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         apply(edits, selection: selection, scroll: false)
     }
 
-    /// A checkbox in a Dataview result: the task in its note, through the
-    /// file (this note's unsaved edits saved first, the change merged back).
-    public func toggleDataviewTask(path: String, line: Int, raw: String) {
-        saveNow()
-        do {
-            _ = try DataviewService.shared.toggleTask(path: path, line: line, raw: raw)
-        } catch {
-            NSSound.beep()
-        }
-        syncWithDisk()
-        delegate?.editorDidToggleTaskElsewhere(self)
-    }
-
     var lastDark: Bool?
 
     public func appearanceChanged() {
@@ -484,81 +474,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         lastDark = dark
         restyleAll()
     }
-
-    /// Restyle the Dataview blocks (their output changed).
-    @objc func dataviewChanged() {
-        textView.layoutManagerTK.hoveredRow = nil
-        session.restyleDataview()
-    }
-
-    // MARK: - Banners
-
-    func showBanner(_ issue: SyncIssue?) {
-        banner?.removeFromSuperview()
-        banner = nil
-        bannerSpace = 0
-        guard let issue, let sync else { return }
-        var actions: [(String, () -> Void)] = []
-        switch issue {
-        case let .conflict(copy):
-            actions = [
-                ("Open Other", { [weak self] in guard let self else { return }; self.delegate?.editor(self, openFile: copy) }),
-                ("Use Other", { sync.useOtherVersion(copy) }),
-                ("Dismiss", { sync.issue = nil }),
-            ]
-        case .deleted:
-            actions = [
-                ("Save Again", { sync.restoreDeleted() }),
-                ("Discard", { [weak self] in
-                    guard let self else { return }
-                    self.markSaved()
-                    sync.issue = nil
-                    self.delegate?.editorDidDiscard(self)
-                }),
-            ]
-        case .saveFailed:
-            actions = [("Retry", { [weak self] in self?.sync?.issue = nil; self?.sync?.write() })]
-        case .readOnly:
-            break
-        }
-        let symbol: (String, NSColor) = switch issue {
-        case .conflict, .saveFailed: ("exclamationmark.triangle.fill", .systemYellow)
-        case .deleted: ("trash.fill", .secondaryLabelColor)
-        case .readOnly: ("lock.fill", .secondaryLabelColor)
-        }
-        let b = GlassCapsule(message: issue.message, symbol: symbol.0, tint: symbol.1, actions: actions)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(b)
-        NSLayoutConstraint.activate([
-            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            b.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            b.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
-            b.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
-        ])
-        banner = b
-        view.layoutSubtreeIfNeeded()
-        bannerSpace = ceil(b.frame.height) + 8
-        b.appear()
-    }
 }
 
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
-}
-
-extension NSGlassEffectView {
-    /// Glass as large as its content says (the view does not take its
-    /// content's size by itself).
-    public func setFittingContent(_ content: NSView) {
-        content.translatesAutoresizingMaskIntoConstraints = false
-        contentView = content
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.topAnchor.constraint(equalTo: topAnchor),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
 }
 
 /// The note's scroll view. AppKit puts the find bar at the top content

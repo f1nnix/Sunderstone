@@ -7,7 +7,9 @@
 public import KonijnPlatform
 public import KonijnMarkdown
 public import KonijnCore
+#if os(iOS)
 import KonijnDataview
+#endif
 
 /// What the session needs from the view that shows it.
 @MainActor
@@ -88,11 +90,15 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
 
     func styleInput(text: NSString, selection: Range<Int>?) -> StyleInput {
         let style = host?.stylingStyle ?? EditorStyle()
-        return StyleInput(text: text, doc: doc, selection: host?.stylingReading == true ? nil : selection,
+        let input = StyleInput(text: text, doc: doc, selection: host?.stylingReading == true ? nil : selection,
                           style: style, dark: host?.stylingDark ?? false, resolver: resolver, folded: folded,
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
-            .withDataview(note: host?.stylingNote, version: DataviewService.shared.version)
+        #if os(iOS)
+        return input.withDataview(note: host?.stylingNote, version: DataviewService.shared.version)
+        #else
+        return input
+        #endif
     }
 
     /// Replace everything without undo (opening a note), with the caret
@@ -211,6 +217,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         restyleLines(changed, with: styler)
     }
 
+    #if os(iOS)
     /// Restyle the Dataview blocks (their output changed).
     public func restyleDataview() {
         guard doc.blocks.contains(where: { if case let .code(lang, _) = $0.kind { Dataview.Language(fence: lang) != nil } else { false } }),
@@ -227,6 +234,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         for li in changed { keys[li] = styler.key(li) }
         restyleLines(changed, with: styler)
     }
+    #endif
 
     /// Restyle `lines` (sorted), each run with the blocks it touches.
     func restyleLines(_ lines: [Int], with styler: Styler) {
@@ -311,6 +319,7 @@ final class ImageCache {
     }
 }
 
+#if os(iOS)
 extension StyleInput {
     /// With the Dataview outputs of the note at `note`.
     func withDataview(note: URL?, version: UInt64) -> StyleInput {
@@ -322,3 +331,4 @@ extension StyleInput {
         return s
     }
 }
+#endif

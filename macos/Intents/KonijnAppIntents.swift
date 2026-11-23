@@ -20,9 +20,16 @@ struct OpenDailyNoteIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        #if os(macOS)
+        // Daily notes are built into the Mac app's core.
+        let id = "daily.today"
+        let failure = "Konijn can’t open today’s note now."
+        #else
         let id = "daily-notes.today"
+        let failure = "Turn on the Daily Notes plugin in Konijn."
+        #endif
         let host = try await KonijnIntents.readyHost(command: id, "OpenDailyNote")
-        guard host.run(command: id) else { throw KonijnIntentError("Turn on the Daily Notes plugin in Konijn.") }
+        guard host.run(command: id) else { throw KonijnIntentError(failure) }
         KonijnIntents.note("OpenDailyNote perform: done")
         return .result()
     }
@@ -30,7 +37,7 @@ struct OpenDailyNoteIntent: AppIntent {
 
 // MARK: - Run Command
 
-/// A command from Konijn's command palette (built-in, plugin or script).
+/// A command from Konijn's command palette.
 struct CommandEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation { "Konijn Command" }
     static let defaultQuery = CommandQuery()

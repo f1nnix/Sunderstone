@@ -1,6 +1,6 @@
 #if os(macOS)
-// Konijn ▸ Settings… (⌘,): General, Appearance, Editor, Tasks, Keyboard,
-// Plugins (docs/spec-app.md §4.4).
+// Konijn ▸ Settings… (⌘,): General, Appearance, Editor, Daily Notes,
+// Keyboard (docs/spec-app.md §4.4), all the core's settings.
 //
 // A toolbar of panes, as in Apple's own apps: the window takes the selected
 // pane's name as its title, every pane has the same width, and the window's
@@ -11,14 +11,14 @@ public import AppKit
 
 @MainActor
 final class SettingsWindowController: NSWindowController {
-    init() {
+    init(store: AppStore) {
         let tabs = SettingsTabViewController()
         tabs.tabStyle = .toolbar
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
         super.init(window: window)
-        for page in SettingsPages.all() {
+        for page in SettingsPages.all(store) {
             // The tab view controller hands the selected pane's title to the window.
             page.controller.title = page.title
             let item = NSTabViewItem(viewController: page.controller)

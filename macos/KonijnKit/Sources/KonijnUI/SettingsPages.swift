@@ -1,11 +1,13 @@
 #if os(macOS)
-// The Settings pages, in SwiftUI forms (docs/spec-app.md §4.4, §5.4).
+// The Settings pages, SwiftUI forms over the core's settings
+// (docs/spec-app.md §4.4, §5.4): every change goes to the core as a
+// SettingsEdit or KeysEdit, and the pages follow its snapshot.
 
 public import AppKit
 import SwiftUI
+import KonijnRust
 import KonijnCore
 import KonijnEditor
-import KonijnSettingsUI
 
 @MainActor
 struct SettingsPage {
@@ -16,17 +18,14 @@ struct SettingsPage {
 
 @MainActor
 enum SettingsPages {
-    /// Extra pages from other modules (Tasks, Plugins).
-    static var extra: [() -> SettingsPage] = []
-
     /// Every pane has this width; the window keeps it when the pane changes.
     static let width: CGFloat = 600
-    /// The most a pane is tall: a long list (Keyboard, Plugins) stops here and
+    /// The most a pane is tall: a long list (Keyboard) stops here and
     /// scrolls, so the window fits a 13-inch screen.
     static let maxHeight: CGFloat = 560
 
-    static func all() -> [SettingsPage] {
-        let store = SettingsStore()
+    static func all(_ store: AppStore) -> [SettingsPage] {
+        let model = SettingsModel(store: store)
         /// A pane as tall as its content, up to `maxHeight` (`fixed`: always
         /// that tall, for a list that would not fit anyway).
         func host<V: View>(_ v: V, fixed: Bool = false) -> NSViewController {
@@ -37,39 +36,38 @@ enum SettingsPages {
             return c
         }
         return [
-            SettingsPage(title: "General", symbol: "gearshape", controller: host(GeneralPage(store: store))),
-            SettingsPage(title: "Appearance", symbol: "paintbrush", controller: host(AppearancePage(store: store))),
-            SettingsPage(title: "Editor", symbol: "character.cursor.ibeam", controller: host(EditorPage(store: store))),
-            SettingsPage(title: "Tasks", symbol: "checklist", controller: host(TasksPage(store: store))),
-        ] + extra.map { $0() } + [
-            SettingsPage(title: "Keyboard", symbol: "keyboard", controller: host(KeyboardPage(model: KeyboardModel()), fixed: true)),
-            SettingsPage(title: "Plugins", symbol: "puzzlepiece.extension", controller: host(PluginsPage())),
+            SettingsPage(title: "General", symbol: "gearshape", controller: host(GeneralPage(model: model))),
+            SettingsPage(title: "Appearance", symbol: "paintbrush", controller: host(AppearancePage(model: model))),
+            SettingsPage(title: "Editor", symbol: "character.cursor.ibeam", controller: host(EditorPage(model: model))),
+            SettingsPage(title: "Daily Notes", symbol: "calendar", controller: host(DailyNotesPage(model: model))),
+            SettingsPage(title: "Keyboard", symbol: "keyboard", controller: host(KeyboardPage(model: KeyboardModel(store: store)), fixed: true)),
         ]
     }
 }
 
-/// The settings as SwiftUI sees them.
+/// The core's settings as SwiftUI sees them.
 @MainActor @Observable
-final class SettingsStore {
-    var settings: KonijnCore.Settings {
-        didSet { AppServices.shared.settings = settings }
+final class SettingsModel {
+    @ObservationIgnored unowned let store: AppStore
+    private(set) var settings: SettingsSnapshot
+
+    init(store: AppStore) {
+        self.store = store
+        settings = store.settings
+        store.onSettingsChanged.append { [weak self] in
+            guard let self else { return }
+            self.settings = self.store.settings
+        }
     }
 
-    init() {
-        settings = AppServices.shared.settings
-    }
-
-    func binding<T>(_ kp: WritableKeyPath<KonijnCore.Settings, T>) -> Binding<T> {
-        Binding(get: { self.settings[keyPath: kp] }, set: { self.settings[keyPath: kp] = $0 })
+    /// A setting's binding: reads the core's value, writes an edit.
+    func binding<T>(_ kp: KeyPath<SettingsSnapshot, T>, _ edit: @escaping (T) -> SettingsEdit) -> Binding<T> {
+        Binding(get: { self.settings[keyPath: kp] }, set: { self.store.edit(edit($0)) })
     }
 }
 
 struct GeneralPage: View {
-    @Bindable var store: SettingsStore
-    /// The attachments folder as typed, while it is being typed: the setting
-    /// itself is trimmed, which must not take a space or "/" from under the caret.
-    @State private var attachmentsDraft: String?
-    @FocusState private var attachmentsFocused: Bool
+    @Bindable var model: SettingsModel
 
     var body: some View {
         Form {
@@ -78,16 +76,16 @@ struct GeneralPage: View {
                     HStack {
                         Button("Change…") { chooseVault() }
                         Button("Show in Finder") {
-                            if let v = store.settings.vault { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: v)]) }
+                            if let v = model.settings.vault { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: v)]) }
                         }
-                        .disabled(store.settings.vault == nil)
+                        .disabled(model.settings.vault == nil)
                     }
                 } label: {
                     Text("Location")
                     Text(vaultPath)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(store.settings.vault ?? "")
+                        .help(model.settings.vault ?? "")
                 }
             } header: {
                 Text("Vault")
@@ -95,22 +93,19 @@ struct GeneralPage: View {
                 Text("The folder of notes Konijn opens at launch.")
             }
             Section {
-                NewNotesPicker(settings: store.binding(\.self))
-                Picker("New attachments", selection: store.binding(\.attachmentLocation)) {
+                Picker("New notes", selection: model.binding(\.newNoteLocation) { .newNoteLocation(location: $0) }) {
+                    Text("In the current folder").tag("current")
+                    Text("In the vault root").tag("root")
+                }
+                Picker("New attachments", selection: model.binding(\.attachmentLocation) { .attachmentLocation(location: $0) }) {
                     Text("Next to the note").tag("note")
                     Text("In a subfolder next to the note").tag("subfolder")
                     Text("In a folder of the vault").tag("folder")
                 }
-                if store.settings.attachmentLocation != "note" {
-                    TextField(store.settings.attachmentLocation == "folder" ? "Folder" : "Subfolder", text: Binding(
-                        get: { attachmentsDraft ?? store.settings.attachmentsFolder },
-                        set: {
-                            attachmentsDraft = $0
-                            store.settings.attachmentsFolder = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                        }))
-                        .focused($attachmentsFocused)
-                        .onSubmit { attachmentsDraft = nil }
-                        .onChange(of: attachmentsFocused) { if !attachmentsFocused { attachmentsDraft = nil } }
+                if model.settings.attachmentLocation != "note" {
+                    DraftField(model.settings.attachmentLocation == "folder" ? "Folder" : "Subfolder", value: model.settings.attachmentsFolder) {
+                        model.store.edit(.attachmentsFolder(folder: $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+                    }
                 }
             } header: {
                 Text("Files")
@@ -123,7 +118,7 @@ struct GeneralPage: View {
 
     /// The vault folder, with ~ for the home folder.
     var vaultPath: String {
-        guard let v = store.settings.vault else { return "No vault selected" }
+        guard let v = model.settings.vault else { return "No vault selected" }
         return NSString(string: v).abbreviatingWithTildeInPath
     }
 
@@ -133,131 +128,167 @@ struct GeneralPage: View {
         panel.canChooseFiles = false
         panel.prompt = "Use as Vault"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        AppServices.shared.main?.openVault(url)
-        store.settings = AppServices.shared.settings
+        model.store.flushEditors()
+        model.store.send(.openVault(path: url.path(percentEncoded: false), note: nil))
     }
 }
 
 struct AppearancePage: View {
-    @Bindable var store: SettingsStore
+    @Bindable var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
-                AppearanceOptions(settings: store.binding(\.self))
-            }
-            if let path = AppServices.shared.main?.vault?.root.path(percentEncoded: false) {
-                Section {
-                    Picker(selection: Binding(
-                        get: { VaultColor.of(path, in: store.settings) },
-                        set: { store.settings.vaultColors[VaultColor.key(path)] = $0 == .none ? nil : $0.rawValue })) {
-                        ForEach(VaultColor.allCases) { c in
-                            Label { Text(c.title) } icon: { VaultColorSwatch(color: c.color) }.tag(c)
-                        }
-                    } label: {
-                        Text("Colour")
-                        Text("Tints the sidebar of this vault’s window.")
-                    }
-                } header: {
-                    Text(AppServices.shared.main?.vault?.name ?? "Vault")
+                Picker("Theme", selection: model.binding(\.theme) { .theme(theme: $0) }) {
+                    Text("Match System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
                 }
+                Picker(selection: model.binding(\.textScale) { .textScale(scale: $0) }) {
+                    ForEach(textScaleSteps, id: \.self) { s in
+                        Text("\(Int((s * 100).rounded()))%").tag(s)
+                    }
+                } label: {
+                    Text("Text size")
+                }
+                Toggle("Readable line length", isOn: model.binding(\.readableLineLength) { .readableLineLength(on: $0) })
+                Toggle("Serif headings", isOn: model.binding(\.serifHeadings) { .serifHeadings(on: $0) })
             }
         }
         .formStyle(.grouped)
-    }
-}
-
-/// A colour dot for the vault colour menu (an empty ring for none).
-struct VaultColorSwatch: View {
-    let color: NSColor?
-
-    var body: some View {
-        if let color {
-            Image(nsImage: Self.dot(color))
-        } else {
-            Image(systemName: "circle.slash")
-        }
-    }
-
-    static func dot(_ color: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
-            color.setFill()
-            NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill()
-            return true
-        }
     }
 }
 
 struct EditorPage: View {
-    @Bindable var store: SettingsStore
+    @Bindable var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
-                Picker(selection: store.binding(\.defaultView)) {
+                Picker("Open notes in", selection: model.binding(\.defaultView) { .defaultView(view: $0) }) {
                     Text("Editing view").tag("editing")
                     Text("Reading view").tag("reading")
-                } label: {
-                    Text("Open notes in")
                 }
-                EditingOptions(settings: store.binding(\.self))
+                Toggle("Auto-pair brackets", isOn: model.binding(\.autoPair) { .autoPair(on: $0) })
+                Picker("Indent with", selection: model.binding(\.indent) { .indent(indent: $0) }) {
+                    Text("Tabs").tag("tab")
+                    Text("4 spaces").tag("4")
+                    Text("2 spaces").tag("2")
+                }
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+struct DailyNotesPage: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                DraftField("Folder", value: model.settings.dailyFolder, prompt: "The vault’s top") {
+                    model.store.edit(.dailyFolder(folder: $0))
+                }
+                DraftField("Name format", value: model.settings.dailyFormat, prompt: "YYYY-MM-DD") {
+                    model.store.edit(.dailyFormat(format: $0))
+                }
+                DraftField("Template", value: model.settings.dailyTemplate, prompt: "None") {
+                    model.store.edit(.dailyTemplate(template: $0))
+                }
+            } footer: {
+                Text("Today’s Note opens the note of the day in the folder, named with the format (moment.js tokens; a “/” makes folders), and a new one starts as a copy of the template note.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// A text setting edited as a draft and committed on Return or when the
+/// field loses focus (so a half-typed value never takes effect).
+struct DraftField: View {
+    let title: String
+    let value: String
+    let prompt: String?
+    let commit: (String) -> Void
+    @State private var draft: String?
+    @FocusState private var focused: Bool
+
+    init(_ title: String, value: String, prompt: String? = nil, commit: @escaping (String) -> Void) {
+        self.title = title
+        self.value = value
+        self.prompt = prompt
+        self.commit = commit
+    }
+
+    var body: some View {
+        TextField(title, text: Binding(get: { draft ?? value }, set: { draft = $0 }), prompt: prompt.map { Text($0) })
+            .focused($focused)
+            .onSubmit(done)
+            .onChange(of: focused) { if !focused { done() } }
+    }
+
+    private func done() {
+        if let draft, draft != value { commit(draft) }
+        draft = nil
     }
 }
 
 // MARK: - Keyboard
 
+/// The commands and their shortcuts, from the core (`commands`,
+/// `key_table`); edits go back as KeysEdit.
 @MainActor @Observable
 final class KeyboardModel {
-    var version = CommandRegistry.shared.version
+    @ObservationIgnored unowned let store: AppStore
+    private(set) var commands: [CommandItem] = []
+    private(set) var bindings: [String: [KeyBindingItem]] = [:]
     var query = ""
     /// The command and slot being recorded (slot nil: adding).
     var recording: (id: String, slot: Int?)?
     @ObservationIgnored var monitor: Any?
 
-    let order = ["App", "File", "Edit", "Format", "View", "Go", "Window", "Help", "Planner", "Text"]
+    let order = ["App", "File", "Edit", "Format", "View", "Go", "Window", "Help", "Daily Notes", "Table", "Text"]
 
-    var groups: [(String, [Command])] {
-        _ = version
-        let r = CommandRegistry.shared
+    init(store: AppStore) {
+        self.store = store
+        load()
+        store.onCommandsChanged.append { [weak self] in self?.load() }
+    }
+
+    private func load() {
+        commands = store.commands
+        bindings = Dictionary(grouping: store.keyTable, by: \.command)
+    }
+
+    var groups: [(String, [CommandItem])] {
         var cats = order
-        for c in r.commands where !cats.contains(c.category) { cats.append(c.category) }
+        for c in commands where !cats.contains(c.category) { cats.append(c.category) }
         return cats.compactMap { cat in
-            let list = r.commands.filter { $0.category == cat && !$0.hidden && matches($0) }
+            let list = commands.filter { $0.category == cat && matches($0) }
             return list.isEmpty ? nil : (cat, list)
         }
     }
 
-    func matches(_ c: Command) -> Bool {
+    func matches(_ c: CommandItem) -> Bool {
         guard !query.isEmpty else { return true }
-        let hay = [c.name, c.id, c.category, CommandRegistry.shared.hotkeys(c.id).map(Shortcut.display).joined(separator: " ")].joined(separator: " ")
-        return hay.localizedCaseInsensitiveContains(query)
+        let keys = (bindings[c.id] ?? []).map(\.display).joined(separator: " ")
+        return [c.name, c.id, c.category, keys].joined(separator: " ").localizedCaseInsensitiveContains(query)
     }
 
-    /// The keys shown for a command: the user's, else the defaults.
-    func configured(_ id: String) -> [String] {
-        let r = CommandRegistry.shared
-        var seen = Set<String>()
-        let keys = r.user[id] ?? (r.command(id)?.defaults.compactMap(Shortcut.normalize) ?? [])
-        return keys.filter { seen.insert($0).inserted }
-    }
-
-    func isActive(_ id: String, _ keys: String) -> Bool {
-        CommandRegistry.shared.bindings(of: id).first { $0.keys == keys }?.active ?? false
-    }
+    /// A command's shortcuts, in order (active or not).
+    func keys(_ id: String) -> [KeyBindingItem] { bindings[id] ?? [] }
 
     /// Conflict notes under a command.
     func notes(_ id: String) -> String {
-        let r = CommandRegistry.shared
-        return r.bindings(of: id).compactMap { b -> String? in
-            guard let other = b.conflict, let o = r.command(other) else { return nil }
-            let k = Shortcut.display(b.keys)
-            if b.active { return "\(k) replaces \(o.title)" }
-            if b.layer == .plugin && Keymap.protected.contains(b.keys) { return "\(k) stays with \(o.name)" }
-            return "\(k) is used by \(o.title)"
+        keys(id).compactMap { b -> String? in
+            guard let other = b.conflict, let o = store.commandsByID[other] else { return nil }
+            return b.active ? "\(b.display) replaces \(o.category): \(o.name)" : "\(b.display) is used by \(o.category): \(o.name)"
         }.joined(separator: " · ")
+    }
+
+    func set(_ id: String, _ keys: [String]?) {
+        store.send(.keys(edit: .set(command: id, keys: keys)))
     }
 
     func record(_ id: String, slot: Int?) {
@@ -279,19 +310,25 @@ final class KeyboardModel {
         guard let (id, slot) = recording else { return }
         let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if plain, event.keyCode == 53 { return stop() }  // Esc keeps it
-        var keys = configured(id)
+        var list = keys(id).map(\.keys)
         if plain, event.keyCode == 51 || event.keyCode == 117 {  // ⌫ / ⌦ removes it
-            if let slot, slot < keys.count { keys.remove(at: slot) }
-            CommandRegistry.shared.setHotkeys(id, keys)
-            version = CommandRegistry.shared.version
+            if let slot, slot < list.count { list.remove(at: slot) }
+            set(id, list)
             return stop()
         }
-        guard let k = KeyStroke.candidates(event).first, let stroke = KeyStroke(parsing: k), Keymap.acceptable(stroke, for: id) else { return }
-        keys.removeAll { $0 == k }
-        if let slot, slot < keys.count { keys[slot] = k } else { keys.append(k) }
-        CommandRegistry.shared.setHotkeys(id, keys)
-        version = CommandRegistry.shared.version
+        guard let k = KeyStrokeSpelling.first(event), shortcutAcceptable(keys: k, command: id) else { return }
+        list.removeAll { $0 == k }
+        if let slot, slot < list.count { list[slot] = k } else { list.append(k) }
+        set(id, list)
         stop()
+    }
+}
+
+/// The core's spelling of a key press (KonijnCore.KeyStroke).
+@MainActor
+enum KeyStrokeSpelling {
+    static func first(_ event: NSEvent) -> String? {
+        KeyStroke.candidates(event).first.flatMap { normalizeKeys(keys: $0) }
     }
 }
 
@@ -318,7 +355,6 @@ struct KeyboardPage: View {
             if groups.isEmpty { ContentUnavailableView.search(text: model.query) }
         }
         .safeAreaBar(edge: .top) {
-            // The system's window margin: in line with the sections below.
             bar.scenePadding()
         }
         .onDisappear { model.stop() }
@@ -329,25 +365,24 @@ struct KeyboardPage: View {
         HStack {
             SearchField(text: $model.query, prompt: "Search")
             Button("Restore Defaults") {
-                CommandRegistry.shared.resetAll()
-                model.version = CommandRegistry.shared.version
+                model.store.send(.keys(edit: .resetAll))
             }
         }
     }
 
-    @ViewBuilder func row(_ c: Command) -> some View {
-        let keys = model.configured(c.id)
+    @ViewBuilder func row(_ c: CommandItem) -> some View {
+        let keys = model.keys(c.id)
         let notes = model.notes(c.id)
         LabeledContent {
             HStack {
                 ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
                     let recordingThis = model.recording.map { $0.id == c.id && $0.slot == i } ?? false
-                    Button(recordingThis ? "Type Shortcut…" : Shortcut.display(k)) { model.record(c.id, slot: i) }
+                    Button(recordingThis ? "Type Shortcut…" : k.display) { model.record(c.id, slot: i) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .strikethrough(!model.isActive(c.id, k) && !recordingThis)
-                        .opacity(model.isActive(c.id, k) || recordingThis ? 1 : 0.5)
-                        .help(model.isActive(c.id, k) ? "" : "Not active: another command has this shortcut")
+                        .strikethrough(!k.active && !recordingThis)
+                        .opacity(k.active || recordingThis ? 1 : 0.5)
+                        .help(k.active ? "" : "Not active: another command has this shortcut")
                 }
                 let adding = model.recording.map { $0.id == c.id && $0.slot == nil } ?? false
                 if keys.isEmpty || adding {
@@ -355,13 +390,10 @@ struct KeyboardPage: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
-                if CommandRegistry.shared.isCustomized(c.id) {
-                    Button("Default") {
-                        CommandRegistry.shared.setHotkeys(c.id, nil)
-                        model.version = CommandRegistry.shared.version
-                    }
-                    .buttonStyle(.link)
-                    .controlSize(.small)
+                if c.customized {
+                    Button("Default") { model.set(c.id, nil) }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
                 }
             }
         } label: {

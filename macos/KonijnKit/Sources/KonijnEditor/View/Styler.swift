@@ -8,7 +8,9 @@ public import KonijnPlatform
 public import KonijnCore
 public import KonijnMarkdown
 import KonijnHighlight
+#if os(iOS)
 public import KonijnDataview
+#endif
 
 /// Everything that decides how the text looks, besides the text itself.
 public struct StyleInput {
@@ -26,9 +28,12 @@ public struct StyleInput {
     public var imageSize: (URL) -> CGSize?
     /// The text column's width.
     public var width: CGFloat
-    /// A Dataview block's output (nil: none yet) and the outputs' version.
+    #if os(iOS)
+    /// A Dataview block's output (nil: none yet) and the outputs' version
+    /// (iOS: the Mac app has no Dataview; its blocks show as code there).
     public var dataview: ((Dataview.Language, String) -> Dataview.Output?)?
     public var dataviewVersion: UInt64 = 0
+    #endif
 
     public init(text: NSString, doc: Document, selection: Range<Int>?, style: EditorStyle, dark: Bool,
                 resolver: (any LinkResolver)?, folded: Set<Int>, today: LocalDate, width: CGFloat,
@@ -133,10 +138,12 @@ public struct Styler {
                 // folding depend on the whole block.
                 h.combine(cache.blockHash(bi, b.range))
                 h.combine(input.folded.contains(b.range.lowerBound))
+                #if os(iOS)
                 if case let .code(lang, _) = b.kind, Dataview.Language(fence: lang) != nil {
                     h.combine(input.dataviewVersion)
                     h.combine(input.width)
                 }
+                #endif
             default: break
             }
         }
@@ -756,10 +763,12 @@ public struct Styler {
         }
         let quoted = l.quote != nil
         let revealed = blockRevealed(b) || quoted
+        #if os(iOS)
         if !revealed, let language = Dataview.Language(fence: lang) {
             styleDataview(li, block: b, language: language, x: x, decor: decor, para: &para, into: s)
             return
         }
+        #endif
         let mono = st.monoFont
         para.lineHeight = st.monoLineHeight
         decor.lineHeight = para.lineHeight
@@ -795,6 +804,7 @@ public struct Styler {
         }
     }
 
+    #if os(iOS)
     /// A Dataview block that isn't being edited: its output on the first
     /// line, the other lines hidden; a click that misses its links reveals
     /// the source.
@@ -814,6 +824,7 @@ public struct Styler {
         decor.fixedHeight = render.height
         decor.clickTarget = l.range.lowerBound
     }
+    #endif
 
     /// Syntax colours for a code line, carrying the highlighter's state from
     /// the block's first code line. The block's code lines are highlighted

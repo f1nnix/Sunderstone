@@ -1,3 +1,4 @@
+#if os(iOS)
 // Dataview blocks drawn in place of their source (a port of the Rust
 // editor's layout/dataview.rs). The whole output sits on the block's first
 // line: text laid out with small TextKit stacks, rules, boxes and
@@ -434,3 +435,4 @@ public final class DataviewRender: @unchecked Sendable {
         for child in item.children { task(child, level: level + 1, &cursor) }
     }
 }
+#endif

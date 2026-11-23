@@ -20,8 +20,6 @@ public protocol EditorTextViewDelegate: AnyObject {
     func completionHandles(_ selector: Selector) -> Bool
     /// Edits that work in Reading view too, without scrolling (checkboxes).
     func applyEdits(_ edits: [TextEdit], selection: Selection?)
-    /// A checkbox in a Dataview result.
-    func toggleDataviewTask(path: String, line: Int, raw: String)
     func appearanceChanged()
 }
 
@@ -547,12 +545,6 @@ public final class EditorTextView: NSTextView {
                 window?.makeFirstResponder(self)
                 setSelectedRange(NSRange(location: at, length: 0))
                 return
-            case let .dataview(.link(kind)):
-                editor?.openLink(kind)
-                return
-            case let .dataview(.toggleTask(path, line, raw)):
-                editor?.toggleDataviewTask(path: path, line: line, raw: raw)
-                return
             }
         }
         // Links: a plain click opens a rendered one, ⌘-click any.
@@ -594,14 +586,6 @@ public final class EditorTextView: NSTextView {
     public override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let inText = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
-        // Dataview rows highlight under the pointer.
-        let row = layoutManagerTK.dataviewRow(at: inText)
-        if row != layoutManagerTK.hoveredRow {
-            for r in [layoutManagerTK.hoveredRow, row].compactMap({ $0 }) {
-                setNeedsDisplay(r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y).insetBy(dx: -2, dy: -2))
-            }
-            layoutManagerTK.hoveredRow = row
-        }
         if linkTarget(at: p, any: event.modifierFlags.contains(.command)) != nil || layoutManagerTK.hit(at: inText).map(Self.isPointing) == true {
             NSCursor.pointingHand.set()
             return
@@ -611,7 +595,7 @@ public final class EditorTextView: NSTextView {
 
     static func isPointing(_ hit: EditorLayoutManager.Hit) -> Bool {
         switch hit {
-        case .open, .checkbox, .chevron, .toggleProperty, .dataview: true
+        case .open, .checkbox, .chevron, .toggleProperty: true
         case .caret: false
         }
     }

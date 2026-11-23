@@ -6,6 +6,10 @@
 // On iOS, KonijnUI and the AppKit half of KonijnEditor (EditorController,
 // View/) build empty (`#if os(macOS)`) until their UIKit counterparts exist.
 //
+// The Mac app (KonijnUI) runs on the Rust core: it no longer uses the Swift
+// sync, plugins or Dataview (KonijnSync, KonijnPlugins, KonijnDataview stay
+// for the iOS app until it moves to the core too).
+//
 // The Rust core comes in through KonijnRust: run `core/build-apple.sh` first
 // (macos/script/*.sh do). It builds Frameworks/KonijnRustFFI.xcframework and
 // writes the UniFFI bindings to Sources/KonijnRust/KonijnRust.swift; both are
@@ -52,8 +56,13 @@ let package = Package(
         .target(name: "KonijnPlatform", swiftSettings: strict),
         // Spacing, radii, opacities and motion shared by the macOS and iOS interfaces.
         .target(name: "KonijnDesign", swiftSettings: strict),
-        // The TextKit 1 editor: Core/ on every platform, the AppKit view on macOS.
-        .target(name: "KonijnEditor", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnHighlight", "KonijnDataview", "KonijnDesign", "KonijnPlatform"], swiftSettings: strict),
+        // The TextKit 1 editor: Core/ on every platform, the AppKit view on
+        // macOS. Dataview blocks render on iOS only.
+        .target(
+            name: "KonijnEditor",
+            dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnHighlight", "KonijnPlatform",
+                           .target(name: "KonijnDataview", condition: .when(platforms: [.iOS]))],
+            swiftSettings: strict),
         // Tasks ↔ Reminders.
         .target(name: "KonijnSync", dependencies: ["KonijnCore", "KonijnMarkdown"], swiftSettings: strict),
         // JavaScriptCore plugins.
@@ -66,8 +75,9 @@ let package = Package(
         .target(name: "KonijnSettingsUI", dependencies: ["KonijnCore", "KonijnEditor", "KonijnPlugins"], swiftSettings: strict),
         // The iOS app: vault picker, notes, the open note, plugins, settings (iOS).
         .target(name: "KonijnMobileUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnDesign", "KonijnPlugins", "KonijnDataview", "KonijnSettingsUI", "KonijnIntents"], swiftSettings: strict),
-        // Windows, sidebar, palette, planner, settings, menus (macOS).
-        .target(name: "KonijnUI", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnSync", "KonijnPlugins", "KonijnDataview", "KonijnIntents", "KonijnDesign", "KonijnSettingsUI"], swiftSettings: strict),
+        // The Mac app's shell over the Rust core: windows (native tabs),
+        // sidebar, toolbar, switcher, settings, menus (macOS).
+        .target(name: "KonijnUI", dependencies: ["KonijnRust", "KonijnCore", "KonijnMarkdown", "KonijnEditor", "KonijnIntents"], swiftSettings: strict),
         .testTarget(name: "KonijnMarkdownTests", dependencies: ["KonijnMarkdown"]),
         .testTarget(name: "KonijnHighlightTests", dependencies: ["KonijnHighlight"]),
         .testTarget(name: "KonijnCoreTests", dependencies: ["KonijnCore"]),
@@ -75,7 +85,6 @@ let package = Package(
         .testTarget(name: "KonijnSyncTests", dependencies: ["KonijnSync"]),
         .testTarget(name: "KonijnPluginsTests", dependencies: ["KonijnPlugins"]),
         .testTarget(name: "KonijnDataviewTests", dependencies: ["KonijnDataview"]),
-        .testTarget(name: "KonijnUITests", dependencies: ["KonijnUI"]),
         .testTarget(name: "KonijnDesignTests", dependencies: ["KonijnDesign"]),
     ]
 )

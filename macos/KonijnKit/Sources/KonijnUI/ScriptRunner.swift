@@ -1,98 +1,96 @@
 #if os(macOS)
-// `--script "cmd;cmd;…"`: drive the app for tests and screenshots. Scripted
-// runs are ephemeral: they never save settings, state or shortcuts, and
-// never touch Reminders or Calendar.
+// `--script "cmd;cmd;…"` or `--script @FILE`: drive the app for tests and
+// screenshots. Scripted runs start the core with an ephemeral support
+// folder: they never save settings, state or shortcuts.
 //
-// Commands: wait:MS · run:COMMAND-ID · open:PATH · caret:N · select:A-B ·
-// type:TEXT · key:SELECTOR (an NSResponder action, e.g. insertNewline:) ·
-// keys:KEY KEY… (real key events) · undo · redo ·
-// state (prints the note, selection and text) · png:PATH · quit
+// Commands: wait:MS · run:COMMAND-ID · open:PATH · opentab:PATH · caret:N ·
+// select:A-B · type:TEXT · key:SELECTOR · keys:KEY KEY… (real key events) ·
+// undo · redo · state · png:PATH · echo:TEXT · menus · quit
 //
-// Scenarios (`--script-file FILE`, one command per line, `#` comments):
-// `name:NAME` · `text:TEXT` (sets the note; `\n` newlines, `|` caret,
-// `«…»` selection) · `expect:TEXT` (prints PASS/FAIL against the note).
+// Scenarios (one command per line, `#` comments): `name:NAME` ·
+// `text:TEXT` (sets the note; `\n` newlines, `|` caret, `«…»` selection) ·
+// `expect:TEXT` (PASS/FAIL against the note) and the other checks below.
+// Checks of what the core decides (the note, the sidebar, the windows)
+// wait up to two seconds for it to agree.
 
 import AppKit
+import KonijnRust
 import KonijnEditor
 import KonijnCore
+import KonijnMarkdown
 
 @MainActor
 enum ScriptRunner {
-    static func run(_ script: String, main: MainWindowController) {
+    static func run(_ script: String, store: AppStore) {
         var commands = script.split(separator: ";").map { String($0).trimmingCharacters(in: .whitespaces) }
         if script.hasPrefix("@"), let file = try? String(contentsOfFile: String(script.dropFirst()), encoding: .utf8) {
             commands = file.split(separator: "\n").map { String($0) }.filter { !$0.hasPrefix("#") && !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         }
+        // Line by line, so a log is complete however the run ends.
+        setvbuf(stdout, nil, _IOLBF, 0)
         var scenario = ""
         var passed = 0, failed = 0
-        // Launched from a shell, the app isn't active, so menu actions find
-        // no key window; scripted runs take focus.
-        NSApp.activate(ignoringOtherApps: true)
-        main.window?.makeKeyAndOrderFront(nil)
+        func pass(_ what: String = "") {
+            passed += 1
+            print("PASS \(scenario)\(what.isEmpty ? "" : " (\(what))")")
+        }
+        func fail(_ details: String) {
+            failed += 1
+            print("FAIL \(scenario)\n  \(details)")
+        }
         Task { @MainActor in
+            // The vault and its note come from the core first.
+            _ = await poll(15) { store.activeWindow?.content.hasNote == true || (store.snapshot.ready && store.snapshot.vault == nil && store.activeWindow != nil) }
+            // Launched from a shell, the app isn't active, so menu actions
+            // find no key window; scripted runs take focus.
+            NSApp.activate(ignoringOtherApps: true)
+            store.activeWindow?.window?.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .milliseconds(700))
             for c in commands {
                 let (name, arg) = c.split(separator: ":", maxSplits: 1).map(String.init).splitPair()
-                let tv = main.editor.textView!
+                guard let main = store.activeWindow ?? store.orderedWindows.first else {
+                    print("konijn script: no window for \(c)")
+                    continue
+                }
+                let editor = main.content.editor
+                let tv = editor.textView!
                 if ProcessInfo.processInfo.environment["KONIJN_SCRIPT_TRACE"] != nil { FileHandle.standardError.write(Data("> \(c)\n".utf8)) }
                 switch name {
                 case "wait": try? await Task.sleep(for: .milliseconds(Int(arg) ?? 100))
-                case "run": CommandRegistry.shared.run(arg, source: .api)
-                case "open":
-                    let url = arg.hasPrefix("/") ? URL(filePath: arg) : (main.vault?.root.appending(path: arg) ?? URL(filePath: arg))
-                    main.open(url)
+                case "run":
+                    if arg == "file.mark-checklist" {
+                        // Mark as Checklist left the app with the planner; the
+                        // scenario checks an edit in Reading view, made here.
+                        editor.toggleChecklistNote()
+                    } else if !store.run(arg) {
+                        print("konijn script: can't run \(arg)")
+                    }
+                    await settle(store)
+                case "open", "opentab":
+                    store.flushEditors()
+                    store.send(.window(window: main.id, input: .open(path: arg, newWindow: name == "opentab")))
+                    if !(await poll(3) { isShowing(store, arg) }) { print("konijn script: \(arg) didn't open") }
+                    await settle(store)
                 case "defaults":
-                    // Default settings for this run (nothing is saved: ephemeral).
-                    var d = Settings()
-                    d.vault = AppServices.shared.settings.vault
-                    AppServices.shared.settings = d
+                    // A scripted run starts from the default settings already.
+                    break
                 case "setting":
-                    // One setting for this run (nothing is saved): `setting:planner_reminders=true`,
-                    // the key as in settings.json, the value as JSON.
+                    // One setting for this run (nothing is saved): `setting:serif_headings=false`.
                     let kv = arg.split(separator: "=", maxSplits: 1).map(String.init)
-                    if kv.count == 2,
-                       let data = try? JSONEncoder().encode(AppServices.shared.settings),
-                       var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                       let value = try? JSONSerialization.jsonObject(with: Data(kv[1].utf8), options: .fragmentsAllowed) {
-                        dict[kv[0]] = value
-                        if let changed = try? JSONSerialization.data(withJSONObject: dict),
-                           let settings = try? JSONDecoder().decode(KonijnCore.Settings.self, from: changed) {
-                            AppServices.shared.settings = settings
-                        }
-                    }
-                case "plannerselect":
-                    // Select the Days row titled ARG and give the lists the keyboard.
-                    if let planner = PlannerController.of(main),
-                       let key = planner.snapshot.days.rows.first(where: { $0.task?.title == arg || $0.reminder?.title == arg })?.key {
-                        planner.userSelected(PlannerSelection(column: .days, key: key))
-                        planner.focusLists()
+                    if kv.count == 2, let edit = settingsEdit(kv[0], kv[1]) {
+                        store.edit(edit)
+                        await settle(store)
                     } else {
-                        print("NO PLANNER ROW \(arg)")
+                        print("konijn script: unknown setting \(arg)")
                     }
-                case "plannerdump":
-                    // The Days column in short, the selection marked with ">", done with "x".
-                    if let planner = PlannerController.of(main) {
-                        let sel = planner.selection?.key
-                        let lines = planner.snapshot.days.rows.compactMap { row -> String? in
-                            let mark = row.key != nil && row.key == sel ? ">" : " "
-                            switch row {
-                            case .dayHeader(let t, _, _): return "= \(t)"
-                            case .task(let t): return "\(mark)- [\(t.isOpen ? " " : "x")] \(t.title)"
-                            case .reminder(let r):
-                                return "\(mark)* (\(r.isOpen ? " " : "x")) \(r.title) [\(r.list?.title ?? "?")] \(r.details.map(\.text).joined(separator: " "))"
-                            case .event(let e): return "  @ \(e.title)"
-                            default: return nil
-                            }
-                        }
-                        print("PLANNER \(arg)\n" + lines.prefix(Int(arg) ?? 30).joined(separator: "\n"))
-                    }
+                case "plannerselect", "plannerdump":
+                    print("konijn script: the planner is gone (\(name))")
                 case "caret": tv.setSelectedRange(NSRange(location: Int(arg) ?? 0, length: 0))
                 case "tablescroll":
                     // `tablescroll:DX`: scroll the wide table at the caret sideways.
                     let offset = tv.scrollTable(at: tv.selectedRange().location, by: CGFloat(Double(arg) ?? 0))
                     print("TABLE offset \(offset.map { "\(Int($0))" } ?? "none")")
                 case "tableoffset":
-                    // `tableoffset`: print the scroll of the wide table at the caret.
                     print("TABLE offset \(tv.scrollTable(at: tv.selectedRange().location, by: 0).map { "\(Int($0))" } ?? "none")")
                 case "swipe":
                     // `swipe:DX`: a sideways trackpad scroll of DX points over the
@@ -100,7 +98,6 @@ enum ScriptRunner {
                     let top = NSScreen.screens.first?.frame.maxY ?? 0
                     if let window = tv.window, let lm = tv.layoutManager,
                        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(Double(arg) ?? 0), wheel3: 0) {
-                        // Over the middle of the text column, on the caret's line.
                         let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: tv.selectedRange().location), effectiveRange: nil)
                         let inView = NSPoint(x: tv.visibleRect.midX, y: line.midY + tv.textContainerOrigin.y)
                         let onScreen = window.convertPoint(toScreen: tv.convert(inView, to: nil))
@@ -110,18 +107,13 @@ enum ScriptRunner {
                         if let e = NSEvent(cgEvent: cg) { tv.scrollWheel(with: e) }
                     }
                 case "tableexpect":
-                    // `tableexpect:0`, `tableexpect:>0` or `tableexpect:none`: the
-                    // sideways scroll of the table at the caret (none: not a wide table).
                     let got = tv.scrollTable(at: tv.selectedRange().location, by: 0)
                     let ok: Bool = switch arg {
                     case "none": got == nil
                     case ">0": (got ?? 0) > 0
                     default: got.map { abs($0 - CGFloat(Double(arg) ?? -1)) < 1 } ?? false
                     }
-                    if ok { passed += 1; print("PASS \(scenario) (table \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want table offset \(arg)\n  got  \(got.map { "\(Int($0))" } ?? "none")")
-                    }
+                    if ok { pass("table \(arg)") } else { fail("want table offset \(arg)\n  got  \(got.map { "\(Int($0))" } ?? "none")") }
                 case "select":
                     let p = arg.split(separator: "-").compactMap { Int($0) }
                     if p.count == 2 { tv.setSelectedRange(NSRange(location: min(p[0], p[1]), length: abs(p[1] - p[0]))) }
@@ -131,19 +123,19 @@ enum ScriptRunner {
                     // Real key events through the event queue, one run loop
                     // turn each (undo groups by event, as with a keyboard).
                     for k in arg.split(separator: " ", omittingEmptySubsequences: true) {
-                        KeyPoster.post(String(k), window: main.window!)
+                        KeyPoster.post(String(k), window: main.window)
                         try? await Task.sleep(for: .milliseconds(40))
                     }
                 case "keysnow":
                     // All at once: for UI with its own event loop (the
                     // completion list), which the script can't wait inside.
                     for k in arg.split(separator: " ", omittingEmptySubsequences: true) {
-                        KeyPoster.post(String(k), window: main.window!)
+                        KeyPoster.post(String(k), window: main.window)
                     }
                     try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["KONIJN_KEYSNOW_WAIT"] ?? "600") ?? 600))
                 case "state":
-                    print("STATE note=\(main.editor.url?.lastPathComponent ?? "-") dirty=\(main.editor.isDirty) sel=\(tv.selectedRange())")
-                    print("TEXT \(main.editor.noteText.debugDescription)")
+                    print("STATE note=\(editor.url?.lastPathComponent ?? "-") dirty=\(editor.isDirty) sel=\(tv.selectedRange())")
+                    print("TEXT \(editor.noteText.debugDescription)")
                 case "png":
                     if let view = main.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                         view.cacheDisplay(in: view.bounds, to: rep)
@@ -153,113 +145,104 @@ enum ScriptRunner {
                     // IME composition: marked text, then what it looks like.
                     tv.setMarkedText(arg, selectedRange: NSRange(location: (arg as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
                     let m = tv.markedRange()
-                    let attrs = m.length > 0 ? tv.textStorage!.attributes(at: m.location, effectiveRange: nil) : [:]
                     let temp = m.length > 0 ? tv.layoutManager!.temporaryAttributes(atCharacterIndex: m.location, effectiveRange: nil) : [:]
-                    _ = attrs
                     print("MARKED range=\(m) underlined=\(temp[.underlineStyle] != nil)")
                 case "unmark":
                     tv.insertText(tv.textStorage!.attributedSubstring(from: tv.markedRange()).string, replacementRange: tv.markedRange())
-                case "undo": main.editor.textView.undoManager?.undo()
-                case "redo": main.editor.textView.undoManager?.redo()
+                case "undo": tv.undoManager?.undo()
+                case "redo": tv.undoManager?.redo()
                 case "menu":
                     let item = NSApp.mainMenu?.item(withTitle: "Edit")?.submenu?.item(withTitle: arg)
-                    print("MENU \(arg) key=\(item?.keyEquivalent.debugDescription ?? "nil") mods=\(item?.keyEquivalentModifierMask.rawValue ?? 0) action=\(item?.action.map(NSStringFromSelector) ?? "nil") target=\(String(describing: NSApp.target(forAction: item?.action ?? #selector(NSResponder.noResponder(for:)), to: nil, from: item)))")
-                    print("APP active=\(NSApp.isActive) key=\(NSApp.keyWindow?.title ?? "nil") main=\(NSApp.mainWindow?.title ?? "nil") fr=\(String(describing: main.window?.firstResponder)) responds=\(main.window?.responds(to: Selector(("undo:"))) ?? false)")
-                    print("UNDO canUndo=\(main.window?.undoManager?.canUndo ?? false) tv=\(main.editor.textView.undoManager?.canUndo ?? false)")
+                    print("MENU \(arg) key=\(item?.keyEquivalent.debugDescription ?? "nil") mods=\(item?.keyEquivalentModifierMask.rawValue ?? 0) action=\(item?.action.map(NSStringFromSelector) ?? "nil")")
+                    print("APP active=\(NSApp.isActive) key=\(NSApp.keyWindow?.title ?? "nil") fr=\(String(describing: main.window?.firstResponder))")
                 case "sbclick", "sbdouble":
                     // A real click (or double click) on the sidebar row named ARG.
                     let ov = main.sidebar.outline
-                    if let row = sidebarRow(ov, arg) {
+                    if let row = sidebarRow(ov, arg), let w = ov.window {
                         let r = ov.rect(ofRow: row)
                         let p = ov.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil)
-                        if let w = ov.window {
-                            MousePoster.post(at: p, window: w, count: 1)
-                            if name == "sbdouble" { MousePoster.post(at: p, window: w, count: 2) }
-                            try? await Task.sleep(for: .milliseconds(250))
-                        }
+                        MousePoster.post(at: p, window: w, count: 1)
+                        if name == "sbdouble" { MousePoster.post(at: p, window: w, count: 2) }
+                        try? await Task.sleep(for: .milliseconds(250))
+                        await settle(store)
                     } else {
                         print("NO ROW \(arg)")
                     }
                 case "clicktitle":
-                    // A real click on the note's name in the bar.
-                    let f = main.content.bar.titleField
-                    if let w = f.window, !f.isHidden {
-                        let p = f.convert(NSPoint(x: f.bounds.midX, y: f.bounds.midY), to: nil)
-                        MousePoster.post(at: p, window: w)
-                        try? await Task.sleep(for: .milliseconds(250))
-                    } else {
-                        print("NO TITLE")
-                    }
-                case "opentab":
-                    // Open a note in a new tab (as ⌘↩ does).
-                    let url = arg.hasPrefix("/") ? URL(filePath: arg) : (main.vault?.root.appending(path: arg) ?? URL(filePath: arg))
-                    main.open(url, inNewTab: true)
-                case "tab":
-                    // Choose tab N (from 1), timed.
-                    let start = Date()
-                    main.selectTab((Int(arg) ?? 1) - 1)
-                    let ms = Date().timeIntervalSince(start) * 1000
-                    print("TAB \(arg) \(String(format: "%.1f", ms)) ms")
-                case "clicktab":
-                    // A real click on tab N (from 1).
-                    let bar = main.content.bar
+                    // The note's name: File ▸ Rename… (the native title can't be clicked into).
+                    store.run("file.rename")
+                    if !(await poll(2) { store.activeWindow?.rename?.isEditing == true }) { print("NO TITLE") }
+                case "tab", "clicktab":
+                    // Tab N (from 1) of the window's tab group, chosen as a
+                    // click on the tab bar chooses it.
+                    let windows = store.orderedWindows
                     let i = (Int(arg) ?? 1) - 1
-                    if bar.tabViews.indices.contains(i), let w = bar.window {
-                        let t = bar.tabViews[i]
-                        MousePoster.post(at: t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil), window: w)
-                        try? await Task.sleep(for: .milliseconds(250))
+                    guard windows.indices.contains(i), let w = windows[i].window else {
+                        print("NO TAB \(arg)")
+                        break
+                    }
+                    let start = Date()
+                    w.makeKeyAndOrderFront(nil)
+                    _ = await poll(2) { store.snapshot.activeWindow == windows[i].id }
+                    if name == "tab" { print("TAB \(arg) \(String(format: "%.1f", Date().timeIntervalSince(start) * 1000)) ms") }
+                    await settle(store)
+                case "closetab":
+                    // The tab's close button (Close Tab when no number).
+                    let windows = store.orderedWindows
+                    let target = arg.isEmpty ? main : windows.indices.contains((Int(arg) ?? 1) - 1) ? windows[(Int(arg) ?? 1) - 1] : nil
+                    if let target {
+                        let id = target.id
+                        target.window?.performClose(nil)
+                        _ = await poll(2) { store.windows[id] == nil }
+                        await settle(store)
                     } else {
                         print("NO TAB \(arg)")
                     }
-                case "closetab":
-                    main.closeTab(at: arg.isEmpty ? main.active : (Int(arg) ?? 1) - 1)
                 case "barexpect":
-                    // MODE(empty/title/tabs)|NAMES(a,b)|CHOSEN(from 1; none: -)
-                    let bar = main.content.bar
-                    let got: [String] = switch bar.content {
-                    case .empty: ["empty", "", "-"]
-                    case let .title(n): ["title", n, "1"]
-                    case let .tabs(n, a): ["tabs", n.joined(separator: ","), a.map { String($0 + 1) } ?? "-"]
-                    }
+                    // MODE(empty/title/tabs)|NAMES(a,b)|CHOSEN(from 1; none: -), from
+                    // the native windows: one is a title, more are tabs.
                     let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                    var ok = true
-                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
-                    if ok { passed += 1; print("PASS \(scenario) (bar \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want bar \(arg)\n  got  \(got.joined(separator: "|"))")
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        got = barState(store)
+                        return matches(parts, got)
                     }
+                    if ok { pass("bar \(arg)") } else { fail("want bar \(arg)\n  got  \(got.joined(separator: "|"))") }
                 case "scrolly":
-                    // Print the note's scroll position (top of the content under the toolbar = 0).
-                    let sv = main.editor.scrollView!
+                    let sv = editor.scrollView!
                     print("SCROLLY \(arg) \(Int((sv.contentView.bounds.origin.y + sv.contentInsets.top).rounded()))")
                 case "titleexpect":
-                    // TEXT|EDITING(yes/no): the note's name in the bar.
-                    let f = main.content.bar.titleField
-                    let editing = f.currentEditor() != nil && f.window?.firstResponder === f.currentEditor()
-                    let text = f.currentEditor()?.string ?? f.stringValue
-                    let got = [text, editing ? "yes" : "no"]
+                    // TEXT|EDITING(yes/no): the note's name, as the window's title
+                    // or in the rename field while it is edited.
                     let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                    var ok = true
-                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
-                    if ok { passed += 1; print("PASS \(scenario) (title \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want title \(arg)\n  got  \(got.joined(separator: "|"))")
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        let w = store.activeWindow
+                        if let r = w?.rename, r.isEditing {
+                            got = [r.field.currentEditor()?.string ?? r.field.stringValue, "yes"]
+                        } else {
+                            got = [w?.window?.title ?? "-", "no"]
+                        }
+                        return matches(parts, got)
                     }
+                    if ok { pass("title \(arg)") } else { fail("want title \(arg)\n  got  \(got.joined(separator: "|"))") }
                 case "sbfocus":
                     main.window?.makeFirstResponder(main.sidebar.outline)
+                    store.updateFocus()
                 case "sbscroll":
-                    // Scroll the sidebar to Y (points from the top).
                     if let sv = main.sidebar.outline.enclosingScrollView {
                         let y = (Double(arg) ?? 0) - sv.contentInsets.top
                         sv.contentView.scroll(to: NSPoint(x: 0, y: y))
                         sv.reflectScrolledClipView(sv.contentView)
                     }
                 case "sbresize":
-                    // Drag the sidebar's edge (the grip in the gap before the card) by DX points.
-                    if let first = main.split.splitView.arrangedSubviews.first, let w = main.window, let dx = Double(arg) {
-                        let start = main.split.splitView.convert(NSPoint(x: first.frame.maxX + 3, y: first.frame.midY), to: nil)
-                        @MainActor func post(_ type: NSEvent.EventType, _ x: Double) {
-                            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: start.x + x, y: start.y), modifierFlags: [],
+                    // Drag the sidebar's edge (the split view's divider) by DX points.
+                    let splitView = main.split.splitView
+                    if let first = splitView.arrangedSubviews.first, let w = main.window, let dx = Double(arg) {
+                        let x = first.isHidden ? 0 : first.frame.maxX + splitView.dividerThickness / 2
+                        let start = splitView.convert(NSPoint(x: x, y: first.frame.midY), to: nil)
+                        @MainActor func post(_ type: NSEvent.EventType, _ d: Double) {
+                            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: start.x + d, y: start.y), modifierFlags: [],
                                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
                                                           context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
                                 NSApp.postEvent(e, atStart: false)
@@ -269,36 +252,29 @@ enum ScriptRunner {
                         for i in 1...8 { post(.leftMouseDragged, dx * Double(i) / 8) }
                         post(.leftMouseUp, dx)
                         try? await Task.sleep(for: .milliseconds(300))
+                        await settle(store)
                     }
                 case "sbwidth":
                     // The sidebar's width, ±1 pt (0 when it is collapsed).
-                    let item = main.split.splitViewItems.first
-                    let got = item?.isCollapsed == true ? 0 : Double(main.split.splitView.arrangedSubviews.first?.frame.width ?? -1)
-                    if let want = Double(arg), abs(got - want) <= 1 { passed += 1; print("PASS \(scenario) (sidebar width \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario): sidebar width \(got), expected \(arg)")
+                    let want = Double(arg) ?? -1
+                    var got = -1.0
+                    let ok = await poll(1.5) {
+                        let item = main.split.splitViewItems.first
+                        got = item?.isCollapsed == true ? 0 : Double(main.split.splitView.arrangedSubviews.first?.frame.width ?? -1)
+                        return abs(got - want) <= 1
                     }
+                    if ok { pass("sidebar width \(arg)") } else { fail("sidebar width \(got), expected \(arg)") }
                 case "sbexpect":
                     // SELECTED|OPEN|EXPANDED,FOLDERS|SCROLL — "-" for none; parts may be left out.
-                    let ov = main.sidebar.outline
                     let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                    let sel = (ov.selectedRow >= 0 ? (ov.item(atRow: ov.selectedRow) as? SidebarItem)?.name : nil) ?? "-"
-                    let open = main.editor.url?.deletingPathExtension().lastPathComponent ?? "-"
-                    var expanded: [String] = []
-                    for row in 0..<ov.numberOfRows {
-                        if let i = ov.item(atRow: row) as? SidebarItem, i.isFolder, ov.isItemExpanded(i) { expanded.append(i.name) }
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        got = sidebarState(store)
+                        return matches(parts, got)
                     }
-                    let sv = ov.enclosingScrollView
-                    let y = Int(((sv?.contentView.bounds.origin.y ?? 0) + (sv?.contentInsets.top ?? 0)).rounded())
-                    let got = [sel, open, expanded.isEmpty ? "-" : expanded.joined(separator: ","), String(y)]
-                    var ok = true
-                    for (i, want) in parts.enumerated() where i < got.count && !want.isEmpty && want != got[i] { ok = false }
-                    if ok { passed += 1; print("PASS \(scenario) (sidebar \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want sidebar \(arg)\n  got  \(got.joined(separator: "|"))")
-                    }
+                    if ok { pass("sidebar \(arg)") } else { fail("want sidebar \(arg)\n  got  \(got.joined(separator: "|"))") }
                 case "notice":
-                    main.notice(arg, timeout: 30)
+                    main.showNotice(NoticeItem(id: 0, text: arg, symbol: nil))
                 case "settings":
                     // Open Settings on page N (0-based).
                     if let app = NSApp.delegate as? AppDelegate {
@@ -311,35 +287,31 @@ enum ScriptRunner {
                 case "debug":
                     let w = main.window!
                     print("DEBUG toolbar items=\(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []) visible=\(w.toolbar?.isVisible ?? false) style=\(w.toolbarStyle.rawValue)")
-                    print("DEBUG insets=\(main.editor.scrollView.contentInsets) topInset=\(main.editor.textView.style.topInset)")
+                    print("DEBUG insets=\(editor.scrollView.contentInsets) topInset=\(tv.style.topInset) windows=\(store.orderedWindows.map(\.id)) active=\(store.snapshot.activeWindow ?? 0)")
                 case "name": scenario = arg
                 case "platform": break  // `platform:mac`: not on iOS (yet); runs here
                 case "text":
                     let (t, sel) = unmark(arg)
-                    main.editor.loadForTest(t, selection: sel)
+                    editor.loadForTest(t, selection: sel)
                 case "expect":
-                    let got = mark(main.editor.noteText, tv.selectedRange(), caret: arg.contains("‸") ? "‸" : "|")
+                    let got = mark(editor.noteText, tv.selectedRange(), caret: arg.contains("‸") ? "‸" : "|")
                     let want = arg.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
-                    if got == want {
-                        passed += 1
-                        print("PASS \(scenario)")
-                    } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want: \(want.debugDescription)\n  got:  \(got.debugDescription)")
-                    }
+                    if got == want { pass() } else { fail("want: \(want.debugDescription)\n  got:  \(got.debugDescription)") }
                 case "note":
                     // The open note's file name.
-                    let got = main.editor.url?.lastPathComponent ?? "-"
-                    if got == arg { passed += 1; print("PASS \(scenario)") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want note: \(arg)\n  got note:  \(got)")
+                    var got = "-"
+                    let ok = await poll(2) {
+                        got = store.activeWindow?.snapshot.note.map { ($0.path as NSString).lastPathComponent } ?? "-"
+                        return got == arg && store.activeWindow?.content.noteID == store.activeWindow?.snapshot.note?.id
                     }
+                    if ok { pass() } else { fail("want note: \(arg)\n  got note:  \(got)") }
                 case "mode":
-                    let got = main.editor.mode == .reading ? "reading" : "editing"
-                    if got == arg { passed += 1; print("PASS \(scenario)") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want mode: \(arg)\n  got mode:  \(got)")
+                    var got = ""
+                    let ok = await poll(2) {
+                        got = (store.activeWindow?.content.editor.mode ?? .editing) == .reading ? "reading" : "editing"
+                        return got == arg
                     }
+                    if ok { pass() } else { fail("want mode: \(arg)\n  got mode:  \(got)") }
                 case "hidden", "shown":
                     // Whether the characters A or A-B get no glyphs (hidden marks).
                     let p = arg.split(separator: "-").compactMap { Int($0) }
@@ -354,19 +326,13 @@ enum ScriptRunner {
                         anyHidden = anyHidden || h
                     }
                     let ok = name == "hidden" ? allHidden : !anyHidden
-                    if ok { passed += 1; print("PASS \(scenario) (\(name) \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want \(name): \(arg) in \(mark(main.editor.noteText, tv.selectedRange(), caret: "|").debugDescription)")
-                    }
+                    if ok { pass("\(name) \(arg)") } else { fail("want \(name): \(arg) in \(mark(editor.noteText, tv.selectedRange(), caret: "|").debugDescription)") }
                 case "rowh":
                     // The height line L takes on screen (its fragments, spaces included).
                     let p = arg.split(separator: ":")
                     let li = Int(p.first ?? "0") ?? 0, want = Double(p.last ?? "0") ?? 0
-                    let got = main.editor.lineHeightOnScreen(li)
-                    if abs(got - want) < 0.6 { passed += 1; print("PASS \(scenario) (line \(li) \(want))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want line \(li) height \(want)\n  got \(got)")
-                    }
+                    let got = editor.lineHeightOnScreen(li)
+                    if abs(got - want) < 0.6 { pass("line \(li) \(want)") } else { fail("want line \(li) height \(want)\n  got \(got)") }
                 case "click", "clickbox", "clickchevron", "clickprop":
                     // A mouse click on character N, or on line N's checkbox,
                     // callout chevron or property checkbox.
@@ -378,15 +344,14 @@ enum ScriptRunner {
                         default: .property(line: n)
                         }
                     }
-                    if let target, let p = main.editor.clickPoint(target) {
+                    if let target, let p = editor.clickPoint(target) {
                         // Straight to the text view: an app launched from a
                         // shell isn't active, and its window would take the
                         // first click to activate itself.
                         MousePoster.click(at: tv.convert(p, to: nil), view: tv)
                         try? await Task.sleep(for: .milliseconds(200))
                     } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  no point for \(name) \(arg)")
+                        fail("no point for \(name) \(arg)")
                     }
                 case "frags":
                     let lm = tv.layoutManager!
@@ -407,17 +372,107 @@ enum ScriptRunner {
                     tv.paste(nil)
                 case "fileexpect":
                     // `fileexpect:NAME`: a file of that name is next to the open note.
-                    let there = main.editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
-                    if there { passed += 1; print("PASS \(scenario) (file \(arg))") } else {
-                        failed += 1
-                        print("FAIL \(scenario)\n  want file \(arg) next to the note")
+                    let there = editor.url.map { FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().appending(path: arg).path(percentEncoded: false)) } ?? false
+                    if there { pass("file \(arg)") } else { fail("want file \(arg) next to the note") }
+                case "echo": print(arg)  // a marker in the log (screenshot sweeps wait for it)
+                case "menus":
+                    // The menu bar: each item with its key equivalent and state.
+                    for top in NSApp.mainMenu?.items ?? [] {
+                        top.submenu?.update()
+                        print("MENU \(top.title)")
+                        func dump(_ m: NSMenu?, _ indent: String) {
+                            for i in m?.items ?? [] {
+                                if i.isSeparatorItem { print("\(indent)—"); continue }
+                                let mods = i.keyEquivalentModifierMask
+                                let key = i.keyEquivalent.isEmpty ? "" : " [\(mods.contains(.control) ? "⌃" : "")\(mods.contains(.option) ? "⌥" : "")\(mods.contains(.shift) ? "⇧" : "")\(mods.contains(.command) ? "⌘" : "")\(i.keyEquivalent.debugDescription)]"
+                                print("\(indent)\(i.title)\(key)\(i.isEnabled ? "" : " (disabled)")\(i.state == .on ? " ✓" : "")")
+                                if let sub = i.submenu { sub.update(); dump(sub, indent + "  ") }
+                            }
+                        }
+                        dump(top.submenu, "  ")
                     }
                 case "summary": print("SUMMARY \(passed) passed, \(failed) failed")
-                case "quit": NSApp.terminate(nil)
+                case "quit": AppDelegate.terminateSoon()
                 default: print("konijn script: unknown command \(name)")
                 }
                 try? await Task.sleep(for: .milliseconds(30))
             }
+        }
+    }
+
+    /// Until `check` holds, or `seconds` pass.
+    static func poll(_ seconds: Double, _ check: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            if check() { return true }
+            if Date() > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// Lets what was sent reach the core and its snapshot come back.
+    static func settle(_ store: AppStore) async {
+        let start = store.refreshes
+        _ = await poll(0.5) { store.refreshes > start }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// The active window shows `path` (vault-relative or absolute), loaded.
+    static func isShowing(_ store: AppStore, _ path: String) -> Bool {
+        guard let w = store.activeWindow, let n = w.snapshot.note else { return false }
+        return (n.path == path || n.absPath == path) && w.content.noteID == n.id
+    }
+
+    /// Wanted parts against what is there; empty parts aren't checked.
+    static func matches(_ want: [String], _ got: [String]) -> Bool {
+        for (i, w) in want.enumerated() where i < got.count && !w.isEmpty && w != got[i] { return false }
+        return true
+    }
+
+    /// The old note bar's state from the native windows: one window is its
+    /// title, more are tabs (their titles, the chosen one from 1).
+    static func barState(_ store: AppStore) -> [String] {
+        let windows = store.snapshot.windows
+        let active = windows.firstIndex { $0.id == store.snapshot.activeWindow }.map { String($0 + 1) } ?? "-"
+        if windows.count > 1 { return ["tabs", windows.map(\.title).joined(separator: ","), active] }
+        guard let w = windows.first, w.note != nil else { return ["empty", "", "-"] }
+        return ["title", w.title, "1"]
+    }
+
+    /// SELECTED|OPEN|EXPANDED|SCROLL of the key window's sidebar.
+    static func sidebarState(_ store: AppStore) -> [String] {
+        guard let main = store.activeWindow else { return [] }
+        let ov = main.sidebar.outline
+        let sel = (ov.selectedRow >= 0 ? (ov.item(atRow: ov.selectedRow) as? SidebarNode)?.name : nil) ?? "-"
+        let open = main.snapshot.note?.title ?? "-"
+        var expanded: [String] = []
+        for row in 0..<ov.numberOfRows {
+            if let n = ov.item(atRow: row) as? SidebarNode, n.isFolder, ov.isItemExpanded(n) { expanded.append(n.name) }
+        }
+        let sv = ov.enclosingScrollView
+        let y = Int(((sv?.contentView.bounds.origin.y ?? 0) + (sv?.contentInsets.top ?? 0)).rounded())
+        return [sel, open, expanded.isEmpty ? "-" : expanded.joined(separator: ","), String(y)]
+    }
+
+    /// `setting:KEY=VALUE` with the keys of settings.json.
+    static func settingsEdit(_ key: String, _ value: String) -> SettingsEdit? {
+        let bool = value == "true"
+        let text = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        switch key {
+        case "theme": return .theme(theme: text)
+        case "text_scale": return Double(value).map { .textScale(scale: $0) }
+        case "readable_line_length": return .readableLineLength(on: bool)
+        case "default_view": return .defaultView(view: text)
+        case "auto_pair": return .autoPair(on: bool)
+        case "indent": return .indent(indent: text)
+        case "new_note_location": return .newNoteLocation(location: text)
+        case "attachment_location": return .attachmentLocation(location: text)
+        case "attachments_folder": return .attachmentsFolder(folder: text)
+        case "serif_headings": return .serifHeadings(on: bool)
+        case "daily_folder": return .dailyFolder(folder: text)
+        case "daily_format": return .dailyFormat(format: text)
+        case "daily_template": return .dailyTemplate(template: text)
+        default: return nil
         }
     }
 }
@@ -442,7 +497,9 @@ enum KeyPoster {
         "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
     ]
 
-    static func post(_ spec: String, window: NSWindow) {
+    /// To the key window (a popover's or a sheet's when one is up).
+    static func post(_ spec: String, window fallback: NSWindow?) {
+        guard let window = NSApp.keyWindow ?? fallback else { return }
         guard let stroke = KeyStroke(parsing: spec == "-" ? "-" : spec) ?? (spec.count == 1 ? KeyStroke(key: spec) : nil) else { return }
         var flags: NSEvent.ModifierFlags = []
         if stroke.command { flags.insert(.command) }
@@ -501,9 +558,25 @@ enum MousePoster {
     }
 }
 
+extension EditorController {
+    /// The note is marked `checklist: true` (Mark as Checklist, now only a
+    /// scenario's: the command left with the planner).
+    var isChecklist: Bool {
+        url != nil && parseProperties(noteText).isTrue("checklist")
+    }
+
+    /// Add or remove `checklist: true`, in Reading view too, without
+    /// moving the view.
+    func toggleChecklistNote() {
+        let text = noteText
+        let next = isChecklist ? removeProperty(text, key: "checklist") : setProperty(text, key: "checklist", value: "true")
+        applyAnywhere(next)
+    }
+}
+
 /// The first sidebar row whose name is `name` (folders or notes).
 @MainActor
 func sidebarRow(_ ov: NSOutlineView, _ name: String) -> Int? {
-    (0..<ov.numberOfRows).first { (ov.item(atRow: $0) as? SidebarItem)?.name == name }
+    (0..<ov.numberOfRows).first { (ov.item(atRow: $0) as? SidebarNode)?.name == name }
 }
 #endif

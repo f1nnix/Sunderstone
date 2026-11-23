@@ -214,6 +214,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     /// The Dataview table row under the pointer (text container coordinates).
     public var hoveredRow: NSRect? = nil
 
+    #if os(iOS)
     /// The hovered row's rectangle for a point, if it is over one.
     public func dataviewRow(at point: NSPoint) -> NSRect? {
         guard let tc = textContainers.first, (textStorage?.length ?? 0) > 0 else { return nil }
@@ -227,6 +228,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         guard let r = MainActor.assumeIsolated({ render.row(at: NSPoint(x: point.x - originX, y: point.y - originY)) }) else { return nil }
         return r.offsetBy(dx: originX, dy: originY)
     }
+    #endif
 
     public override func drawBackground(forGlyphRange gr: NSRange, at origin: NSPoint) {
         if let r = hoveredRow {
@@ -469,9 +471,11 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                     }
                 }
             }
+            #if os(iOS)
             if first, let render = d.dataview {
                 MainActor.assumeIsolated { render.draw(at: NSPoint(x: origin.x + frag.minX + used.minX, y: origin.y + frag.minY)) }
             }
+            #endif
             if last, let card = d.file {
                 self.drawFileCard(card, in: self.fileCardRect(d, frag: frag, used: used).offsetBy(dx: origin.x, dy: origin.y))
             }
@@ -624,7 +628,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         case chevron(header: Int)
         case toggleProperty(Range<Int>)
         case caret(Int)
+        #if os(iOS)
         case dataview(DataviewHit)
+        #endif
     }
 
     /// What a click at `point` (text container coordinates) hits among the
@@ -638,10 +644,12 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         guard frag.contains(NSPoint(x: frag.midX, y: point.y)) else { return nil }
         let used = lineFragmentUsedRect(forGlyphAt: gi, effectiveRange: nil)
         guard let fr = fragment(fragGlyphs), let d = lineDecor(at: fr.char) else { return nil }
+        #if os(iOS)
         if let render = d.dataview, fr.first {
             let local = NSPoint(x: point.x - frag.minX - used.minX, y: point.y - frag.minY)
             if let h = MainActor.assumeIsolated({ render.hit(at: local) }) { return .dataview(h) }
         }
+        #endif
         if case let .task(_, box) = d.gutter {
             let r = Self.checkboxRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -3, dy: -3)
             if r.contains(point) { return .checkbox(box: box) }
