@@ -1,0 +1,234 @@
+//! The operations the core asks of its runtime, and their answers.
+//!
+//! This is the contract between `konijn-app` (which only describes what it
+//! needs) and `konijn-runtime` (which does it, on macOS, Linux and, through
+//! the shell, iOS). Every path here is absolute, with `/` separators; the
+//! core keeps vault-relative paths and joins them with the vault root.
+//!
+//! Ported from the Swift `KonijnCore` (`Disk.swift`, `Vault.swift`,
+//! `VaultWatcher.swift`, `Settings.swift`): the runtime reproduces what
+//! those functions did on disk, the core what they decided.
+
+use crux_core::capability::Operation;
+use serde::{Deserialize, Serialize};
+
+// ----- identity and stamps --------------------------------------------------
+
+/// A file's identity on its volume (device and inode). Survives renames and
+/// moves, so an open note and the sidebar's folder state can follow them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct FileId {
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// What a file was when last read or written: identity, length and
+/// modification time. Two equal stamps mean "unchanged" (Swift `Stamp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stamp {
+    pub id: FileId,
+    pub len: u64,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: i128,
+}
+
+/// How a note's bytes were laid out, so a write keeps them (Swift `TextFormat`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextFormat {
+    pub bom: bool,
+    pub crlf: bool,
+}
+
+// ----- files ------------------------------------------------------------------
+
+/// File operations. Request/response: `Command::request_from_shell(op)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FsOp {
+    /// Every visible file and folder under `root` (names starting with "."
+    /// and `node_modules` skipped; symlinked files followed, symlinked
+    /// folders not). Swift `Vault.scan`.
+    Scan { root: String },
+    /// A note's text ("\n" line endings, no BOM), retried until a stable
+    /// read (Swift `Disk.readNote`).
+    Read { path: String },
+    /// Writes a note atomically (safe replace, else write and rename).
+    /// With `expect`, writes only if the file still has that stamp;
+    /// otherwise answers `Changed` with what is there now. `expect: None`
+    /// writes unconditionally (a new file, or after a merge the core did
+    /// against a fresh read).
+    Write { path: String, text: String, format: TextFormat, expect: Option<Stamp> },
+    /// Creates a new file in `dir` named `base.ext`, or `base 1.ext`,
+    /// `base 2.ext`… whichever is free (Swift `uniqueURL`), with `text`.
+    Create { dir: String, base: String, ext: String, text: String },
+    /// Creates a new folder in `dir` named `base` (or `base 1`, …).
+    CreateFolder { dir: String, base: String },
+    /// Renames or moves a file or folder. Fails with `Exists` if `to` is taken
+    /// (a case-only rename of the same file is allowed).
+    Rename { from: String, to: String },
+    /// Moves a file or folder to the Trash (the platform's; on Linux the
+    /// freedesktop trash).
+    Trash { path: String },
+    /// The stamp of a file, or `NotFound`.
+    Stat { path: String },
+    /// Copies a file from outside the vault into `dir`, under a free name
+    /// based on its own (attachments dropped on the editor).
+    CopyIn { src: String, dir: String },
+    /// Writes new bytes (a pasted image) into `dir` as `base.ext` or the
+    /// next free name.
+    WriteBytes { dir: String, base: String, ext: String, bytes: Vec<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FsOutput {
+    Scanned(Vec<ScanEntry>),
+    Read(NoteFile),
+    Written(Stamp),
+    /// `Write` with `expect`: the file is no longer what the core saw.
+    /// `None` if it is gone.
+    Changed(Option<Stamp>),
+    /// `Create`, `CreateFolder`, `CopyIn`, `WriteBytes`: what was made.
+    Created { path: String, stamp: Stamp },
+    Renamed,
+    Trashed,
+    Stat(Stamp),
+    NotFound,
+    /// The target of a rename or create exists already.
+    Exists,
+    /// Anything else, as a message for a notice.
+    Failed(String),
+}
+
+/// One entry of a scan. `rel` is relative to the scanned root, with `/`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanEntry {
+    pub rel: String,
+    pub folder: bool,
+    pub id: FileId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteFile {
+    pub text: String,
+    pub format: TextFormat,
+    /// The bytes were not valid UTF-8: `text` is a lossy rendering and must
+    /// not be written back.
+    pub lossy: bool,
+    pub stamp: Stamp,
+}
+
+impl Operation for FsOp {
+    type Output = FsOutput;
+}
+
+// ----- watching ---------------------------------------------------------------
+
+/// Watching the vault folder. `Start` is a stream
+/// (`Command::stream_from_shell`) that ends when the core sends `Stop` with
+/// the same generation, or a new `Start`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WatchOp {
+    Start { root: String, generation: u64 },
+    Stop { generation: u64 },
+}
+
+/// What changed, coalesced by the runtime (Swift `VaultSignal`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WatchEvent {
+    /// Files changed. `structure`: something was created, deleted, renamed
+    /// or moved (the tree needs a rescan); `paths`: what changed, absolute.
+    Changed { structure: bool, paths: Vec<String> },
+    /// Events were dropped or the volume changed: check everything.
+    Resync,
+}
+
+impl Operation for WatchOp {
+    type Output = WatchEvent;
+}
+
+// ----- settings and state files -------------------------------------------------
+
+/// The app's own files in its support folder (Swift `SupportFolder`): the
+/// runtime knows where that is (and makes it a temporary folder for
+/// scripted runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StoreFile {
+    /// `settings.json`
+    Settings,
+    /// `state.json`: open tabs, last notes, window frames.
+    State,
+    /// `keymap.json`: the user's key bindings.
+    Keymap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoreOp {
+    /// The file's JSON text, `None` if it doesn't exist.
+    Load(StoreFile),
+    /// Writes the file (in order with other saves; skipped if unchanged).
+    Save(StoreFile, String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoreOutput {
+    Loaded(Option<String>),
+    Saved,
+    Failed(String),
+}
+
+impl Operation for StoreOp {
+    type Output = StoreOutput;
+}
+
+// ----- time ---------------------------------------------------------------------
+
+/// The clock, asked for when a rule needs today (daily notes) or now
+/// (conflict copy names, template times).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeOp {
+    Now,
+    /// Answers after `ms` milliseconds (notice timeouts, debounces, polls).
+    Sleep { ms: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeOutput {
+    Now(LocalTime),
+    Slept,
+}
+
+/// A moment in the user's time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTime {
+    pub unix_ms: i64,
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    /// Minutes east of UTC.
+    pub utc_offset_min: i32,
+}
+
+impl Operation for TimeOp {
+    type Output = TimeOutput;
+}
+
+// ----- the platform -------------------------------------------------------------
+
+/// One-way requests to the platform (`Command::notify_shell`): the shell
+/// does them and answers nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlatformOp {
+    OpenUrl(String),
+    /// Shows a file or folder in Finder (or the system file manager).
+    Reveal(String),
+    WriteClipboard(String),
+    Beep,
+    /// The core saved what it had: end the app.
+    Quit,
+}
+
+impl Operation for PlatformOp {
+    type Output = ();
+}
