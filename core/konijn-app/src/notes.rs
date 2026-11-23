@@ -23,6 +23,12 @@
 //! instead, with the version it last applied, and the core merges the two
 //! (base: the text those edits started from) and answers with a new version
 //! whose edits apply to the text just sent.
+//!
+//! The core edits a note itself for some commands (daily notes: Schedule
+//! Today, Extract to Block, Resume Last Block): such a version may carry a
+//! caret ([`Content::caret`]) for the editor to put once it has applied the
+//! edits. The commands that need the editor's selection come as
+//! [`EditorInput::Run`], with the editor's text.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -137,8 +143,9 @@ pub struct Content {
     /// For `Edit`: UTF-16 ranges of the text the editor had (the last it
     /// sent or applied), in order.
     pub edits: Arc<Vec<TextEdit>>,
-    /// For `Load`: where the caret goes (UTF-16), if asked; else the editor's
-    /// default (after the front matter).
+    /// Where the caret goes (UTF-16) once this version is shown (loaded, or
+    /// its edits applied), if asked; else the editor's default (after the
+    /// front matter on a load; where it was after edits).
     pub caret: Option<u32>,
 }
 
@@ -272,6 +279,18 @@ impl Note {
         self.text = new;
     }
 
+    /// A version with no edits (a caret to put).
+    fn touch(&mut self) {
+        self.content.version += 1;
+        self.outstanding.push_back((self.content.version, self.text.clone()));
+        while self.outstanding.len() > OUTSTANDING {
+            self.outstanding.pop_front();
+        }
+        self.content.kind = ContentKind::Edit;
+        self.content.edits = Arc::new(Vec::new());
+        self.content.caret = None;
+    }
+
     /// A new editor shows the note: it loads the text whole.
     pub fn reload(&mut self) {
         self.content.version += 1;
@@ -392,11 +411,30 @@ pub enum EditorInput {
     Applied { version: u64 },
     /// A banner button.
     Banner(BannerAction),
+    /// Run a core command on the editor's text and selection: the core
+    /// commands whose context is `Editor` (`daily.extract-block`,
+    /// `daily.schedule-today`, `daily.push-day`) from menus and keys, and any
+    /// core command a `run_request` names (the palette's; Resume Last Block's
+    /// when the block is open in this editor). With the editor's whole text
+    /// (derived from version `seen`, as `TextChanged`) and its selection
+    /// (UTF-16 offsets; `anchor == head` for a caret). The text is taken
+    /// first; the command's change comes back as an `Edit` version.
+    Run { command: String, text: String, seen: u64, anchor: u32, head: u32 },
 }
 
 pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
     match input {
         EditorInput::TextChanged { text, seen } => text_changed(model, id, text, seen, out),
+        EditorInput::Run { command, text, seen, anchor, head } => {
+            text_changed(model, id, text.clone(), seen, out);
+            // The text the selection is in must be what the core has (not a
+            // merge with a version the editor hadn't seen yet).
+            let synced = find(model, id).is_some_and(|n| !n.read_only && !n.discarded && *n.text == text);
+            if !synced || windows::window_of(model, id).is_none() {
+                return out.platform(PlatformOp::Beep);
+            }
+            crate::daily::run_in_editor(model, id, &command, anchor, head, out);
+        }
         EditorInput::Applied { version } => {
             if let Some(note) = find_mut(model, id) {
                 note.outstanding.retain(|(v, _)| *v > version);
@@ -801,6 +839,45 @@ pub fn save_all(model: &mut Model, out: &mut Out) {
 pub fn kick(model: &mut Model, id: NoteId, out: &mut Out) {
     if let Some(note) = find_mut(model, id) {
         note.kick(out);
+    }
+}
+
+/// The core changes the note's text to `text` (a command): the editor gets
+/// the edits from the text it has, and the caret goes to `caret` (UTF-16)
+/// once they are applied. The change is saved at once. The same text only
+/// moves the caret. False if the note can't be changed (read-only, gone).
+pub fn edit(model: &mut Model, id: NoteId, text: String, caret: Option<u32>, out: &mut Out) -> bool {
+    let Some(note) = find_mut(model, id) else { return false };
+    if note.read_only || note.discarded {
+        return false;
+    }
+    if *note.text == text {
+        if caret.is_none() {
+            return true;
+        }
+        note.touch();
+    } else {
+        note.replace(Arc::new(text));
+    }
+    note.content.caret = caret;
+    if note.dirty() {
+        note.want_save = true;
+    }
+    note.kick(out);
+    true
+}
+
+/// [`edit`] for a change worked out on the text `base`: as is if the note
+/// still has that text, else merged into what it has now (the caret then
+/// stays where the editor has it). False on a conflict: nothing changes.
+pub fn edit_from(model: &mut Model, id: NoteId, base: &str, text: String, caret: Option<u32>, out: &mut Out) -> bool {
+    let Some(note) = find(model, id) else { return false };
+    if *note.text == *base {
+        return edit(model, id, text, caret, out);
+    }
+    match merge::merge(base, &note.text, &text) {
+        Some(merged) => edit(model, id, merged, None, out),
+        None => false,
     }
 }
 

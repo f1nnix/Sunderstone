@@ -6,7 +6,9 @@
 //! shell's (text editing, clipboard, AppKit's window and app actions): the
 //! core lists them for menus, the palette and the key table, and when the
 //! palette picks one it asks the shell to run it (`ViewModel::run_request`).
-//! Removed with their features: the planner's, Mark as Checklist.
+//! Removed with their features: the planner's, Mark as Checklist. Daily
+//! notes' (`daily.*`) were the Daily Notes plugin's; they keep its names,
+//! keys and menu places (the end of the File, Edit, Format and Go menus).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use crate::keys::{self, CommandKeys, KeyTable};
 use crate::model::Model;
 use crate::paths;
 use crate::settings::{self, SettingsEdit};
-use crate::{Out, files, notes, sidebar, switcher, windows};
+use crate::{Out, daily, files, notes, sidebar, switcher, windows};
 
 /// Who carries a command out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -86,6 +88,15 @@ const fn shell(
     CommandSpec { id, name, category, defaults, context, palette: true, owner: Owner::Shell, menu }
 }
 
+/// A core command on the editor's selection (`EditorInput::Run`).
+const fn in_editor(mut c: CommandSpec) -> CommandSpec {
+    c.context = ED;
+    c
+}
+
+/// The category daily notes' commands are listed under.
+const DAILY: &str = "Daily Notes";
+
 const fn quiet(mut c: CommandSpec) -> CommandSpec {
     c.palette = false;
     c
@@ -116,6 +127,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("file.reveal-in-finder", "Reveal in Finder", "File", &[], m("File", "note")),
     core("file.reveal-in-sidebar", "Reveal in Sidebar", "File", &["alt-cmd-j"], m("File", "note")),
     core("file.move-to-trash", "Move to Trash", "File", &[], m("File", "note")),
+    core("daily.new-block", "New Block", DAILY, &["cmd-shift-m"], m("File", "daily")),
     shell("edit.undo", "Undo", "Edit", &["cmd-z"], ED, m("Edit", "undo")),
     shell("edit.redo", "Redo", "Edit", &["cmd-shift-z"], ED, m("Edit", "undo")),
     shell("edit.cut", "Cut", "Edit", &["cmd-x"], ED, m("Edit", "clipboard")),
@@ -141,6 +153,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.delete-line", "Delete Line", "Edit", &["cmd-shift-k"], ED, m("Edit", "lines")),
     // AppKit adds Emoji & Symbols to the Edit menu itself.
     shell("edit.emoji", "Emoji & Symbols", "Edit", &["ctrl-cmd-space"], ED, None),
+    in_editor(core("daily.extract-block", "Extract to Block", DAILY, &["alt-cmd-x"], m("Edit", "daily"))),
     shell("format.bold", "Bold", "Format", &["cmd-b"], ED, m("Format", "inline")),
     shell("format.italic", "Italic", "Format", &["cmd-i"], ED, m("Format", "inline")),
     shell("format.strikethrough", "Strikethrough", "Format", &["cmd-shift-x"], ED, m("Format", "inline")),
@@ -157,6 +170,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("format.heading-4", "Heading 4", "Format", &["cmd-4"], ED, m("Format", "headings")),
     shell("format.heading-5", "Heading 5", "Format", &["cmd-5"], ED, m("Format", "headings")),
     shell("format.heading-6", "Heading 6", "Format", &["cmd-6"], ED, m("Format", "headings")),
+    in_editor(core("daily.schedule-today", "Schedule Today", DAILY, &[], m("Format", "schedule"))),
+    in_editor(core("daily.push-day", "Push One Day", DAILY, &[], m("Format", "schedule"))),
     shell("table.add-row", "Add Row Below", "Table", &[], ED, None),
     shell("table.delete-row", "Delete Row", "Table", &[], ED, None),
     shell("table.add-column", "Add Column After", "Table", &[], ED, None),
@@ -170,6 +185,13 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("view.full-screen", "Enter Full Screen", "View", &["ctrl-cmd-f"], None, None),
     core("go.back", "Back", "Go", &["cmd-["], m("Go", "history")),
     core("go.forward", "Forward", "Go", &["cmd-]"], m("Go", "history")),
+    core("daily.today", "Today’s Note", DAILY, &["cmd-shift-enter"], m("Go", "daily")),
+    core("daily.previous", "Previous Daily Note", DAILY, &["alt-cmd-left"], m("Go", "daily")),
+    core("daily.next", "Next Daily Note", DAILY, &["alt-cmd-right"], m("Go", "daily")),
+    core("daily.pick", "Daily Note…", DAILY, &[], m("Go", "daily")),
+    core("daily.resume-block", "Resume Last Block", DAILY, &["cmd-shift-j"], m("Go", "blocks")),
+    core("daily.previous-block", "Previous Block", DAILY, &[], m("Go", "blocks")),
+    core("daily.next-block", "Next Block", DAILY, &[], m("Go", "blocks")),
     shell("window.minimize", "Minimize", "Window", &["cmd-m"], None, m("Window", "window")),
     shell("window.zoom", "Zoom", "Window", &[], None, m("Window", "window")),
     core("window.previous-tab", "Show Previous Tab", "Window", &["cmd-shift-[", "ctrl-shift-tab"], m("Window", "tabs")),
@@ -332,6 +354,8 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         }
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.new-tab" => vault,
+        "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
+        "daily.previous-block" | "daily.next-block" => note,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
             Some("Editor") => note && focus.area == FocusArea::Editor,
@@ -448,6 +472,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             let n = id["window.tab-".len()..].parse().unwrap_or(0);
             windows::select_number(model, n, out);
         }
+        id if id.starts_with("daily.") => daily::command(model, id),
         _ => return false,
     }
     true

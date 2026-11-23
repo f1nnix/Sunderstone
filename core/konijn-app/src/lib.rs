@@ -16,15 +16,18 @@
 //! * [`sidebar`], [`switcher`] (Quick Open, palette), [`notices`];
 //! * [`commands`] and [`keys`]: the registry, menus, shortcuts;
 //! * [`settings`]: settings.json, state.json, keymap.json;
-//! * [`urls`]: `konijn://` links.
+//! * [`urls`]: `konijn://` links;
+//! * [`daily`]: daily notes and blocks (the Daily Notes plugin, built in),
+//!   with [`dates`] (moment-style date patterns).
 //!
-//! Still to come here: `daily` (daily notes and blocks) and the agent
-//! bridge (panes in `.konijn/panes`).
+//! Still to come here: the agent bridge (panes in `.konijn/panes`).
 //!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
 pub mod capabilities;
 pub mod commands;
+pub mod daily;
+pub mod dates;
 pub mod files;
 pub mod ids;
 pub mod index;

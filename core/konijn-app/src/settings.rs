@@ -46,6 +46,20 @@ pub struct Settings {
     pub attachments_folder: String,
     /// The note title and headings 1–3 in a serif.
     pub serif_headings: bool,
+    /// Daily notes: the folder they are kept in (vault-relative; slashes
+    /// around it don't count).
+    pub daily_folder: String,
+    /// Daily notes: a date pattern for the name, which may include folders
+    /// (`YYYY-MM-DD/YYYY-MM-DD`: a folder per day, with blocks; `YYYY-MM-DD`:
+    /// one file per day).
+    pub daily_format: String,
+    /// Daily notes: the note a new daily note copies (vault-relative; empty:
+    /// none).
+    pub daily_template: String,
+    /// The daily settings are the user's (from the file, an edit, or carried
+    /// over from the Daily Notes plugin's settings in the vault): written to
+    /// the file, and the plugin's are no longer looked for.
+    pub daily_saved: bool,
     /// Every other key of the file, kept as it was.
     pub extra: Map<String, Value>,
 }
@@ -64,10 +78,22 @@ impl Default for Settings {
             attachment_location: "note".into(),
             attachments_folder: "Attachments".into(),
             serif_headings: true,
+            daily_folder: DAILY_FOLDER.into(),
+            daily_format: DAILY_FORMAT.into(),
+            daily_template: DAILY_TEMPLATE.into(),
+            daily_saved: false,
             extra: Map::new(),
         }
     }
 }
+
+/// The Daily Notes plugin's defaults.
+pub const DAILY_FOLDER: &str = "daily";
+pub const DAILY_FORMAT: &str = "YYYY-MM-DD/YYYY-MM-DD";
+pub const DAILY_TEMPLATE: &str = "templates/Daily Note Template.md";
+
+/// The daily keys of settings.json.
+const DAILY_KEYS: [&str; 3] = ["daily_folder", "daily_format", "daily_template"];
 
 fn take_str(map: &mut Map<String, Value>, key: &str, into: &mut String) {
     if let Some(Value::String(s)) = map.remove(key) {
@@ -117,6 +143,10 @@ impl Settings {
         take_str(&mut map, "attachment_location", &mut s.attachment_location);
         take_str(&mut map, "attachments_folder", &mut s.attachments_folder);
         take_bool(&mut map, "serif_headings", &mut s.serif_headings);
+        s.daily_saved = DAILY_KEYS.iter().any(|k| matches!(map.get(*k), Some(Value::String(_))));
+        take_str(&mut map, "daily_folder", &mut s.daily_folder);
+        take_str(&mut map, "daily_format", &mut s.daily_format);
+        take_str(&mut map, "daily_template", &mut s.daily_template);
         s.text_scale = s.text_scale.clamp(0.5, 2.0);
         s.extra = map;
         Some(s)
@@ -136,7 +166,30 @@ impl Settings {
         fields.insert("attachment_location".into(), self.attachment_location.clone().into());
         fields.insert("attachments_folder".into(), self.attachments_folder.clone().into());
         fields.insert("serif_headings".into(), self.serif_headings.into());
+        if self.daily_saved {
+            fields.insert("daily_folder".into(), self.daily_folder.clone().into());
+            fields.insert("daily_format".into(), self.daily_format.clone().into());
+            fields.insert("daily_template".into(), self.daily_template.clone().into());
+        }
         write(fields)
+    }
+
+    /// Takes the Daily Notes plugin's `settings.json` (in the vault's
+    /// `.konijn/plugins/daily-notes/`): its `folder`, `format` and
+    /// `template`, where they are text. False if it has none of them.
+    pub fn take_daily_plugin(&mut self, json: &str) -> bool {
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(json) else { return false };
+        let mut any = false;
+        for (key, into) in [("folder", &mut self.daily_folder), ("format", &mut self.daily_format), ("template", &mut self.daily_template)] {
+            if let Some(Value::String(v)) = map.get(key) {
+                *into = v.trim().to_string();
+                any = true;
+            }
+        }
+        if any {
+            self.daily_saved = true;
+        }
+        any
     }
 
     /// The text one level of indentation inserts.
@@ -274,6 +327,10 @@ pub enum SettingsEdit {
     AttachmentLocation(String),
     AttachmentsFolder(String),
     SerifHeadings(bool),
+    /// Daily notes (trimmed).
+    DailyFolder(String),
+    DailyFormat(String),
+    DailyTemplate(String),
 }
 
 pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
@@ -291,6 +348,9 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         // Trimmed of whitespace and `/` (the settings window's rule).
         SettingsEdit::AttachmentsFolder(f) => next.attachments_folder = f.trim().trim_matches('/').to_string(),
         SettingsEdit::SerifHeadings(b) => next.serif_headings = b,
+        SettingsEdit::DailyFolder(f) => (next.daily_folder, next.daily_saved) = (f.trim().to_string(), true),
+        SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
+        SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
     }
     set(model, next, out);
 }
@@ -471,6 +531,33 @@ mod tests {
         assert_eq!(keys, sorted, "sorted keys");
         assert_eq!(Settings::from_json(&json).unwrap(), s);
         assert!(Settings::default().to_json().contains("\"vault\": null"));
+    }
+
+    #[test]
+    fn daily_settings_are_written_once_they_are_the_users() {
+        let s = Settings::default();
+        assert_eq!((s.daily_folder.as_str(), s.daily_format.as_str(), s.daily_template.as_str()), (DAILY_FOLDER, DAILY_FORMAT, DAILY_TEMPLATE));
+        assert!(!s.to_json().contains("daily_"), "defaults aren't written");
+        let s = Settings::from_json(r#"{"daily_format": "YYYY-MM-DD", "daily_folder": 3}"#).unwrap();
+        assert!(s.daily_saved);
+        assert_eq!(s.daily_format, "YYYY-MM-DD");
+        assert_eq!(s.daily_folder, DAILY_FOLDER, "mistyped");
+        let back = Settings::from_json(&s.to_json()).unwrap();
+        assert_eq!(back, s);
+        assert!(s.to_json().contains(r#""daily_template": "templates/Daily Note Template.md""#));
+    }
+
+    #[test]
+    fn the_daily_notes_plugins_settings_carry_over() {
+        let mut s = Settings::default();
+        assert!(!s.take_daily_plugin(r#"{"other": 1}"#));
+        assert!(!s.take_daily_plugin("not json"));
+        assert!(!s.daily_saved);
+        assert!(s.take_daily_plugin("{\n  \"folder\": \"/journal/\",\n  \"format\": \"YYYY-MM-DD\",\n  \"template\": 7\n}"));
+        assert!(s.daily_saved);
+        assert_eq!(s.daily_folder, "/journal/");
+        assert_eq!(s.daily_format, "YYYY-MM-DD");
+        assert_eq!(s.daily_template, DAILY_TEMPLATE);
     }
 
     #[test]

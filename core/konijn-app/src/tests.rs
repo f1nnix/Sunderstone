@@ -34,6 +34,8 @@ struct Shell {
     next_ino: u64,
     tick: i128,
     clock: u64,
+    /// The day the clock says (`TimeOp::Now`).
+    date: (i32, u8, u8),
     sleepers: Vec<(u64, Request<TimeOp>)>,
     watchers: Vec<(u64, Request<WatchOp>)>,
     stopped: Vec<u64>,
@@ -85,6 +87,7 @@ impl Shell {
             next_ino: 10,
             tick: 1,
             clock: 0,
+            date: (2026, 11, 23),
             sleepers: Vec::new(),
             watchers: Vec::new(),
             stopped: Vec::new(),
@@ -301,7 +304,11 @@ impl Shell {
                     }
                 },
                 Effect::Time(mut req) => match req.operation.clone() {
-                    TimeOp::Now => self.core.resolve(&mut req, TimeOutput::Now(time(self.clock))).unwrap(),
+                    TimeOp::Now => {
+                        let mut now = time(self.clock);
+                        (now.year, now.month, now.day) = self.date;
+                        self.core.resolve(&mut req, TimeOutput::Now(now)).unwrap()
+                    }
                     TimeOp::Sleep { ms } => {
                         self.sleepers.push((self.clock + ms, req));
                         vec![]
@@ -1199,3 +1206,5 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
     shell.cmd("file.new-tab");
     assert!(shell.window().reading, "a new window opens as the settings say");
 }
+
+mod daily;

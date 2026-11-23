@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::capabilities::*;
 use crate::commands::{self, Focus, Source};
+use crate::daily::{self, Daily, DailyReply};
 use crate::files::{self, Files, FilesReply, LinkReply};
 use crate::ids::{Ids, NoteId, NoticeId, WindowId};
 use crate::keys::KeyTable;
@@ -49,11 +50,14 @@ pub struct Model {
     /// Where the keyboard is (the shell says).
     pub focus: Focus,
     pub files: Files,
+    /// Daily notes' commands under way.
+    pub daily: Daily,
     /// The app is about to quit: saving what is pending.
     pub quitting: bool,
     /// `PlatformOp::Quit` went out.
     pub quit_sent: bool,
-    /// Asks the shell to run one of its own commands (the palette chose it).
+    /// Asks the shell to run one of its own commands (the palette chose it),
+    /// or a core command that needs the editor's selection.
     pub run_request: Option<(String, u64)>,
     /// What the view hands out, kept between renders.
     pub derived: view::Derived,
@@ -73,6 +77,7 @@ pub enum Reply {
     Candidate { note: NoteId, path: String, out: FsOutput },
     Files(FilesReply),
     Links(LinkReply),
+    Daily(DailyReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
     Nothing,
@@ -100,6 +105,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     files::pump(model, out);
+    daily::pump(model, out);
     notes::cleanup(model);
     if model.quitting {
         finish_quit(model, out);
@@ -128,6 +134,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Candidate { note, path, out: answer } => notes::candidate(model, note, path, answer, out),
         Reply::Files(reply) => files::reply(model, reply, out),
         Reply::Links(reply) => files::link_reply(model, reply, out),
+        Reply::Daily(reply) => daily::reply(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}
     }
@@ -165,10 +172,12 @@ fn finish_quit(model: &mut Model, out: &mut Out) {
     }
 }
 
-/// `konijn://` links: the routes of removed features are recognized and
-/// left alone (blocks will take `task` links).
-fn open_url(_model: &mut Model, url: &str) {
+/// `konijn://` links: daily notes', and the Daily Notes plugin's; the
+/// routes of removed features are recognized and left alone.
+fn open_url(model: &mut Model, url: &str) {
     match urls::parse(url) {
+        Some(urls::Route::Daily { action, day }) => daily::open_url(model, &action, day),
+        Some(urls::Route::Plugin { id, path }) if id == "daily-notes" => daily::open_url(model, &path, urls::query(url, "day")),
         Some(urls::Route::Task(_)) | Some(urls::Route::Plugin { .. }) | None => {}
     }
 }

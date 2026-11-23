@@ -6,16 +6,20 @@
 //!   creates the note through the link rules (folders allowed with `/`).
 //! * Palette: the commands that can run where the keyboard was when it
 //!   opened, recently run ones first; it doesn't list itself.
+//! * Daily Note… (Days): the days with notes, newest first, today selected
+//!   (rows from [`crate::daily`]); typing filters them by title (+10) or
+//!   detail, best first.
 //! * Opening the kind that is open closes it; typing selects the first row.
 
 use std::sync::Arc;
 
 use crate::commands::{self, Focus, Owner, Source};
 use crate::ids::WindowId;
+use crate::index::fuzzy_score;
 use crate::keys;
 use crate::model::Model;
 use crate::windows::OpenHow;
-use crate::{Out, files, windows};
+use crate::{Out, daily, files, windows};
 
 /// How many notes Quick Open lists.
 pub const NOTE_LIMIT: usize = 12;
@@ -24,6 +28,8 @@ pub const NOTE_LIMIT: usize = 12;
 pub enum SwitcherKind {
     Notes,
     Commands,
+    /// Daily Note…: a day to open (rows' ids are `YYYY-MM-DD`).
+    Days,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +52,8 @@ pub struct Switcher {
     pub rows: Arc<Vec<SwitcherRow>>,
     /// Shown instead of rows when there are none to show ("No Notes").
     pub empty: Option<&'static str>,
+    /// What a list given when it opened (Days) chooses from.
+    pub items: Arc<Vec<SwitcherRow>>,
     /// Where the keyboard was when it opened (the palette's commands).
     pub origin: Focus,
     /// The window it opened over.
@@ -57,6 +65,7 @@ impl SwitcherKind {
         match self {
             SwitcherKind::Notes => "Search Notes",
             SwitcherKind::Commands => "Search Commands",
+            SwitcherKind::Days => "Find a day…",
         }
     }
 }
@@ -103,15 +112,25 @@ pub fn toggle(model: &mut Model, kind: SwitcherKind) {
         model.switcher = None;
         return;
     }
-    if kind == SwitcherKind::Notes && model.vault.is_none() {
+    if kind != SwitcherKind::Commands && model.vault.is_none() {
         return;
     }
+    if kind == SwitcherKind::Days {
+        // Its rows come with today's date: daily notes open it.
+        return daily::pick(model);
+    }
+    show(model, kind, Vec::new(), 0);
+}
+
+/// Opens `kind` choosing from `items` (Days), with `selected` selected.
+pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, selected: usize) {
     model.switcher = Some(Switcher {
         kind,
         query: String::new(),
-        selected: 0,
+        selected,
         rows: Arc::new(Vec::new()),
         empty: None,
+        items: Arc::new(items),
         origin: model.focus,
         window: model.active,
     });
@@ -150,6 +169,21 @@ pub fn refresh(model: &mut Model) {
                 .collect();
             (rows, None)
         }
+        SwitcherKind::Days if s.query.is_empty() => ((*s.items).clone(), None),
+        SwitcherKind::Days => {
+            let mut scored: Vec<(i64, usize, &SwitcherRow)> = s
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| {
+                    let by_title = fuzzy_score(&s.query, &row.title).map(|x| x + 10);
+                    let by_detail = row.detail.as_deref().and_then(|d| fuzzy_score(&s.query, d));
+                    by_title.into_iter().chain(by_detail).max().map(|score| (score, i, row))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            (scored.into_iter().map(|x| x.2.clone()).collect(), None)
+        }
     };
     if let Some(s) = model.switcher.as_mut() {
         if *s.rows != rows {
@@ -182,6 +216,7 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
                 None => {}
             }
         }
+        (SwitcherKind::Days, Some(row)) => daily::picked(model, &row.id),
         _ => {}
     }
 }

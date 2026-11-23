@@ -38,7 +38,11 @@ pub struct ViewModel {
     /// Resolved shortcuts, for dispatching key presses.
     pub keys: Arc<KeyTable>,
     pub settings: Arc<Settings>,
-    /// One of the shell's own commands to run now: (id, request number).
+    /// A command for the shell to run now: (id, request number). One of its
+    /// own (the palette chose it), or a core command that needs the active
+    /// editor's state (`daily.extract-block`, `daily.resume-block`…), which
+    /// the shell sends back as `EditorInput::Run` with the editor's text and
+    /// selection.
     pub run_request: Option<(String, u64)>,
     /// Saving before the app ends.
     pub quitting: bool,
@@ -85,7 +89,8 @@ pub struct NoteView {
     pub kind: ContentKind,
     pub text: Arc<String>,
     pub edits: Arc<Vec<TextEdit>>,
-    /// For `Load`: the caret's UTF-16 offset, if asked.
+    /// Where the caret goes (UTF-16) once this version is shown (loaded,
+    /// or its edits applied), if asked.
     pub caret: Option<u32>,
     pub banner: Option<BannerView>,
     /// Not UTF-8: shown, not editable.

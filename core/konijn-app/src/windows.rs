@@ -216,6 +216,17 @@ fn window_showing(model: &Model, path: &str) -> Option<WindowId> {
     model.windows.iter().find(|w| w.note.and_then(|n| notes::find(model, n)).is_some_and(|n| n.root == root && n.path == path)).map(|w| w.id)
 }
 
+/// The window showing the note at `path` (of the open vault), and the note.
+pub fn showing(model: &Model, path: &str) -> Option<(WindowId, NoteId)> {
+    let w = window_showing(model, path)?;
+    Some((w, model.windows.iter().find(|x| x.id == w)?.note?))
+}
+
+/// Some window is reading `path` to show it.
+pub fn opening(model: &Model, path: &str) -> bool {
+    model.windows.iter().any(|w| w.pending.as_ref().is_some_and(|p| p.path == path))
+}
+
 // ----- making and closing ---------------------------------------------------------
 
 /// A new window right after `after` (at the end without one).

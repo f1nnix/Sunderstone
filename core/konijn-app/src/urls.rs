@@ -1,11 +1,14 @@
 //! `konijn://` links, and `larch://` and `safire://` ones from before the
 //! renames (Swift `URLRouter`; spec-app.md §1.5).
 //!
-//! The routes Swift had were for removed features: plugin handlers
-//! (`konijn://plugin/<id>/<path>`) and Reminders tasks
+//! Daily notes: `konijn://daily/today[?day=YYYY-MM-DD]`, `…/new-block`,
+//! `…/resume-block`, and the Daily Notes plugin's own links of before
+//! (`konijn://plugin/daily-notes/<action>`), which the core answers now.
+//!
+//! The other routes Swift had were for removed features: other plugins'
+//! handlers (`konijn://plugin/<id>/<path>`) and Reminders tasks
 //! (`konijn://task/<blockId>`). They are still recognized, so links in old
-//! reminders and notes don't open something else, but do nothing until
-//! blocks come to the core.
+//! reminders and notes don't open something else, but do nothing.
 
 /// A link the app understands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +17,8 @@ pub enum Route {
     Task(String),
     /// `konijn://plugin/<id>/<path>?<query>`.
     Plugin { id: String, path: String },
+    /// `konijn://daily/<action>?day=…`: `today`, `new-block`, `resume-block`.
+    Daily { action: String, day: Option<String> },
 }
 
 /// The schemes the app answers to.
@@ -26,10 +31,14 @@ pub fn parse(url: &str) -> Option<Route> {
         return None;
     }
     let rest = rest.split('#').next().unwrap_or("");
-    let (rest, _query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     match host.to_ascii_lowercase().as_str() {
         "task" => block_id(path).map(Route::Task),
+        "daily" => {
+            let action = crate::paths::percent_decode(path.trim_matches('/'), true);
+            (!action.is_empty()).then(|| Route::Daily { action, day: query_value(query, "day") })
+        }
         "plugin" => {
             let (id, path) = path.split_once('/').unwrap_or((path, ""));
             let id = crate::paths::percent_decode(id, false);
@@ -41,6 +50,19 @@ pub fn parse(url: &str) -> Option<Route> {
         }
         _ => None,
     }
+}
+
+/// The value of `key` in a link's query (`?day=2026-11-20`), decoded.
+pub fn query(url: &str, key: &str) -> Option<String> {
+    let rest = url.split('#').next().unwrap_or("");
+    query_value(rest.split_once('?')?.1, key)
+}
+
+fn query_value(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        (crate::paths::percent_decode(k, true) == key).then(|| crate::paths::percent_decode(v, true))
+    })
 }
 
 /// The block id of `konijn://task/<id>`: ASCII letters, digits and `-`,
@@ -76,5 +98,16 @@ mod tests {
             parse("konijn://plugin/daily-notes/open%20today/?x=1"),
             Some(Route::Plugin { id: "daily-notes".into(), path: "open today".into() })
         );
+    }
+
+    #[test]
+    fn daily_links_carry_an_action_and_a_day() {
+        assert_eq!(parse("konijn://daily/today?day=2026-11-20"), Some(Route::Daily { action: "today".into(), day: Some("2026-11-20".into()) }));
+        assert_eq!(parse("konijn://daily/new-block/"), Some(Route::Daily { action: "new-block".into(), day: None }));
+        assert_eq!(parse("larch://Daily/resume-block#x"), Some(Route::Daily { action: "resume-block".into(), day: None }));
+        assert_eq!(parse("konijn://daily/"), None);
+        assert_eq!(query("konijn://plugin/daily-notes/today?x=1&day=2001-02-03#top", "day").as_deref(), Some("2001-02-03"));
+        assert_eq!(query("konijn://plugin/daily-notes/today", "day"), None);
+        assert_eq!(query("konijn://daily/today?day", "day").as_deref(), Some(""));
     }
 }
