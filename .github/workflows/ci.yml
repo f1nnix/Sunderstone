@@ -1,11 +1,15 @@
-# Checks the Swift apps (macos/) on every push and pull request that touches
-# them: unit tests on macOS and on an iOS simulator, the iOS app with the
-# editor scenarios it can act out, the Release build of the Mac app, and the
-# Mac's GUI scenarios with real key presses and clicks.
+# Checks Konijn on every push and pull request that touches it: the Rust
+# core (core/: tests and clippy), then the Apple apps on it (macos/): the
+# Swift unit tests on macOS and on an iOS simulator, the iOS app with the
+# editor scenarios it can act out and its checks on the core, the Release
+# build of the Mac app, and the Mac's GUI scenarios with real key presses
+# and clicks (editor, sidebar, shell, panes, bridge, Shortcuts intents).
 #
 # Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
-# macOS, ARM64, konijn): Xcode 27 is there, and the scenarios need a logged-in
-# GUI session. The scenarios open Konijn windows while they run.
+# macOS, ARM64, konijn), as the developer's user: Xcode 27 is there, rustup
+# with the aarch64/x86_64 macOS and aarch64 iOS (device, simulator) targets,
+# and the scenarios need a logged-in GUI session. The scenarios open Konijn
+# windows while they run.
 #
 # The runner's LaunchAgent (~/Library/LaunchAgents/actions.runner.*.plist)
 # must not have SessionCreate: in a session of its own the login keychain is
@@ -15,21 +19,56 @@ name: CI
 
 on:
   push:
-    branches: [swift, main]
-    paths: ["macos/**", "core/**", ".github/workflows/ci.yml"]
+    branches: [crux, main]
+    paths: ["core/**", "macos/**", "SampleVault/**", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["macos/**", "core/**", ".github/workflows/ci.yml"]
+    paths: ["core/**", "macos/**", "SampleVault/**", ".github/workflows/ci.yml"]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Every run builds from a clean checkout: no incremental caches, and only
+  # line tables for debug builds (tests, the iOS app's debug core), to keep
+  # core/target small.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_TERM_COLOR: always
+
 jobs:
-  macos:
-    name: tests (macOS, iOS), build, scenarios
+  core:
+    name: Rust core (tests, clippy)
     runs-on: [self-hosted, macOS, ARM64, konijn]
-    timeout-minutes: 45
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+
+      # rustup's toolchain, not a package manager's rust that may come first
+      # on PATH (Homebrew's has only the host's standard library and no
+      # clippy of the same version).
+      - name: Rust
+        run: |
+          bin=$(dirname "$(rustup which --toolchain stable cargo)")
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/rustc" --version
+          "$bin/cargo" clippy --version
+
+      - name: Tests
+        run: cargo test --locked --workspace
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  apple:
+    name: Apple apps (tests on macOS and iOS, build, scenarios)
+    needs: core
+    runs-on: [self-hosted, macOS, ARM64, konijn]
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: macos
@@ -42,10 +81,19 @@ jobs:
       - name: Xcode
         run: xcodebuild -version
 
-      # KonijnKit links the Rust core: the xcframework and the Swift bindings
-      # are generated (gitignored). Its iOS slices are built only when the
-      # runner's Rust has the iOS targets; without them the iOS steps fail.
-      - name: Rust core (KonijnRustFFI.xcframework)
+      - name: Rust
+        run: |
+          bin=$(dirname "$(rustup which --toolchain stable cargo)")
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/rustc" --version
+          rustup target list --installed --toolchain stable
+
+      # KonijnKit links the Rust core: the xcframework, the Swift bindings
+      # and the `konijn` helper are generated (gitignored). Its iOS slices
+      # are built only when the runner's Rust has the iOS targets (here
+      # aarch64-apple-ios and aarch64-apple-ios-sim: the simulator is arm64
+      # only); without them the iOS steps fail.
+      - name: Rust core (KonijnRustFFI.xcframework, konijn)
         run: ../core/build-apple.sh --release
 
       - name: Unit tests (macOS)
@@ -59,7 +107,8 @@ jobs:
           -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
           -derivedDataPath "$HOME/Library/Caches/konijn-ci/ios-DerivedData"
 
-      - name: The iOS app, editor scenarios on a simulator
+      # The newest runtime's simulator of that name (the script picks it).
+      - name: The iOS app, editor scenarios and checks on a simulator
         run: script/ios-scenarios.sh "iPhone 17 Pro"
         env:
           KONIJN_IOS_DERIVED_DATA: ${{ runner.temp }}/ios-app-DerivedData
@@ -69,7 +118,7 @@ jobs:
         env:
           KONIJN_REQUIRE_SIGNATURE: "1"
 
-      - name: Scenarios (editor, sidebar)
+      - name: Scenarios (editor, sidebar, shell, panes, bridge, intents)
         run: script/scenarios.sh build/Konijn.app
 
       - name: Forget this build in Launch Services

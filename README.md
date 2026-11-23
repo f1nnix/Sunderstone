@@ -1,365 +1,179 @@
-# Safire
+# Konijn
 
-Тихий нативный редактор Markdown-заметок для macOS на [GPUI](https://www.gpui.rs) и
-[gpui-component](https://gpui-kit.com) (GPUI Kit). Работает с обычной папкой `.md`-файлов
-(«хранилищем»), понимает синтаксис Obsidian.
+A quiet, native Markdown notes app for macOS and iOS. Konijn works on a
+plain folder of `.md` files — a *vault* — and understands Obsidian's
+syntax, so an Obsidian vault opens as it is.
 
-В интерфейсе только две вещи: дерево файлов слева и редактор. Всё остальное открывается
-клавиатурой и появляется лишь на время.
+Konijn is the interface for viewing and editing your notes. Everything
+else — your mail, calendar, the news, a project's issues, a summary of the
+week — is the work of **agents**: Claude Code (or another program) running
+in a folder of your vault with that folder's rules and skills. They change
+notes in place and show what they found in **panes** beside your note,
+with live parts of your notes in them.
 
-## Сборка и запуск
+## Using Konijn
 
-```bash
-cargo run --release -- SampleVault
+### The window
+
+A window is the system's split view: the vault's folders and notes in the
+sidebar, the note, and — when there are panes — the inspector on the
+right, with its toggle at the end of the toolbar (View ▸ Show Sidebar,
+`⌘\`; View ▸ Show Inspector, ⌥⌘I). The window's title is the note's
+name, the subtitle its folder. Tabs are the system's window tabs
+(File ▸ New Tab, ⌘T); drag a tab out to make a window.
+
+In the sidebar a click selects a note or a folder; a double click, Return
+or ⌘↓ opens a note or opens and closes a folder; its context menu makes,
+renames, reveals and trashes. File ▸ Reveal in Sidebar (⌥⌘J) shows the open
+note there. Renaming a note (File ▸ Rename…, F2) rewrites the `[[links]]`
+to it across the vault.
+
+### Notes and the editor
+
+Live Preview as in Obsidian: Markdown marks are hidden and show where the
+caret is; the file stays plain Markdown. View ▸ Reading View (⇧⌘E) shows
+the note fully rendered. Konijn saves by itself as you type, and keeps up
+with changes made on disk: a change from elsewhere merges with yours;
+when both changed the same lines, yours is kept, theirs goes into a copy
+next to the note, and a bar under the toolbar offers it.
+
+- **Text**: headings, **bold**, *italic*, ~~strikethrough~~, ==highlight==,
+  `code`, comments `%%…%%`, footnotes, tags, block ids `^id`.
+- **Links**: `[[note]]`, `[[note#heading|alias]]`, `[text](url)`, bare
+  URLs. A click on a link opens it (⌘-click always); a link to a note that
+  doesn't exist makes it. `[[` completes note names.
+- **Lists and tasks**: Return continues a list, Tab and ⇧Tab nest,
+  checkboxes toggle with a click or ⌘L. Tasks in the
+  [Tasks](https://publish.obsidian.md/tasks/) format (`📅 2026-11-20`,
+  `⏳`, `🔁 every week`, priorities) show their fields quietly; a recurring
+  task checked off gets its next one.
+- **Tables** you edit in place (Tab between cells, Return for the next
+  row); wide ones scroll sideways.
+- **Blocks**: code with syntax highlighting, quotes, callouts `> [!note]`,
+  math `$…$` and `$$…$$`, horizontal rules, frontmatter as properties,
+  images and embeds `![[image.png|300]]`.
+- **Files**: paste or drop images and files: they are copied into the vault
+  (Settings ▸ General ▸ New attachments) and linked.
+- **Find**: ⌘F, ⌥⌘F (replace), ⌘G / ⇧⌘G, ⌘E (use the selection).
+
+### Finding and commands
+
+- **Quick Open** (⌘O): any note by fuzzy name; ⌘↩ opens it in a new tab.
+- **Command Palette** (⌘P or ⇧⌘P): every command that can run where you
+  are, with its shortcut; recent ones first. Each of the agents' skills is
+  there as "Skill: <name>".
+- **Back / Forward** (⌘[ / ⌘]) through the window's history.
+
+### Daily notes and blocks
+
+A note for every day, and the day's other notes — *blocks*, one per topic —
+next to it: by default `daily/2026-11-23/2026-11-23.md` and its blocks in
+the same folder.
+
+- Go ▸ Today's Note (⇧⌘↩) opens today's note, made from the template if it
+  doesn't exist yet (`{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`,
+  `{{time:HH:mm}}`, `{{title}}`).
+- Go ▸ Previous / Next Daily Note (⌥⌘← / ⌥⌘→): the nearest day with notes;
+  Go ▸ Daily Note…: pick a day.
+- File ▸ New Block (⇧⌘M): `Untitled.md` in today's folder; Go ▸ Resume Last
+  Block (⇧⌘J): today's block changed last, the caret at its end; Go ▸
+  Previous / Next Block: the open day's blocks in the order they were made.
+- Edit ▸ Extract to Block (⌥⌘X): the selection into a new block.
+- Format ▸ Schedule Today / Push One Day: ⏳ on the caret's line (a line
+  that isn't a task becomes one).
+- Settings ▸ Daily Notes: the folder, the name format (moment.js tokens; a
+  `/` makes folders, and blocks need a folder per day) and the template.
+- Links: `konijn://daily/today` (`?day=YYYY-MM-DD`), `konijn://daily/new-block`,
+  `konijn://daily/resume-block`.
+
+### Panes and agents
+
+Panes are Markdown files agents write into `.konijn/panes` folders: the
+vault's show in every window, a folder's while a note in it is open. A line
+that is only `![[note#^id]]`, `![[note#Heading]]` or `![[note]]` shows that
+part of the note live, and what you change there — ticking a task, typing —
+goes into the note. Pin a pane, drag it to reorder, collapse it, open it as
+a note; closing an unpinned pane moves its file to the Trash.
+
+To start an agent: **Ask Agent…** (⌘J) and type what it should do, or
+choose a skill in the palette, or a `konijn://agent?skill=…` link in a
+pane. It runs in the active note's folder (Claude Code by default, which
+must be installed) and shows as a pane: its steps, the files it changed and
+its answer. When it wants to run a command or another tool that isn't a
+file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
+`konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
+at, opening notes, writing panes, notifications.
+
+How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
+(`.claude/skills/<name>/SKILL.md`), write panes, and use Konijn's tools from
+Claude Code outside the app: [macos/docs/agents-guide.md](macos/docs/agents-guide.md).
+
+### Shortcuts
+
+Konijn's actions in Shortcuts, Spotlight and Siri, also when Konijn isn't
+running: Open Daily Note, New Block, Add to Today, Save to Day Folder,
+Resume Last Block, Run Command (any palette command), Get Current Vault,
+and on the Mac Add Voice Note (transcribed on the device) and Ask Agent
+(a prompt or a skill; gives the agent's answer). The ones that only write
+into the vault run in the background without showing a window.
+
+### Settings and files
+
+Konijn ▸ Settings… (⌘,): General (the vault, where new notes and
+attachments go), Appearance (theme, text size, readable line length, serif
+headings), Editor (the view notes open in, auto-pairing, indentation),
+Daily Notes, Keyboard (every command's shortcuts; changes go to
+`keymap.json`). View ▸ Zoom In / Out / Actual Size (⌘+ / ⌘− / ⌘0) change
+the text size.
+
+Konijn keeps its own files in `~/Library/Application Support/Konijn/`:
+`settings.json`, `state.json` (open tabs, window frames), `keymap.json`,
+and `mcp.json` (how its agent runs reach it). Nothing of Konijn's own goes
+into a vault: only notes, attachments, conflict copies and panes (and on
+iOS a `.trash` folder where the volume has no Trash).
+
+### iOS
+
+The iOS app opens a vault from Files (an Obsidian vault in iCloud Drive, a
+File Provider) or one of its own (On My iPhone ▸ Konijn, iCloud Drive ▸
+Konijn), with the same editor, Quick Open, palette, daily notes, panes
+(beside the note on iPad, in a sheet on iPhone) and Shortcuts actions.
+Agents don't run on iOS; the panes they wrote on the Mac show and edit
+there.
+
+## Building
+
+```sh
+core/build-apple.sh                  # the Rust core for the apps (xcframework, Swift bindings, the konijn helper)
+macos/script/bundle.sh               # Release build → macos/build/Konijn.app (signed)
+macos/script/release-mac.sh          # a notarized Konijn.app, ZIP and DMG in macos/build/release/
+macos/script/release-mac.sh --install   # …and into /Applications, the DMG into ~/Documents
 ```
 
-Аргумент — папка хранилища (без него открывается последнее). `.app`-бандл:
+Needs rustup (targets `aarch64-apple-darwin`, `x86_64-apple-darwin`, and for
+iOS `aarch64-apple-ios`, `aarch64-apple-ios-sim`) and Xcode 27. Or open
+`macos/Konijn.xcodeproj` once the core is built: schemes "Konijn" and
+"Konijn iOS". [macos/README.md](macos/README.md) has the details.
 
-```bash
-script/bundle.sh && open target/Safire.app
+## Testing
+
+```sh
+(cd core && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings)
+(cd macos/KonijnKit && swift test)                     # after core/build-apple.sh
+macos/script/bundle.sh && macos/script/scenarios.sh    # the Mac app's GUI scenarios
+macos/script/ios-scenarios.sh "iPhone 17 Pro"          # the iOS app on a simulator
 ```
 
-Нужен Rust 1.88+ и Xcode Command Line Tools (Metal). Первая сборка зависимостей занимает несколько минут.
-`bundle.sh` подписывает приложение сертификатом Apple Development, если он есть: тогда macOS помнит
-доступ к Напоминаниям и Календарю между пересборками (`SAFIRE_SIGN=-` — подпись без сертификата).
+CI (`.github/workflows/ci.yml`) runs all of it on a self-hosted runner on a
+Mac for every push and pull request that touches `core/`, `macos/` or
+`SampleVault/`.
 
-## Как в macOS
+## Layout
 
-Safire выглядит как приложение на AppKit и следует Системным настройкам:
-
-- **Шрифты и размеры** — размеры текстовых стилей macOS (`NSFont.TextStyle`): текст 13 pt,
-  заголовки по шкале Large Title 26, Title 1 22, Title 2 17, Title 3 15 и Headline 13 (жирные);
-  код — SF Mono 12, подсветка кода — цвета Xcode. Высота строки у текста 1,5 (20 pt): собственная
-  высота строки стилей рассчитана на подписи в интерфейсе и для длинных абзацев слишком плотная.
-  Перед заголовком всегда одинаковый воздух — от двух строк (H1) до одной (H4–H6), пустые строки
-  перед ним засчитываются, так что не важно, оставлена ли в заметке пустая строка; под другим
-  заголовком — меньше. Таблицы, выноски и код отделены от текста вплотную полстрокой, список от
-  абзаца — третью строки.
-- **Цвета** — системные (`NSColor`), читаются из AppKit для текущего оформления: цвет акцента и
-  выделения текста из «Оформления», ссылки, оттенки подписей, разделители, заливки. Учитывается
-  «Увеличить контраст»; при смене акцента в настройках Safire подхватывает его, когда вы
-  возвращаетесь в окно. Каретка — цвета акцента, выделение в неактивном окне серое.
-- **Боковая панель** — системное «стекло» боковой панели (как у `NSSplitViewController` в
-  macOS 26+, раньше — материал боковой панели), строки как в списках Finder: высота и шрифт по
-  настройке «Размер значков в боковой панели», серое выделение, без подсветки при наведении.
-- **Отступы** — стандартные 20 pt от края окна, текст начинается под 32-pt строкой заголовка;
-  кнопки окна на своём системном месте.
-- **Прокрутка** — всё, что прокручивается (заметка, боковая панель, планировщик, палитра, окно
-  настроек, выпадающие списки), прокручивает сам AppKit: под каждой областью лежит невидимый
-  `NSScrollView`, ему уходят собственные события трекпада, а область рисуется там, где он сейчас,
-  включая растяжение за край. Инерция, растяжение и отскок — его, никакой своей физики или
-  анимации. Для этого в `vendor/gpui-base` у `ScrollBounce` заменена его имитация пружины (поиск
-  по «Safire patch»). `SAFIRE_NATIVE_SCROLL=0` возвращает обычную прокрутку GPUI.
-
-## Редактор
-
-Свой GPUI-элемент с Live Preview как в Obsidian: разметка скрыта и появляется, когда каретка
-касается элемента. Файл всегда остаётся чистым Markdown.
-
-Два режима, ⇧⌘E переключает между ними (Вид ▸ Режим чтения):
-
-- **Редактирование** — Live Preview, разметка видна только у каретки.
-- **Чтение** — заметка полностью отрисована: без каретки и разметки, комментарии `%%…%%` и id
-  блоков скрыты, ссылки и чекбоксы кликаются, стрелки и Page Up/Down прокручивают.
-
-- **Текст:** заголовки, **жирный**, *курсив*, ~~зачёркнутый~~, ==выделение==, `код`, экранирование,
-  комментарии `%%…%%`, сноски `[^1]` (надстрочные цифры), id блоков `^id`, теги-«пилюли».
-- **Ссылки:** `[[заметка]]`, `[[заметка#заголовок|псевдоним]]`, `[текст](url)`, автоссылки и голые URL.
-  Клик по отрендеренной ссылке открывает её (⌘-клик — всегда); несуществующая заметка создаётся.
-  `[[` открывает подсказку с нечётким поиском по заметкам.
-- **Списки:** маркеры и нумерация в «поле», висячий отступ, направляющие вложенности,
-  чекбоксы (клик или ⌘L/⌘↩). Enter продолжает список и перенумеровывает, Enter на пустом пункте
-  выходит из списка, Tab / ⇧Tab меняют уровень вместе с вложенными, Backspace в начале пункта
-  снимает маркер.
-- **Таблицы:** настоящая сетка с выравниванием колонок и переносом текста в ячейках,
-  редактирование прямо в ячейках, Tab / ⇧Tab между ячейками, Enter — следующая строка
-  (в конце таблицы добавляется новая), `|` внутри ячейки экранируется. Контекстное меню:
-  добавить/удалить строку или колонку, вставить таблицу.
-- **Блоки:** код с подсветкой синтаксиса и меткой языка (Enter после ```` ```lang ```` закрывает блок),
-  цитаты, callout-ы `> [!type]` с иконкой и цветом (свёрнутые `-`/`+` раскрываются кликом),
-  математика `$…$` и `$$…$$` (приближённо, Unicode), горизонтальная линия, frontmatter как
-  список свойств (`true` / `false` — чекбокс, щелчок переключает), встроенные картинки
-  `![[img.png|300]]` / `![](url)`.
-- **Правка:** автопары скобок и бэктиков, обёртка выделения символами разметки, умная вставка
-  (URL поверх выделения → ссылка, картинка из буфера → файл во `Attachments/`), перетаскивание
-  файлов, перемещение/дублирование/удаление строк, undo/redo с группировкой набора, IME.
-- **Поиск в заметке:** ⌘F, ⌘G / ⇧⌘G, замена ⌥⌘F (↩ — одно, ⌘↩ — все), ⌘E — искать выделенное, ⌘J — к выделению.
-
-Заголовок заметки над текстом — это имя файла: его можно отредактировать (переименование
-обновляет `[[ссылки]]` во всём хранилище).
-
-### Задачи
-
-Задачи пишутся как в плагине [Tasks](https://publish.obsidian.md/tasks/) для Obsidian (формат с
-эмодзи), поля стоят в конце строки:
-
-```markdown
-- [ ] Позвонить в банк #финансы ⏫ 🔁 every month ⏳ 2026-11-14 📅 2026-11-20
-```
-
-⏳ — день, на который задача запланирована, 📅 — срок, 🛫 — начало, ➕ — создана, ✅ — выполнена,
-❌ — отменена (`- [-]`); приоритеты 🔺 ⏫ 🔼 🔽 ⏬; повтор 🔁 `every day / week / month / year`,
-`every 2 weeks`, `every weekday`, `every monday, thursday`, `every month on the 15th`, с `when done`
-— от дня выполнения. «День» задачи — ⏳, а если его нет, 📅.
-
-Задача с датой или повтором при отметке (клик, ⌘L) получает дату ✅, а повторяющаяся — следующий
-раз строкой выше, как в плагине. Обычные чекбоксы просто отмечаются.
-
-В редакторе поля показываются тихо, одной серой строкой: `↻ every month · 21 Nov · Due 20 Nov`
-(просроченный срок — красным), приоритет — `!!!` / `!!` / `!`, дата создания и id скрыты. Поле,
-которого касается каретка, видно как написано. У выполненной задачи зачёркнуто только описание.
-
-### Свойства и чек-листы
-
-Свойства заметки — YAML-frontmatter в начале, как в Obsidian: текст, числа, даты, `true` /
-`false`, списки `[a, b]` и `- пункт`. Свойство `checklist: true` помечает заметку как чек-лист
-(сборы, покупки): её чекбоксы — список, а не задачи. Файл ▸ Mark as Checklist (и палитра команд)
-ставит и снимает отметку, галочка в меню показывает её для открытой заметки.
-
-
-Вид ▸ Planner (⌘T): слева все открытые задачи без дня, по заметкам, с фильтром; справа две недели —
-просроченные, сегодня, завтра и дальше, с событиями Календаря на каждый день. Пункты чек-листов
-(`checklist: true`) в незапланированные не попадают — переключатель «Checklists» над списком
-показывает их; пункт чек-листа, которому дали день, стоит на своём дне. Задачу можно
-перетащить на день или обратно в «Unplanned», а в контекстном меню выбрать Today, Tomorrow, This
-Weekend, Next Week или день недели. С клавиатуры: ↑↓ ←→ — выбор, пробел — выполнено, ↩ — открыть в
-заметке (и двойной щелчок), ⌃] / ⌃[ — на день позже / раньше, ⌫ — убрать день, Esc — назад к заметке.
-Планирование пишет ⏳ в саму заметку (если у задачи только 📅, переносится 📅).
-
-Список в Напоминаниях: перетащите задачу на день с зажатой ⌥ — появится меню списков («Plan for
-Tomorrow in…», ↑↓ и ↩ или щелчок, Esc — отмена), и задача запланируется в выбранный список. У
-запланированной задачи в контекстном меню есть подменю List с галочкой на текущем списке — выбор
-переносит напоминание. Список, если он не основной, виден в строке задачи цветной точкой и
-названием. Выбор хранится в базе связей, в заметке ничего не меняется.
-
-### Напоминания
-
-Задачи с днём попадают в Напоминания: в список, выбранный в Настройках ▸ Tasks ▸ List (или в
-планировщике для отдельной задачи); задачи без дня туда не идут. Пока список не выбран, Safire
-заводит список «Safire» (а если такой уже есть, берёт его). При смене списка напоминания из
-прежнего переезжают в новый. Синхронизация
-двусторонняя: название, день, выполнение и приоритет меняются с обеих сторон, время напоминания
-(если его задали в Напоминаниях) сохраняется при переносе дня. В каждом напоминании — ссылка
-`safire://task/…`, она открывает задачу в Safire.
-
-- **Связь.** Чтобы найти задачу где угодно (её могут переместить в другую заметку или папку), Safire
-  дописывает к ней id блока Obsidian — `^k3x9qa`. В редакторе он скрыт, пока каретка не рядом.
-  Копия строки получает свой id и своё напоминание.
-- **База связей** — `~/Library/Application Support/Safire/Reminders/`: какая задача какому напоминанию
-  соответствует и о чём стороны договорились в прошлый раз. По ней изменения сводятся трёхсторонне:
-  побеждает сторона, которая изменилась; если обе изменили одно поле — более позднее изменение.
-  Если базу потерять, напоминания находятся по ссылке и не дублируются.
-- **Удаление.** Задача, удалённая из заметок, удаляет напоминание. Напоминание, удалённое в
-  Напоминаниях, не стирает строку: задача помечается отменённой (`- [-] … ❌`). Решение принимается не
-  сразу (45 и 15 секунд), поэтому вырезать-вставить задачу, `git checkout` или выгруженный iCloud
-  файл ничего не удаляют. Пропал весь список — его напоминания создаются заново в списке
-  Напоминаний по умолчанию; новый «Safire» при этом не заводится.
-- **Когда.** Сразу после изменений в заметках или в Напоминаниях (EventKit сообщает об изменениях),
-  при возврате в окно и раз в 30 секунд. Заметки правятся так же осторожно, как при сохранении:
-  запись только поверх той версии, что была прочитана.
-
-Включается и выключается в Настройках ▸ Tasks (там же статус и доступ). При первом запуске macOS
-спросит доступ к Напоминаниям, а при первом открытии планировщика — к Календарю.
-
-`Safire --reminders-selftest лог.txt` проверяет синхронизацию на настоящих Напоминаниях: создаёт
-временное хранилище и список «Safire Self-Test», прогоняет сценарии и удаляет и то, и другое.
-
-### Палитра команд
-
-⌘P открывает список всех команд (Safire и плагинов) с нечётким поиском и сочетаниями
-клавиш; недавние команды — сверху. ⌘O — быстрый переход к заметке.
-
-### Ежедневные заметки
-
-Встроенный плагин Daily Notes (его можно выключить в Настройках ▸ Plugins):
-
-- Go ▸ Today's Note (⇧⌘↩) открывает заметку дня, создавая её из шаблона
-  (`{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`, `{{title}}`);
-- Go ▸ Previous / Next Daily Note (⇧⌘← / ⇧⌘→) — ближайший день с заметками до или после
-  открытого;
-- Go ▸ Daily Note… — выбор дня из списка;
-- `safire://plugin/daily-notes/today` открывает заметку дня откуда угодно.
-
-Блоки дня — отдельные заметки на каждую тему рядом с заметкой дня:
-
-- File ▸ New Block (⇧⌘M) — новый блок сегодня: `daily/<сегодня>/Untitled.md` (дальше `Untitled 1`,
-  `Untitled 2`, …) с пустым свойством `tags`, каретка на первой строке текста. Заметка дня, если
-  её ещё нет, создаётся из шаблона — в ней оглавление дня;
-- Go ▸ Resume Last Block (⇧⌘J) — последний изменённый блок сегодня (или новый, если блоков нет),
-  каретка в конце, на своей строке;
-- Edit ▸ Extract to Block (⌥⌘X; ⇧⌘X — зачёркивание) — выделение уходит в новый блок рядом с
-  открытой заметкой и открывается в нём;
-- Go ▸ Previous Block / Next Block — блоки дня открытой заметки по времени создания; из заметки
-  дня — последний / первый блок;
-- Format ▸ Schedule Today / Push One Day — ⏳ на сегодня или на день позже (без ⏳ — на завтра) у
-  строки с кареткой; строка, которая не задача, становится задачей. 📅 не трогается, `^id` остаётся
-  в конце;
-- `safire://plugin/daily-notes/new-block` и `…/resume-block` — то же снаружи (Stream Deck,
-  Shortcuts, Hammerspoon).
-
-У Previous / Next Block, Schedule Today и Push One Day сочетаний по умолчанию нет — их можно
-назначить в Настройках ▸ Keyboard.
-
-По умолчанию у каждого дня своя папка: `daily/2026-11-13/` с заметкой дня
-`2026-11-13.md` (оглавление дня) и остальными заметками этого дня рядом (блоками). Блок
-относится к дню своей папки: из него ⇧⌘← / ⇧⌘→ переходят к соседним дням. Если в папке дня нет
-заметки дня, открывается последний изменённый блок. Папка, шаблон имени и заметка-шаблон
-задаются в настройках плагина; с именем `YYYY-MM-DD` ежедневные заметки — отдельные файлы
-(`daily/2026-11-13.md`).
-⇧⌘← / ⇧⌘→ раньше выделяли до начала и конца строки; для этого остаются ⇧Home / ⇧End, а
-вернуть прежнее можно в Настройках ▸ Keyboard.
-
-### Dataview
-
-Блоки ```` ```dataviewjs ```` и ```` ```dataview ```` из плагина Dataview для Obsidian работают прямо в
-Safire, без плагина: в режиме чтения и в Live Preview, пока каретка вне блока, на месте кода —
-результат. Таблицы — как список в macOS: строка подсвечивается под указателем и открывает свою
-заметку, последняя колонка тихая и прижата вправо, у таблицы из одной-двух колонок нет строки
-заголовков. Списки и задачи выглядят как в редакторе, чекбокс задачи отмечает её в её заметке
-(с датой ✅ и повтором, как в Tasks). Ошибка показывается внутри блока, со строкой. Блоки открытой
-заметки пересчитываются, когда меняется хранилище.
-
-Код выполняется в своём контексте JavaScriptCore в отдельном потоке (не плагин), над индексом
-хранилища Safire: `dv.pages`, `dv.current`, поля `file.*`, frontmatter и `key:: value`, задачи,
-`DataArray`, даты Luxon, `dv.table` / `list` / `taskList` / `el` / `view`, запросы
-`TABLE` / `LIST` / `TASK`. Что поддерживается и чем отличается от Obsidian — в
-[docs/dataview.md](docs/dataview.md).
-
-### Настройки
-
-Safire ▸ Настройки… (⌘,):
-
-- **Основные:** расположение хранилища (сменить, показать в Finder), куда создавать новые
-  заметки, папка для вложений.
-- **Оформление:** тема (как в системе / светлая / тёмная), размер текста, ограничение ширины строки.
-- **Редактор:** в каком режиме открывать заметки, автопары скобок, отступы табами или пробелами.
-- **Задачи:** синхронизация с Напоминаниями (и её статус), события Календаря в планировщике.
-- **Keyboard:** все команды Safire и плагинов с их сочетаниями. Щелчок по сочетанию — ввести
-  новое, ⌫ — убрать, Esc — оставить как было; «Default» возвращает исходное. Поиск слева находит
-  команду по имени, id или сочетанию. Если сочетание занято другой командой, это видно под ней.
-- **Plugins:** плагины хранилища — включить или выключить, что им разрешено, их настройки,
-  перезапуск и журнал.
-
-Настройки хранятся в `~/Library/Application Support/Safire/settings.json`, свои сочетания —
-в `keymap.json` там же (команда → список сочетаний, например `"go.back": ["cmd-["]`).
-
-### Меню
-
-Стандартная строка меню macOS: «О программе», «Службы», «Скрыть» / «Скрыть остальные» /
-«Показать все», полный набор «Правка» (вставка без оформления, «Найти», «Преобразования»,
-«Речь», диктовка и «Эмодзи и символы»), «Вид» (масштаб, полный экран), «Окно» (свернуть,
-увеличить, раскладки окон macOS, «Все окна — на передний план») и «Справка» с системным
-поиском по пунктам меню.
-
-### Горячие клавиши
-
-| Действие | Клавиши |
+| Path | What |
 | --- | --- |
-| Новая заметка / папка / открыть заметку | ⌘N / ⇧⌘N / ⌘O |
-| Открыть папку, сохранить | ⇧⌘O, ⌘S |
-| Боковая панель | ⌘\ или ⌃⌘S |
-| Масштаб текста | ⌘+ / ⌘− / ⌘0 |
-| Полный экран | ⌃⌘F |
-| Назад / вперёд | ⌘[ / ⌘] |
-| Переименовать | F2 |
-| Жирный, курсив, зачёркнутый, выделение, код | ⌘B, ⌘I, ⇧⌘X, ⇧⌘H, ⇧⌘C |
-| Ссылка | ⌘K |
-| Заголовок 1–6 | ⌘1…⌘6 |
-| Строку вверх / вниз, дублировать, удалить | ⌥↑ / ⌥↓, ⇧⌘D, ⇧⌘K |
-| Чтение / редактирование | ⇧⌘E |
-| Планировщик | ⌘T |
-| Палитра команд | ⌘P |
-| Сегодняшняя / предыдущая / следующая ежедневная заметка | ⇧⌘↩ / ⇧⌘← / ⇧⌘→ |
-| Настройки | ⌘, |
-
-## Файлы на диске
-
-Хранилище — обычная папка с `.md`-файлами. Safire показывает её в реальном времени, кто бы её
-ни менял: Finder, git, Obsidian, iCloud / Dropbox, другой редактор.
-
-- **Дерево.** Созданные, удалённые, переименованные и перемещённые заметки и папки сразу
-  появляются в боковой панели; раскрытые папки остаются раскрытыми после переименования.
-- **Открытая заметка.** Если файл изменили снаружи, а несохранённых правок нет, текст
-  обновляется на месте. Каретка и прокрутка остаются, а внешнее изменение отменяется ⌘Z, как
-  обычная правка.
-- **Переименование и перемещение** открытой заметки или её папки: заметка остаётся открытой по
-  новому пути, история «назад / вперёд» тоже.
-- **Удаление.** Заметка без правок закрывается. С несохранёнными правками текст остаётся в
-  редакторе с полоской «удалена на диске»: Save again или Discard. Сам по себе файл не
-  воскрешается. То же происходит, если пропала вся папка хранилища; когда она вернётся, дерево
-  восстановится.
-- **Правки с двух сторон.** Изменения в разных строках сливаются автоматически (трёхстороннее
-  слияние, как в git). Если правили одни и те же строки, в заметку сохраняется ваша версия, а
-  версия с диска — рядом, в «Заметка (conflict 2026-11-12 15.30.12).md». Полоска сверху
-  предлагает открыть её (Open other), взять её вместо своей (Use other, копия уходит в
-  Корзину) или оставить обе (Dismiss).
-- **Сохранение** не затирает чужие изменения вслепую. Перед записью файл сверяется с тем, что
-  было прочитано (устройство, inode, размер, время изменения); если он изменился, сначала
-  выполняется слияние. Запись атомарная (`NSFileManager replaceItemAtURL`), права файла
-  сохраняются, BOM и переводы строк CRLF остаются как были. Файлы не в UTF-8 открываются только
-  для чтения и не перезаписываются.
-- **Надёжность.** События FSEvents только сообщают, что что-то изменилось; что именно, Safire
-  выясняет, глядя на сам диск, поэтому пропущенные или склеенные события ничего не ломают.
-  Подстраховка: открытая заметка сверяется с диском раз в секунду и при возврате в окно, дерево
-  пересканируется раз в 10 секунд, а при потере событий наблюдатель перезапускается и всё
-  пересканируется.
-
-## Устройство
-
-```
-crates/markdown   разбор Markdown в построчную модель (без GPUI), подсветка кода, TeX → Unicode,
-                  строки задач в формате Tasks (поля, правка, повторы)
-src/editor        редактор: буфер и история, Live Preview-раскладка, GPUI-элемент, команды
-src/sidebar.rs    дерево файлов (gpui-component Tree)
-src/workspace.rs  окно: боковая панель, редактор, быстрый переход, синхронизация с диском
-src/vault.rs      хранилище: сканирование, разрешение ссылок, операции с файлами
-src/disk.rs       чтение и атомарная запись заметок, отпечатки файлов, копии конфликтов
-src/merge.rs      трёхстороннее слияние и минимальные правки
-src/sync.rs       наблюдение за папкой (FSEvents)
-src/system.rs     системные цвета и размеры из AppKit, «стекло» боковой панели
-src/planner.rs    планировщик
-src/tasks         задачи хранилища и синхронизация с Напоминаниями: индекс, правка строк,
-                  мост к EventKit (свой поток), база связей, трёхстороннее сведение, проходы
-src/dataview      блоки Dataview: индекс страниц, поток с JavaScriptCore, рантайм `dv` и DQL
-                  (runtime.js); отрисовка — src/editor/layout/dataview.rs
-src/editor/disk_sync.rs  сверка открытой заметки с диском, сохранение, полоска конфликтов
-```
-
-Раскладка строится по строкам: для каждой строки собирается отображаемый текст (скрытая
-разметка выкидывается, формулы и сноски подменяются) с картой «экран ↔ буфер», затем строка
-формируется через текстовую систему GPUI с кешем. Каретка, выделение и клики работают через
-эту карту, поэтому скрытая разметка не мешает навигации.
-
-Текст рисует системный CoreText. По умолчанию macOS (и GPUI вслед за ней) сглаживает только
-светлый текст, поэтому тёмный текст на светлом фоне выглядит тонким. Safire просит у CoreGraphics
-то же системное сглаживание и для тёмного текста (цвет текста — системный `textColor`), так
-текст плотнее и контрастнее. Для этого модуль GPUI для macOS лежит в `vendor/gpui-pre-apple` с
-однострочным патчем (поиск по «Safire patch»), подключённым через `[patch.crates-io]`.
-
-Команды — единый реестр (`src/commands.rs`): у каждой стабильный id (`format.bold`,
-`daily-notes.today`), и меню, палитра, Настройки ▸ Keyboard и плагины берут их оттуда.
-Сочетания собираются из трёх слоёв: встроенные, плагинов, пользовательские (`keymap.json`);
-сочетание более сильного слоя снимается со слабых там, где они пересекаются.
-
-Плагины на JavaScript: [docs/plugins](docs/plugins/README.md) (как устроено, полный API в
-`safire.d.ts`). Каждый плагин работает в своём контексте системного JavaScriptCore в отдельном
-потоке (`src/plugins`), поэтому не может подвесить интерфейс; код, который выполняется дольше
-5 секунд, останавливается, а плагин выключается. Встроенные плагины лежат в `plugins/`
-(собираются `plugins/build.sh`), плагины хранилища — в `.safire/plugins/<id>/`.
-
-Тесты: `cargo test --workspace`. Все блоки Dataview настоящего хранилища:
-`SAFIRE_DATAVIEW_VAULT=/путь cargo test vault_blocks -- --ignored --nocapture`.
-
-Отладочный режим: `--open заметка.md`, `--size 1200x800`, `--dark` / `--light`,
-`--script "type:Привет\n;key:cmd-b;find:текст;select:0-10;click:600,300;scroll:400;dump"`;
-`sh:команда` выполняет shell-команду (например, меняет файл «снаружи»), `state` печатает
-путь, состояние и текст открытой заметки, `url:safire://task/id` открывает ссылку на задачу,
-`hover:x,y` двигает указатель (подсветка строк), `settings`, `sclick:x,y`, `skey:…`, `stype:…` —
-то же в окне настроек;
-`gesture:dy,count` / `pull:dy,count` / `momentum:dy,count` и `trace:ms` — синтетический жест
-трекпада в `NSScrollView` заметки и её смещение по кадрам, `agesture:x,y,dy,count`,
-`apull:…` и `atrace:x,y,ms` — то же для области прокрутки под точкой окна (жесты передаются
-напрямую, поэтому только вместе с `SAFIRE_RESPONSIVE_SCROLL=0`).
-Со `--script` синхронизация с Напоминаниями не запускается, а настройки, состояние и
-сочетания не сохраняются.
-`SAFIRE_TIMING=1` печатает время разбора и раскладки.
+| `core/` | the Rust core: `konijn-markdown`, `konijn-editor`, `konijn-app` (the Crux app), `konijn-runtime`, `konijn-ffi` (UniFFI for Swift), `konijn-cli` (`konijn`, `konijn mcp`); [core/README.md](core/README.md) |
+| `macos/` | the Mac and iOS apps: the Xcode project, `KonijnKit` (all the Swift code), App Intents, test vaults and scenarios, scripts |
+| `macos/docs/` | [architecture](macos/docs/architecture.md), the [app](macos/docs/spec-app.md) and [editor](macos/docs/spec-editor.md) specs, the [agents guide](macos/docs/agents-guide.md) |
+| `SampleVault/` | sample notes the tests parse |
+| `.github/workflows/` | CI |

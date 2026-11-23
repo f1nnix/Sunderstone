@@ -8,8 +8,9 @@ crates `tl-app`, `tl-runtime`, `tl-ffi`).
 Konijn is the interface for viewing and editing a vault of Markdown notes.
 Agents (Claude Code and others, run in vault folders with their own skills)
 do the integrations; Konijn shows notes and the panes agents write
-(`.konijn/panes/*.md`) and tells agents what the user is looking at. See the
-plan in `docs/` for the product direction.
+(`.konijn/panes/*.md`) and tells agents what the user is looking at. See
+`macos/docs/architecture.md` for the whole design and
+`macos/docs/agents-guide.md` for what agents get.
 
 ## Crates
 
@@ -22,9 +23,10 @@ plan in `docs/` for the product direction.
 | `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index), and the file system and watcher a shell can bring (`files.rs`: iOS) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
 | `konijn-cli` | `konijn …` and `konijn mcp`: the agents' bridge to the running app (its socket), panes on the files without it. Bundled as `Konijn.app/Contents/Helpers/konijn`. | app, runtime |
 
-The Swift code in `macos/KonijnKit` is the specification: port its
-behaviour and its tests. The old Rust/GPUI app (deleted on this branch, in
-git history before it: `git show main:src/…`, `git show main:crates/markdown/…`)
+The core was ported from the Swift app's own logic (`macos/KonijnKit` on
+`main`: `git show main:macos/KonijnKit/…`), with its tests; the behaviour
+it keeps is specified in `macos/docs/spec-app.md` and `spec-editor.md`. The
+old Rust/GPUI app (in git history: `git show a2fac2e:src/…`)
 is an older version of the same algorithms; use it only as a reference.
 
 ## Shells other than the Mac's (iOS)

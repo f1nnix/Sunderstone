@@ -3,9 +3,9 @@
 # Swift sources into macos/build/Konijn.app.
 #
 # Signed with the first "Apple Development" identity when there is one, so
-# macOS remembers Reminders/Calendar access across rebuilds (an ad-hoc
-# signature changes with every build). KONIJN_SIGN picks another identity;
-# "-" forces ad-hoc. Without an identity, or if signing fails, the build is
+# macOS remembers what the app was allowed (Speech Recognition, say) across
+# rebuilds (an ad-hoc signature changes with every build). KONIJN_SIGN picks
+# another identity; "-" forces ad-hoc. Without an identity, or if signing fails, the build is
 # signed ad-hoc and says why; KONIJN_REQUIRE_SIGNATURE=1 makes that an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."

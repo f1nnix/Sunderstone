@@ -1,5 +1,5 @@
 # Konijn's shared core: the Crux app and everything every shell (macOS,
-# iOS, later GTK, the `konijn` command line) uses. See docs/core.md.
+# iOS, later GTK, the `konijn` command line) uses. See README.md.
 [workspace]
 resolver = "3"
 members = [

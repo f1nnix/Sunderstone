@@ -934,6 +934,11 @@ enum ScriptRunner {
                 lastIntent = (nil, nil, message)
                 print("INTENT \(intent) ! \(message)")
             }
+            // An action that shows Konijn: for a real one, macOS brings the
+            // app forward (Shortcuts yields to it), which `NSApp.activate()`
+            // alone can't do while another app is active (a run in CI on a
+            // Mac in use). Stand in for that, as `reopen` does.
+            if !store.headless, !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         case "intentexpect":
             guard let last = lastIntent else { return fail("no intent ran") }
             let dialog = arg.hasPrefix("dialog:")
