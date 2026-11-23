@@ -15,14 +15,22 @@
 //!
 //! The editor protocol. The shell's editor hands its text over with
 //! [`EditorInput::TextChanged`] (on autosave, before the note changes, and
-//! on quit), saying which [`Content::version`] its text derives from. When
-//! the core replaces the text (a change on disk, a merge), it bumps the
-//! version with the edits from the text it last knew the editor had. An
-//! editor that has not been edited since it last sent or applied a version
-//! applies the edits (and may send `Applied`); one that has sends its text
-//! instead, with the version it last applied, and the core merges the two
-//! (base: the text those edits started from) and answers with a new version
-//! whose edits apply to the text just sent.
+//! on quit), saying which [`Content::version`] its text derives from (the
+//! last it loaded or applied). When the core replaces the text (a change on
+//! disk, a merge), it bumps the version with edits that apply on top of
+//! version [`Content::edits_from`]: the text the editor has if it loaded or
+//! applied that version and hasn't changed since (or handed its text over
+//! since, saying that version). Such an editor applies the edits (and sends
+//! `Applied`); any other sends its text instead, with the version it last
+//! applied, and the core merges the two (base: the text those edits started
+//! from) and answers with a new version whose edits apply to the text just
+//! sent (`edits_from` is the version that text derives from).
+//!
+//! Versions the editor hasn't acknowledged yet (`Applied`, or a hand-over
+//! that saw them) compose: a second change before the editor took the
+//! first makes one version whose edits go from the same `edits_from` to the
+//! newest text, so an editor that missed a version in between still
+//! applies, and a caret asked for rides along through the later edits.
 //!
 //! The core edits a note itself for some commands (daily notes: Schedule
 //! Today, Extract to Block, Resume Last Block): such a version may carry a
@@ -33,11 +41,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::attachments::{self, Attached, Attachment};
 use crate::capabilities::*;
 use crate::ids::NoteId;
 use crate::merge::{self, Reconcile, TextEdit};
 use crate::model::{Model, Reply};
-use crate::paths::{self, extension, file_name, parent, stem};
+use crate::paths::{self, extension, file_name, parent, stem, utf16_len};
 use crate::{Out, vault, windows};
 
 /// How many unacknowledged versions a note remembers.
@@ -140,8 +149,13 @@ pub struct Content {
     /// Bumped whenever the core gives the editor new text.
     pub version: u64,
     pub kind: ContentKind,
-    /// For `Edit`: UTF-16 ranges of the text the editor had (the last it
-    /// sent or applied), in order.
+    /// For `Edit`: the version `edits` apply on top of. An editor applies
+    /// them iff the version it last loaded or applied (or handed its text
+    /// over with) is this one and it hasn't changed since. For `Load`: the
+    /// version itself.
+    pub edits_from: u64,
+    /// For `Edit`: UTF-16 ranges of the text of version `edits_from` (as
+    /// the editor has it), in order.
     pub edits: Arc<Vec<TextEdit>>,
     /// Where the caret goes (UTF-16) once this version is shown (loaded, or
     /// its edits applied), if asked; else the editor's default (after the
@@ -184,9 +198,14 @@ pub struct Note {
     pub read_only: bool,
     pub issue: Option<Issue>,
     pub content: Content,
-    /// Versions the editor may not have applied: (version, the text its
-    /// edits apply to).
+    /// Versions the editor may not have applied: (version, the text of the
+    /// version before it, which the editor has if it applied that one).
     outstanding: VecDeque<(u64, Arc<String>)>,
+    /// The version `text` derives from as the editor has it: the newest
+    /// version, or the one a hand-over said.
+    synced: u64,
+    /// The text `content.edits` apply to (that of `content.edits_from`).
+    edits_base: Arc<String>,
     io: Io,
     op: u64,
     pub want_save: bool,
@@ -201,6 +220,9 @@ pub struct Note {
     /// The other version to keep before writing ours (a rebase conflict).
     pending_copy: Option<Arc<String>>,
     resolving: Option<Resolving>,
+    /// The latest answers to the editor's attach requests (at most
+    /// `attachments::KEPT`), oldest first.
+    pub attached: Vec<Attached>,
 }
 
 /// Looking for a missing note by its contents among notes of its name.
@@ -218,13 +240,15 @@ impl Note {
             root: root.to_string(),
             path: path.to_string(),
             base: text.clone(),
+            edits_base: text.clone(),
             text,
             stamp: Some(file.stamp),
             format: file.format,
             read_only: file.lossy,
             issue: file.lossy.then_some(Issue::ReadOnly),
-            content: Content { version: 1, kind: ContentKind::Load, edits: Arc::new(Vec::new()), caret },
+            content: Content { version: 1, kind: ContentKind::Load, edits_from: 1, edits: Arc::new(Vec::new()), caret },
             outstanding: VecDeque::new(),
+            synced: 1,
             io: Io::Idle,
             op: 0,
             want_save: false,
@@ -235,6 +259,7 @@ impl Note {
             trash_after_write: None,
             pending_copy: None,
             resolving: None,
+            attached: Vec::new(),
         }
     }
 
@@ -262,41 +287,68 @@ impl Note {
         !self.read_only && !self.discarded && self.issue != Some(Issue::Deleted)
     }
 
-    /// The editor gets new text; `edits` go from the text it has.
+    /// The newest version is an `Edit` the editor hasn't acknowledged, and
+    /// no hand-over came since: the next one composes with it.
+    fn composable(&self) -> bool {
+        self.content.kind == ContentKind::Edit
+            && self.synced == self.content.version
+            && self.outstanding.back().is_some_and(|(v, _)| *v == self.content.version)
+    }
+
+    /// A new version: remembered until the editor acknowledges it.
+    fn bump(&mut self) {
+        self.content.version += 1;
+        self.outstanding.push_back((self.content.version, self.text.clone()));
+        while self.outstanding.len() > OUTSTANDING {
+            self.outstanding.pop_front();
+        }
+        self.content.kind = ContentKind::Edit;
+    }
+
+    /// The editor gets new text, as edits on top of the version it has (or
+    /// of the unacknowledged version's own base: see the module's docs).
     fn replace(&mut self, new: Arc<String>) {
         if *new == *self.text {
             return;
         }
-        let edits = merge::edits(&self.text, &new);
-        self.content.version += 1;
-        self.outstanding.push_back((self.content.version, self.text.clone()));
-        while self.outstanding.len() > OUTSTANDING {
-            self.outstanding.pop_front();
+        let step = merge::edits(&self.text, &new);
+        let compose = self.composable();
+        self.bump();
+        if compose {
+            self.content.edits = Arc::new(merge::edits(&self.edits_base, &new));
+            self.content.caret = self.content.caret.map(|c| map_offset(c, &step));
+        } else {
+            self.edits_base = self.text.clone();
+            self.content.edits_from = self.synced;
+            self.content.edits = Arc::new(step);
+            self.content.caret = None;
         }
-        self.content.kind = ContentKind::Edit;
-        self.content.edits = Arc::new(edits);
-        self.content.caret = None;
         self.text = new;
+        self.synced = self.content.version;
     }
 
-    /// A version with no edits (a caret to put).
+    /// A version with no new edits (a caret to put).
     fn touch(&mut self) {
-        self.content.version += 1;
-        self.outstanding.push_back((self.content.version, self.text.clone()));
-        while self.outstanding.len() > OUTSTANDING {
-            self.outstanding.pop_front();
+        let compose = self.composable();
+        self.bump();
+        if !compose {
+            self.edits_base = self.text.clone();
+            self.content.edits_from = self.synced;
+            self.content.edits = Arc::new(Vec::new());
         }
-        self.content.kind = ContentKind::Edit;
-        self.content.edits = Arc::new(Vec::new());
         self.content.caret = None;
+        self.synced = self.content.version;
     }
 
     /// A new editor shows the note: it loads the text whole.
     pub fn reload(&mut self) {
         self.content.version += 1;
         self.content.kind = ContentKind::Load;
+        self.content.edits_from = self.content.version;
         self.content.edits = Arc::new(Vec::new());
         self.outstanding.clear();
+        self.edits_base = self.text.clone();
+        self.synced = self.content.version;
     }
 
     fn fs(&mut self, op: FsOp, io: Io, out: &mut Out) {
@@ -420,6 +472,11 @@ pub enum EditorInput {
     /// (UTF-16 offsets; `anchor == head` for a caret). The text is taken
     /// first; the command's change comes back as an `Edit` version.
     Run { command: String, text: String, seen: u64, anchor: u32, head: u32 },
+    /// Files or image bytes pasted or dropped on the editor (see
+    /// [`attachments`]): the links to insert come back in the note's
+    /// [`crate::view::NoteView::attached`] with `request` (the editor's own
+    /// number for it), where the editor puts them in.
+    Attach { request: u64, items: Vec<Attachment> },
 }
 
 pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
@@ -441,6 +498,7 @@ pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
             }
         }
         EditorInput::Banner(action) => banner(model, id, action, out),
+        EditorInput::Attach { request, items } => attachments::attach(model, id, request, items),
     }
 }
 
@@ -450,6 +508,9 @@ fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mu
         return;
     }
     note.outstanding.retain(|(v, _)| *v > seen);
+    // The core's text is the editor's now, derived from `seen`: the next
+    // version's edits apply on top of that.
+    let seen = seen.min(note.content.version);
     if let Some((_, from)) = note.outstanding.front().cloned() {
         // The editor's text started from `from`, which the core has since
         // changed into `note.text`: merge the two.
@@ -457,13 +518,17 @@ fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mu
         let theirs = note.text.clone();
         let ours = Arc::new(text);
         note.text = ours.clone();
+        note.synced = seen;
         match merge::merge(&from, &ours, &theirs) {
             Some(merged) => note.replace(Arc::new(merged)),
             // The user's text stays; the core's is kept beside the note.
             None => note.pending_copy = Some(theirs),
         }
-    } else if *note.text != text {
-        note.text = Arc::new(text);
+    } else {
+        if *note.text != text {
+            note.text = Arc::new(text);
+        }
+        note.synced = seen;
     }
     if note.dirty() {
         note.want_save = true;
@@ -660,6 +725,24 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
             }
         }
     }
+}
+
+/// Where UTF-16 offset `at` of a text is after `edits` (in order, on that
+/// text): moved by the edits before it; inside a replaced range, to the end
+/// of the replacement. Text inserted right at `at` ends up before it.
+pub fn map_offset(at: u32, edits: &[TextEdit]) -> u32 {
+    let mut shift: i64 = 0;
+    for e in edits {
+        if e.start > at || (e.start == at && e.end > at) {
+            break;
+        }
+        let new_len = utf16_len(&e.text) as i64;
+        if e.end > at {
+            return u32::try_from(i64::from(e.start) + shift + new_len).unwrap_or(0);
+        }
+        shift += new_len - i64::from(e.end.saturating_sub(e.start));
+    }
+    u32::try_from(i64::from(at) + shift).unwrap_or(0)
 }
 
 /// The text as `FsOp::Create` writes it: the note's BOM and line endings.
@@ -859,7 +942,9 @@ pub fn edit(model: &mut Model, id: NoteId, text: String, caret: Option<u32>, out
     } else {
         note.replace(Arc::new(text));
     }
-    note.content.caret = caret;
+    if caret.is_some() {
+        note.content.caret = caret;
+    }
     if note.dirty() {
         note.want_save = true;
     }

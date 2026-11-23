@@ -9,8 +9,10 @@
 
 use std::sync::Arc;
 
+use crate::attachments::Attached;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
 use crate::ids::{NoteId, WindowId};
+use crate::index::VaultIndex;
 use crate::keys::{self, KeyTable};
 use crate::merge::TextEdit;
 use crate::model::Model;
@@ -28,6 +30,9 @@ pub struct ViewModel {
     /// Settings, state and shortcuts are read (before: draw nothing yet).
     pub ready: bool,
     pub vault: Option<VaultView>,
+    /// What links resolve against (empty without a vault): the shells'
+    /// link styling, `[[` completion and attachments ask it synchronously.
+    pub index: Arc<VaultIndex>,
     pub windows: Arc<Vec<WindowView>>,
     pub active_window: Option<WindowId>,
     pub sidebar: SidebarView,
@@ -73,8 +78,9 @@ pub struct WindowView {
 
 /// The note a window shows. When `id` differs from what the editor shows,
 /// it loads `text`; when only `version` grew: `Load` replaces the text,
-/// `Edit` applies `edits` (if the editor hasn't changed since it last sent
-/// or applied; otherwise it sends its text with the version it has).
+/// `Edit` applies `edits` if the version the editor last loaded or applied
+/// (or handed its text over with) is `edits_from` and it hasn't changed
+/// since; otherwise it sends its text with the version it has.
 #[derive(Clone, Debug)]
 pub struct NoteView {
     pub id: NoteId,
@@ -87,6 +93,8 @@ pub struct NoteView {
     pub folder: String,
     pub version: u64,
     pub kind: ContentKind,
+    /// For `Edit`: the version `edits` apply on top of.
+    pub edits_from: u64,
     pub text: Arc<String>,
     pub edits: Arc<Vec<TextEdit>>,
     /// Where the caret goes (UTF-16) once this version is shown (loaded,
@@ -97,6 +105,9 @@ pub struct NoteView {
     pub read_only: bool,
     /// The core has text the file hasn't yet.
     pub unsaved: bool,
+    /// The latest answers to the editor's attach requests, oldest first:
+    /// insert the text of a request the editor is waiting for.
+    pub attached: Vec<Attached>,
 }
 
 impl PartialEq for NoteView {
@@ -105,6 +116,7 @@ impl PartialEq for NoteView {
             && self.path == o.path
             && self.version == o.version
             && self.kind == o.kind
+            && self.edits_from == o.edits_from
             && Arc::ptr_eq(&self.text, &o.text)
             && Arc::ptr_eq(&self.edits, &o.edits)
             && self.caret == o.caret
@@ -112,6 +124,7 @@ impl PartialEq for NoteView {
             && self.read_only == o.read_only
             && self.unsaved == o.unsaved
             && self.abs_path == o.abs_path
+            && self.attached == o.attached
     }
 }
 
@@ -218,7 +231,7 @@ pub fn refresh(model: &mut Model) {
         keys: model.keys.version,
         focus: model.focus,
         active: w,
-        windows: model.windows.len(),
+        windows: windows::tabs(model).len(),
         note: windows::active_note(model).is_some(),
         vault: model.vault.is_some(),
         back: w.is_some_and(|w| windows::can_step(model, w, -1)),
@@ -267,6 +280,7 @@ fn note_view(n: &Note) -> NoteView {
         folder: parent(&n.path).to_string(),
         version: n.content.version,
         kind: n.content.kind,
+        edits_from: n.content.edits_from,
         text: n.text.clone(),
         edits: n.content.edits.clone(),
         caret: n.content.caret,
@@ -277,6 +291,7 @@ fn note_view(n: &Note) -> NoteView {
         }),
         read_only: n.read_only,
         unsaved: n.dirty(),
+        attached: n.attached.clone(),
     }
 }
 
@@ -308,6 +323,7 @@ pub fn view(model: &Model) -> ViewModel {
     ViewModel {
         ready: model.ready,
         vault: model.vault.as_ref().map(|v| VaultView { root: v.root.clone(), name: v.name.clone() }),
+        index: model.vault.as_ref().map(|v| v.index.clone()).unwrap_or_default(),
         windows: model.derived.windows.clone(),
         active_window: model.active,
         sidebar: SidebarView {

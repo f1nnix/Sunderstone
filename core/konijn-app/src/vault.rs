@@ -112,11 +112,13 @@ impl Vault {
         let mut dir = parent(rel);
         while !dir.is_empty() {
             if !self.entries.iter().any(|e| e.rel == dir) {
-                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 } });
+                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None });
             }
             dir = parent(dir);
         }
-        self.entries.push(ScanEntry { rel: rel.to_string(), folder, id });
+        // Made just now: newer than anything the last scan saw (the next
+        // scan says when exactly).
+        self.entries.push(ScanEntry { rel: rel.to_string(), folder, id, birth_ns: None });
         self.entries.sort_by(|a, b| a.rel.cmp(&b.rel));
         self.rebuild();
     }
@@ -131,7 +133,7 @@ impl Vault {
         let mut dir = parent(to);
         while !dir.is_empty() {
             if !self.entries.iter().any(|e| e.rel == dir) {
-                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 } });
+                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None });
             }
             dir = parent(dir);
         }

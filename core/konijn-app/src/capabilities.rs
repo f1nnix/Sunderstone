@@ -22,14 +22,19 @@ pub struct FileId {
     pub ino: u64,
 }
 
-/// What a file was when last read or written: identity, length and
-/// modification time. Two equal stamps mean "unchanged" (Swift `Stamp`).
+/// What a file was when last read or written: identity, length,
+/// modification and change times. Two equal stamps mean "unchanged" (Swift
+/// `Stamp`): the change time cannot be set by user tools, so even a writer
+/// that puts the old modification time back (rsync -t, some sync clients)
+/// is noticed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Stamp {
     pub id: FileId,
     pub len: u64,
     /// Modification time in nanoseconds since the Unix epoch.
     pub mtime_ns: i128,
+    /// Status change time (`st_ctime`) in nanoseconds since the Unix epoch.
+    pub ctime_ns: i128,
 }
 
 /// How a note's bytes were laid out, so a write keeps them (Swift `TextFormat`).
@@ -70,11 +75,13 @@ pub enum FsOp {
     Trash { path: String },
     /// The stamp of a file, or `NotFound`.
     Stat { path: String },
-    /// Copies a file from outside the vault into `dir`, under a free name
-    /// based on its own (attachments dropped on the editor).
-    CopyIn { src: String, dir: String },
-    /// Writes new bytes (a pasted image) into `dir` as `base.ext` or the
-    /// next free name.
+    /// Copies a file from outside the vault into `dir` (made if missing)
+    /// as `name`, or, if `dir` has a file of that name, `stem-k3x9qa.ext`
+    /// with a random suffix (attachments dropped on the editor; the core
+    /// picks `name` so no other file of the vault has it).
+    CopyIn { src: String, dir: String, name: String },
+    /// Writes new bytes (a pasted image) into `dir` (made if missing) as
+    /// `base.ext`, or with a random suffix as `CopyIn`.
     WriteBytes { dir: String, base: String, ext: String, bytes: Vec<u8> },
 }
 
@@ -104,6 +111,10 @@ pub struct ScanEntry {
     pub rel: String,
     pub folder: bool,
     pub id: FileId,
+    /// Creation time in nanoseconds since the Unix epoch (macOS
+    /// `st_birthtime`, Linux `statx` where the file system keeps it);
+    /// `None` where the platform doesn't say.
+    pub birth_ns: Option<i128>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -35,10 +35,12 @@
 //! the template's text, which paths exist, modification times), and the job
 //! then runs again from the top, skipping what it knows.
 //!
-//! Where the plugin used file times the core has only modification times
-//! (`Stamp::mtime_ns`, by `FsOp::Stat`): a day's blocks are in name order
-//! (numbers by value: `Untitled`, `Untitled 1`, `Untitled 2`…), which is the
-//! order New Block makes them in, instead of creation order.
+//! File times: a day's blocks are in the order they were made (the scan's
+//! creation times, `ScanEntry::birth_ns`), then by name (numbers by value:
+//! `Untitled`, `Untitled 1`, `Untitled 2`…), as the plugin had them; where
+//! the platform keeps no creation times, by name alone, which is the order
+//! New Block makes them in. "Changed last" is the modification time
+//! (`Stamp::mtime_ns`, by `FsOp::Stat`).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -155,14 +157,22 @@ pub fn days(cfg: &Config, index: &VaultIndex, this_year: i32) -> Vec<Day> {
 }
 
 /// The day's blocks: the notes in its folder other than its daily note, in
-/// name order (numbers by value).
+/// the order they were made (the plugin's `created`), then by name (numbers
+/// by value). A note without a creation time (one the core made since the
+/// last scan, or a platform that keeps none) comes after those with one.
 pub fn blocks(cfg: &Config, index: &VaultIndex, day: LocalDate) -> Vec<String> {
     let Some(folder) = cfg.day_folder(day) else { return Vec::new() };
     let note = cfg.path_for(day);
-    let mut out: Vec<String> =
-        index.notes.iter().filter(|n| parent(&n.path) == folder && n.path != note).map(|n| n.path.clone()).collect();
-    out.sort_by(|a, b| natural(stem(file_name(a)), stem(file_name(b))).then_with(|| a.cmp(b)));
-    out
+    let mut out: Vec<(Option<i128>, &str)> =
+        index.notes.iter().filter(|n| parent(&n.path) == folder && n.path != note).map(|n| (n.birth_ns, n.path.as_str())).collect();
+    out.sort_by(|(x, a), (y, b)| {
+        x.is_none()
+            .cmp(&y.is_none())
+            .then_with(|| x.cmp(y))
+            .then_with(|| natural(stem(file_name(a)), stem(file_name(b))))
+            .then_with(|| a.cmp(b))
+    });
+    out.into_iter().map(|(_, p)| p.to_string()).collect()
 }
 
 /// Names compared the way people count: runs of digits by their value, the
@@ -1065,7 +1075,31 @@ mod tests {
     }
 
     #[test]
-    fn blocks_are_in_name_order_numbers_by_value() {
+    fn blocks_are_in_the_order_they_were_made_then_by_name() {
+        let c = Config::new(&Settings::default());
+        let made = |rel: &str, birth: Option<i128>| ScanEntry {
+            rel: rel.into(),
+            folder: false,
+            id: FileId { dev: 1, ino: rel.len() as u64 },
+            birth_ns: birth,
+        };
+        let index = VaultIndex::build(&[
+            made("daily/2026-11-13/2026-11-13.md", Some(1)),
+            made("daily/2026-11-13/Untitled.md", Some(30)),
+            made("daily/2026-11-13/Untitled 1.md", Some(20)),
+            made("daily/2026-11-13/b.md", Some(20)),
+            made("daily/2026-11-13/Untitled 2.md", None),
+            made("daily/2026-11-13/a.md", None),
+            made("daily/2026-11-13/older.md", Some(-5)),
+        ]);
+        let b = blocks(&c, &index, day("2026-11-13"));
+        let names: Vec<&str> = b.iter().map(|p| file_name(p)).collect();
+        // Made first, first; the same moment by name; not known yet: last.
+        assert_eq!(names, ["older.md", "b.md", "Untitled 1.md", "Untitled.md", "a.md", "Untitled 2.md"]);
+    }
+
+    #[test]
+    fn blocks_without_creation_times_are_in_name_order_numbers_by_value() {
         let c = Config::new(&Settings::default());
         let index = VaultIndex::build(&entries(&[
             "daily/2026-11-13/Untitled 10.md",

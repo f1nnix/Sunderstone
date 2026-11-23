@@ -2,6 +2,7 @@
 //! search for Quick Open and `[[` completion, and the link rewrite after a
 //! rename (Swift `VaultIndex`, `fuzzyScore`, `Vault.updateLinks`).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::{FileId, ScanEntry};
@@ -18,6 +19,9 @@ pub struct NoteEntry {
     pub rel_lower: String,
     /// Vault-relative, with the extension: the note's identity.
     pub path: String,
+    /// When the file was made (nanoseconds since the Unix epoch), if the
+    /// scan said; `None` also for a note the core made since the last scan.
+    pub birth_ns: Option<i128>,
 }
 
 impl NoteEntry {
@@ -36,15 +40,45 @@ pub struct VaultIndex {
     files: HashMap<String, String>,
     /// Every file's path.
     paths: HashSet<String>,
+    /// Lowercase path → path, for every file (the first in path order wins).
+    paths_lower: HashMap<String, String>,
     folders: HashSet<String>,
     /// File identity → current path, for notes and folders. Lets an open
     /// note follow external renames and moves (including of its folder).
     pub by_id: HashMap<FileId, String>,
+    /// File identity → path, for every file (attachments too): a file
+    /// dropped on the editor from inside the vault, by whatever path.
+    file_ids: HashMap<FileId, String>,
+    /// A note's path → its place in `notes`.
+    by_path: HashMap<String, usize>,
+    /// `rel_lower` → the first note with it, in `notes` order.
+    by_rel: HashMap<String, usize>,
+    /// `stem_lower` → the note a bare name links to (the shortest relative
+    /// path, the first in `notes` order on a tie) and how many notes have
+    /// that name.
+    by_stem: HashMap<String, StemEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StemEntry {
+    best: usize,
+    best_len: usize,
+    count: usize,
 }
 
 /// Trims spaces and tabs (Swift's `.whitespaces`), not line breaks.
 fn trim_ws(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}'))
+}
+
+/// `s` lowercased, borrowed when it is lowercase ASCII already (the
+/// lookups run per link on every restyle: no allocation then).
+fn lower(s: &str) -> Cow<'_, str> {
+    if s.is_ascii() {
+        if s.bytes().any(|b| b.is_ascii_uppercase()) { Cow::Owned(s.to_ascii_lowercase()) } else { Cow::Borrowed(s) }
+    } else {
+        Cow::Owned(s.to_lowercase())
+    }
 }
 
 impl VaultIndex {
@@ -66,6 +100,7 @@ impl VaultIndex {
             let name = file_name(&e.rel);
             index.files.entry(name.to_lowercase()).or_insert_with(|| e.rel.clone());
             index.paths.insert(e.rel.clone());
+            index.file_ids.entry(e.id).or_insert_with(|| e.rel.clone());
             if is_note(name) {
                 let st = stem(name).to_string();
                 let rel = match parent(&e.rel) {
@@ -79,16 +114,37 @@ impl VaultIndex {
                     rel_lower: rel.to_lowercase(),
                     rel,
                     path: e.rel.clone(),
+                    birth_ns: e.birth_ns,
                 });
             }
         }
         index.notes.sort_by(|a, b| a.rel_lower.cmp(&b.rel_lower).then_with(|| a.rel.cmp(&b.rel)).then_with(|| a.path.cmp(&b.path)));
+        let mut sorted: Vec<&String> = index.paths.iter().collect();
+        sorted.sort();
+        for p in sorted {
+            index.paths_lower.entry(p.to_lowercase()).or_insert_with(|| p.clone());
+        }
+        for (i, n) in index.notes.iter().enumerate() {
+            index.by_path.insert(n.path.clone(), i);
+            index.by_rel.entry(n.rel_lower.clone()).or_insert(i);
+            let len = n.rel.chars().count();
+            index
+                .by_stem
+                .entry(n.stem_lower.clone())
+                .and_modify(|s| {
+                    s.count += 1;
+                    if len < s.best_len {
+                        (s.best, s.best_len) = (i, len);
+                    }
+                })
+                .or_insert(StemEntry { best: i, best_len: len, count: 1 });
+        }
         index
     }
 
     /// The note at `path` (vault-relative, with extension).
     pub fn note(&self, path: &str) -> Option<&NoteEntry> {
-        self.notes.iter().find(|n| n.path == path)
+        self.by_path.get(path).and_then(|i| self.notes.get(*i))
     }
 
     /// A file (note or attachment) at `path`.
@@ -98,6 +154,16 @@ impl VaultIndex {
 
     pub fn has_folder(&self, path: &str) -> bool {
         self.folders.contains(path)
+    }
+
+    /// The file (note or attachment) with this identity.
+    pub fn file_with_id(&self, id: FileId) -> Option<&str> {
+        self.file_ids.get(&id).map(String::as_str)
+    }
+
+    /// A file of this name (any case) somewhere in the vault.
+    pub fn has_file_named(&self, name: &str) -> bool {
+        self.files.contains_key(&*lower(name))
     }
 
     pub fn note_exists(&self, target: &str) -> bool {
@@ -115,25 +181,27 @@ impl VaultIndex {
         if t.is_empty() {
             return None;
         }
-        let lower = t.to_lowercase();
-        if lower.contains('/') {
-            return self.notes.iter().find(|n| n.rel_lower == lower);
-        }
-        self.notes.iter().filter(|n| n.stem_lower == lower).min_by_key(|n| n.rel.chars().count())
+        let lower = lower(t);
+        let i = if lower.contains('/') { self.by_rel.get(&*lower).copied() } else { self.by_stem.get(&*lower).map(|s| s.best) };
+        self.notes.get(i?)
     }
 
-    /// A link to any file: the exact vault-relative path, else the file of
-    /// that name anywhere (`%20` is a space).
+    /// A link to any file: the exact vault-relative path (any case), else
+    /// the file of that name anywhere (`%20` is a space).
     pub fn resolve_file(&self, target: &str) -> Option<&str> {
-        let t = trim_ws(target).replace("%20", " ");
-        let t = t.trim_end_matches('/');
+        let t = trim_ws(target);
+        let t: Cow<'_, str> = if t.contains("%20") { Cow::Owned(t.replace("%20", " ")) } else { Cow::Borrowed(t) };
+        let t = t.trim_matches('/');
         if t.is_empty() {
             return None;
         }
         if let Some(p) = self.paths.get(t) {
             return Some(p);
         }
-        self.files.get(&file_name(t).to_lowercase()).map(String::as_str)
+        if let Some(p) = self.paths_lower.get(&*lower(t)) {
+            return Some(p);
+        }
+        self.files.get(&*lower(file_name(t))).map(String::as_str)
     }
 
     /// Notes matching `query`, best first: the better of the name's score and
@@ -158,7 +226,14 @@ impl VaultIndex {
 
     /// Shortest unambiguous link text for a note.
     pub fn link_name(&self, note: &NoteEntry) -> String {
-        if self.notes.iter().filter(|n| n.stem_lower == note.stem_lower).count() > 1 { note.rel.clone() } else { note.stem.clone() }
+        if self.by_stem.get(&note.stem_lower).is_some_and(|s| s.count > 1) { note.rel.clone() } else { note.stem.clone() }
+    }
+
+    /// What `![[…]]` says for the file at `path`: its name when that finds
+    /// this file, else its vault-relative path.
+    pub fn file_link_name(&self, path: &str) -> String {
+        let name = file_name(path);
+        if self.resolve_file(name) == Some(path) || !self.has_file(path) { name.to_string() } else { path.to_string() }
     }
 }
 
@@ -294,10 +369,10 @@ pub(crate) mod tests {
                 }
                 dir = parent(dir);
             }
-            out.push(ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: 100 + i as u64 } });
+            out.push(ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: 100 + i as u64 }, birth_ns: None });
         }
         for (i, f) in folders.into_iter().enumerate() {
-            out.push(ScanEntry { rel: f, folder: true, id: FileId { dev: 1, ino: 900 + i as u64 } });
+            out.push(ScanEntry { rel: f, folder: true, id: FileId { dev: 1, ino: 900 + i as u64 }, birth_ns: None });
         }
         out
     }
@@ -329,6 +404,44 @@ pub(crate) mod tests {
         assert_eq!(index.resolve_note("Note").map(|n| n.path.as_str()), Some("Note.md"));
         let names: HashSet<String> = index.notes.iter().map(|n| index.link_name(n)).collect();
         assert_eq!(names, ["Note".to_string(), "Sub/Note".to_string()].into_iter().collect());
+    }
+
+    #[test]
+    fn lookups_match_the_swift_scans() {
+        let index = VaultIndex::build(&entries(&[
+            "Deep/Er/Note.md",
+            "Sub/Note.md",
+            "B/note.md",
+            "Ünï.md",
+            "Pics/Photo.PNG",
+            "Other/photo.png",
+            "Readme.md",
+        ]));
+        // The shortest relative path wins, the first in order on a tie
+        // (`B/note` before `Sub/Note`).
+        assert_eq!(index.resolve_note("NOTE").map(|n| n.path.as_str()), Some("B/note.md"));
+        assert_eq!(index.resolve_note("sub/note.md.md").map(|n| n.path.as_str()), Some("Sub/Note.md"));
+        assert_eq!(index.resolve_note("deep/er/NOTE").map(|n| n.path.as_str()), Some("Deep/Er/Note.md"));
+        assert!(index.resolve_note("Er/Note").is_none(), "a path is the whole relative path");
+        assert!(index.note_exists("üNÏ") && index.note_exists(" Readme\t"));
+        let names: Vec<String> = index.notes.iter().map(|n| index.link_name(n)).collect();
+        assert_eq!(names, ["B/note", "Deep/Er/Note", "Readme", "Sub/Note", "Ünï"]);
+        // Files: the exact path, any case, else the name (the shallowest).
+        assert_eq!(index.resolve_file("Other/photo.png"), Some("Other/photo.png"));
+        assert_eq!(index.resolve_file("pics/photo.png"), Some("Pics/Photo.PNG"));
+        assert_eq!(index.resolve_file("/Pics/Photo.PNG"), Some("Pics/Photo.PNG"));
+        assert_eq!(index.resolve_file("x/PHOTO.png"), Some("Other/photo.png"));
+        assert!(index.resolve_file("none.png").is_none() && index.resolve_file(" / ").is_none());
+        assert!(index.has_file_named("photo.PNG") && !index.has_file_named("Photo"));
+        // `![[name]]` when the name finds the file, else its path.
+        assert_eq!(index.file_link_name("Other/photo.png"), "photo.png");
+        assert_eq!(index.file_link_name("Pics/Photo.PNG"), "Pics/Photo.PNG");
+        assert_eq!(index.file_link_name("New/fresh.png"), "fresh.png");
+        // Every file by identity, attachments too.
+        let id = entries(&["Deep/Er/Note.md", "Sub/Note.md", "B/note.md", "Ünï.md", "Pics/Photo.PNG"])[4].id;
+        assert_eq!(index.file_with_id(id), Some("Pics/Photo.PNG"));
+        assert_eq!(index.note("Sub/Note.md").map(|n| n.rel.as_str()), Some("Sub/Note"));
+        assert!(index.note("Pics/Photo.PNG").is_none());
     }
 
     #[test]

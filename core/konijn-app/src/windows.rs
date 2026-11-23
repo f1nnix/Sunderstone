@@ -11,6 +11,12 @@
 //! * Windows follow renames and moves of their notes; trashing a note closes
 //!   its windows (one stays).
 //! * The windows' notes are kept per vault in state.json (`open_tabs`).
+//! * The shell reports how the user arranged its windows
+//!   ([`Event::WindowsArranged`](crate::Event::WindowsArranged): a tab
+//!   dragged, Move Tab to New Window, Merge All Windows): `windows` follows
+//!   (one native window's tabs after another's), and so do the saved tabs.
+//!   Show Next Tab and Show Tab N stay within the active window's group; a
+//!   new window joins the group of the one it is made after.
 
 use crate::ids::{NoteId, WindowId};
 use crate::model::{self, Model, Reply};
@@ -91,6 +97,9 @@ impl History {
 #[derive(Debug)]
 pub struct Window {
     pub id: WindowId,
+    /// The native window (tab group) it is a tab of, as the shell last
+    /// reported (`0` until it does).
+    pub group: u32,
     pub note: Option<NoteId>,
     pub history: History,
     /// A note being read to show here.
@@ -232,8 +241,12 @@ pub fn opening(model: &Model, path: &str) -> bool {
 /// A new window right after `after` (at the end without one).
 pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
     let id = model.ids.window();
+    let at = after.and_then(|a| index_of(model, a)).map(|i| i + 1).unwrap_or(model.windows.len()).min(model.windows.len());
+    // The group of the tab it goes after (or before, at the front).
+    let group = at.checked_sub(1).or((!model.windows.is_empty()).then_some(0)).and_then(|i| model.windows.get(i)).map_or(0, |w| w.group);
     let w = Window {
         id,
+        group,
         note: None,
         history: History::new(),
         pending: None,
@@ -241,8 +254,7 @@ pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
         rename_requests: 0,
         focus_requests: 0,
     };
-    let at = after.and_then(|a| index_of(model, a)).map(|i| i + 1).unwrap_or(model.windows.len());
-    model.windows.insert(at.min(model.windows.len()), w);
+    model.windows.insert(at, w);
     if model.active.is_none() {
         model.active = Some(id);
     }
@@ -316,11 +328,60 @@ pub fn close(model: &mut Model, id: WindowId, out: &mut Out) {
         return model::quit(model, out);
     }
     if model.active == Some(id) {
-        let next = model.windows[i.min(model.windows.len() - 1)].id;
+        // The tab to its right in its window, else the one to its left,
+        // else (its window closed) the window after it.
+        let same = |j: &usize| model.windows.get(*j).is_some_and(|x| x.group == w.group);
+        let j = Some(i).filter(same).or(i.checked_sub(1).filter(same)).unwrap_or(i.min(model.windows.len() - 1));
+        let next = model.windows[j].id;
         model.active = None;
         activate(model, next, out);
     }
     save_tabs(model, out);
+}
+
+/// The shell's windows as the user arranged them: each group is one native
+/// window's tabs, in order. Windows it doesn't list (made since it looked)
+/// keep their place after the window they followed. The saved tabs follow.
+pub fn arranged(model: &mut Model, groups: Vec<Vec<WindowId>>, out: &mut Out) {
+    let mut order: Vec<(WindowId, u32)> = Vec::new();
+    for (g, ids) in groups.into_iter().enumerate() {
+        let g = u32::try_from(g).unwrap_or(u32::MAX);
+        for id in ids {
+            if index_of(model, id).is_some() && !order.iter().any(|(o, _)| *o == id) {
+                order.push((id, g));
+            }
+        }
+    }
+    if order.is_empty() {
+        return;
+    }
+    let old: Vec<WindowId> = model.windows.iter().map(|w| w.id).collect();
+    for (i, id) in old.iter().enumerate() {
+        if order.iter().any(|(o, _)| o == id) {
+            continue;
+        }
+        let after = old[..i].iter().rev().find_map(|l| order.iter().position(|(o, _)| o == l));
+        match after {
+            Some(p) => order.insert(p + 1, (*id, order[p].1)),
+            None => order.insert(0, (*id, order[0].1)),
+        }
+    }
+    let mut left = std::mem::take(&mut model.windows);
+    for (id, group) in order {
+        if let Some(i) = left.iter().position(|w| w.id == id) {
+            let mut w = left.remove(i);
+            w.group = group;
+            model.windows.push(w);
+        }
+    }
+    model.windows.extend(left);
+    save_tabs(model, out);
+}
+
+/// The windows in the active window's group (its native window's tabs), in order.
+pub fn tabs(model: &Model) -> Vec<WindowId> {
+    let Some(group) = active_window(model).map(|w| w.group) else { return Vec::new() };
+    model.windows.iter().filter(|w| w.group == group).map(|w| w.id).collect()
 }
 
 /// The note `id` is gone (deleted, discarded, trashed): its window closes,
@@ -363,27 +424,27 @@ pub fn activate(model: &mut Model, id: WindowId, out: &mut Out) {
     save_tabs(model, out);
 }
 
-/// Show Next (1) / Previous (-1) Tab.
+/// Show Next (1) / Previous (-1) Tab, in the active window's group.
 pub fn cycle(model: &mut Model, d: isize, out: &mut Out) {
-    let n = model.windows.len();
+    let tabs = tabs(model);
+    let n = tabs.len();
     if n < 2 {
         return;
     }
-    let i = model.active.and_then(|a| index_of(model, a)).unwrap_or(0) as isize;
+    let i = model.active.and_then(|a| tabs.iter().position(|t| *t == a)).unwrap_or(0) as isize;
     let next = (i + d).rem_euclid(n as isize) as usize;
-    let id = model.windows[next].id;
-    activate(model, id, out);
+    activate(model, tabs[next], out);
 }
 
-/// ⌥⌘1…⌥⌘8: that window; ⌥⌘9: the last.
+/// ⌥⌘1…⌥⌘8: that tab of the active window's group; ⌥⌘9: the last.
 pub fn select_number(model: &mut Model, n: usize, out: &mut Out) {
-    let count = model.windows.len();
+    let tabs = tabs(model);
+    let count = tabs.len();
     if count < 2 || n == 0 {
         return;
     }
     let i = if n == 9 { count - 1 } else { n - 1 };
-    if let Some(w) = model.windows.get(i) {
-        let id = w.id;
+    if let Some(id) = tabs.get(i).copied() {
         activate(model, id, out);
     }
 }

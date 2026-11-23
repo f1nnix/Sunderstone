@@ -16,7 +16,8 @@
 //!
 //! Besides the core, synchronous helpers the editors call on every
 //! keystroke: [`packed`] (the Markdown model), [`editor`] (code
-//! highlighting, TeX), [`keys`] (shortcut spelling).
+//! highlighting, TeX), [`keys`] (shortcut spelling), and the link queries
+//! on `Core` ([`links`]: link styling, `[[` completion).
 //!
 //! Swift: module `KonijnRust` over the C module `KonijnRustFFI`
 //! (`uniffi.toml`), built by `core/build-apple.sh`.
@@ -27,6 +28,7 @@ pub mod editor;
 pub mod host;
 pub mod input;
 pub mod keys;
+pub mod links;
 pub mod packed;
 pub mod snapshot;
 mod versions;

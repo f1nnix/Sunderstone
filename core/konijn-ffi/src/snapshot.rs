@@ -20,6 +20,11 @@ pub struct Snapshot {
     /// Settings, state and shortcuts are read (before: draw nothing yet).
     pub ready: bool,
     pub vault: Option<VaultSnapshot>,
+    /// Moves when the vault's link index changed (a note or attachment
+    /// made, renamed or gone, also outside the sidebar's tree): what the
+    /// link queries on `Core` (`note_exists`, `resolve_file`…) answer may
+    /// have changed, so links drawn as found or missing may need a restyle.
+    pub index_version: u64,
     /// Native windows (tabs of one window group on the Mac), in tab order.
     /// A new id is a window to make, a missing one a window to close.
     pub windows: Vec<WindowSnapshot>,
@@ -83,8 +88,8 @@ pub struct WindowSnapshot {
 pub enum ContentKind {
     /// The note was (re)loaded: the editor takes the text whole, no undo.
     Load,
-    /// The core changed the text: `Core::note_edits` turn the editor's
-    /// previous text (the last it sent or applied) into it.
+    /// The core changed the text: `Core::note_edits` turn the text of
+    /// version `NoteSnapshot.edits_from` (as the editor has it) into it.
     Edit,
 }
 
@@ -104,6 +109,13 @@ pub struct NoteSnapshot {
     pub kind: ContentKind,
     /// For `Edit`: how many edits `Core::note_edits` returns.
     pub edit_count: u32,
+    /// For `Edit`: the version the edits apply on top of. Apply them iff
+    /// the version the editor last loaded or applied (or handed its text
+    /// over with, `EditorInput::TextChanged.seen`) is this one and it
+    /// hasn't been edited since; then it has `version`. Otherwise hand the
+    /// text over. (Versions can be skipped: the core composes changes the
+    /// editor hasn't acknowledged.) For `Load`: `version`.
+    pub edits_from: u64,
     /// Where the caret goes (UTF-16) once this version is shown (loaded,
     /// or its edits applied), if asked.
     pub caret: Option<u32>,
@@ -112,6 +124,19 @@ pub struct NoteSnapshot {
     pub read_only: bool,
     /// The core has text the file hasn't yet.
     pub unsaved: bool,
+    /// The latest answers to the editor's `EditorInput::Attach` requests
+    /// (a few, oldest first): insert the text of each request the editor
+    /// is still waiting for, once.
+    pub attached: Vec<AttachedLinks>,
+}
+
+/// The answer to `EditorInput::Attach`.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AttachedLinks {
+    /// The editor's number for the request.
+    pub request: u64,
+    /// What to insert: one link per line; empty when nothing was attached.
+    pub text: String,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -310,6 +335,7 @@ pub struct SettingsSnapshot {
 /// The version counters, kept by `Core` between snapshots.
 #[derive(Debug, Default)]
 pub(crate) struct Trackers {
+    index: Tracker<usize>,
     tree: Tracker<usize>,
     rows: Tracker<usize>,
     switcher_rows: Tracker<usize>,
@@ -328,6 +354,8 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
     Snapshot {
         ready: view.ready,
         vault: view.vault.as_ref().map(|v| VaultSnapshot { root: v.root.clone(), name: v.name.clone() }),
+        // Without a vault the view makes a fresh empty index every time.
+        index_version: t.index.version(if view.vault.is_none() { 0 } else { addr(&view.index) }),
         windows: view.windows.iter().map(window).collect(),
         active_window: view.active_window.map(|w| w.0),
         sidebar: SidebarSnapshot {
@@ -385,6 +413,7 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
             app::notes::ContentKind::Edit => ContentKind::Edit,
         },
         edit_count: u32_of(n.edits.len()),
+        edits_from: n.edits_from,
         caret: n.caret,
         banner: n.banner.as_ref().map(|b| Banner {
             message: b.message.clone(),
@@ -397,6 +426,7 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
         }),
         read_only: n.read_only,
         unsaved: n.unsaved,
+        attached: n.attached.iter().map(|a| AttachedLinks { request: a.request, text: a.text.clone() }).collect(),
     }
 }
 

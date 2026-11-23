@@ -21,6 +21,10 @@ struct File {
     lossy: bool,
     ino: u64,
     mtime: i128,
+    /// The change time: every write moves it, even one that puts `mtime` back.
+    ctime: i128,
+    /// When the file was made (kept by writes and moves).
+    birth: i128,
 }
 
 struct Shell {
@@ -43,6 +47,8 @@ struct Shell {
     trashed: Vec<String>,
     /// The system Trash fails (iOS, some volumes).
     no_trash: bool,
+    /// Folders where new files can't be made.
+    read_only_dirs: Vec<String>,
     /// Hold back answers to these operations.
     hold: fn(&FsOp) -> bool,
     held: Vec<Request<FsOp>>,
@@ -94,6 +100,7 @@ impl Shell {
             platform: Vec::new(),
             trashed: Vec::new(),
             no_trash: false,
+            read_only_dirs: Vec::new(),
             hold: never,
             held: Vec::new(),
             ops: Vec::new(),
@@ -118,11 +125,21 @@ impl Shell {
     fn put(&mut self, path: &str, raw: &str) {
         self.ensure_parents(path);
         self.tick += 1;
-        let ino = self.files.get(path).map(|f| f.ino).unwrap_or_else(|| {
+        let (ino, birth) = self.files.get(path).map(|f| (f.ino, f.birth)).unwrap_or_else(|| {
             self.next_ino += 1;
-            self.next_ino
+            (self.next_ino, self.tick)
         });
-        self.files.insert(path.to_string(), File { raw: raw.to_string(), lossy: false, ino, mtime: self.tick });
+        self.files.insert(path.to_string(), File { raw: raw.to_string(), lossy: false, ino, mtime: self.tick, ctime: self.tick, birth });
+    }
+
+    /// Another program writes a file and puts its old modification time
+    /// back (rsync -t): only the change time moves.
+    fn put_keeping_mtime(&mut self, path: &str, raw: &str) {
+        let mtime = self.files[path].mtime;
+        self.put(path, raw);
+        if let Some(f) = self.files.get_mut(path) {
+            f.mtime = mtime;
+        }
     }
 
     fn disk(&self, rel: &str) -> String {
@@ -135,9 +152,9 @@ impl Shell {
 
     fn stamp(&self, path: &str) -> Option<Stamp> {
         if let Some(f) = self.files.get(path) {
-            return Some(Stamp { id: FileId { dev: 1, ino: f.ino }, len: f.raw.len() as u64, mtime_ns: f.mtime });
+            return Some(Stamp { id: FileId { dev: 1, ino: f.ino }, len: f.raw.len() as u64, mtime_ns: f.mtime, ctime_ns: f.ctime });
         }
-        self.folders.contains(path).then(|| Stamp { id: FileId { dev: 1, ino: self.folder_ino(path) }, len: 0, mtime_ns: 0 })
+        self.folders.contains(path).then(|| Stamp { id: FileId { dev: 1, ino: self.folder_ino(path) }, len: 0, mtime_ns: 0, ctime_ns: 0 })
     }
 
     fn taken(&self, path: &str) -> bool {
@@ -153,10 +170,10 @@ impl Shell {
                 let prefix = format!("{root}/");
                 let mut entries = Vec::new();
                 for d in self.folders.iter().filter(|d| d.starts_with(&prefix)) {
-                    entries.push(ScanEntry { rel: d[prefix.len()..].into(), folder: true, id: FileId { dev: 1, ino: self.folder_ino(d) } });
+                    entries.push(ScanEntry { rel: d[prefix.len()..].into(), folder: true, id: FileId { dev: 1, ino: self.folder_ino(d) }, birth_ns: None });
                 }
                 for (p, f) in self.files.iter().filter(|(p, _)| p.starts_with(&prefix)) {
-                    entries.push(ScanEntry { rel: p[prefix.len()..].into(), folder: false, id: FileId { dev: 1, ino: f.ino } });
+                    entries.push(ScanEntry { rel: p[prefix.len()..].into(), folder: false, id: FileId { dev: 1, ino: f.ino }, birth_ns: Some(f.birth) });
                 }
                 entries.retain(|e| !e.rel.split('/').any(|c| c.starts_with('.')));
                 FsOutput::Scanned(entries)
@@ -237,8 +254,36 @@ impl Shell {
                 FsOutput::Trashed
             }
             FsOp::Stat { path } => self.stamp(&path).map(FsOutput::Stat).unwrap_or(FsOutput::NotFound),
-            other => FsOutput::Failed(format!("not in the test shell: {other:?}")),
+            FsOp::CopyIn { src, dir, name } => {
+                if self.folders.contains(&src) {
+                    return FsOutput::Failed(format!("{src}: not a file"));
+                }
+                let Some(raw) = self.files.get(&src).map(|f| f.raw.clone()) else { return FsOutput::NotFound };
+                self.make_attachment(&dir, &name, &raw)
+            }
+            FsOp::WriteBytes { dir, base, ext, bytes } => {
+                let name = if ext.is_empty() { base } else { format!("{base}.{ext}") };
+                self.make_attachment(&dir, &name, &String::from_utf8_lossy(&bytes))
+            }
         }
+    }
+
+    /// A new file in `dir` (made as needed) as `name`, or `stem-dup.ext`
+    /// if the folder has one (the runtime's random suffix).
+    fn make_attachment(&mut self, dir: &str, name: &str, raw: &str) -> FsOutput {
+        if self.read_only_dirs.iter().any(|d| dir.starts_with(d.as_str())) {
+            return FsOutput::Failed(format!("{dir}: Permission denied"));
+        }
+        let mut path = format!("{dir}/{name}");
+        if self.taken(&path) {
+            path = match name.rsplit_once('.') {
+                Some((stem, ext)) => format!("{dir}/{stem}-dup.{ext}"),
+                None => format!("{dir}/{name}-dup"),
+            };
+        }
+        self.folders.insert(dir.to_string());
+        self.put(&path, raw);
+        FsOutput::Created { stamp: self.stamp(&path).unwrap(), path }
     }
 
     fn move_tree(&mut self, from: &str, to: &str) {
@@ -530,6 +575,14 @@ fn an_external_change_without_local_edits_is_taken() {
 }
 
 #[test]
+fn a_writer_that_puts_the_mtime_back_is_noticed() {
+    let mut shell = Shell::new(&[("N.md", "Hello\n")]);
+    shell.put_keeping_mtime("/v/N.md", "Jello\n");
+    shell.advance(1000); // the poll
+    assert_eq!(*shell.note().text, "Jello\n");
+}
+
+#[test]
 fn save_merges_first() {
     let mut shell = Shell::new(&[("N.md", "1\n2\n3\n4\n")]);
     shell.put("/v/N.md", "1\n2\n3\n4\n5\n");
@@ -704,6 +757,66 @@ fn a_note_is_open_in_one_window_at_most() {
     shell.advance(1000);
     assert!(shell.store["state.json"].contains(r#""/v/Other.md",
       "/v/Welcome.md""#) || shell.store["state.json"].contains("\"/v/Welcome.md\""));
+}
+
+#[test]
+fn windows_follow_the_tabs_as_the_user_arranges_them() {
+    let mut shell = Shell::new(&vault());
+    let a = shell.window().id;
+    let open = |shell: &mut Shell, path: &str| {
+        shell.send(Event::Window(shell.window().id, WindowInput::Open { path: path.into(), new_window: true }));
+        shell.window().id
+    };
+    let b = open(&mut shell, "Welcome.md");
+    let c = open(&mut shell, "Projects/Old.md");
+    assert_eq!(shell.titles(), ["Other", "Welcome", "Old"]);
+    let ids = |shell: &Shell| shell.view().windows.iter().map(|w| w.id).collect::<Vec<_>>();
+    let tabs = |shell: &mut Shell| {
+        shell.advance(1000);
+        let state = settings::AppState::from_json(&shell.store["state.json"]).unwrap();
+        state.tabs("/v").to_vec()
+    };
+
+    // A tab dragged to the front: the order and the saved tabs follow.
+    shell.send(Event::WindowsArranged(vec![vec![c, a, b]]));
+    assert_eq!(ids(&shell), [c, a, b]);
+    assert_eq!(tabs(&mut shell), ["/v/Projects/Old.md", "/v/Other.md", "/v/Welcome.md"]);
+
+    // Move Tab to New Window: Welcome on its own. Tabs cycle within a window.
+    shell.send(Event::WindowsArranged(vec![vec![c, a], vec![b], vec![WindowId(999)]]));
+    assert_eq!(ids(&shell), [c, a, b]);
+    shell.send(Event::Window(a, WindowInput::Focused));
+    shell.cmd("window.next-tab");
+    assert_eq!(shell.window().id, c, "around within its window");
+    shell.cmd("window.tab-9");
+    assert_eq!(shell.window().id, a, "the last of its window");
+    shell.send(Event::Window(b, WindowInput::Focused));
+    assert!(!shell.command_view("window.next-tab").enabled, "a window of one tab");
+    assert!(!shell.command_view("window.tab-1").enabled);
+    // A new tab joins the window it is made from…
+    shell.cmd("file.new-tab");
+    let d = shell.window().id;
+    assert_eq!(ids(&shell), [c, a, b, d]);
+    assert!(shell.command_view("window.next-tab").enabled);
+    // …and keeps its place when a report doesn't know it yet.
+    shell.send(Event::WindowsArranged(vec![vec![b], vec![a, c]]));
+    assert_eq!(ids(&shell), [b, d, a, c]);
+    shell.cmd("window.next-tab");
+    assert_eq!(shell.window().id, b);
+    // Closing a tab brings its neighbour in the same window forward.
+    shell.send(Event::Window(a, WindowInput::Focused));
+    shell.send(Event::Window(a, WindowInput::Closed));
+    assert_eq!(shell.window().id, c);
+
+    // Merge All Windows: one window again, in the order reported.
+    shell.send(Event::WindowsArranged(vec![vec![c, b, d]]));
+    assert_eq!(ids(&shell), [c, b, d]);
+    assert_eq!(tabs(&mut shell), ["/v/Projects/Old.md", "/v/Welcome.md"]);
+    shell.cmd("window.tab-2");
+    assert_eq!(shell.window().id, b);
+    // Nothing known: nothing changes.
+    shell.send(Event::WindowsArranged(vec![vec![], vec![WindowId(999)]]));
+    assert_eq!(ids(&shell), [c, b, d]);
 }
 
 #[test]
@@ -1207,4 +1320,6 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
     assert!(shell.window().reading, "a new window opens as the settings say");
 }
 
+mod attachments;
 mod daily;
+mod editing;

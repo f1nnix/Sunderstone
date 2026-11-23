@@ -13,6 +13,7 @@
 //! * [`windows`]: windows (native tabs), each with one note and its history;
 //! * [`notes`]: open notes ↔ files, with [`merge`];
 //! * [`files`]: new, rename, move, trash, links;
+//! * [`attachments`]: files pasted or dropped on the editor;
 //! * [`sidebar`], [`switcher`] (Quick Open, palette), [`notices`];
 //! * [`commands`] and [`keys`]: the registry, menus, shortcuts;
 //! * [`settings`]: settings.json, state.json, keymap.json;
@@ -24,6 +25,7 @@
 //!
 //! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
 
+pub mod attachments;
 pub mod capabilities;
 pub mod commands;
 pub mod daily;
@@ -49,6 +51,7 @@ use crux_core::macros::effect;
 use crux_core::render::{RenderOperation, render};
 use crux_core::{App, Command};
 
+pub use crate::attachments::{Attached, Attachment};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::files::FileInput;
@@ -103,6 +106,10 @@ pub enum Event {
     /// Run a command by id (menus, keys, toolbar buttons, agents).
     Command(String),
     Window(WindowId, WindowInput),
+    /// The user arranged the windows (dragged a tab, Move Tab to New
+    /// Window, Merge All Windows): each group is one native window's tabs,
+    /// in order, the groups in any order.
+    WindowsArranged(Vec<Vec<WindowId>>),
     /// The editor of note `NoteId` (its text, its banner).
     Editor(NoteId, EditorInput),
     Sidebar(SidebarInput),

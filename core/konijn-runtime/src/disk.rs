@@ -75,7 +75,7 @@ impl FileSystem for LocalFs {
                 Ok(stamp) => FsOutput::Stat(stamp),
                 Err(err) => not_found_or(&path, &err),
             },
-            FsOp::CopyIn { src, dir } => match copy_in(Path::new(&src), Path::new(&dir)) {
+            FsOp::CopyIn { src, dir, name } => match copy_in(Path::new(&src), Path::new(&dir), &name) {
                 Ok(path) => created(path),
                 Err(err) => not_found_or(&src, &err),
             },
@@ -137,7 +137,18 @@ pub fn stamp(meta: &Metadata) -> Stamp {
         id: file_id(meta),
         len: meta.size(),
         mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+        ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
     }
+}
+
+/// When the file was made, in nanoseconds since the Unix epoch (macOS
+/// `st_birthtime`; Linux where `statx` and the file system have it).
+pub fn birth_ns(meta: &Metadata) -> Option<i128> {
+    let created = meta.created().ok()?;
+    Some(match created.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i128::try_from(after.as_nanos()).ok()?,
+        Err(before) => -i128::try_from(before.duration().as_nanos()).ok()?,
+    })
 }
 
 fn file_id(meta: &Metadata) -> FileId {
@@ -147,14 +158,6 @@ fn file_id(meta: &Metadata) -> FileId {
     }
 }
 
-/// A stamp with the change time too, which user tools cannot set: two
-/// reads agree only if nothing touched the file in between (even a writer
-/// that puts the old `mtime` back).
-fn full_stamp(path: &Path) -> io::Result<(Stamp, i128)> {
-    let meta = fs::metadata(path)?;
-    let ctime = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
-    Ok((stamp(&meta), ctime))
-}
 
 // ----- the text format -------------------------------------------------------------
 
@@ -203,12 +206,15 @@ const READ_ATTEMPTS: u32 = 6;
 pub fn read_note(path: &Path) -> io::Result<NoteFile> {
     let mut attempt = 0;
     let (data, stamp) = loop {
-        let before = full_stamp(path)?;
+        // The stamps have the change time, which user tools cannot set:
+        // two agree only if nothing touched the file in between (even a
+        // writer that puts the old `mtime` back).
+        let before = stamp_of(path)?;
         let data = fs::read(path)?;
-        let after = full_stamp(path)?;
+        let after = stamp_of(path)?;
         attempt += 1;
-        if (before == after && after.0.len == data.len() as u64) || attempt == READ_ATTEMPTS {
-            break (data, after.0);
+        if (before == after && after.len == data.len() as u64) || attempt == READ_ATTEMPTS {
+            break (data, after);
         }
         std::thread::sleep(Duration::from_millis(10 * u64::from(attempt)));
     };
@@ -502,12 +508,18 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
                 rel: rel.clone(),
                 folder: true,
                 id,
+                birth_ns: birth_ns(&meta),
             });
             if let Ok(children) = read_names(&path) {
                 scan_dir(&path, &rel, children, out);
             }
         } else if meta.is_file() {
-            out.push(ScanEntry { rel, folder: false, id });
+            out.push(ScanEntry {
+                rel,
+                folder: false,
+                id,
+                birth_ns: birth_ns(&meta),
+            });
         }
     }
 }
@@ -560,18 +572,19 @@ fn random_suffix() -> String {
         .collect()
 }
 
-/// Copies `src` (from outside the vault) into `dir` under a free name based
-/// on its own (Swift `VaultIndex.importFile`).
-pub fn copy_in(src: &Path, dir: &Path) -> io::Result<PathBuf> {
+/// Copies `src` (from outside the vault) into `dir` as `name`, or a free
+/// name like it (Swift `VaultIndex.importFile`); an empty `name` is the
+/// source's own.
+pub fn copy_in(src: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     check_absolute(src)?;
     let meta = fs::metadata(src)?;
     if !meta.is_file() {
         return Err(invalid(format!("not a file: {}", src.display())));
     }
-    let name = src
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| invalid("the file name is not UTF-8"))?;
+    let name = match name {
+        "" => src.file_name().and_then(|n| n.to_str()).ok_or_else(|| invalid("the file name is not UTF-8"))?,
+        name => name,
+    };
     let (path, file) = create_attachment(dir, name)?;
     drop(file);
     if let Err(err) = fs::copy(src, &path) {

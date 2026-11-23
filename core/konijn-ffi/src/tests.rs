@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::host::Host;
-use crate::input::{EditorInput, Focus, FocusArea, Input, KeysEdit, SettingsEdit, SidebarInput, SwitcherInput, SwitcherKind, WindowInput};
+use crate::input::{
+    AttachItem, EditorInput, Focus, FocusArea, Input, KeysEdit, SettingsEdit, SidebarInput, SwitcherInput, SwitcherKind, WindowInput,
+};
 use crate::keys::BindingLayer;
 use crate::snapshot::{ContentKind, NoteSnapshot, Snapshot, WindowSnapshot};
 use crate::{Core, StartOptions, SupportLocation};
@@ -219,6 +221,7 @@ fn text_comes_by_version_and_typing_saves() {
     let text = f.core.note_text(changed.id).unwrap();
     assert_eq!(text, "one\nTWO\nthree\nfour\n");
     assert_eq!(changed.kind, ContentKind::Edit);
+    assert_eq!(changed.edits_from, old.version, "on top of the text the editor loaded");
     let edits = f.core.note_edits(changed.id);
     assert_eq!(edits.len() as u32, changed.edit_count);
     assert_eq!(apply("one\ntwo\nthree\n", &edits), text);
@@ -257,6 +260,7 @@ fn versions_move_only_when_their_data_does() {
     assert_eq!(s2.sidebar.tree_version, s.sidebar.tree_version);
     assert_eq!(f.row_names(), ["Projects", "Old", "Other", "Welcome"]);
 
+    assert_eq!(s2.index_version, a.index_version, "the files are the same");
     // A setting: only the settings.
     f.send(Input::Settings { edit: SettingsEdit::Theme { theme: "dark".into() } });
     let s3 = f.wait("the theme", |s| s.settings_version != s2.settings_version);
@@ -374,4 +378,111 @@ fn quitting_saves_and_asks_the_host_to_quit() {
     assert_eq!(f.disk("Other.md"), "bye\n");
     let settings = std::fs::read_to_string(support.join("settings.json")).unwrap();
     assert!(settings.contains("\"text_scale\": 1.2"), "{settings}");
+}
+
+#[test]
+fn links_resolve_against_the_cores_index() {
+    let f = Fixture::start(None);
+    // Before the vault's files are scanned again, an attachment is unknown.
+    assert_eq!(f.core.resolve_file("img.png".into()), None);
+    std::fs::write(f.vault.join("Projects/img.png"), "PNG").unwrap();
+    std::fs::create_dir_all(f.vault.join("Other")).unwrap();
+    std::fs::write(f.vault.join("Other/Old.md"), "x").unwrap();
+    let before = f.core.snapshot();
+    f.send(Input::Activated);
+    f.wait("the rescan", |_| f.core.resolve_file("img.png".into()).is_some());
+    let after = f.core.snapshot();
+    assert_ne!(after.index_version, before.index_version);
+    assert_eq!(f.core.snapshot().index_version, after.index_version, "unchanged: the same");
+    let abs = |rel: &str| f.vault.join(rel).to_str().unwrap().to_string();
+
+    assert!(f.core.note_exists("old".into()) && f.core.note_exists("Welcome.md".into()));
+    assert!(f.core.note_exists("projects/OLD".into()) && !f.core.note_exists("Projects".into()));
+    assert!(!f.core.note_exists("Missing".into()) && !f.core.note_exists("".into()));
+    // Two notes named Old: the shorter path (then the first) for the name.
+    assert_eq!(f.core.resolve_note("Old".into()), Some(abs("Other/Old.md")));
+    assert_eq!(f.core.resolve_note("Projects/Old".into()), Some(abs("Projects/Old.md")));
+    assert_eq!(f.core.resolve_file("IMG.png".into()), Some(abs("Projects/img.png")));
+    assert_eq!(f.core.resolve_file("Projects/img%20x.png".into()), None);
+    assert_eq!(f.core.link_name(abs("Projects/Old.md")).as_deref(), Some("Projects/Old"));
+    assert_eq!(f.core.link_name("Welcome.md".into()).as_deref(), Some("Welcome"));
+    assert_eq!(f.core.link_name("Projects/img.png".into()).as_deref(), Some("img.png"));
+    assert_eq!(f.core.link_name("nope.md".into()), None);
+
+    let found = f.core.complete_links("old".into(), 8);
+    let rows: Vec<(&str, &str, Option<&str>)> = found.iter().map(|c| (c.name.as_str(), c.path.as_str(), c.detail.as_deref())).collect();
+    assert_eq!(rows, [("Other/Old", "Other/Old.md", Some("Other")), ("Projects/Old", "Projects/Old.md", Some("Projects"))]);
+    assert_eq!(f.core.complete_links("".into(), 2).len(), 2);
+}
+
+#[test]
+fn link_lookups_are_cheap() {
+    let f = Fixture::start(None);
+    for i in 0..2000 {
+        let dir = f.vault.join(format!("Folder {}", i % 20));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("Note {i}.md")), "").unwrap();
+    }
+    f.send(Input::Activated);
+    f.wait("the rescan", |_| f.core.note_exists("note 1999".into()));
+    let targets: Vec<String> =
+        (0..1000).map(|i| if i % 3 == 0 { format!("Missing {i}") } else { format!("Note {}", i * 2) }).collect();
+    let mut best = Duration::MAX;
+    for _ in 0..5 {
+        // The FFI hands over a fresh String per call: so does this.
+        let calls: Vec<String> = targets.clone();
+        let start = Instant::now();
+        let mut found = 0;
+        for t in calls {
+            found += usize::from(f.core.note_exists(t));
+        }
+        best = best.min(start.elapsed());
+        assert_eq!(found, 666);
+    }
+    eprintln!("1000 note_exists: {best:?}");
+    assert!(best < Duration::from_millis(1), "1000 lookups took {best:?}");
+}
+
+#[test]
+fn pasted_and_dropped_files_come_back_as_links() {
+    let f = Fixture::start(Some("Projects/Old.md"));
+    let note = note_of(&f.core.snapshot()).unwrap().clone();
+    let outside = f._tmp.path().canonicalize().unwrap().join("photo.jpg");
+    std::fs::write(&outside, "JPEG").unwrap();
+    let inside = f.vault.join("Welcome.md");
+    f.send(Input::Editor {
+        note: note.id,
+        input: EditorInput::Attach {
+            request: 41,
+            items: vec![
+                AttachItem::Image { bytes: vec![0x89, b'P', b'N', b'G'], ext: "png".into() },
+                AttachItem::File { path: outside.to_str().unwrap().into() },
+                AttachItem::File { path: inside.to_str().unwrap().into() },
+            ],
+        },
+    });
+    let s = f.wait("the links", |s| note_of(s).is_some_and(|n| n.attached.iter().any(|a| a.request == 41)));
+    let text = note_of(&s).unwrap().attached.iter().find(|a| a.request == 41).unwrap().text.clone();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[0].starts_with("![[Pasted image ") && lines[0].ends_with(".png]]"), "{text}");
+    assert_eq!(lines[1..], ["![[photo.jpg]]", "[[Welcome]]"]);
+    // Next to the note (the default), the image's bytes as given.
+    let image = &lines[0][3..lines[0].len() - 2];
+    assert_eq!(std::fs::read(f.vault.join("Projects").join(image)).unwrap(), [0x89, b'P', b'N', b'G']);
+    assert_eq!(f.disk("Projects/photo.jpg"), "JPEG");
+    assert!(f.core.resolve_file("photo.jpg".into()).is_some(), "the index knows it at once");
+}
+
+#[test]
+fn the_window_order_follows_the_tabs() {
+    let f = Fixture::start(None);
+    let s = f.core.snapshot();
+    let first = window_of(&s).id;
+    f.send(Input::Window { window: first, input: WindowInput::Open { path: "Welcome.md".into(), new_window: true } });
+    let s = f.wait("two windows", |s| s.windows.len() == 2 && s.windows.iter().all(|w| w.note.is_some()));
+    let second = s.windows[1].id;
+    f.send(Input::WindowsArranged { groups: vec![vec![second], vec![first]] });
+    let s = f.wait("the new order", |s| s.windows.first().map(|w| w.id) == Some(second));
+    assert_eq!(s.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [second, first]);
 }

@@ -279,6 +279,32 @@ fn daily_notes_end_to_end() {
 }
 
 #[test]
+fn blocks_step_in_the_order_they_were_made() {
+    let mut shell = Shell::new(&daily_vault());
+    shell.cmd("daily.today");
+    // Made in this order, under names that sort the other way…
+    shell.put(&format!("{ROOT}/daily/{T}/Zebra.md"), "z");
+    shell.put(&format!("{ROOT}/daily/{T}/Apple.md"), "a");
+    shell.watch(true, &[&format!("daily/{T}/Zebra.md"), &format!("daily/{T}/Apple.md")]);
+    shell.cmd("daily.new-block");
+    let new = format!("daily/{T}/Untitled.md");
+    assert_eq!(shell.note_path(), Some(new.clone()));
+    // …and one renamed since: it keeps its place (the rename keeps the file).
+    shell.send(Event::Files(FileInput::Rename { path: format!("daily/{T}/Zebra.md"), name: "Middle".into() }));
+    let middle = format!("daily/{T}/Middle.md");
+    assert!(shell.exists(&middle));
+    shell.open(&day_note(T));
+    for block in [&middle, &format!("daily/{T}/Apple.md"), &new] {
+        shell.cmd("daily.next-block");
+        assert_eq!(shell.note_path().as_ref(), Some(block));
+    }
+    shell.cmd("daily.next-block");
+    assert_eq!(shell.last_notice().as_deref(), Some("This is the day’s last block"));
+    shell.cmd("daily.previous-block");
+    assert_eq!(shell.note_path().as_deref(), Some(format!("daily/{T}/Apple.md").as_str()));
+}
+
+#[test]
 fn daily_notes_with_one_file_per_day() {
     let mut shell = Shell::new(&daily_vault());
     shell.send(Event::Settings(SettingsEdit::DailyFormat("YYYY-MM-DD".into())));

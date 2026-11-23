@@ -342,7 +342,8 @@ pub fn edit_keys(model: &mut Model, edit: KeysEdit, out: &mut Out) {
 pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
     let note = windows::active_note(model).is_some();
     let vault = model.vault.is_some();
-    let windows = model.windows.len();
+    // The active window's tabs (its native window's group).
+    let windows = windows::tabs(model).len();
     let active = model.active;
     match c.id {
         "go.back" => active.is_some_and(|w| windows::can_step(model, w, -1)),

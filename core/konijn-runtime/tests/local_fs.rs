@@ -463,6 +463,52 @@ fn stat_follows_the_file() {
 }
 
 #[test]
+fn a_writer_that_puts_the_mtime_back_still_changes_the_stamp() {
+    let d = Dir::new();
+    d.write("a.md", "12345");
+    let path = d.path("a.md");
+    let before = stat(&d.s("a.md"));
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Same length, and the old modification time put back (rsync -t).
+    fs::write(&path, "54321").unwrap();
+    fs::File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
+    let after = stat(&d.s("a.md"));
+    assert_eq!((after.len, after.mtime_ns, after.id), (before.len, before.mtime_ns, before.id));
+    assert_ne!(after.ctime_ns, before.ctime_ns);
+    assert_ne!(after, before, "the change time tells");
+    let meta = fs::metadata(&path).unwrap();
+    assert_eq!(after.ctime_ns, i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()));
+}
+
+#[test]
+fn scan_tells_when_files_were_made() {
+    let d = Dir::new();
+    d.write("first.md", "");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    d.write("Folder/second.md", "");
+    let FsOutput::Scanned(entries) = run(FsOp::Scan { root: d.s("") }) else { panic!() };
+    let birth = |rel: &str| entries.iter().find(|e| e.rel == rel).unwrap().birth_ns;
+    match fs::metadata(d.path("first.md")).unwrap().created() {
+        Ok(created) => {
+            let ns = created.duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i128;
+            assert_eq!(birth("first.md"), Some(ns));
+            assert!(birth("first.md") < birth("Folder/second.md"));
+            assert!(birth("Folder").is_some());
+        }
+        // No creation times here (some Linux file systems).
+        Err(_) => assert_eq!(birth("first.md"), None),
+    }
+    // A write keeps it (the replaced file gets the old one's on Apple platforms).
+    let before = birth("first.md");
+    run(FsOp::Write { path: d.s("first.md"), text: "new".into(), format: TextFormat::default(), expect: None });
+    let FsOutput::Scanned(entries) = run(FsOp::Scan { root: d.s("") }) else { panic!() };
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(entries.iter().find(|e| e.rel == "first.md").unwrap().birth_ns, before);
+    }
+}
+
+#[test]
 fn trashing_a_missing_file_is_not_found() {
     let d = Dir::new();
     assert_eq!(run(FsOp::Trash { path: d.s("nope.md") }), FsOutput::NotFound);
@@ -485,23 +531,33 @@ fn copy_in_keeps_the_name_or_adds_a_suffix() {
     let d = Dir::new();
     let photo = d._tmp.path().join("photo.jpg");
     fs::write(&photo, b"jpeg").unwrap();
-    let copy = || {
+    let copy = |name: &str| {
         run(FsOp::CopyIn {
             src: photo.to_str().unwrap().into(),
-            dir: d.s("Attachments"),
+            dir: d.s("Attachments/Deep"),
+            name: name.into(),
         })
     };
-    assert_eq!(created(copy()), "photo.jpg");
-    let second = created(copy());
+    // The folder is made; an empty name is the source's.
+    assert_eq!(created(copy("")), "photo.jpg");
+    let second = created(copy("photo.jpg"));
     assert!(second.starts_with("photo-") && second.ends_with(".jpg") && second.len() == "photo-xxxxxx.jpg".len(), "{second}");
-    assert_eq!(fs::read(d.path("Attachments").join(&second)).unwrap(), b"jpeg");
+    assert_eq!(fs::read(d.path("Attachments/Deep").join(&second)).unwrap(), b"jpeg");
+    // The name the core chose.
+    assert_eq!(created(copy("photo-core12.jpg")), "photo-core12.jpg");
     assert_eq!(
         run(FsOp::CopyIn {
             src: d._tmp.path().join("missing.png").to_str().unwrap().into(),
             dir: d.s(""),
+            name: String::new(),
         }),
         FsOutput::NotFound
     );
+    // A folder is not copied.
+    assert!(matches!(
+        run(FsOp::CopyIn { src: d.s("Attachments"), dir: d.s(""), name: String::new() }),
+        FsOutput::Failed(m) if m.contains("not a file")
+    ));
 }
 
 #[test]

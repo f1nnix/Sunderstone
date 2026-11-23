@@ -19,7 +19,7 @@ plan in `docs/` for the product direction.
 | `konijn-editor` | Editing rules as pure functions (text + selection → edit plan). Port of Swift `KonijnEditor/Core`. | markdown |
 | `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
 | `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage. | app |
-| `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
+| `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
 | `konijn-cli` (later) | `konijn …` and `konijn mcp`. | app, runtime |
 
 The Swift code in `macos/KonijnKit` is the specification: port its

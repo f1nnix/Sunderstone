@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::attachments::{self, AttachReply, Attachments};
 use crate::capabilities::*;
 use crate::commands::{self, Focus, Source};
 use crate::daily::{self, Daily, DailyReply};
@@ -50,6 +51,8 @@ pub struct Model {
     /// Where the keyboard is (the shell says).
     pub focus: Focus,
     pub files: Files,
+    /// Files pasted or dropped on editors, being attached.
+    pub attachments: Attachments,
     /// Daily notes' commands under way.
     pub daily: Daily,
     /// The app is about to quit: saving what is pending.
@@ -77,6 +80,7 @@ pub enum Reply {
     Candidate { note: NoteId, path: String, out: FsOutput },
     Files(FilesReply),
     Links(LinkReply),
+    Attach(AttachReply),
     Daily(DailyReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
@@ -94,6 +98,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
             commands::run(model, &id, Source::Api, out);
         }
         Event::Window(id, input) => windows::input(model, id, input, out),
+        Event::WindowsArranged(groups) => windows::arranged(model, groups, out),
         Event::Editor(id, input) => notes::input(model, id, input, out),
         Event::Sidebar(input) => sidebar::input(model, input, out),
         Event::Files(input) => files::input(model, input, out),
@@ -105,6 +110,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     files::pump(model, out);
+    attachments::pump(model, out);
     daily::pump(model, out);
     notes::cleanup(model);
     if model.quitting {
@@ -134,6 +140,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Candidate { note, path, out: answer } => notes::candidate(model, note, path, answer, out),
         Reply::Files(reply) => files::reply(model, reply, out),
         Reply::Links(reply) => files::link_reply(model, reply, out),
+        Reply::Attach(reply) => attachments::reply(model, reply, out),
         Reply::Daily(reply) => daily::reply(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}
@@ -166,7 +173,7 @@ fn finish_quit(model: &mut Model, out: &mut Out) {
         return;
     }
     let notes_done = model.notes.iter().all(|n| n.settled() && !n.writing());
-    if notes_done && model.store.in_flight == 0 && model.files.idle() {
+    if notes_done && model.store.in_flight == 0 && model.files.idle() && model.attachments.idle() {
         model.quit_sent = true;
         out.platform(PlatformOp::Quit);
     }

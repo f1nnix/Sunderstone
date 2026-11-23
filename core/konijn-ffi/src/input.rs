@@ -27,6 +27,15 @@ pub enum Input {
     Command { id: String },
     /// Input about one window, by its id in `Snapshot.windows`.
     Window { window: u64, input: WindowInput },
+    /// The user arranged the windows: a tab dragged within its window or
+    /// out of it, Move Tab to New Window, Merge All Windows. `groups` holds
+    /// every native window's tabs (ids of `Snapshot.windows`), in tab
+    /// order, one list per window, the windows in any order (a window that
+    /// left the group is a list of its own). The core's window order
+    /// (`Snapshot.windows`) and the saved tabs follow; Show Next Tab and
+    /// Show Tab N stay within the active window's group, and a new window
+    /// joins the group of the window before it in `Snapshot.windows`.
+    WindowsArranged { groups: Vec<Vec<u64>> },
     /// The editor of note `note` (its id in `NoteSnapshot.id`).
     Editor { note: u64, input: EditorInput },
     Sidebar { input: SidebarInput },
@@ -50,6 +59,9 @@ impl From<Input> for app::Event {
             Input::Focus { focus } => E::Focus(focus.into()),
             Input::Command { id } => E::Command(id),
             Input::Window { window, input } => E::Window(WindowId(window), input.into()),
+            Input::WindowsArranged { groups } => {
+                E::WindowsArranged(groups.into_iter().map(|g| g.into_iter().map(WindowId).collect()).collect())
+            }
             Input::Editor { note, input } => E::Editor(NoteId(note), input.into()),
             Input::Sidebar { input } => E::Sidebar(input.into()),
             Input::Files { input } => E::Files(input.into()),
@@ -143,8 +155,9 @@ impl From<WindowInput> for app::WindowInput {
 /// From a note's editor. The protocol: when `NoteSnapshot.id` differs from
 /// what the editor shows, it loads `Core::note_text`; when only `version`
 /// grew, `Load` replaces the text and `Edit` applies `Core::note_edits`
-/// (then sends `Applied`) if the editor hasn't changed since it last sent or
-/// applied, else it sends `TextChanged` with its text and the old `seen`.
+/// (then sends `Applied`) if the version the editor last loaded, applied or
+/// handed over with is `NoteSnapshot.edits_from` and it hasn't changed
+/// since, else it sends `TextChanged` with its text and that version.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum EditorInput {
     /// The editor's whole text, derived from version `seen` of the core's
@@ -163,6 +176,35 @@ pub enum EditorInput {
     /// (UTF-16; `anchor == head` for a caret). The change comes back as an
     /// `Edit` version, maybe with a caret.
     Run { command: String, text: String, seen: u64, anchor: u32, head: u32 },
+    /// Files or image data pasted or dropped on the editor. The core links
+    /// a file of the vault where it is, copies one from elsewhere into the
+    /// note's attachments folder (Settings), saves image bytes as `Pasted
+    /// image <time>.<ext>`, and answers in `NoteSnapshot.attached` with
+    /// `request` (any number the editor picks, unique per note): the text
+    /// to insert where the paste or drop happened (one link per line:
+    /// `[[Note]]`, `![[photo.jpg]]`; empty if nothing could be attached, a
+    /// notice says why).
+    Attach { request: u64, items: Vec<AttachItem> },
+}
+
+/// One thing pasted or dropped on the editor.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum AttachItem {
+    /// A file by its absolute path (Finder; a promised file written to a
+    /// temporary folder: the core copies it before it answers).
+    File { path: String },
+    /// Image bytes (a pasted picture, dropped image data) and their
+    /// extension (`png`).
+    Image { bytes: Vec<u8>, ext: String },
+}
+
+impl From<AttachItem> for app::Attachment {
+    fn from(i: AttachItem) -> Self {
+        match i {
+            AttachItem::File { path } => app::Attachment::File(path),
+            AttachItem::Image { bytes, ext } => app::Attachment::Image { bytes, ext },
+        }
+    }
 }
 
 impl From<EditorInput> for app::EditorInput {
@@ -173,6 +215,9 @@ impl From<EditorInput> for app::EditorInput {
             EditorInput::Applied { version } => E::Applied { version },
             EditorInput::Banner { action } => E::Banner(action.into()),
             EditorInput::Run { command, text, seen, anchor, head } => E::Run { command, text, seen, anchor, head },
+            EditorInput::Attach { request, items } => {
+                E::Attach { request, items: items.into_iter().map(Into::into).collect() }
+            }
         }
     }
 }
