@@ -7,6 +7,7 @@ members = [
     "konijn-editor",
     "konijn-app",
     "konijn-runtime",
+    "konijn-ffi",
 ]
 
 [workspace.package]

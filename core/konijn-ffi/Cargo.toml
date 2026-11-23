@@ -1,0 +1,23 @@
+[package]
+name = "konijn-ffi"
+description = "Konijn's foreign-function layer: the Crux core and its runtime behind a UniFFI interface for the Swift shells, plus synchronous helpers for the editors"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "konijn_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+konijn-markdown.workspace = true
+uniffi = "0.32"
