@@ -102,3 +102,27 @@ fn references_show_the_linking_blocks_live() {
     assert!(text.contains("- [x] shipped ✅ 2026-11-23"), "{text}");
     assert!(!text.contains("not today"), "{text}");
 }
+
+#[test]
+fn a_note_made_later_shows_in_references() {
+    let mut shell = Shell::new(&[("Quote.md", "q\n"), ("Home.md", "h\n")]);
+    shell.put("/v/Linker.md", "- see [[Quote]]\n\t- why\n");
+    shell.watch(true, &["Linker.md"]);
+    let w = shell.window().id;
+    shell.send(Event::Window(w, WindowInput::Open { path: "Quote.md".into(), new_window: false }));
+    let v = shell.view();
+    let found = shell.window().panes.iter().filter_map(|id| v.panes.iter().find(|p| p.id == *id)).any(|p| p.path == crate::panes::REFERENCES);
+    assert!(found, "a References pane");
+}
+
+#[test]
+fn references_outlive_a_scan_of_the_panes() {
+    let mut shell = Shell::new(&[("Quote.md", "q\n"), ("Linker.md", "- see [[Quote]]\n")]);
+    let w = shell.window().id;
+    shell.send(Event::Window(w, WindowInput::Open { path: "Quote.md".into(), new_window: false }));
+    shell.put("/v/.konijn/panes/p.md", "a pane\n");
+    shell.watch(true, &[".konijn/panes/p.md"]);
+    let v = shell.view();
+    let titles: Vec<String> = shell.window().panes.iter().filter_map(|id| v.panes.iter().find(|p| p.id == *id)).map(|p| p.title.clone()).collect();
+    assert_eq!(titles, ["p", "References"]);
+}

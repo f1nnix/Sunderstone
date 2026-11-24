@@ -155,6 +155,17 @@ panecontains:Run: slow task|Cancelled
 paneclose:Run: slow task
 paneexpect:Picture of the day,News
 
+name:a note others link to has a References pane: their blocks, live and editable
+diskwrite:Linker.md|- see [[Quote]]\n\t- why it matters\n- other\n
+open:Quote.md
+paneembeds:References|Linker
+panecontains:References|- see [[Quote]]\n\t- why it matters
+panemenuexpect:References|Notes That Link Here (off)
+panetype:References|after:why it| really
+paneflush
+diskexpect:Linker.md|- see [[Quote]]\n\t- why it really matters\n- other\n
+open:Home.md
+
 name:with no panes there is no inspector and no toggle
 diskdelete:.konijn/panes/news.md
 diskdelete:.konijn/panes/picture.md

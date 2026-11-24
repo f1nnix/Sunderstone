@@ -935,8 +935,8 @@ pub struct Panes {
     scanning: bool,
     scan_queued: bool,
     /// Per window: the note and the references' version its References
-    /// pane was made for.
-    made_for: HashMap<WindowId, (String, u64)>,
+    /// pane was made for, and whether it has one.
+    made_for: HashMap<WindowId, (String, u64, bool)>,
 }
 
 impl Panes {
@@ -971,7 +971,8 @@ pub fn visible(model: &Model, window: Option<WindowId>, folder: Option<&str>) ->
         .filter(|p| p.window.is_none())
         .filter(|p| p.loaded && !p.closing && (p.scope.is_empty() || folder.is_some_and(|f| is_under(f, &p.scope))))
         .map(|p| p.id);
-    let references = model.panes.list.iter().filter(|p| p.window.is_some() && p.window == window && p.loaded).map(|p| p.id);
+    // Once its document is made (the shells take a pane with its text).
+    let references = model.panes.list.iter().filter(|p| p.window.is_some() && p.window == window && p.loaded && p.doc.is_some()).map(|p| p.id);
     runs.chain(files).chain(references).collect()
 }
 
@@ -985,15 +986,17 @@ fn sync_references(model: &mut Model) {
         model.windows.iter().filter_map(|w| w.note.and_then(|n| notes::find(model, n)).map(|n| (w.id, n.path.clone()))).collect();
     let mut keep: HashSet<WindowId> = HashSet::new();
     for (w, path) in shown {
-        let fresh = model.panes.made_for.get(&w).is_some_and(|(p, v)| *p == path && *v == version);
-        if fresh {
-            if model.panes.list.iter().any(|p| p.window == Some(w)) {
+        let fresh = model.panes.made_for.get(&w).is_some_and(|(p, v, _)| *p == path && *v == version);
+        let had = model.panes.made_for.get(&w).is_some_and(|(_, _, had)| *had);
+        let exists = model.panes.list.iter().any(|p| p.window == Some(w));
+        if fresh && (exists || !had) {
+            if exists {
                 keep.insert(w);
             }
             continue;
         }
-        model.panes.made_for.insert(w, (path.clone(), version));
         let found = crate::refs::references(model, &path);
+        model.panes.made_for.insert(w, (path.clone(), version, !found.is_empty()));
         if found.is_empty() {
             continue;
         }
@@ -1393,7 +1396,8 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
             entries.into_iter().filter_map(|e| scope_of(&e.rel).map(|s| (e.rel.clone(), s.to_string(), e.stamp))).collect();
         found.sort_by(|a, b| a.0.cmp(&b.0));
         found.dedup_by(|a, b| a.0 == b.0);
-        model.panes.list.retain(|p| found.iter().any(|f| f.0 == p.path));
+        // References have no file: the scan doesn't find them.
+        model.panes.list.retain(|p| p.window.is_some() || found.iter().any(|f| f.0 == p.path));
         for (path, scope, stamp) in found {
             match model.panes.list.iter_mut().find(|p| p.path == path) {
                 Some(p) => p.stamp = stamp,

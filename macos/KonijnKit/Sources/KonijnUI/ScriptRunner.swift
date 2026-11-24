@@ -384,7 +384,7 @@ enum ScriptRunner {
                     // (disklatin1: as ISO Latin 1, which isn't UTF-8).
                     let (path, text) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
                     if let url = vaultURL(store, path) {
-                        let t = text.replacingOccurrences(of: "\\n", with: "\n")
+                        let t = text.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
                         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                         let data = name == "disklatin1" ? t.data(using: .isoLatin1) : Data(t.utf8)
                         do { try data?.write(to: url) } catch { print("konijn script: can't write \(path): \(error)") }
