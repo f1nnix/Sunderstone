@@ -91,7 +91,34 @@ let opts = EditOptions(autoPair: true, indentUnit: "\t", editing: true, today: t
     #expect(run("3) a|", options: opts) { $0.newline(options: $1) } == "3) a\n4) |")
     #expect(run("1. a|\n2. b\n3. c", options: opts) { $0.newline(options: $1) } == "1. a\n2. |\n3. b\n4. c")
     // Deeper items and blank lines are skipped; a higher level stops it.
-    #expect(run("1. a|\n\t1. x\n2. b\n\n3. c", options: opts) { $0.newline(options: $1) } == "1. a\n2. |\n\t1. x\n3. b\n\n4. c")
+    #expect(run("1. a\n2. b|\n\t1. x\n\n3. c", options: opts) { $0.newline(options: $1) } == "1. a\n2. b\n\t1. |\n\t2. x\n\n3. c")
+    #expect(run("1. a\n\t1. x|\n2. b\n\n3. c", options: opts) { $0.newline(options: $1) } == "1. a\n\t1. x\n\t2. |\n2. b\n\n3. c")
+    #expect(run("1. a|\n2. b\n\n3. c", options: opts) { $0.newline(options: $1) } == "1. a\n2. |\n3. b\n\n4. c")
+}
+
+@Test func outlineBlocksMoveFoldAndFocus() {
+    // Move Block takes what is under a block along, among its siblings.
+    #expect(run("- a\n\t- a1\n- b|\n\t- b1\n- c", options: opts) { m, _ in m.moveBlockUp() } == "- b|\n\t- b1\n- a\n\t- a1\n- c")
+    #expect(run("- a|\n\t- a1\n- b", options: opts) { m, _ in m.moveBlockDown() } == "- b\n- a|\n\t- a1")
+    #expect(run("- a\n\t- x|\n- b", options: opts) { m, _ in m.moveBlockUp() } == "- a\n\t- x|\n- b")
+    // Return at an item's end with children: its first child; folded: a sibling after them.
+    #expect(run("- a|\n\t- b", options: opts) { $0.newline(options: $1) } == "- a\n\t- |\n\t- b")
+    var folded = opts
+    folded.folded = [0]
+    #expect(run("- a|\n\t- b\n- c", options: folded) { $0.newline(options: $1) } == "- a\n\t- b\n- |\n- c")
+    var focus = opts
+    focus.focusRoot = 0
+    #expect(run("- a|", options: focus) { $0.newline(options: $1) } == "- a\n\t- |")
+    // Previous / Next Block.
+    #expect(run("- a|\n\t- x\n- b", options: opts) { m, _ in m.stepBlock(1) } == "- a\n\t- x\n- |b")
+    // What folds and focus hide.
+    let m = TextModel("- a\n\t- x\n\t\t- y\n- b")
+    let folds = OutlineView(outline: m.outline, doc: m.doc, folded: [0], focus: nil)
+    #expect(folds.hidden == IndexSet(integersIn: 1..<3))
+    #expect(folds.foldedItems == [0])
+    let focused = OutlineView(outline: m.outline, doc: m.doc, folded: [], focus: m.lineRange(1).lowerBound)
+    #expect(focused.hidden == IndexSet([0, 3]))
+    #expect(focused.focusLevel == 1)
 }
 
 @Test func enterBeforeTheMarkerInsertsAPlainNewline() {

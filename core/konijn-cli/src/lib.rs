@@ -22,7 +22,7 @@ pub mod tools;
 
 use std::path::{Component, Path, PathBuf};
 
-/// The version, `0.4.0`.
+/// The version, `0.5.0`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where the command line looks for the app and the vault. Built from the

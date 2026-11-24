@@ -389,7 +389,7 @@ impl Core {
     }
 }
 
-/// The core's version, `0.4.0`.
+/// The core’s version, `0.5.0`.
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
