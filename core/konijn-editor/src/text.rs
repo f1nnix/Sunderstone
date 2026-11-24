@@ -135,12 +135,15 @@ pub struct EditOptions {
     pub folded: std::collections::BTreeSet<usize>,
     /// Line start of the focused item (Return at its end adds a first child).
     pub focus_root: Option<usize>,
+    /// An outline note (a day's page, a new note, a note of list items):
+    /// every new line goes into a block (see `outline.rs`).
+    pub outline: bool,
 }
 
 impl EditOptions {
     /// The defaults (auto-pairing, tab indents, editing) for `today`.
     pub fn new(today: LocalDate) -> Self {
-        EditOptions { auto_pair: true, indent_unit: "\t".into(), editing: true, today, folded: Default::default(), focus_root: None }
+        EditOptions { auto_pair: true, indent_unit: "\t".into(), editing: true, today, folded: Default::default(), focus_root: None, outline: false }
     }
 }
 

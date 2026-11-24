@@ -231,6 +231,21 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "blocks_convert",
+        title: "Make a note an outline",
+        description: "Rewrites a note as an outline, as Format ▸ Convert to Outline does: a heading becomes a block (- ## Heading) with what follows it under it, a paragraph a block, lists stay (a level in under their heading), code, tables and quotes become the content of the block before them; frontmatter stays. A note that is an outline already is left as it is (changed: false). Works on the file, without the app.",
+        read_only: false,
+        destructive: false,
+        schema: || {
+            object(
+                json!({
+                    "path": { "type": "string", "description": "The note: vault-relative or absolute path." },
+                }),
+                &["path"],
+            )
+        },
+    },
+    Tool {
         name: "refs",
         title: "Blocks that link to a note",
         description: "The blocks of other notes that link to a note ([[note]], [[note#…]], ![[note]]), each with its path, line and the block's text (the item with what is under it); for a day's page also the tasks done, scheduled or due that day. Works without the app.",
@@ -294,7 +309,7 @@ pub fn call(env: &Env, name: &str, args: &Value, on_connect: OnConnect<'_>) -> R
         "ui_notify" => app(env, name, args, client::TIMEOUT, on_connect),
         "panes_list" | "panes_put" | "panes_remove" | "panes_pin" => panes(env, name, args, on_connect),
         "approve" => Ok(approve(env, args, on_connect)),
-        "blocks_get" | "blocks_add" | "refs" => blocks_tool(env, name, args, on_connect),
+        "blocks_get" | "blocks_add" | "blocks_convert" | "refs" => blocks_tool(env, name, args, on_connect),
         _ => Err(ToolError::invalid(format!("Konijn has no tool “{name}”"))),
     }
 }
@@ -401,6 +416,11 @@ fn blocks_tool(env: &Env, name: &str, args: Value, on_connect: OnConnect<'_>) ->
                 Err(e) => Err(e),
             }
         }
+        "blocks_convert" => {
+            let vault = vault_of(env, on_connect)?;
+            let path = path.ok_or_else(|| ToolError::invalid("“path” is missing"))?;
+            blocks::convert(&vault, &path)
+        }
         _ => {
             let vault = vault_of(env, on_connect)?;
             let path = path.ok_or_else(|| ToolError::invalid("“path” is missing"))?;
@@ -455,7 +475,7 @@ mod tests {
                 assert!(s["properties"].get(r.as_str().unwrap()).is_some(), "{}: {r}", t.name);
             }
         }
-        assert_eq!(list()["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list()["tools"].as_array().unwrap().len(), 13);
         assert!(find("approve").is_some() && find("nope").is_none());
     }
 }

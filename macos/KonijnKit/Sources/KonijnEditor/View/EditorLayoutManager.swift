@@ -269,8 +269,12 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
             }
             full = probe
             guard full.location != NSNotFound else { return }
-            let rect = blockRect(full, tc).offsetBy(dx: origin.x, dy: origin.y)
+            var rect = blockRect(full, tc).offsetBy(dx: origin.x, dy: origin.y)
             guard rect.height > 0 else { return }
+            if decor.inset > 0 {
+                rect.origin.x += decor.inset
+                rect.size.width -= decor.inset
+            }
             switch decor.kind {
             case .code:
                 EditorColors.codeBackground.setFill()
@@ -284,7 +288,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                 color.withAlphaComponent(dark ? 0.12 : 0.08).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
             case let .table(columns, header):
-                drawTable(full, columns: columns, header: header, tc: tc, origin: origin)
+                drawTable(full, columns: columns, header: header, tc: tc, origin: origin, inset: decor.inset)
             }
         }
     }
@@ -319,7 +323,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
 
     func innerBottom(_ d: LineDecor) -> CGFloat { d.boxBottom }
 
-    func drawTable(_ chars: NSRange, columns: [CGFloat], header: Bool, tc: NSTextContainer, origin: NSPoint) {
+    func drawTable(_ chars: NSRange, columns: [CGFloat], header: Bool, tc: NSTextContainer, origin: NSPoint, inset: CGFloat = 0) {
         guard !columns.isEmpty else { return }
         let glyphs = glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
         var rows: [NSRect] = []
@@ -338,7 +342,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         guard let first = rows.first, let last = rows.last else { return }
         let width = columns.reduce(0, +)
         // A wide table's rows start left of the column by its scroll.
-        let frame = NSRect(x: min(first.minX, 0), y: first.minY, width: width, height: last.maxY - first.minY)
+        let frame = NSRect(x: min(first.minX, 0) + inset, y: first.minY, width: width, height: last.maxY - first.minY)
             .offsetBy(dx: origin.x, dy: origin.y)
         let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         NSGraphicsContext.saveGraphicsState()
@@ -402,7 +406,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
             if d.quoteBars > 0 {
                 NSColor.tertiaryLabelColor.setFill()
                 for depth in 0..<d.quoteBars {
-                    NSRect(x: origin.x + EditorStyle.quoteIndent * CGFloat(depth) + 1, y: frag.minY + origin.y, width: 3, height: frag.height).fill()
+                    NSRect(x: origin.x + d.quoteX + EditorStyle.quoteIndent * CGFloat(depth) + 1, y: frag.minY + origin.y, width: 3, height: frag.height).fill()
                 }
             }
             if !d.guides.isEmpty {

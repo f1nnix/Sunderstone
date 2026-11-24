@@ -40,6 +40,9 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     /// Header offsets of callouts whose fold was flipped, and line starts
     /// of folded list items.
     public var folded = Set<Int>()
+    /// An outline note (a day's page, or a note of blocks when it was
+    /// opened): every new line goes into a block.
+    public var outlineNote = false
     /// The line start of the item shown alone (Focus In), if any.
     public var focusAnchor: Int?
     /// What the outline hid when the text was last styled, and the caret

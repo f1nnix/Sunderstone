@@ -27,6 +27,7 @@ Usage:
   konijn add <text> [--title T] [--day YYYY-MM-DD] [--under-last]
                                            a block added to a day's page
   konijn refs <path> [--day YYYY-MM-DD]    the blocks that link to a note
+  konijn convert <path>                    a note rewritten as an outline
   konijn approve <tool_name> [<input JSON>] [--tool-use-id ID]
   konijn version
 
@@ -196,6 +197,12 @@ fn parse(args: &[String]) -> Result<(String, Value), Usage> {
                 out["day"] = json!(d);
             }
             "refs"
+        }
+        Some("convert") => {
+            known(&[])?;
+            count(2)?;
+            out["path"] = json!(arg(1, "the note")?);
+            "blocks_convert"
         }
         Some("approve") => {
             known(&["--tool-use-id"])?;

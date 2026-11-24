@@ -662,6 +662,10 @@ impl<'a> BlockParser<'a> {
             self.push_bare(i, LineKind::Blank, &ctx);
             return i + 1;
         }
+        // A construct indented under a list item is that item's content
+        // (Logseq's blocks): its lines get the item's continuation level.
+        let under = if !list.is_empty() && cols >= 2 { Some(governing_level(list, cols)) } else { None };
+        let first = self.lines.len();
         if quote_prefix(b, s, e).is_some() {
             let mut j = i + 1;
             while j < n && quote_prefix(b, self.starts[j], self.end(j)).is_some() {
@@ -671,6 +675,7 @@ impl<'a> BlockParser<'a> {
                 list.clear();
             }
             self.quote_run(i, j);
+            self.indent_under(first, under);
             return j;
         }
         let hr = is_hr(b, s, e);
@@ -679,12 +684,16 @@ impl<'a> BlockParser<'a> {
             list.clear();
         }
         if let Some((f, lang)) = fence_open(b, s, e) {
-            return self.code_block(i, f, lang);
+            let j = self.code_block(i, f, lang);
+            self.indent_under(first, under);
+            return j;
         }
         if let Some(j) = self.math_block(i) {
+            self.indent_under(first, under);
             return j;
         }
         if let Some(j) = self.comment_block(i) {
+            self.indent_under(first, under);
             return j;
         }
         if self.heading_line(i, s, e, &ctx) {
@@ -698,11 +707,24 @@ impl<'a> BlockParser<'a> {
             self.item_line(i, s, item, list, &ctx);
             return i + 1;
         }
-        if let Some(j) = self.table(i) {
+        if item.is_none()
+            && let Some(j) = self.table(i)
+        {
+            self.indent_under(first, under);
             return j;
         }
         self.tail_line(i, s, e, ws_end, cols, list, &ctx);
         i + 1
+    }
+
+    /// Lines pushed from `first` on are content of the list item at level
+    /// `under - 1` (a construct indented under it).
+    fn indent_under(&mut self, first: usize, under: Option<usize>) {
+        if let Some(level) = under {
+            for l in &mut self.lines[first..] {
+                l.indent_level = level;
+            }
+        }
     }
 
     fn code_block(&mut self, i: usize, f: Fence, lang: String) -> usize {

@@ -229,7 +229,7 @@ public final class EditorTextView: NSTextView {
         if let e = editor, e.blockMode { return e.blockKey(.edit) }
         guard editingAllowed else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true, NSApp.currentEvent?.type == .keyDown {
-            run { m, _ in m.softNewline() }
+            run { m, o in m.softNewline(options: o) }
             return
         }
         run { m, o in m.newline(options: o) }
@@ -237,7 +237,7 @@ public final class EditorTextView: NSTextView {
 
     public override func insertLineBreak(_ sender: Any?) {
         guard editingAllowed else { return }
-        run { m, _ in m.softNewline() }
+        run { m, o in m.softNewline(options: o) }
     }
 
     public override func insertTab(_ sender: Any?) {
@@ -775,13 +775,13 @@ public final class EditorTextView: NSTextView {
             if editor?.attach(urls.map(PastedItem.file), at: range, fallback: pb.string(forType: .string), cleanup: nil) == true { return }
         }
         guard let s = pb.string(forType: .string) else { return }
-        perform(m.paste(s))
+        perform(m.paste(s, options: editor?.editOptions ?? EditOptions()))
     }
 
     public override func pasteAsPlainText(_ sender: Any?) {
         guard editingAllowed, var m = model, let s = NSPasteboard.general.string(forType: .string) else { return }
         m.selection = currentSelection
-        perform(m.paste(s, plain: true))
+        perform(m.paste(s, plain: true, options: editor?.editOptions ?? EditOptions()))
     }
 
     public override func pasteAsRichText(_ sender: Any?) {
@@ -794,7 +794,7 @@ public final class EditorTextView: NSTextView {
         guard editingAllowed, var m = model else { return }
         let length = (string as NSString).length
         m.selection = Selection(min(range.location, length), min(NSMaxRange(range), length))
-        perform(m.paste(text, plain: plain))
+        perform(m.paste(text, plain: plain, options: editor?.editOptions ?? EditOptions()))
     }
 
     // MARK: - Drop

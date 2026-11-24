@@ -428,12 +428,20 @@ public struct Styler {
         var x: CGFloat = 0
         let b = block(l)
         let revealedBlock = b.map(blockRevealed) ?? false
+        let underItem = l.indentLevel > 0 && b != nil
 
         if collapsedByFold(li) {
             decor.fixedHeight = 0
             setBase(range, font: font, color: textColor, para: para, decor: decor, into: s)
             hide(l.range, s)
             return
+        }
+
+        // A construct that is a list item's content: under the item's text
+        // (its indentation hidden once the line is styled).
+        if underItem {
+            x += underItemShift(l)
+            decor.quoteX = x
         }
 
         // Quote prefix and the indentation of callouts and quotes.
@@ -545,13 +553,13 @@ public struct Styler {
                 break
             }
             var textX = x
-            if l.indentLevel > 0 {
+            if l.indentLevel > 0, !underItem {
                 textX += EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel, 0))
             }
             para.firstIndent = textX
             para.headIndent = textX
             setBase(range, font: font, color: textColor, para: para, decor: decor, into: s)
-            if l.indentLevel > 0 {
+            if l.indentLevel > 0, !underItem {
                 // The leading whitespace (after any quote prefix) is hidden.
                 let start = l.quote?.range.upperBound ?? l.range.lowerBound
                 hide(start..<l.content.lowerBound, s)
@@ -559,6 +567,8 @@ public struct Styler {
             quotePrefix(l, revealed: inCallout ? revealedBlock : touches(l.range), s)
             inlines(l, within: l.content, s)
         }
+
+        if underItem { hideIndentation(li, s) }
 
         // The last line of a callout closes its box.
         if inCallout, let b, li == b.lines.upperBound - 1 {
@@ -629,6 +639,26 @@ public struct Styler {
         }
         inlines(l, within: l.content, s)
         if list.task != nil { taskFields(l, s) }
+        // A heading block (`- ## Plan`): the item's text as that heading.
+        if let (level, marks) = itemHeading(l) {
+            let font = st.headingFont(level)
+            setFont(marks.upperBound..<l.range.upperBound, font, s)
+            para.lineHeight = st.headingLineHeight(level)
+            para.font = font
+            decor.lineHeight = para.lineHeight
+            s.addAttribute(.paragraphStyle, value: paragraphStyle(para), range: fullRange(li))
+            if touches(marks) { color(marks, EditorColors.mark, s) } else { hide(marks, s) }
+        }
+    }
+
+    /// A list item whose text starts with `#`…`######` and a space: its
+    /// level and those marks (with the space).
+    func itemHeading(_ l: Line) -> (Int, Range<Int>)? {
+        let c = l.content
+        var n = 0
+        while c.lowerBound + n < c.upperBound, cache.unit(c.lowerBound + n) == 0x23 { n += 1 }
+        guard (1...6).contains(n), c.lowerBound + n < c.upperBound, cache.unit(c.lowerBound + n) == 0x20 else { return nil }
+        return (n, c.lowerBound..<(c.lowerBound + n + 1))
     }
 
     /// Obsidian Tasks fields shown the quiet way, as words rather than
@@ -745,7 +775,31 @@ public struct Styler {
 
     /// One `BlockDecor` per block per styling pass, so a block's lines share it.
     func blockDecor(_ b: Block, _ kind: BlockDecor.Kind) -> BlockDecor {
-        blockDecors.decor(for: b.range.lowerBound, kind: kind)
+        let d = blockDecors.decor(for: b.range.lowerBound, kind: kind)
+        if b.lines.lowerBound < doc.lines.count { d.inset = underItemShift(doc.lines[b.lines.lowerBound]) }
+        return d
+    }
+
+    /// How far right a line under a list item (its continuation text, or a
+    /// construct that is the item's content) starts: under the item's text.
+    func underItemShift(_ l: Line) -> CGFloat {
+        l.indentLevel > 0 ? EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel, 0)) : 0
+    }
+
+    /// The indentation that puts a construct under its item is hidden (a
+    /// code line keeps what it has beyond its fence's).
+    func hideIndentation(_ li: Int, _ s: NSMutableAttributedString) {
+        let l = doc.lines[li]
+        var ws = 0
+        let blank: (UInt16) -> Bool = { $0 == 0x20 || $0 == 0x09 }
+        while l.range.lowerBound + ws < l.range.upperBound, blank(cache.unit(l.range.lowerBound + ws)) { ws += 1 }
+        if case .code = l.kind, let b = block(l) {
+            let fence = doc.lines[b.lines.lowerBound]
+            var fw = 0
+            while fence.range.lowerBound + fw < fence.range.upperBound, blank(cache.unit(fence.range.lowerBound + fw)) { fw += 1 }
+            ws = min(ws, fw)
+        }
+        if ws > 0 { hide(l.range.lowerBound..<(l.range.lowerBound + ws), s) }
     }
 
     // MARK: - Code
@@ -1043,7 +1097,13 @@ public struct Styler {
                 decor.boxTop = EditorStyle.cellPadY
                 decor.boxBottom = EditorStyle.cellPadY
                 para.lineHeight = st.cellLineHeight
+                let shift = underItemShift(l)
+                para.firstIndent = shift
+                para.headIndent = shift
                 setBase(range, font: header ? headerFont : cellFont, color: EditorColors.text, para: para, decor: decor, into: s)
+                if l.indentLevel > 0, let p0 = pipes.first, p0.lowerBound > l.range.lowerBound {
+                    hide(l.range.lowerBound..<p0.lowerBound, s)
+                }
                 s.addAttribute(.konijnBlock, value: blockDecor(b, .table(columns: [], header: true)), range: range)
                 // Pipes and the spaces around cells make the column stops.
                 for (pi, p) in pipes.enumerated() {

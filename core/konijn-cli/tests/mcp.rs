@@ -101,7 +101,7 @@ fn tools_list_has_every_tool_with_its_schema() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["ui_state", "ui_open", "ui_reveal", "ui_notify", "panes_list", "panes_put", "panes_remove", "panes_pin", "approve", "blocks_get", "blocks_add", "refs"]
+        ["ui_state", "ui_open", "ui_reveal", "ui_notify", "panes_list", "panes_put", "panes_remove", "panes_pin", "approve", "blocks_get", "blocks_add", "blocks_convert", "refs"]
     );
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");

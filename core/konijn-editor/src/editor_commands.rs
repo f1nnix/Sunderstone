@@ -56,6 +56,7 @@ pub enum Command {
     DuplicateLine,
     DeleteLine,
     MoveBlockUp,
+    ConvertToOutline,
     MoveBlockDown,
     PreviousBlock,
     NextBlock,
@@ -121,7 +122,7 @@ impl TextModel {
         match command {
             Command::Type { text } => self.type_text(text, options),
             Command::Newline => self.newline(options),
-            Command::SoftNewline => self.soft_newline(),
+            Command::SoftNewline => self.soft_newline_in(options),
             Command::Backspace => self.backspace(options),
             Command::DeleteForward => self.delete_forward(options),
             Command::DeleteWordLeft => self.delete_word_left(),
@@ -130,7 +131,7 @@ impl TextModel {
             Command::DeleteToLineEnd => self.delete_to_line_end(),
             Command::Indent => self.tab(options),
             Command::Outdent => self.shift_tab(options),
-            Command::Paste { text, plain } => self.paste(text, *plain),
+            Command::Paste { text, plain } => self.paste_in(text, *plain, options),
             Command::Cut => self.cut().1,
             Command::Bold => self.bold(),
             Command::Italic => self.italic(),
@@ -147,6 +148,7 @@ impl TextModel {
             Command::DuplicateLine => self.duplicate_line(),
             Command::DeleteLine => self.delete_line(),
             Command::MoveBlockUp => self.move_block(-1),
+            Command::ConvertToOutline => self.convert_to_outline(),
             Command::MoveBlockDown => self.move_block(1),
             Command::PreviousBlock => self.step_block(-1),
             Command::NextBlock => self.step_block(1),
@@ -222,7 +224,7 @@ const fn table_cmd(id: &'static str, name: &'static str, action: &'static str, c
     EditorCommand { id, name, category: "Table", action, defaults: &[], in_table: true, command }
 }
 
-static ALL: [EditorCommand; 28] = [
+static ALL: [EditorCommand; 29] = [
     // Edit ▸ the line commands.
     cmd("edit.move-line-up", "Move Line Up", "Edit", "moveLineUp:", &["alt-up"], Command::MoveLineUp),
     cmd("edit.move-line-down", "Move Line Down", "Edit", "moveLineDown:", &["alt-down"], Command::MoveLineDown),
@@ -256,6 +258,7 @@ static ALL: [EditorCommand; 28] = [
     ),
     cmd("format.list", "Bulleted List", "Format", "toggleBulletList:", &[], Command::ToggleList),
     cmd("format.insert-table", "Insert Table", "Format", "insertMarkdownTable:", &[], Command::InsertTable),
+    cmd("outline.convert", "Convert to Outline", "Format", "convertToOutline:", &[], Command::ConvertToOutline),
     cmd("format.body", "Body Text", "Format", "setBodyText:", &[], Command::SetHeading { level: 0 }),
     cmd("format.heading-1", "Heading 1", "Format", "setHeading1:", &["cmd-1"], Command::SetHeading { level: 1 }),
     cmd("format.heading-2", "Heading 2", "Format", "setHeading2:", &["cmd-2"], Command::SetHeading { level: 2 }),
@@ -281,12 +284,12 @@ impl EditorCommands {
 
     /// The Format menu.
     pub fn format() -> &'static [EditorCommand] {
-        &ALL[8..24]
+        &ALL[8..25]
     }
 
     /// Table editing, offered in a table.
     pub fn table() -> &'static [EditorCommand] {
-        &ALL[24..]
+        &ALL[25..]
     }
 
     /// Edit, Format and Table, in that order.

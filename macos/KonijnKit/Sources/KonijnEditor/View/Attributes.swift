@@ -121,6 +121,8 @@ public final class LineDecor: NSObject, @unchecked Sendable {
     public var guides: [CGFloat] = []
     /// Number of quote bars.
     public var quoteBars = 0
+    /// Where the quote bars start (a quote under a list item: its text's x).
+    public var quoteX: CGFloat = 0
     public var rule: Rule = .none
     /// The language label of a hidden opening code fence.
     public var fenceLabel: String?
@@ -157,6 +159,9 @@ public final class BlockDecor: NSObject, @unchecked Sendable {
     public var kind: Kind
     /// The block's characters (set for tables, which scroll as one).
     public var range = NSRange(location: 0, length: 0)
+    /// How far right it starts: a construct under a list item is drawn
+    /// under the item's text.
+    public var inset: CGFloat = 0
     public init(_ kind: Kind) {
         self.kind = kind
     }

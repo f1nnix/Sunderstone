@@ -404,6 +404,8 @@ pub struct NoteSnapshot {
     /// (a few, oldest first): insert the text of each request the editor
     /// is still waiting for, once.
     pub attached: Vec<AttachedLinks>,
+    /// A day's page: the editor keeps it an outline whatever it holds.
+    pub daily: bool,
 }
 
 /// The answer to `EditorInput::Attach`.
@@ -758,6 +760,7 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
         read_only: n.read_only,
         unsaved: n.unsaved,
         attached: n.attached.iter().map(|a| AttachedLinks { request: a.request, text: a.text.clone() }).collect(),
+        daily: n.daily,
     }
 }
 

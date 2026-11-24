@@ -8,10 +8,10 @@ text:- one|
 keys:enter
 expect:- one\n- |
 
-name:enter on an empty item ends the list
-text:- one\n- |
+name:in a document, enter on an empty item ends the list
+text:P\n\n- one\n- |
 keys:enter
-expect:- one\n|
+expect:P\n\n- one\n|
 
 name:enter continues tasks unchecked
 text:- [x] done|
@@ -28,10 +28,10 @@ text:- one|
 keys:enter t w o
 expect:- one\n- two|
 
-name:shift-enter is a plain newline
-text:- one|
+name:in a document, shift-enter is a plain newline
+text:P\n- one|
 keys:shift-enter
-expect:- one\n|
+expect:P\n- one\n|
 
 name:tab indents an item
 text:- a\n- b|
@@ -43,10 +43,10 @@ text:- a\n\t- b|
 keys:shift-tab
 expect:- a\n- b|
 
-name:backspace at item content start removes the marker
-text:- |x
+name:in a document, backspace at item content start removes the marker
+text:P\n- |x
 keys:backspace
-expect:|x
+expect:P\n|x
 
 name:backspace at a task's content start removes the box
 text:- [ ] |x
@@ -59,19 +59,19 @@ keys:backspace
 expect:|
 
 name:auto pair and overtype
-text:|
+text:P\n|
 keys:( a )
-expect:(a)|
+expect:P\n(a)|
 
 name:wiki brackets (the note list opens; escape closes it)
-text:|
+text:P\n|
 keys:[ [ escape
-expect:[[|]]
+expect:P\n[[|]]
 
 name:backticks pair
-text:|
+text:P\n|
 keys:`
-expect:`|`
+expect:P\n`|`
 
 name:wrap selection in stars
 text:«word»
@@ -407,9 +407,9 @@ paste:https://example.com
 expect:see [site](https://example.com)|
 
 name:pasting text with CRLF
-text:|
+text:P\n|
 paste:a\r\nb
-expect:a\nb|
+expect:P\na\nb|
 
 name:clicking a rendered link opens the note
 text:see [[Demo]] here\n\nx|
@@ -512,6 +512,54 @@ text:- a\n\t- x|\n- b
 keys:ctrl-cmd-down down
 expect:- a\n\t- x|\n- b
 keys:ctrl-cmd-up
+
+# Outline notes (spec-editor.md §9.7): a day's page, a new note and a note
+# of list items keep every line in a block.
+name:in an outline note what is typed on a blank line starts a block
+text:|
+keys:( a )
+expect:- (a)|
+keys:enter b
+expect:- (a)\n- b|
+
+name:return on an empty item at the top makes another; nested, it goes up a level
+text:- one\n\t- |
+keys:enter
+expect:- one\n- |
+keys:enter
+expect:- one\n- \n- |
+
+name:shift-return adds a line to the block, and return after it a sibling
+text:- one\n\t- two|
+keys:shift-enter x
+expect:- one\n\t- two\n\t  x|
+keys:enter
+expect:- one\n\t- two\n\t  x\n\t- |
+
+name:backspace at a block's start joins it to the line above
+text:- a\n\t- b\n- |c
+keys:backspace
+expect:- a\n\t- b|c
+
+name:backspace at the first block's start does nothing
+text:- |a\n- b
+keys:backspace
+expect:- |a\n- b
+
+name:pasted paragraphs become blocks
+text:- x|
+paste:one\n\ntwo\n- three
+expect:- xone\n- two\n- three|
+
+name:a marker typed by hand starts the block itself
+text:- a\n|
+keys:- space b
+expect:- a\n- b|
+
+name:convert to outline makes headings blocks with what follows under them
+text:# H\nsome te|xt\n\n## I\n- a
+run:outline.convert
+expect:- # H\n\t- some te|xt\n\n\t- ## I\n\t\t- a
 
 # Block mode (spec-editor.md §9.6): keys act on whole blocks.
 name:escape selects the caret's block; up and down step through blocks

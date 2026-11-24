@@ -104,7 +104,7 @@ public final class NoteContentViewController: NSViewController, EditorController
             seenVersion = note.version
             observedVersion = note.version
             editor.readOnly = note.readOnly
-            editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init))
+            editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init), daily: note.daily)
             showEmptyState(false)
             sendSelection()
             appliedFocus = 0
@@ -133,7 +133,7 @@ public final class NoteContentViewController: NSViewController, EditorController
         observedVersion = note.version
         switch note.kind {
         case .load:
-            editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init))
+            editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init), daily: note.daily)
             seenVersion = note.version
             sendSelection()
         case .edit:

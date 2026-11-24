@@ -214,6 +214,12 @@ extension MobileEditorController {
             UIMenu(options: .displayInline, children: [
                 view(.focusIn, "outline.focus", "scope"), view(.focusOut, "outline.unfocus", "arrow.up.left.and.arrow.down.right"),
             ]),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Convert to Outline", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in
+                    guard let self else { return }
+                    _ = self.perform(self.model.convertToOutline())
+                },
+            ]),
         ])
     }
 }

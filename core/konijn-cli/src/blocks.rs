@@ -114,6 +114,19 @@ pub fn add(vault: &Path, path: &str, text: &str, title: Option<&str>, under_last
     Ok(json!({ "path": rel(vault, &f) }))
 }
 
+/// The note at `path` rewritten as an outline (`outline::convert`), unless
+/// it is one already.
+pub fn convert(vault: &Path, path: &str) -> Result<Value, ToolError> {
+    let f = file(vault, path);
+    let old = std::fs::read_to_string(&f).map_err(|e| ToolError::failed(format!("{}: {e}", f.display())))?;
+    let new = outline::convert(&old);
+    let changed = new != old;
+    if changed {
+        std::fs::write(&f, new).map_err(|e| ToolError::failed(format!("{}: {e}", f.display())))?;
+    }
+    Ok(json!({ "path": rel(vault, &f), "changed": changed }))
+}
+
 /// Every note of the vault (hidden folders skipped), vault-relative.
 fn notes(vault: &Path) -> Vec<String> {
     let mut out = Vec::new();

@@ -117,8 +117,9 @@ its answer. When it wants to run a command or another tool that isn't a
 file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
 `konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
 at (and the block at the caret), opening notes, writing panes,
-notifications, and the blocks of notes: `blocks_get`, `blocks_add`, `refs`
-(also as `konijn blocks`, `konijn add`, `konijn refs`).
+notifications, and the blocks of notes: `blocks_get`, `blocks_add`,
+`blocks_convert`, `refs` (also as `konijn blocks`, `konijn add`,
+`konijn convert`, `konijn refs`).
 
 How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
 (`.claude/skills/<name>/SKILL.md`), write panes, and use Konijn's tools from

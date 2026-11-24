@@ -176,6 +176,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("format.toggle-task", "Toggle Checklist", "Format", &["cmd-l", "cmd-enter"], ED, m("Format", "blocks")),
     shell("format.list", "Bulleted List", "Format", &[], ED, m("Format", "blocks")),
     shell("format.insert-table", "Insert Table", "Format", &[], ED, m("Format", "blocks")),
+    shell("outline.convert", "Convert to Outline", "Format", &[], ED, m("Format", "blocks")),
     shell("format.body", "Body Text", "Format", &[], ED, m("Format", "headings")),
     shell("format.heading-1", "Heading 1", "Format", &["cmd-1"], ED, m("Format", "headings")),
     shell("format.heading-2", "Heading 2", "Format", &["cmd-2"], ED, m("Format", "headings")),

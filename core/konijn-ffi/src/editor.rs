@@ -72,6 +72,21 @@ fn kind_index(kind: TokenKind) -> u32 {
     TokenKind::ALL.iter().position(|k| *k == kind).unwrap_or(0) as u32
 }
 
+/// Pasted text as outline items `depth` tabs in, one string per item: a
+/// paragraph is an item (its other lines its continuation lines), a list
+/// keeps its nesting, a heading becomes an item; blank lines and rules go.
+#[uniffi::export]
+pub fn outline_items(text: String, depth: u32) -> Vec<String> {
+    konijn_markdown::outline::as_items(&text, depth as usize)
+}
+
+/// A note made an outline (Format ▸ Convert to Outline): see
+/// `konijn_markdown::outline::convert`.
+#[uniffi::export]
+pub fn outline_convert(text: String) -> String {
+    konijn_markdown::outline::convert(&text)
+}
+
 /// Approximates a TeX math expression with Unicode text (never a newline).
 #[uniffi::export]
 pub fn render_tex(tex: String) -> String {

@@ -68,9 +68,13 @@ public struct EditOptions: Sendable {
     /// Line start of the item the editor focuses on, if any (Return at its
     /// end adds a first child: its siblings aren't shown).
     public var focusRoot: Int?
+    /// An outline note (a day's page, a new note, a note of list items):
+    /// every new line goes into a block (see `Outline.swift`).
+    public var outline = false
 
     public init(autoPair: Bool = true, indentUnit: String = "\t", editing: Bool = true, today: Date = Date(),
-                folded: Set<Int> = [], focusRoot: Int? = nil) {
+                folded: Set<Int> = [], focusRoot: Int? = nil, outline: Bool = false) {
+        self.outline = outline
         self.autoPair = autoPair
         self.indentUnit = indentUnit
         self.editing = editing

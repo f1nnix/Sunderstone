@@ -269,7 +269,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     /// Show `text` (a note opened, or reloaded): no undo, nothing to hand
     /// over. `caret` nil: after the front matter, the view at the top.
-    public func load(_ text: String, url: URL?, caret: Int? = nil) {
+    /// `daily`: a day's page, an outline note whatever it holds.
+    public func load(_ text: String, url: URL?, caret: Int? = nil, daily: Bool = false) {
         saveTimer?.invalidate()
         saveTimer = nil
         leaveBlockMode()
@@ -277,6 +278,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         session.focusAnchor = nil
         self.url = url
         replaceAll(text, caret: caret)
+        session.outlineNote = daily || TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)).isOutlineShaped
         if let url, !embedded {
             let folds = FoldStore.folds(of: url, model: TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)))
             if !folds.isEmpty {
@@ -329,6 +331,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         folded.removeAll()
         if session.focusAnchor != nil { setFocus(nil, notify: true) }
         replaceAll(text, caret: selection.location)
+        session.outlineNote = TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)).isOutlineShaped
         syncedVersion = version - 1
         scheduleSave()
         textView.undoManager?.removeAllActions()
@@ -987,7 +990,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public var editOptions: EditOptions {
         EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: mode == .editing,
-                    folded: session.folded, focusRoot: session.focusAnchor)
+                    folded: session.folded, focusRoot: session.focusAnchor, outline: session.outlineNote)
     }
 
     public var isReading: Bool { mode == .reading }

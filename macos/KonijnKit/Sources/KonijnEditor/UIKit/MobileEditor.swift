@@ -278,7 +278,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     /// Show `text` (a note opened, or reloaded): no undo, nothing to hand
     /// over. `caret` nil: after the front matter, the view at the top.
-    public func load(_ text: String, url: URL?, caret: Int? = nil) {
+    /// `daily`: a day's page, an outline note whatever it holds.
+    public func load(_ text: String, url: URL?, caret: Int? = nil, daily: Bool = false) {
         loadViewIfNeeded()
         saveTimer?.invalidate()
         saveTimer = nil
@@ -288,6 +289,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         session.layout.tableOffsets.removeAll()
         self.url = url
         swapText(text, caret: caret)
+        session.outlineNote = daily || model.isOutlineShaped
         restoreFolds()
         session.restyleForSelection(force: true)
         textView.undoManager?.removeAllActions()
@@ -402,7 +404,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     // MARK: - Editing
 
     public var options: EditOptions {
-        EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true, folded: session.folded, focusRoot: session.focusAnchor)
+        EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true, folded: session.folded,
+                    focusRoot: session.focusAnchor, outline: session.outlineNote)
     }
 
     /// Tests: replace the note's text (no undo) and set the selection; the
@@ -412,6 +415,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         session.folded.removeAll()
         if session.focusAnchor != nil { setFocus(nil, notify: true) }
         swapText(text, caret: selection.location)
+        session.outlineNote = model.isOutlineShaped
         textView.selectedRange = selection
         textView.undoManager?.removeAllActions()
         session.restyleForSelection(force: true)

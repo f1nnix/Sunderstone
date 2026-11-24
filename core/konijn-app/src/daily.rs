@@ -93,6 +93,13 @@ pub struct Config {
     pub template: String,
 }
 
+/// The note is a day's page (not a page in a day's folder).
+pub fn is_day_page(model: &Model, path: &str) -> bool {
+    let cfg = Config::new(&model.settings);
+    let year = model.now.map_or(2026, |n| n.year);
+    cfg.day_of(path, year).is_some_and(|d| cfg.path_for(d) == path)
+}
+
 impl Config {
     pub fn new(s: &Settings) -> Config {
         let format = s.daily_format.trim();

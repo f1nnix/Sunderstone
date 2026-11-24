@@ -53,6 +53,7 @@ public enum EditorCommands {
         EditorCommand("format.toggle-task", "Toggle Checklist", "Format", "toggleChecklist:", ["cmd-l", "cmd-enter"]) { m, o in m.toggleTask(options: o) },
         EditorCommand("format.list", "Bulleted List", "Format", "toggleBulletList:") { m, _ in m.toggleList() },
         EditorCommand("format.insert-table", "Insert Table", "Format", "insertMarkdownTable:") { m, _ in m.insertTable() },
+        EditorCommand("outline.convert", "Convert to Outline", "Format", "convertToOutline:") { m, _ in m.convertToOutline() },
         EditorCommand("format.body", "Body Text", "Format", "setBodyText:") { m, _ in m.setHeading(0) },
     ] + (1...6).map { n in
         EditorCommand("format.heading-\(n)", "Heading \(n)", "Format", "setHeading\(n):", ["cmd-\(n)"]) { m, _ in m.setHeading(n) }

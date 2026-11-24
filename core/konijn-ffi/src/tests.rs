@@ -545,9 +545,15 @@ fn panes_come_by_version_and_edit_the_notes_they_show() {
     // A note of the folder: its pane shows too.
     let window = window_of(&s2).id;
     f.send(Input::Window { window, input: WindowInput::Open { path: "Projects/Old.md".into(), new_window: false } });
-    let s4 = f.wait("the folder's pane", |s| window_of(s).panes.len() == 2);
+    // (Other.md links to Old: a References pane may come too, once the
+    // links are read.)
+    let files = |s: &Snapshot| -> Vec<u64> {
+        let virtual_panes: Vec<u64> = f.core.panes().iter().filter(|p| p.references).map(|p| p.id).collect();
+        window_of(s).panes.iter().copied().filter(|id| !virtual_panes.contains(id)).collect()
+    };
+    let s4 = f.wait("the folder's pane", |s| files(s).len() == 2);
     // `run` has an order now, `Today` none: `run` first.
-    assert_eq!(window_of(&s4).panes, [panes[1].id, today.id]);
+    assert_eq!(files(&s4), [panes[1].id, today.id]);
     assert_eq!(s4.agent_request, None, "superseded by runs");
 }
 

@@ -356,6 +356,8 @@ impl Editor {
                     self.text = t.encode_utf16().collect();
                     self.sel = sel;
                     self.close_completion();
+                    // As a note opens: an outline note keeps its lines in blocks.
+                    self.options.outline = self.model().is_outline_shaped();
                 }
                 "type" => self.type_text(arg),
                 "keys" => {
@@ -372,7 +374,7 @@ impl Editor {
                 }
                 "paste" => {
                     let s = arg.replace("\\r", "\r").replace("\\n", "\n");
-                    let plan = self.model().paste(&s, false);
+                    let plan = self.model().paste_in(&s, false, &self.options);
                     self.perform(plan);
                 }
                 "clickbox" => {
