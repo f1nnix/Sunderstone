@@ -608,6 +608,18 @@ keys:up right
 rowh:1:20
 keys:escape
 
+name:focusing in block mode selects the focused block; focusing out keeps the selection
+text:- a\n- b|\n\t- b1\n- c
+keys:escape ctrl-cmd-down
+focusbar:Scratch › b
+blocks:1
+keys:down
+blocks:2
+keys:ctrl-cmd-up
+focusbar:
+blocks:2
+keys:escape
+
 name:typing in block mode changes nothing; a click edits again
 text:- a|\n- b
 keys:escape x

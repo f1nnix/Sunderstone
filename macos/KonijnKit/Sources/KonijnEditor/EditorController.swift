@@ -85,6 +85,25 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public private(set) var mode: EditorMode = .editing
     /// The note's file (attachments go next to it); nil: no note.
     public var url: URL?
+
+    /// The note was renamed or moved: how it was shown goes with it.
+    public func noteMoved(to new: URL) {
+        if !embedded, let old = url, let state = Self.shown.removeValue(forKey: Self.shownKey(old)) {
+            Self.shown[Self.shownKey(new)] = state
+        }
+        url = new
+    }
+
+    /// How a note was last shown in this run of the app, by file: its
+    /// selection, and in block mode the line starts of the anchor and head
+    /// blocks. A note opened again comes back so; one not shown yet opens
+    /// in block mode (spec-editor.md §9.6).
+    struct ShownState {
+        var selection: NSRange
+        var blocks: (anchor: Int, head: Int)?
+    }
+    static var shown: [String: ShownState] = [:]
+    static func shownKey(_ url: URL) -> String { url.standardizedFileURL.path }
     /// Not UTF-8: shown, never edited (the core keeps it from the file).
     public var readOnly = false {
         didSet { if readOnly != oldValue { updateEditable() } }
@@ -268,14 +287,19 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     // MARK: - Content from the core
 
     /// Show `text` (a note opened, or reloaded): no undo, nothing to hand
-    /// over. `caret` nil: after the front matter, the view at the top.
-    /// `daily`: a day's page, an outline note whatever it holds.
+    /// over. `caret` given: editing there. Else a note shown before in this
+    /// run of the app comes back as it was (its selection, or its selected
+    /// blocks); one not shown yet opens in block mode, its first block
+    /// selected and the view at the top (an empty one: the caret after the
+    /// front matter). `daily`: a day's page, an outline note whatever it
+    /// holds.
     public func load(_ text: String, url: URL?, caret: Int? = nil, daily: Bool = false) {
         saveTimer?.invalidate()
         saveTimer = nil
-        leaveBlockMode()
+        leaveBlockMode(remember: false)
         folded.removeAll()
         session.focusAnchor = nil
+        let before = embedded ? nil : url.flatMap { Self.shown[Self.shownKey($0)] }
         self.url = url
         replaceAll(text, caret: caret)
         session.outlineNote = daily || TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)).isOutlineShaped
@@ -291,11 +315,53 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         restyleForSelection(force: true)
         if embedded {
             // The host's scroll view stays where it is.
-        } else if caret == nil {
-            textView.scrollToBeginningOfDocument(nil)
-        } else {
+        } else if caret != nil {
             textView.scrollRangeToVisible(textView.selectedRange())
+        } else if let before {
+            restoreShown(before)
+        } else {
+            textView.scrollToBeginningOfDocument(nil)
+            if url != nil { selectFirstBlock() }
         }
+        rememberShown()
+    }
+
+    /// A note as it was last shown: its blocks selected again, or its
+    /// selection (what changed since moves them; past the end, the end).
+    func restoreShown(_ state: ShownState) {
+        let length = storage.length
+        let lo = min(state.selection.location, length)
+        let sel = NSRange(location: lo, length: min(state.selection.length, length - lo))
+        if let (anchor, head) = state.blocks {
+            blockAnchor = min(anchor, length)
+            blockHead = min(head, length)
+            if let (blocks, a, h, m) = currentBlocks() { return selectBlocks(anchor: a, head: h, blocks, m) }
+        }
+        textView.setSelectedRange(sel)
+        keepCaretVisible()
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    /// Block mode on the first block at or after the caret (after the front
+    /// matter), unless the note has nothing in it but blanks and bullets:
+    /// that one is for typing.
+    func selectFirstBlock() {
+        let m = model(for: textView)
+        let at = selectionRange.lowerBound
+        let body = (storage.string as NSString).substring(from: min(at, storage.length))
+        let marks = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-*+"))
+        guard body.unicodeScalars.contains(where: { !marks.contains($0) }) else { return }
+        let blocks = visibleBlocks(m)
+        let line = m.lineOf(at)
+        guard let i = blocks.firstIndex(where: { $0.line >= line }) ?? blocks.indices.last else { return }
+        selectBlocks(anchor: i, head: i, blocks, m)
+        textView.scrollToBeginningOfDocument(nil)
+    }
+
+    /// Note how the note is shown now (`shown`), for when it opens again.
+    func rememberShown() {
+        guard !embedded, let url, textView != nil else { return }
+        Self.shown[Self.shownKey(url)] = ShownState(selection: textView.selectedRange(), blocks: blockMode ? (blockAnchor, blockHead) : nil)
     }
 
     /// Embeds (`![[link]]` lines) the host knows are missing: shown as not
@@ -314,6 +380,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     /// keeps the view where it is; the caret goes to `caret` if given.
     /// The text then agrees with the core's: nothing to hand over.
     public func applyCoreEdits(_ edits: [TextEdit], caret: Int?) {
+        // A caret from the core (New Block, a link to a line): editing there.
+        if caret != nil { leaveBlockMode() }
         if !edits.isEmpty {
             apply(edits, selection: caret.map { Selection($0, $0) }, scroll: caret != nil)
         } else if let caret {
@@ -327,7 +395,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     /// Tests: replace the note's text (no undo) and set the selection; the
     /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
-        leaveBlockMode()
+        leaveBlockMode(remember: false)
         folded.removeAll()
         if session.focusAnchor != nil { setFocus(nil, notify: true) }
         replaceAll(text, caret: selection.location)
@@ -509,7 +577,17 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         let old = session.focusAnchor
         session.focusAnchor = start
         session.restyleAll()
-        if let start {
+        if blockMode, let (blocks, a, h, m) = currentBlocks() {
+            // In block mode the focused block is selected (focusing out: the
+            // blocks stay selected).
+            if let start {
+                let i = blocks.firstIndex { m.lineRange($0.line).lowerBound >= start } ?? 0
+                selectBlocks(anchor: i, head: i, blocks, m)
+                textView.scroll(.zero)
+            } else {
+                selectBlocks(anchor: a, head: h, blocks, m)
+            }
+        } else if let start {
             let sel = selectionRange
             if session.isHidden(sel.lowerBound) || sel.lowerBound < start {
                 let m = model(for: textView)
@@ -633,11 +711,14 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         let head = m.lineRange(blocks[h].line)
         textView.scrollRangeToVisible(NSRange(location: head.lowerBound, length: head.count))
         delegate?.editorSelectionChanged(self)
+        rememberShown()
     }
 
     /// Block mode ends: the caret goes to `caret`, else stays where the
     /// selection is.
-    func leaveBlockMode(caret: Int? = nil) {
+    /// `remember` false: the note is going away (`load`), and how it was
+    /// shown is noted already.
+    func leaveBlockMode(caret: Int? = nil, remember: Bool = true) {
         guard blockMode else { return }
         blockMode = false
         layout.blockHighlight = nil
@@ -649,6 +730,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         }
         session.restyleForSelection(force: true)
         textView.needsDisplay = true
+        if remember { rememberShown() }
     }
 
     /// After an edit in block mode: the blocks the selection covers now.
@@ -891,6 +973,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         restyleForSelection()
         textView.linkCompletion.update(open: false)
         delegate?.editorSelectionChanged(self)
+        if !blockSelecting { rememberShown() }
     }
 
     public func textView(_ view: NSTextView, shouldChangeTypingAttributes old: [String: Any], toAttributes new: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {

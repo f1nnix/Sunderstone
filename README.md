@@ -51,7 +51,9 @@ next to the note, and a bar under the toolbar offers it.
   children starts its first child. **Escape** selects the caret's block:
   ↑ / ↓ step from block to block, ⇧↑ / ⇧↓ select several, and Tab, ⇧Tab,
   ⌥⌘↑ / ⌥⌘↓, ← / → (fold), Delete and ⌘X / ⌘C / ⌘V act on all of them;
-  Return edits the block.
+  Return edits the block. On the Mac a note you haven't opened since
+  Konijn started opens this way, its first block selected (an empty one
+  opens for typing); one you come back to is as you left it.
 - **Lists and tasks**: Return continues a list, checkboxes toggle with a
   click or ⌘L. Tasks in the
   [Tasks](https://publish.obsidian.md/tasks/) format (`📅 2026-11-20`,

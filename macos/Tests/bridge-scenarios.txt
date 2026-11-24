@@ -122,10 +122,10 @@ agent:state
 panecontains:Run: state|In Home.md, selected [world] (14-19).
 paneclose:Run: state
 
-name:and the caret where a note opens
+name:and the first block, selected where a note opens, then the caret
 open:Other.md
 agent:state
-panecontains:Run: state|In Other.md, selected [] (0-0).
+panecontains:Run: state|In Other.md, selected [# Other] (0-7).
 paneclose:Run: state
 caret:9
 wait:500

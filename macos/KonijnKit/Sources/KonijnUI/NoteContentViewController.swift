@@ -110,7 +110,7 @@ public final class NoteContentViewController: NSViewController, EditorController
             appliedFocus = 0
         } else {
             // Renamed or moved: attachments go next to it where it is now.
-            if editor.url != url { editor.url = url }
+            if editor.url != url { editor.noteMoved(to: url) }
             editor.readOnly = note.readOnly
             if note.version != observedVersion { versionMoved(note) }
         }

@@ -158,6 +158,35 @@ bannerclick:Discard
 bannerexpect:-
 diskexpect:Projects/Omega.md|-
 
+name:a note not shown yet opens in block mode, its first block after the frontmatter selected
+diskwrite:Fresh.md|---\ntags: x\n---\n# Fresh\n\n- one\n- two\n
+wait:300
+open:Fresh.md
+blocks:3
+keys:down
+blocks:5
+
+name:shown again, a note comes back as it was: its selected blocks, else its caret
+open:Beta.md
+open:Fresh.md
+blocks:5
+keys:enter
+expect:---\ntags: x\n---\n# Fresh\n\n- one|\n- two\n
+open:Beta.md
+open:Fresh.md
+blocks:-
+expect:---\ntags: x\n---\n# Fresh\n\n- one|\n- two\n
+
+name:an empty note opens for typing, and New Block edits today's page
+diskwrite:Empty.md|
+wait:300
+open:Empty.md
+blocks:-
+run:daily.new-block
+blocks:-
+type:typed at once
+notecontains:- typed at once
+
 name:a dropped picture is saved in the vault and linked where it was dropped
 open:Alpha.md
 caret:25
