@@ -273,6 +273,11 @@ pub enum WindowInput {
     Forward,
     /// The note's name was edited in the window's title.
     RenameNote { name: String },
+    /// The user focused a block of the note (Focus In, a bullet's click, the
+    /// path bar): its item's `line` (0-based) and that line's text,
+    /// trimmed; `line: None`: the whole note again. Back returns to what
+    /// the window showed before.
+    Focus { line: Option<u32>, text: String },
 }
 
 impl From<WindowInput> for app::WindowInput {
@@ -286,6 +291,7 @@ impl From<WindowInput> for app::WindowInput {
             WindowInput::Back => W::Back,
             WindowInput::Forward => W::Forward,
             WindowInput::RenameNote { name } => W::RenameNote(name),
+            WindowInput::Focus { line, text } => W::Focus(line.map(|line| app::windows::FocusAnchor { line, text })),
         }
     }
 }

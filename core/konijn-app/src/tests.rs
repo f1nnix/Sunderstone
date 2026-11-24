@@ -1442,5 +1442,6 @@ mod bridge;
 mod capture;
 mod daily;
 mod editing;
+mod outline;
 mod panes;
 mod shell;

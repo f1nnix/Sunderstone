@@ -27,17 +27,50 @@ use crate::paths::{self, is_under};
 use crate::{Out, sidebar};
 use crate::capabilities::{FsOp, FsOutput};
 
-/// Back and Forward: the notes opened, in order (vault-relative paths).
+/// The block a window shows alone (Focus In): its item's line (0-based)
+/// and that line's text (trimmed) when it was focused, which finds it again
+/// if lines above it came or went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusAnchor {
+    pub line: u32,
+    pub text: String,
+}
+
+impl FocusAnchor {
+    /// The anchor of the item at `line` of `text`, if that line is one.
+    pub fn of_line(text: &str, line: usize) -> Option<FocusAnchor> {
+        let l = text.split('\n').nth(line)?;
+        let t = l.trim_start();
+        let item = t.starts_with(['-', '*', '+']) || t.split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        item.then(|| FocusAnchor { line: line as u32, text: l.trim().to_string() })
+    }
+}
+
+/// What a note opens on besides its top: a block (focused) or a place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FocusTarget {
+    /// The block a Back or Forward step had.
+    Anchor(FocusAnchor),
+    /// `[[note#^id]]`: the block with that id (focused when it is an item,
+    /// else the caret goes to it).
+    Block(String),
+    /// `[[note#Heading]]`: the caret goes to that heading.
+    Heading(String),
+}
+
+/// Back and Forward: the notes opened, in order (vault-relative paths),
+/// each with the block it focused, if any.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     paths: Vec<String>,
+    focus: Vec<Option<FocusAnchor>>,
     /// -1: none.
     index: isize,
 }
 
 impl History {
     pub fn new() -> History {
-        History { paths: Vec::new(), index: -1 }
+        History { paths: Vec::new(), focus: Vec::new(), index: -1 }
     }
 
     pub fn paths(&self) -> &[String] {
@@ -48,13 +81,27 @@ impl History {
         usize::try_from(self.index).ok().and_then(|i| self.paths.get(i)).map(String::as_str)
     }
 
+    /// The current entry's focus.
+    pub fn current_focus(&self) -> Option<&FocusAnchor> {
+        usize::try_from(self.index).ok().and_then(|i| self.focus.get(i)).and_then(Option::as_ref)
+    }
+
     /// A note was opened (not by Back or Forward): what was ahead is dropped.
     pub fn record(&mut self, path: &str) {
-        if self.current() == Some(path) {
+        self.record_focus(path, None);
+    }
+
+    /// A note was opened, or a block of it focused (`focus`), not by Back
+    /// or Forward: what was ahead is dropped.
+    pub fn record_focus(&mut self, path: &str, focus: Option<FocusAnchor>) {
+        if self.current() == Some(path) && self.current_focus() == focus.as_ref() {
             return;
         }
-        self.paths.truncate((self.index + 1).max(0) as usize);
+        let keep = (self.index + 1).max(0) as usize;
+        self.paths.truncate(keep);
+        self.focus.truncate(keep);
         self.paths.push(path.to_string());
+        self.focus.push(focus);
         self.index = self.paths.len() as isize - 1;
     }
 
@@ -87,7 +134,11 @@ impl History {
 
     /// A note or folder is gone: its entries go; the last one left is current.
     pub fn remove(&mut self, path: &str) {
-        self.paths.retain(|p| !is_under(p, path));
+        let keep: Vec<bool> = self.paths.iter().map(|p| !is_under(p, path)).collect();
+        let mut k = keep.iter();
+        self.paths.retain(|_| *k.next().unwrap_or(&true));
+        let mut k = keep.iter();
+        self.focus.retain(|_| *k.next().unwrap_or(&true));
         self.index = self.paths.len() as isize - 1;
     }
 
@@ -112,6 +163,10 @@ pub struct Window {
     pub rename_requests: u64,
     /// Bumped to ask the shell to put the keyboard in the editor.
     pub focus_requests: u64,
+    /// The block shown alone, if any (Focus In).
+    pub focus: Option<FocusAnchor>,
+    /// Bumped when the core sets `focus` (an open, Back, Forward, a link).
+    pub focus_serial: u64,
 }
 
 #[derive(Debug)]
@@ -122,7 +177,7 @@ pub struct PendingOpen {
 }
 
 /// How a note opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenHow {
     /// Recorded in Back / Forward (not when going back or forward).
     pub record: bool,
@@ -134,11 +189,13 @@ pub struct OpenHow {
     /// The caret goes to the start of this line (1-based), also when the
     /// note is open already (`konijn://open?…&line=`).
     pub line: Option<u32>,
+    /// The block it focuses, or the place the caret goes.
+    pub focus: Option<FocusTarget>,
 }
 
 impl Default for OpenHow {
     fn default() -> Self {
-        OpenHow { record: true, new_window: false, rename: false, caret: None, line: None }
+        OpenHow { record: true, new_window: false, rename: false, caret: None, line: None, focus: None }
     }
 }
 
@@ -163,6 +220,9 @@ pub enum WindowInput {
     Forward,
     /// The note's name was edited in the window's title.
     RenameNote(String),
+    /// The user focused a block of the note (`None`: the whole note again):
+    /// the shell shows it already; Back goes to what it showed before.
+    Focus(Option<FocusAnchor>),
 }
 
 pub fn input(model: &mut Model, id: WindowId, input: WindowInput, out: &mut Out) {
@@ -187,6 +247,16 @@ pub fn input(model: &mut Model, id: WindowId, input: WindowInput, out: &mut Out)
                 return;
             }
             crate::files::rename(model, &path, name, out);
+        }
+        WindowInput::Focus(anchor) => {
+            let Some(path) = note_path(model, id) else { return };
+            let Some(w) = get_mut(model, id) else { return };
+            if w.focus == anchor {
+                return;
+            }
+            w.history.record_focus(&path, anchor.clone());
+            w.focus = anchor;
+            w.focus_serial += 1;
         }
     }
 }
@@ -258,6 +328,8 @@ pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
         reading: model.settings.opens_in_reading(),
         rename_requests: 0,
         focus_requests: 0,
+        focus: None,
+        focus_serial: 0,
     };
     model.windows.insert(at, w);
     if model.active.is_none() {
@@ -503,7 +575,7 @@ pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: 
             activate(model, shown, out);
         }
         if shown == target {
-            shown_here(model, target, path, how, out);
+            shown_here(model, target, path, &how, out);
         }
         return put_line(model, shown, how.line, out);
     }
@@ -523,7 +595,7 @@ pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: 
             note.reload();
         }
         attach_existing(model, target, id, out);
-        shown_here(model, target, path, how, out);
+        shown_here(model, target, path, &how, out);
         return put_line(model, target, how.line, out);
     }
     let generation = model.ids.serial();
@@ -551,6 +623,15 @@ pub fn open_location(model: &mut Model, path: &str, line: Option<u32>, out: &mut
     };
     let w = ensure_window(model);
     open(model, w, &rel, OpenHow { line, ..OpenHow::default() }, out);
+}
+
+/// The line (0-based) of the heading named `name` (case aside), if any.
+fn heading_line(text: &str, name: &str) -> Option<usize> {
+    let want = name.trim().to_lowercase();
+    text.split('\n').position(|l| {
+        let t = l.trim_start_matches('#');
+        t.len() < l.len() && l.len() - t.len() <= 6 && t.starts_with(' ') && t.trim().trim_end_matches('#').trim().to_lowercase() == want
+    })
 }
 
 /// The UTF-16 offset where line `line` (1-based) starts; past the last
@@ -593,7 +674,7 @@ pub fn opened(model: &mut Model, window: WindowId, generation: u64, answer: FsOu
     let caret = pending.how.caret.or_else(|| pending.how.line.map(|l| line_offset(&file.text, l)));
     model.notes.push(Note::new(id, &root, &pending.path, file, caret));
     attach_existing(model, window, id, out);
-    shown_here(model, window, &pending.path, pending.how, out);
+    shown_here(model, window, &pending.path, &pending.how, out);
 }
 
 /// Window `window` shows note `id` now; the note it showed keeps saving in
@@ -607,16 +688,43 @@ fn attach_existing(model: &mut Model, window: WindowId, id: NoteId, out: &mut Ou
     }
 }
 
-/// What follows showing `path` in `window`: history, focus, the sidebar, state.
-fn shown_here(model: &mut Model, window: WindowId, path: &str, how: OpenHow, out: &mut Out) {
+/// What follows showing `path` in `window`: the block it focuses (or the
+/// place the caret goes), history, focus, the sidebar, state.
+fn shown_here(model: &mut Model, window: WindowId, path: &str, how: &OpenHow, out: &mut Out) {
+    let note = model.windows.iter().find(|w| w.id == window).and_then(|w| w.note);
+    let text = note.and_then(|n| notes::find(model, n)).map(|n| n.text.clone());
+    let mut caret_line: Option<usize> = None;
+    let focus = match (&how.focus, &text) {
+        (Some(FocusTarget::Anchor(a)), _) => Some(a.clone()),
+        (Some(FocusTarget::Block(id)), Some(t)) => match crate::blocks::find_id(t, id) {
+            Some(l) => FocusAnchor::of_line(t, l).or_else(|| {
+                caret_line = Some(l);
+                None
+            }),
+            None => None,
+        },
+        (Some(FocusTarget::Heading(h)), Some(t)) => {
+            caret_line = heading_line(t, h);
+            None
+        }
+        _ => None,
+    };
     if let Some(w) = get_mut(model, window) {
         if how.record {
-            w.history.record(path);
+            w.history.record_focus(path, focus.clone());
+        }
+        if w.focus != focus || focus.is_some() {
+            w.focus = focus;
+            w.focus_serial += 1;
         }
         w.focus_requests += 1;
         if how.rename {
             w.rename_requests += 1;
         }
+    }
+    if let (Some(l), Some(n), Some(t)) = (caret_line, note, text) {
+        let caret = line_offset(&t, l as u32 + 1);
+        notes::edit(model, n, (*t).clone(), Some(caret), out);
     }
     if model.active == Some(window) {
         sidebar::set_active(model, Some(path));
@@ -631,7 +739,8 @@ pub fn step(model: &mut Model, id: WindowId, d: isize, out: &mut Out) {
     let panes: Vec<String> = model.panes.list.iter().map(|p| p.path.clone()).collect();
     let Some(w) = get_mut(model, id) else { return };
     if let Some(path) = w.history.step(d, |p| index.has_file(p) || panes.iter().any(|x| x == p)) {
-        open(model, id, &path, OpenHow { record: false, ..OpenHow::default() }, out);
+        let focus = w.history.current_focus().cloned().map(FocusTarget::Anchor);
+        open(model, id, &path, OpenHow { record: false, focus, ..OpenHow::default() }, out);
     }
 }
 
@@ -755,5 +864,27 @@ mod tests {
         h.clear();
         assert_eq!(h.current(), None);
         assert_eq!(h.step(-1, |_| true), None);
+    }
+
+    #[test]
+    fn history_keeps_the_focused_block() {
+        let anchor = |line: u32| FocusAnchor { line, text: format!("- {line}") };
+        let mut h = History::new();
+        h.record("a.md");
+        h.record_focus("a.md", Some(anchor(2)));
+        h.record_focus("a.md", Some(anchor(2)));
+        h.record_focus("a.md", Some(anchor(5)));
+        assert_eq!(h.paths(), ["a.md", "a.md", "a.md"]);
+        assert_eq!(h.step(-1, |_| true).as_deref(), Some("a.md"));
+        assert_eq!(h.current_focus(), Some(&anchor(2)));
+        assert_eq!(h.step(-1, |_| true).as_deref(), Some("a.md"));
+        assert_eq!(h.current_focus(), None);
+        h.record("b.md");
+        h.remove("a.md");
+        assert_eq!((h.current(), h.current_focus()), (Some("b.md"), None));
+        assert_eq!(FocusAnchor::of_line("x\n\t- [ ] item \n2. two", 1), Some(FocusAnchor { line: 1, text: "- [ ] item".into() }));
+        assert_eq!(FocusAnchor::of_line("x\n2. two", 1).map(|a| a.text), Some("2. two".into()));
+        assert_eq!(FocusAnchor::of_line("x\ny", 1), None);
+        assert_eq!(heading_line("a\n## Plan #\n", "plan"), Some(1));
     }
 }

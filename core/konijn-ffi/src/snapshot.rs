@@ -343,6 +343,12 @@ pub struct WindowSnapshot {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
+    /// The block shown alone (Focus In): its item's line (0-based) and that
+    /// line's text when it was focused, to find it by if lines moved. Apply
+    /// it when `focus_serial` grows.
+    pub focus_line: Option<u32>,
+    pub focus_text: String,
+    pub focus_serial: u64,
     /// The panes its inspector shows (ids of `Core::panes`), in order: the
     /// agent runs', the vault's, and those of the folders its note is in.
     pub panes: Vec<u64>,
@@ -713,6 +719,9 @@ fn window(w: &app::view::WindowView, agent_version: u64) -> WindowSnapshot {
         reading: w.reading,
         rename_requests: w.rename_requests,
         focus_requests: w.focus_requests,
+        focus_line: w.focus.as_ref().map(|f| f.line),
+        focus_text: w.focus.as_ref().map(|f| f.text.clone()).unwrap_or_default(),
+        focus_serial: w.focus_serial,
         panes: w.panes.iter().map(|p| p.0).collect(),
         agent_version,
     }

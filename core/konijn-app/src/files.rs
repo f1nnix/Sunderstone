@@ -239,7 +239,11 @@ pub fn open_link(model: &mut Model, window: WindowId, target: &str, new_window: 
     }
     if let Some(note) = vault.index.resolve_note(t) {
         let path = note.path.clone();
-        return windows::open(model, window, &path, OpenHow::new_window(new_window), out);
+        let focus = target.split_once('#').map(|(_, f)| f.trim()).filter(|f| !f.is_empty()).map(|f| match f.strip_prefix('^') {
+            Some(id) => windows::FocusTarget::Block(id.to_string()),
+            None => windows::FocusTarget::Heading(f.to_string()),
+        });
+        return windows::open(model, window, &path, OpenHow { focus, ..OpenHow::new_window(new_window) }, out);
     }
     if !t.to_lowercase().ends_with(".md")
         && let Some(file) = vault.index.resolve_file(t)
