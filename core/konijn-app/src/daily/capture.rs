@@ -10,22 +10,19 @@
 //!
 //! | action | does | answers |
 //! |---|---|---|
-//! | `NewBlock { text, files, title, open }` | a new block in today's folder: `title` made a file name (else `Untitled`, `Untitled 1`…), New Block's template (`---\ntags:\n---\n\n`) and the body: the text, then the files (copied into the day's folder) as links, a blank line between; with `open`, it opens in the active window (in editing, the caret at its end) and the answer comes once it shows | the block, `[[link]]`, the files |
-//! | `AddToToday { text, files, target }` | the text and the files' links (as above) added to the end of `NewBlock` (a new block), `LastBlock` (today's block changed last, as Resume Last Block picks it; a new block if there is none) or `DayNote` (today's note), a blank line before | the note, its link, the files |
+//! | `NewBlock { text, files, title, open }` | a new block at the end of today's page ([`outline::block`]): `title` as its item and the text's paragraphs and lists under it, else the text's first paragraph as the item; the files (copied into the day's folder, or where today's attachments go) as items under it; with `open`, the page opens in the active window (in editing, the caret at the end of the block's line; an empty block when there is nothing), and the answer comes once it shows | the page, its `[[link]]`, the files |
+//! | `AddToToday { text, files, target, day }` | the text and the files' links (as above) added to `day`'s page (`YYYY-MM-DD`; today without one): as a new block (`NewBlock`, `DayNote`) or under the page's last block (`LastBlock`; a new block when it has none) | the page, its link, the files |
 //! | `SaveToDayFolder { files }` | the files copied into today's folder | `paths`; `link`: their links, one per line |
-//! | `VoiceNote { audio, transcript, title }` | the audio copied into today's folder, then a new block with `![[audio]]` and the transcript below it | the block, its link, the audio |
+//! | `VoiceNote { audio, transcript, title }` | the audio copied in, then a new block: `title` with the audio's `![[link]]` under it (without a title, the link is the item), the transcript under it | the page, its link, the audio |
 //! | `OpenDailyNote { day }` | the day's note (`YYYY-MM-DD`; today without one), made from the template if missing, opened; the answer comes once it shows | the note, its link |
+//! | `GetDailyNote { day }` | nothing: the day's note's text (the editor's, if it is open) | the note, its link, `text` |
 //!
 //! Rules:
-//! * Every capture first makes today's note from the template if it is
-//!   missing, as New Block does (Open Daily Note: the day's).
-//! * Blocks need a folder for each day (a note name pattern with folders,
-//!   `YYYY-MM-DD/YYYY-MM-DD`): with single-file daily notes, `NewBlock`,
-//!   `VoiceNote` and `AddToToday` to a block fail with
-//!   [`daily::NO_BLOCKS`](super::NO_BLOCKS).
-//! * Files (absolute paths) are copied into today's folder; with
+//! * Every capture that writes first makes the day's note from the
+//!   template if it is missing, as New Block does (Open Daily Note: the day's).
+//! * Files (absolute paths) are copied into the day's folder; with
 //!   single-file daily notes, where Settings ▸ Attachments puts a file
-//!   pasted into today's note. A file keeps its name unless another file
+//!   pasted into the day's note. A file keeps its name unless another file
 //!   of the vault has it: then it gets a random suffix (`photo-k3x9qa.jpg`),
 //!   as attachments do, so `![[photo-k3x9qa.jpg]]` finds it and no other.
 //!   A file that can't be copied fails the capture before any note is
@@ -35,9 +32,10 @@
 //!   gets it as an `Edit`, and the answer comes once it is saved; otherwise
 //!   the file is read and written only if unchanged since
 //!   (compare-and-swap), read again and added to on a change, a few times.
+//!   An empty item left at the page's end takes the new block.
 //! * Text: line breaks made `\n`, blank lines and spaces at its ends
-//!   dropped (the first line keeps its indentation). Paths in answers are
-//!   vault-relative; links are the shortest that find the file.
+//!   dropped. Paths in answers are vault-relative; links are the shortest
+//!   that find the file.
 //! * Nothing visible happens (no notice, no window) unless `open` says;
 //!   a failure's `message` says why.
 //! * Without a vault: a capture waits while one is on its way (the
@@ -47,9 +45,9 @@
 
 use std::sync::Arc;
 
-use konijn_markdown::LocalDate;
+use konijn_markdown::{LocalDate, outline};
 
-use super::{Action, Config, Halt, Job, Step, What, blocks, ensure_day, folders, fs, index, latest, new_block_named, open, shown};
+use super::{Action, Config, Halt, Job, NEW_ITEM, Step, What, ensure_day, folders, fs, index, open, shown};
 use crate::attachments;
 use crate::capabilities::*;
 use crate::dates::{self, Moment};
@@ -57,7 +55,7 @@ use crate::ids::NoteId;
 use crate::index::attachments_dir;
 use crate::model::Model;
 use crate::notes::{self, Issue};
-use crate::paths::{self, file_name, has_hidden_component, utf16_len};
+use crate::paths::{self, file_name, has_hidden_component};
 use crate::{Out, vault};
 
 /// How many answers the view keeps.
@@ -74,21 +72,24 @@ const NAME_MAX: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
     NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
-    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget },
+    /// `day`: `YYYY-MM-DD`; `None`: today.
+    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget, day: Option<String> },
     SaveToDayFolder { files: Vec<String> },
     VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     OpenDailyNote { day: Option<String> },
+    /// `day`: `YYYY-MM-DD`; `None`: today.
+    GetDailyNote { day: Option<String> },
 }
 
 /// Where Add to Today puts what it adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureTarget {
-    /// A new block.
+    /// A new block at the end of the page.
     NewBlock,
-    /// Today's block changed last (a new one if there is none).
+    /// Under the page's last block (a new block if it has none).
     LastBlock,
-    /// Today's note.
+    /// The page: a new block, as `NewBlock`.
     DayNote,
 }
 
@@ -107,6 +108,8 @@ pub struct CaptureResult {
     pub paths: Vec<String>,
     /// Why it failed (or what went wrong after the note was made).
     pub message: Option<String>,
+    /// Get Daily Note: the note's text.
+    pub text: Option<String>,
 }
 
 /// What a capture job knows (besides what every daily job does).
@@ -114,8 +117,8 @@ pub struct CaptureResult {
 pub(super) struct Facts {
     /// The files copied in so far (vault-relative), in order.
     copied: Vec<String>,
-    /// Add to Today: where it goes, once chosen.
-    target: Option<Target>,
+    /// Where the caret goes in the note added to (UTF-16 offset).
+    caret: Option<usize>,
     /// The note added to, as read for a compare-and-swap write.
     read: Option<NoteFile>,
     /// Compare-and-swap writes that met a change.
@@ -128,12 +131,6 @@ pub(super) struct Facts {
     pub(super) saving: bool,
     error: Option<String>,
     result: Option<CaptureResult>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Target {
-    Note(String),
-    NewBlock,
 }
 
 // ----- the rules -----------------------------------------------------------------
@@ -166,25 +163,6 @@ pub fn compose(parts: &[&str]) -> String {
     parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
 }
 
-/// `text` with `addition` at its end, a blank line before it: blank lines
-/// at the end of `text` go (its last line stays as it is), the result ends
-/// with a line break.
-pub fn appended(text: &str, addition: &str) -> String {
-    let kept = match text.char_indices().rev().find(|(_, c)| !c.is_whitespace()) {
-        None => "",
-        Some((i, c)) => {
-            let after = i + c.len_utf8();
-            &text[..text[after..].find('\n').map_or(text.len(), |j| after + j)]
-        }
-    };
-    if kept.is_empty() { format!("{addition}\n") } else { format!("{kept}\n\n{addition}\n") }
-}
-
-/// A new block's text: the template, then the body (if any) on its own.
-fn block_text(body: &str) -> String {
-    if body.is_empty() { super::BLOCK_TEMPLATE.to_string() } else { format!("{}{body}\n", super::BLOCK_TEMPLATE) }
-}
-
 // ----- answers ---------------------------------------------------------------------
 
 /// The capture can't go on: `message` is its answer (the first reason wins).
@@ -208,6 +186,7 @@ pub(super) fn result(job: Job) -> Option<CaptureResult> {
         link: None,
         paths: job.cap.copied,
         message: Some(job.cap.error.unwrap_or_else(|| "Konijn couldn’t do that.".into())),
+        text: None,
     })
 }
 
@@ -222,8 +201,12 @@ pub(super) fn keep(model: &mut Model, result: CaptureResult) {
 }
 
 fn done(job: &mut Job, path: Option<String>, link: Option<String>) -> Step<()> {
+    done_with(job, path, link, None)
+}
+
+fn done_with(job: &mut Job, path: Option<String>, link: Option<String>, text: Option<String>) -> Step<()> {
     let Some(request) = job.capture() else { return Err(Halt::Done) };
-    job.cap.result = Some(CaptureResult { request, ok: true, path, link, paths: job.cap.copied.clone(), message: None });
+    job.cap.result = Some(CaptureResult { request, ok: true, path, link, paths: job.cap.copied.clone(), message: None, text });
     Ok(())
 }
 
@@ -292,26 +275,36 @@ fn files_of(action: &CaptureAction) -> Vec<String> {
     let files: &[String] = match action {
         CaptureAction::NewBlock { files, .. } | CaptureAction::AddToToday { files, .. } | CaptureAction::SaveToDayFolder { files } => files,
         CaptureAction::VoiceNote { audio, .. } => std::slice::from_ref(audio),
-        CaptureAction::OpenDailyNote { .. } => &[],
+        CaptureAction::OpenDailyNote { .. } | CaptureAction::GetDailyNote { .. } => &[],
     };
     files.iter().filter(|f| !f.trim().is_empty()).cloned().collect()
 }
 
-/// Today's folder for blocks; fails without one.
-fn blocks_folder(job: &mut Job, cfg: &Config, today: LocalDate) -> Step<String> {
-    cfg.day_folder(today).ok_or_else(|| fail(job, super::NO_BLOCKS))
-}
-
-/// Where today's files go: its folder, else (one file a day) where
-/// attachments of today's note go.
-fn files_folder(model: &Model, cfg: &Config, today: LocalDate) -> String {
-    match cfg.day_folder(today) {
+/// Where a day's files go: its folder, else (one file a day) where
+/// attachments of its note go.
+fn files_folder(model: &Model, cfg: &Config, day: LocalDate) -> String {
+    match cfg.day_folder(day) {
         Some(f) => f,
         None => {
             let s = &model.settings;
-            attachments_dir(Some(&cfg.path_for(today)), &s.attachment_location, &s.attachments_folder)
+            attachments_dir(Some(&cfg.path_for(day)), &s.attachment_location, &s.attachments_folder)
         }
     }
+}
+
+/// The day a capture names (`YYYY-MM-DD`), else today.
+fn day_named(job: &mut Job, day: Option<&str>, today: LocalDate) -> Step<LocalDate> {
+    match day.map(str::trim).filter(|d| !d.is_empty()) {
+        None => Ok(today),
+        Some(d) => dates::day_from_str(d).ok_or_else(|| fail(job, &format!("“{d}” isn’t a day (YYYY-MM-DD)"))),
+    }
+}
+
+/// Files' links as items: under the block's item, or as items of their own.
+fn with_links(mut lines: Vec<String>, links: &[String]) -> Vec<String> {
+    let under = if lines.is_empty() { "" } else { "\t" };
+    lines.extend(links.iter().map(|l| format!("{under}- {l}")));
+    lines
 }
 
 /// The files copied into `dir` (made as needed), one at a time; their links.
@@ -330,9 +323,26 @@ fn copy_all(model: &mut Model, job: &mut Job, files: &[String], dir: &str, out: 
     Ok(job.cap.copied.iter().map(|p| attachments::link_text(&index, p)).collect())
 }
 
-/// `addition` at the end of the note at `path`: through the note if it is
-/// open, else a compare-and-swap write. Ok once it is on disk.
-fn append(model: &mut Model, job: &mut Job, path: &str, addition: &str, out: &mut Out) -> Step<()> {
+/// The note at `path` changed by `change` (its new text and where the
+/// caret goes): through the note if it is open, else a compare-and-swap
+/// write. Ok once it is on disk; with `open_it`, once it also shows, the
+/// caret where `change` put it.
+fn add(model: &mut Model, job: &mut Job, path: &str, change: impl Fn(&str) -> (String, usize), open_it: bool, out: &mut Out) -> Step<()> {
+    written(model, job, path, &change, open_it, out)?;
+    if open_it {
+        open(model, job, path, job.cap.caret.map(|c| c as u32), true, out);
+        if let Err(halt) = shown(model, path) {
+            return match halt {
+                Halt::Wait => Err(Halt::Wait),
+                Halt::Done => Err(fail(job, "The note was changed but couldn’t be opened")),
+            };
+        }
+    }
+    Ok(())
+}
+
+/// `put_caret`: an open note's caret goes where `change` says.
+fn written(model: &mut Model, job: &mut Job, path: &str, change: &impl Fn(&str) -> (String, usize), put_caret: bool, out: &mut Out) -> Step<()> {
     if job.cap.written {
         return Ok(());
     }
@@ -359,38 +369,23 @@ fn append(model: &mut Model, job: &mut Job, path: &str, addition: &str, out: &mu
         if read_only {
             return Err(fail(job, "The note isn’t UTF-8 text: Konijn doesn’t write to it"));
         }
-        if !notes::edit(model, id, appended(&text, addition), None, out) {
+        let (edited, caret) = change(&text);
+        job.cap.caret = Some(caret);
+        if !notes::edit(model, id, edited, put_caret.then_some(caret as u32), out) {
             return Err(fail(job, "The note can’t be changed now"));
         }
         job.cap.edited = Some(id);
-        return append(model, job, path, addition, out);
+        return written(model, job, path, change, put_caret, out);
     }
     match job.cap.read.take() {
         None => fs(model, job, |v| FsOp::Read { path: v.abs(path) }, What::ReadTarget, out),
         Some(file) => {
-            let text = appended(&file.text, addition);
+            let (text, caret) = change(&file.text);
+            job.cap.caret = Some(caret);
             let op = |v: &vault::Vault| FsOp::Write { path: v.abs(path), text, format: file.format, expect: Some(file.stamp) };
             fs(model, job, op, What::WriteTarget, out)
         }
     }
-}
-
-/// A new block in today's `folder` named for `title`, with `body`; opened
-/// when `open` says. Done once it is made (and shows).
-fn make_block(model: &mut Model, job: &mut Job, folder: &str, title: Option<&str>, body: &str, open_it: bool, out: &mut Out) -> Step<()> {
-    let text = block_text(body);
-    let block = new_block_named(model, job, folder, &block_name(title), &text, out)?;
-    if open_it {
-        open(model, job, &block, Some(utf16_len(&text) as u32), true, out);
-        if let Err(halt) = shown(model, &block) {
-            return match halt {
-                Halt::Wait => Err(Halt::Wait),
-                Halt::Done => Err(fail(job, "The block was made but couldn’t be opened")),
-            };
-        }
-    }
-    let link = attachments::link_text(&*index(model)?, &block);
-    done(job, Some(block), Some(link))
 }
 
 /// A capture's next steps, from the top, as far as what it knows goes.
@@ -415,21 +410,36 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             done(job, Some(path), Some(link))
         }
         CaptureAction::NewBlock { text, title, open: open_it, .. } => {
-            let folder = blocks_folder(job, cfg, today)?;
-            ensure_day(model, job, cfg, today, now, out)?;
-            let links = copy_all(model, job, &files, &folder, out)?.join("\n");
+            let path = ensure_day(model, job, cfg, today, now, out)?;
+            let dir = files_folder(model, cfg, today);
+            let links = copy_all(model, job, &files, &dir, out)?;
             let text = clean_text(text.as_deref().unwrap_or(""));
-            make_block(model, job, &folder, title.as_deref(), &compose(&[&text, &links]), *open_it, out)
+            let mut lines = with_links(outline::block(title.as_deref(), &text), &links);
+            if lines.is_empty() {
+                if !open_it {
+                    return Err(fail(job, "Nothing to add: no text and no files"));
+                }
+                lines.push(NEW_ITEM.to_string());
+            }
+            add(model, job, &path, |t| outline::append(t, &lines), *open_it, out)?;
+            let link = attachments::link_text(&*index(model)?, &path);
+            done(job, Some(path), Some(link))
         }
         CaptureAction::VoiceNote { transcript, title, .. } => {
-            let folder = blocks_folder(job, cfg, today)?;
             if files.is_empty() {
                 return Err(fail(job, "No audio file to add"));
             }
-            ensure_day(model, job, cfg, today, now, out)?;
-            let links = copy_all(model, job, &files, &folder, out)?.join("\n");
-            let text = clean_text(transcript.as_deref().unwrap_or(""));
-            make_block(model, job, &folder, title.as_deref(), &compose(&[&links, &text]), false, out)
+            let path = ensure_day(model, job, cfg, today, now, out)?;
+            let dir = files_folder(model, cfg, today);
+            let links = copy_all(model, job, &files, &dir, out)?;
+            let mut lines = match title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(t) => with_links(outline::block(Some(t), ""), &links),
+                None => with_links(Vec::new(), &links),
+            };
+            lines.extend(outline::as_items(&clean_text(transcript.as_deref().unwrap_or("")), 1));
+            add(model, job, &path, |t| outline::append(t, &lines), false, out)?;
+            let link = attachments::link_text(&*index(model)?, &path);
+            done(job, Some(path), Some(link))
         }
         CaptureAction::SaveToDayFolder { .. } => {
             if files.is_empty() {
@@ -440,48 +450,41 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let links = copy_all(model, job, &files, &dir, out)?;
             done(job, None, Some(links.join("\n")))
         }
-        CaptureAction::AddToToday { text, target, .. } => {
+        CaptureAction::AddToToday { text, target, day, .. } => {
             let text = clean_text(text.as_deref().unwrap_or(""));
             if text.is_empty() && files.is_empty() {
                 return Err(fail(job, "Nothing to add: no text and no files"));
             }
-            let chosen = match job.cap.target.clone() {
-                Some(t) => t,
-                None => {
-                    let t = match target {
-                        CaptureTarget::NewBlock => {
-                            blocks_folder(job, cfg, today)?;
-                            Target::NewBlock
-                        }
-                        CaptureTarget::LastBlock => {
-                            blocks_folder(job, cfg, today)?;
-                            ensure_day(model, job, cfg, today, now, out)?;
-                            let list = blocks(cfg, &*index(model)?, today);
-                            match latest(model, job, &list, out)? {
-                                Some(p) => Target::Note(p),
-                                None => Target::NewBlock,
-                            }
-                        }
-                        CaptureTarget::DayNote => Target::Note(ensure_day(model, job, cfg, today, now, out)?),
-                    };
-                    job.cap.target = Some(t.clone());
-                    t
-                }
-            };
-            ensure_day(model, job, cfg, today, now, out)?;
-            match chosen {
-                Target::NewBlock => {
-                    let folder = blocks_folder(job, cfg, today)?;
-                    let links = copy_all(model, job, &files, &folder, out)?.join("\n");
-                    make_block(model, job, &folder, None, &compose(&[&text, &links]), false, out)
-                }
-                Target::Note(path) => {
-                    let dir = files_folder(model, cfg, today);
-                    let links = copy_all(model, job, &files, &dir, out)?.join("\n");
-                    append(model, job, &path, &compose(&[&text, &links]), out)?;
-                    let link = attachments::link_text(&*index(model)?, &path);
-                    done(job, Some(path), Some(link))
-                }
+            let day = day_named(job, day.as_deref(), today)?;
+            let path = ensure_day(model, job, cfg, day, now, out)?;
+            let dir = files_folder(model, cfg, day);
+            let links = copy_all(model, job, &files, &dir, out)?;
+            let block = with_links(outline::block(None, &text), &links);
+            if *target == CaptureTarget::LastBlock {
+                let mut under = outline::as_items(&text, 1);
+                under.extend(links.iter().map(|l| format!("\t- {l}")));
+                add(model, job, &path, |t| outline::append_under_last(t, &under).unwrap_or_else(|| outline::append(t, &block)), false, out)?;
+            } else {
+                add(model, job, &path, |t| outline::append(t, &block), false, out)?;
+            }
+            let link = attachments::link_text(&*index(model)?, &path);
+            done(job, Some(path), Some(link))
+        }
+        CaptureAction::GetDailyNote { day } => {
+            let day = day_named(job, day.as_deref(), today)?;
+            let path = cfg.path_for(day);
+            let index = index(model)?;
+            let root = model.vault.as_ref().map(|v| v.root.clone()).ok_or(Halt::Done)?;
+            if let Some(n) = model.notes.iter().find(|n| n.root == root && n.path == path && !n.discarded) {
+                let text = (*n.text).clone();
+                return done_with(job, Some(path.clone()), Some(attachments::link_text(&index, &path)), Some(text));
+            }
+            if !index.has_file(&path) {
+                return Err(fail(job, &format!("{} has no daily note", day)));
+            }
+            match job.cap.read.take() {
+                None => fs(model, job, |v| FsOp::Read { path: v.abs(&path) }, What::ReadTarget, out),
+                Some(file) => done_with(job, Some(path.clone()), Some(attachments::link_text(&index, &path)), Some(file.text)),
             }
         }
     }
@@ -513,17 +516,6 @@ mod tests {
         assert_eq!(clean_text("one\rtwo"), "one\ntwo");
         assert_eq!(compose(&["text", "", "![[a.png]]"]), "text\n\n![[a.png]]");
         assert_eq!(compose(&["", ""]), "");
-        assert_eq!(block_text(""), "---\ntags:\n---\n\n");
-        assert_eq!(block_text("Hello"), "---\ntags:\n---\n\nHello\n");
     }
 
-    #[test]
-    fn additions_go_at_the_end_after_a_blank_line() {
-        assert_eq!(appended("", "x"), "x\n");
-        assert_eq!(appended(" \n\n", "x"), "x\n");
-        assert_eq!(appended("---\ntags:\n---\n\n", "x"), "---\ntags:\n---\n\nx\n");
-        assert_eq!(appended("# Day\nline", "x"), "# Day\nline\n\nx\n");
-        assert_eq!(appended("# Day\nline  \n \n\n", "x"), "# Day\nline  \n\nx\n", "the last line stays as it is");
-        assert_eq!(appended("a\n\nb\n", "x\ny"), "a\n\nb\n\nx\ny\n");
-    }
 }

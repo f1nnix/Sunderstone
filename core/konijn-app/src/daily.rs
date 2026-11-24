@@ -2,23 +2,23 @@
 //! earlier versions did, built into the core, with its commands, links and
 //! settings.
 //!
-//! A note for every day, made from a template, and the day's other notes
-//! ("blocks", one per topic) next to it. The note name is a date pattern
+//! A note for every day, made from a template: the day's page, an outline
+//! ([`konijn_markdown::outline`]) whose top-level items are the day's
+//! blocks, in the order they were written. The note name is a date pattern
 //! (`dates`) and may contain folders: by default every day has a folder,
-//! `daily/2026-11-13/`, with the day's note of the same name in it
-//! (`2026-11-13.md`) and its blocks next to it. A block belongs to its
-//! folder's day. With a plain pattern such as `YYYY-MM-DD`, daily notes are
-//! single files (`daily/2026-11-13.md`) and there are no blocks.
+//! `daily/2026-11-13/`, with the day's page of the same name in it
+//! (`2026-11-13.md`) and the pages made from its blocks (Extract to Page)
+//! next to it. With a plain pattern such as `YYYY-MM-DD`, daily notes are
+//! single files (`daily/2026-11-13.md`).
 //!
 //! | id | | keys |
 //! |---|---|---|
 //! | `daily.today` | Go ▸ Today’s Note: made from the template if missing | ⇧⌘↩ |
 //! | `daily.previous`, `daily.next` | Go ▸ the nearest day with notes before / after the open note's (or today) | ⌥⌘←, ⌥⌘→ |
 //! | `daily.pick` | Go ▸ Daily Note…: the days, newest first | |
-//! | `daily.new-block` | File ▸ New Block: `Untitled.md` (`Untitled 1`…) in today's folder | ⇧⌘M |
-//! | `daily.resume-block` | Go ▸ Resume Last Block: today's last changed block, caret at its end | ⇧⌘J |
-//! | `daily.previous-block`, `daily.next-block` | Go ▸ the blocks of the open note's day | |
-//! | `daily.extract-block` | Edit ▸ Extract to Block: the selection into a new block | ⌥⌘X |
+//! | `daily.new-block` | File ▸ New Block: a new item at the end of today's page, the caret in it | ⇧⌘M |
+//! | `daily.resume-block` | Go ▸ Resume Last Block: today's page, the caret at the end of its last block | ⇧⌘J |
+//! | `daily.extract-block` | Edit ▸ Extract to Page: the selection, or the caret's block with what is under it, into a new page next to the note, a link in its place | ⌥⌘X |
 //! | `daily.schedule-today`, `daily.push-day` | Format ▸ ⏳ on the caret's line | |
 //!
 //! Links: `konijn://daily/today[?day=YYYY-MM-DD]`, `…/new-block`,
@@ -27,8 +27,8 @@
 //! The three editor commands work on the editor's selection: they come as
 //! `EditorInput::Run` with the editor's text (a menu or key that sends
 //! `Event::Command` for them gets a `run_request` back, as the palette does).
-//! Resume Last Block edits the end of a block; when the block is open in an
-//! editor already, it asks for the editor's text the same way first.
+//! New Block and Resume Last Block edit today's page; when it is open in an
+//! editor already, they ask for the editor's text the same way first.
 //!
 //! Commands run one at a time, in order (a job each). Today and now come
 //! from the clock (`TimeOp::Now`) when a command starts. A job's steps ask
@@ -37,9 +37,9 @@
 //! then runs again from the top, skipping what it knows.
 //!
 //! Capture ([`capture`]): what the app's Shortcuts actions write into the
-//! vault (a new block, text or files added to today, files saved in the
-//! day's folder, a voice note) and Open Daily Note for a day, as jobs of
-//! their own, each answered with a [`CaptureResult`] for its request.
+//! vault (a new block, text or files added to a day, files saved in the
+//! day's folder, a voice note), Open Daily Note and Get Daily Note, as jobs
+//! of their own, each answered with a [`CaptureResult`] for its request.
 //!
 //! File times: a day's blocks are in the order they were made (the scan's
 //! creation times, `ScanEntry::birth_ns`), then by name (numbers by value:
@@ -55,6 +55,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use konijn_markdown::LocalDate;
+use konijn_markdown::outline;
 use konijn_markdown::tasks::{DateField, TaskLine};
 
 use crate::capabilities::*;
@@ -67,15 +68,14 @@ use crate::paths::{self, file_name, is_under, parent, stem, utf16_len};
 use crate::settings::{self, Settings};
 use crate::switcher::{self, SwitcherKind, SwitcherRow};
 use crate::windows::{self, OpenHow};
-use crate::{Out, notes, notices, vault};
+use crate::{Out, attachments, notes, notices, vault};
 
 pub use self::capture::{CaptureAction, CaptureResult, CaptureTarget};
 
-/// What a new block starts as: an empty `tags` property, a blank line, the body.
-pub const BLOCK_TEMPLATE: &str = "---\ntags:\n---\n\n";
 /// The picker's titles.
 pub const PICK_TITLE: &str = "dddd, D MMMM YYYY";
-pub const NO_BLOCKS: &str = "Blocks need a folder for each day: set the note name to YYYY-MM-DD/YYYY-MM-DD in Settings ▸ Daily Notes";
+/// What a new block starts as.
+pub const NEW_ITEM: &str = "- ";
 /// The Daily Notes plugin's settings in a vault, under the app's names, newest first.
 pub const PLUGIN_SETTINGS: [&str; 3] =
     [".konijn/plugins/daily-notes/settings.json", ".larch/plugins/daily-notes/settings.json", ".safire/plugins/daily-notes/settings.json"];
@@ -364,16 +364,15 @@ pub enum Action {
     Pick,
     /// The picker chose a day.
     Picked(LocalDate),
-    NewBlock,
+    /// New Block; `synced` as Resume Last Block's.
+    NewBlock { synced: Option<NoteId> },
     /// Resume Last Block; `synced`: run from that note's editor, whose text
     /// the core has just been given.
     ResumeBlock { synced: Option<NoteId> },
-    /// Previous (-1) / Next (1) Block.
-    StepBlock(i32),
-    /// Extract to Block from note `note` at `path`, whose text was `base`:
-    /// the block's `text`, and the note's without the selection (`cut`; none
-    /// for an empty selection).
-    Extract { note: NoteId, path: String, base: Arc<String>, cut: Option<String>, text: String },
+    /// Extract to Page from note `note` at `path`, whose text was `base`:
+    /// the page `name` with `text`; bytes `cut` of `base` become `prefix`
+    /// and the page's link.
+    Extract { note: NoteId, path: String, base: Arc<String>, cut: std::ops::Range<usize>, prefix: String, name: String, text: String },
     /// Schedule Today (`push`: Push One Day) on the line of byte `head` of
     /// `note`, whose text was `base`.
     Schedule { note: NoteId, base: Arc<String>, head: usize, push: bool },
@@ -508,12 +507,10 @@ pub fn command(model: &mut Model, id: &str) {
         "daily.previous" => push(model, Action::Step(-1)),
         "daily.next" => push(model, Action::Step(1)),
         "daily.pick" => switcher::toggle(model, SwitcherKind::Days),
-        "daily.new-block" => push(model, Action::NewBlock),
+        "daily.new-block" => push(model, Action::NewBlock { synced: None }),
         "daily.resume-block" => push(model, Action::ResumeBlock { synced: None }),
-        "daily.previous-block" => push(model, Action::StepBlock(-1)),
-        "daily.next-block" => push(model, Action::StepBlock(1)),
         // They need the editor's selection: the shell sends them with it.
-        "daily.extract-block" | "daily.schedule-today" | "daily.push-day" => {
+        "daily.extract-block" | "daily.schedule-today" | "daily.push-day" | "outline.copy-link" => {
             let n = model.ids.serial();
             model.run_request = Some((id.to_string(), n));
         }
@@ -549,7 +546,7 @@ pub fn open_url(model: &mut Model, action: &str, day: Option<String>) {
                 push(model, Action::Day(day));
             }
         }
-        ("new-block", _) => push(model, Action::NewBlock),
+        ("new-block", _) => push(model, Action::NewBlock { synced: None }),
         ("resume-block", _) => push(model, Action::ResumeBlock { synced: None }),
         _ => {}
     }
@@ -564,12 +561,10 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
     match command {
         "daily.extract-block" => {
             commands::note_recent(model, command);
-            let (from, to) = (a.min(h), a.max(h));
-            let selected = base[from..to].trim();
-            let text = if selected.is_empty() { BLOCK_TEMPLATE.to_string() } else { format!("{BLOCK_TEMPLATE}{selected}\n") };
-            // Cut, not copied: the whole selection goes.
-            let cut = (!selected.is_empty()).then(|| format!("{}{}", &base[..from], &base[to..]));
-            push(model, Action::Extract { note, path, base, cut, text });
+            match extraction(&base, a.min(h), a.max(h)) {
+                Some(x) => push(model, Action::Extract { note, path, base, cut: x.cut, prefix: x.prefix, name: x.name, text: x.text }),
+                None => notices::show(model, "Select text, or put the caret in a block, to extract it", out),
+            }
         }
         "daily.schedule-today" | "daily.push-day" => {
             commands::note_recent(model, command);
@@ -578,6 +573,14 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
         "daily.resume-block" => {
             commands::note_recent(model, command);
             push(model, Action::ResumeBlock { synced: Some(note) });
+        }
+        "daily.new-block" => {
+            commands::note_recent(model, command);
+            push(model, Action::NewBlock { synced: Some(note) });
+        }
+        "outline.copy-link" => {
+            commands::note_recent(model, command);
+            crate::blocks::copy_link(model, note, &base, &path, h, out);
         }
         other => {
             commands::run(model, other, commands::Source::Api, out);
@@ -863,11 +866,6 @@ fn ensure_day(model: &Model, job: &mut Job, cfg: &Config, day: LocalDate, now: M
     fs(model, job, op, What::MakeNote(path.clone()), out).map(|_| String::new())
 }
 
-/// A new block in `dir` (`Untitled`, else `Untitled 1`…) with `text`.
-fn new_block(model: &Model, job: &mut Job, dir: &str, text: &str, out: &mut Out) -> Step<String> {
-    new_block_named(model, job, dir, "Untitled", text, out)
-}
-
 /// A new block in `dir` named `base` (else `base 1`, `base 2`…) with `text`.
 fn new_block_named(model: &Model, job: &mut Job, dir: &str, base: &str, text: &str, out: &mut Out) -> Step<String> {
     if let Some(b) = &job.block {
@@ -976,42 +974,22 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
                 None => open_day(model, job, &cfg, day, now, out),
             }
         }
-        Action::NewBlock => {
-            let Some(folder) = cfg.day_folder(today) else {
-                notices::show(model, NO_BLOCKS, out);
-                return Ok(());
-            };
-            ensure_day(model, job, &cfg, today, now, out)?;
-            let block = new_block(model, job, &folder, BLOCK_TEMPLATE, out)?;
-            open(model, job, &block, Some(utf16_len(BLOCK_TEMPLATE) as u32), true, out);
-            Ok(())
-        }
-        Action::ResumeBlock { synced } => resume(model, job, &cfg, now, synced, out),
-        Action::StepBlock(d) => {
-            let path = windows::active_path(model);
-            let day = path.as_deref().and_then(|p| cfg.day_of(p, year));
-            let folder = day.and_then(|d| cfg.day_folder(d)).filter(|f| !f.is_empty());
-            match (path, day, folder) {
-                // Only notes right in a day's folder.
-                (Some(path), Some(day), Some(folder)) if parent(&path) == folder => step_block(model, job, &cfg, &path, day, d, out),
-                _ => {
-                    notices::show(model, "This note isn’t one of a day’s blocks", out);
-                    Ok(())
-                }
-            }
-        }
-        Action::Extract { note, path, base, cut, text } => {
+        Action::NewBlock { synced } => today_page(model, job, &cfg, now, synced, true, out),
+        Action::ResumeBlock { synced } => today_page(model, job, &cfg, now, synced, false, out),
+        Action::Extract { note, path, base, cut, prefix, name, text } => {
             let folder = parent(&path).to_string();
             if let Some(day) = cfg.day_of(&path, year).filter(|d| cfg.day_folder(*d).as_deref() == Some(folder.as_str())) {
                 ensure_day(model, job, &cfg, day, now, out)?;
             }
-            let block = new_block(model, job, &folder, &text, out)?;
-            if let Some(cut) = cut
-                && !notes::edit_from(model, note, &base, cut, None, out)
-            {
-                notices::show(model, "The note changed meanwhile: the selection was copied to the block, not cut", out);
+            let page = new_block_named(model, job, &folder, &name, &text, out)?;
+            let link = attachments::link_text(&*index(model)?, &page);
+            let edited = format!("{}{prefix}{link}{}", &base[..cut.start], &base[cut.end..]);
+            let caret = (utf16_len(&base[..cut.start]) + utf16_len(&prefix) + utf16_len(&link)) as u32;
+            if notes::edit_from(model, note, &base, edited, Some(caret), out) {
+                notices::show(model, &format!("Extracted to {link}"), out);
+            } else {
+                notices::show(model, &format!("The note changed meanwhile: the text was copied to {link}, not moved"), out);
             }
-            open(model, job, &block, Some(utf16_len(&text) as u32), true, out);
             Ok(())
         }
         Action::Schedule { note, base, head, push } => {
@@ -1036,28 +1014,11 @@ fn open_day(model: &mut Model, job: &mut Job, cfg: &Config, day: LocalDate, now:
     Ok(())
 }
 
-/// Resume Last Block: today's block changed last (a new one if there is
-/// none), in editing, the caret at its end, on a line of its own.
-fn resume(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: Option<NoteId>, out: &mut Out) -> Step<()> {
-    let today = now.date;
-    let Some(folder) = cfg.day_folder(today) else {
-        notices::show(model, NO_BLOCKS, out);
-        return Ok(());
-    };
-    ensure_day(model, job, cfg, today, now, out)?;
-    let chosen = match job.opened.clone() {
-        Some(p) => Some(p),
-        None if job.block.is_some() => None,
-        None => {
-            let blocks = blocks(cfg, &*index(model)?, today);
-            latest(model, job, &blocks, out)?
-        }
-    };
-    let Some(path) = chosen else {
-        let block = new_block(model, job, &folder, BLOCK_TEMPLATE, out)?;
-        open(model, job, &block, Some(utf16_len(BLOCK_TEMPLATE) as u32), true, out);
-        return Ok(());
-    };
+/// New Block (`new`) and Resume Last Block: today's page in editing, the
+/// caret in a new item at its end, or at the end of its last block (in a
+/// new item when it has none).
+fn today_page(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: Option<NoteId>, new: bool, out: &mut Out) -> Step<()> {
+    let path = ensure_day(model, job, cfg, now.date, now, out)?;
     open(model, job, &path, None, true, out);
     let (w, note) = shown(model, &path)?;
     if let Some(win) = windows::get_mut(model, w) {
@@ -1066,43 +1027,162 @@ fn resume(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: O
     if job.was_shown && synced.is_none() {
         // Its editor may be ahead of the core: it runs this again with its text.
         let n = model.ids.serial();
-        model.run_request = Some(("daily.resume-block".to_string(), n));
+        let id = if new { "daily.new-block" } else { "daily.resume-block" };
+        model.run_request = Some((id.to_string(), n));
         return Ok(());
     }
     let Some(text) = notes::find(model, note).map(|n| n.text.clone()) else { return Ok(()) };
-    let end = utf16_len(&text) as u32;
-    if text.rsplit('\n').next().unwrap_or("").trim().is_empty() {
-        notes::edit(model, note, (*text).clone(), Some(end), out);
+    let kept = text.trim_end();
+    let has_block = !kept.is_empty() && !kept.rsplit('\n').next().is_some_and(|l| l.trim() == "-" || is_fence(l, kept));
+    if new || !has_block {
+        let (edited, caret) = outline::append(&text, &[NEW_ITEM.to_string()]);
+        notes::edit(model, note, edited, Some(caret as u32), out);
     } else {
-        // Write on a line of its own below what is there.
-        notes::edit(model, note, format!("{text}\n"), Some(end + 1), out);
+        notes::edit(model, note, (*text).clone(), Some(utf16_len(kept) as u32), out);
     }
     Ok(())
 }
 
-/// Previous / Next Block from `path`, of `day`'s folder: from the day's
-/// note, the last or the first.
-fn step_block(model: &mut Model, job: &mut Job, cfg: &Config, path: &str, day: LocalDate, d: i32, out: &mut Out) -> Step<()> {
-    let blocks = blocks(cfg, &*index(model)?, day);
-    let target = match blocks.iter().position(|b| b == path) {
-        None if d > 0 => blocks.first(),
-        None => blocks.last(),
-        Some(i) => i.checked_add_signed(d as isize).and_then(|j| blocks.get(j)),
-    };
-    match target.cloned() {
-        Some(t) => open(model, job, &t, None, false, out),
-        None => {
-            let message = if blocks.is_empty() {
-                "This day has no blocks"
-            } else if d > 0 {
-                "This is the day’s last block"
-            } else {
-                "This is the day’s first block"
-            };
-            notices::show(model, message, out);
+/// Whether `last`, the last line of `text`, closes its frontmatter.
+fn is_fence(last: &str, text: &str) -> bool {
+    last.trim() == "---" && text.starts_with("---") && text.matches("\n---").count() == 1
+}
+
+/// What Extract to Page takes from a note.
+#[derive(Debug, PartialEq, Eq)]
+struct Extraction {
+    /// Bytes of the note replaced by `prefix` and the page's link.
+    cut: std::ops::Range<usize>,
+    prefix: String,
+    name: String,
+    text: String,
+}
+
+/// The selection (bytes `from..to` of `text`), or with none the caret's
+/// block and what is under it: the page's name (its first line), its text
+/// and where the link goes. `None` with nothing to take.
+fn extraction(text: &str, from: usize, to: usize) -> Option<Extraction> {
+    if from < to {
+        let selected = &text[from..to];
+        let trimmed = selected.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lead = selected.len() - selected.trim_start().len();
+        let tail = selected.len() - selected.trim_end().len();
+        let lines: Vec<&str> = trimmed.lines().collect();
+        let (name, first) = page_name(strip_marker(lines[0]));
+        let mut body = dedent(&lines[1..]);
+        if let Some(f) = first {
+            body.insert(0, f);
+        }
+        return Some(Extraction { cut: from + lead..to - tail, prefix: String::new(), name, text: page_text(&body, &[]) });
+    }
+    let doc = konijn_markdown::parse(text);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let o = outline::Outline::new(&doc, &units);
+    let at = utf16_len(&text[..from]);
+    let line = doc.lines.iter().position(|l| l.range.end >= at).unwrap_or(doc.lines.len() - 1);
+    let i = o.at_or_above(line)?;
+    let it = &o.items[i];
+    let first = &doc.lines[it.line];
+    let m = first.list.as_ref()?;
+    let start = outline::byte_of(text, first.range.start);
+    let end = outline::byte_of(text, doc.lines[it.end - 1].range.end);
+    let prefix_end = outline::byte_of(text, m.prefix.end);
+    let content = &text[prefix_end..outline::byte_of(text, first.range.end)];
+    let (tags, content) = split_tags(content);
+    let (name, full) = page_name(&content);
+    let line_text = |l: usize| &text[outline::byte_of(text, doc.lines[l].range.start)..outline::byte_of(text, doc.lines[l].range.end)];
+    // The page: the block's first line when the name doesn't keep all of
+    // it and its continuation lines, then what is under it, at the top.
+    let mut para: Vec<String> = full.into_iter().collect();
+    para.extend((it.line + 1..it.content_end).map(|l| line_text(l).trim().to_string()).filter(|l| !l.is_empty()));
+    let mut lines: Vec<String> = Vec::new();
+    if let Some((head, more)) = para.split_first() {
+        lines.push(format!("- {head}"));
+        lines.extend(more.iter().map(|c| format!("  {c}")));
+    }
+    let rest: Vec<&str> = (it.content_end..it.end).map(line_text).collect();
+    lines.extend(dedent(&rest));
+    Some(Extraction { cut: start..end, prefix: text[start..prefix_end].to_string(), name, text: page_text(&lines, &tags) })
+}
+
+/// A list line without its indent and marker (and task box).
+fn strip_marker(line: &str) -> &str {
+    let t = line.trim_start();
+    let t = t.strip_prefix(['-', '*', '+']).map(str::trim_start).unwrap_or(t);
+    let t = t.strip_prefix("[ ] ").or_else(|| t.strip_prefix("[x] ")).or_else(|| t.strip_prefix("[X] ")).unwrap_or(t);
+    t.trim()
+}
+
+/// `lines` with the indentation they share removed (tabs and spaces).
+fn dedent(lines: &[&str]) -> Vec<String> {
+    let ws = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
+    let common = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| ws(l)).min().unwrap_or(0);
+    let mut out: Vec<String> = lines.iter().map(|l| if l.trim().is_empty() { String::new() } else { l[common.min(ws(l))..].to_string() }).collect();
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+/// `#tags` of a block's first line, and the line without them.
+fn split_tags(content: &str) -> (Vec<String>, String) {
+    let mut tags = Vec::new();
+    let mut kept = Vec::new();
+    for w in content.split(' ') {
+        match w.strip_prefix('#') {
+            Some(t) if !t.is_empty() && !t.starts_with('#') && t.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '_' | '-')) => tags.push(t.to_string()),
+            _ => kept.push(w),
         }
     }
-    Ok(())
+    (tags, kept.join(" ").trim().to_string())
+}
+
+/// A page's name from a block's first line, and the line itself when the
+/// name doesn't keep all of it (a long or decorated line: it opens the page).
+fn page_name(line: &str) -> (String, Option<String>) {
+    let line = line.trim();
+    let no_id = match line.rsplit_once(" ^") {
+        Some((head, id)) if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => head.trim_end(),
+        _ => line,
+    };
+    let plain: String = no_id.replace("[[", "").replace("]]", "").chars().filter(|c| !matches!(c, '*' | '_' | '`' | '=' | '~')).collect();
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let mut name = String::new();
+    for w in &words {
+        if name.chars().count() + w.chars().count() + 1 > 80 {
+            break;
+        }
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(w);
+    }
+    if name.is_empty() {
+        name = words.first().map(|w| w.chars().take(80).collect()).unwrap_or_default();
+    }
+    let name = capture::block_name(Some(&name));
+    let whole = name == capture::block_name(Some(&plain)) && no_id == plain.trim();
+    (name, (!whole && !line.is_empty()).then(|| line.to_string()))
+}
+
+/// A new page's text: tags as its property, then `lines`.
+fn page_text(lines: &[String], tags: &[String]) -> String {
+    let mut out = String::new();
+    if !tags.is_empty() {
+        out.push_str("---\ntags:\n");
+        for t in tags {
+            out.push_str(&format!("  - {t}\n"));
+        }
+        out.push_str("---\n");
+    }
+    for l in lines {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]

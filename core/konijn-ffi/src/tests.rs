@@ -760,9 +760,10 @@ fn captures_answer_by_request_without_a_window() {
     assert!(r.ok, "{r:?}");
     let path = r.path.clone().unwrap();
     let day = Path::new(&path).parent().unwrap().to_str().unwrap().to_string();
-    assert!(day.starts_with("daily/") && path.ends_with("/From- Shortcuts.md"), "{path}");
-    assert_eq!((r.link.as_deref(), r.paths.clone()), (Some("[[From- Shortcuts]]"), vec![format!("{day}/photo.jpg")]));
-    assert_eq!(f.disk(&path), "---\ntags:\n---\n\nHello\n\n![[photo.jpg]]\n");
+    let name = Path::new(&day).file_name().unwrap().to_str().unwrap().to_string();
+    assert!(day.starts_with("daily/") && path.ends_with(&format!("/{name}.md")), "{path}");
+    assert_eq!((r.link.clone(), r.paths.clone()), (Some(format!("[[{name}]]")), vec![format!("{day}/photo.jpg")]));
+    assert_eq!(f.disk(&path), "- From: Shortcuts\n\t- Hello\n\t- ![[photo.jpg]]\n");
     assert_eq!(f.disk(&format!("{day}/photo.jpg")), "JPG");
     let s1 = f.core.snapshot();
     assert_ne!(s1.capture_version, s0.capture_version);
@@ -778,7 +779,7 @@ fn captures_answer_by_request_without_a_window() {
     let before = note_of(&s).unwrap().clone();
     f.send(Input::Capture {
         request: 3,
-        action: CaptureAction::AddToToday { text: Some("captured".into()), files: vec![], target: CaptureTarget::DayNote },
+        action: CaptureAction::AddToToday { text: Some("captured".into()), files: vec![], target: CaptureTarget::DayNote, day: None },
     });
     let r = capture_answer(&f.core, 3);
     assert!(r.ok, "{r:?}");
@@ -786,7 +787,7 @@ fn captures_answer_by_request_without_a_window() {
     let n = note_of(&s).unwrap();
     assert_eq!(n.kind, ContentKind::Edit);
     let old = f.core.note_text(n.id).unwrap();
-    assert!(old.ends_with("captured\n"), "{old:?}");
+    assert!(old.ends_with("\n- captured\n"), "{old:?}");
     assert_eq!(f.disk(&note_path), old, "saved before the answer");
 
     // A failure answers too.

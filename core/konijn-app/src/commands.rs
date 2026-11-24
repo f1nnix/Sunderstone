@@ -104,6 +104,8 @@ const fn in_editor(mut c: CommandSpec) -> CommandSpec {
 const DAILY: &str = "Daily Notes";
 /// Ask Agent… and the skills.
 pub const AGENTS: &str = "Agents";
+/// Blocks: folding, focus, moving.
+const OUTLINE: &str = "Outline";
 
 const fn quiet(mut c: CommandSpec) -> CommandSpec {
     c.palette = false;
@@ -157,11 +159,14 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.stop-speaking", "Stop Speaking", "Edit", &[], None, sub("Edit", "find", "Speech")),
     shell("edit.move-line-up", "Move Line Up", "Edit", &["alt-up"], ED, m("Edit", "lines")),
     shell("edit.move-line-down", "Move Line Down", "Edit", &["alt-down"], ED, m("Edit", "lines")),
+    shell("outline.move-up", "Move Block Up", "Edit", &["alt-cmd-up"], ED, m("Edit", "lines")),
+    shell("outline.move-down", "Move Block Down", "Edit", &["alt-cmd-down"], ED, m("Edit", "lines")),
     shell("edit.duplicate-line", "Duplicate Line", "Edit", &["cmd-shift-d"], ED, m("Edit", "lines")),
     shell("edit.delete-line", "Delete Line", "Edit", &["cmd-shift-k"], ED, m("Edit", "lines")),
     // AppKit adds Emoji & Symbols to the Edit menu itself.
     shell("edit.emoji", "Emoji & Symbols", "Edit", &["ctrl-cmd-space"], ED, None),
-    in_editor(core("daily.extract-block", "Extract to Block", DAILY, &["alt-cmd-x"], m("Edit", "daily"))),
+    in_editor(core("outline.copy-link", "Copy Block Link", "Edit", &["alt-cmd-c"], m("Edit", "daily"))),
+    in_editor(core("daily.extract-block", "Extract to Page", DAILY, &["alt-cmd-x"], m("Edit", "daily"))),
     shell("format.bold", "Bold", "Format", &["cmd-b"], ED, m("Format", "inline")),
     shell("format.italic", "Italic", "Format", &["cmd-i"], ED, m("Format", "inline")),
     shell("format.strikethrough", "Strikethrough", "Format", &["cmd-shift-x"], ED, m("Format", "inline")),
@@ -186,6 +191,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("table.delete-column", "Delete Column", "Table", &[], ED, None),
     core("view.sidebar", "Toggle Sidebar", "View", &["cmd-\\", "ctrl-cmd-s"], m("View", "panels")),
     core("view.reading", "Reading View", "View", &["cmd-shift-e"], m("View", "panels")),
+    shell("outline.fold", "Fold", OUTLINE, &["ctrl-cmd-left"], ED, m("View", "outline")),
+    shell("outline.unfold", "Unfold", OUTLINE, &["ctrl-cmd-right"], ED, m("View", "outline")),
+    shell("outline.fold-all", "Fold All", OUTLINE, &[], ED, m("View", "outline")),
+    shell("outline.unfold-all", "Unfold All", OUTLINE, &[], ED, m("View", "outline")),
+    shell("outline.focus", "Focus In", OUTLINE, &["ctrl-cmd-down"], ED, m("View", "outline")),
+    shell("outline.unfocus", "Focus Out", OUTLINE, &["ctrl-cmd-up"], ED, m("View", "outline")),
     core("view.actual-size", "Actual Size", "View", &["cmd-0"], m("View", "zoom")),
     core("view.zoom-in", "Zoom In", "View", &["cmd-+", "cmd-="], m("View", "zoom")),
     core("view.zoom-out", "Zoom Out", "View", &["cmd--"], m("View", "zoom")),
@@ -198,8 +209,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("daily.next", "Next Daily Note", DAILY, &["alt-cmd-right"], m("Go", "daily")),
     core("daily.pick", "Daily Note…", DAILY, &[], m("Go", "daily")),
     core("daily.resume-block", "Resume Last Block", DAILY, &["cmd-shift-j"], m("Go", "blocks")),
-    core("daily.previous-block", "Previous Block", DAILY, &[], m("Go", "blocks")),
-    core("daily.next-block", "Next Block", DAILY, &[], m("Go", "blocks")),
+    shell("outline.previous-block", "Previous Block", OUTLINE, &[], ED, m("Go", "blocks")),
+    shell("outline.next-block", "Next Block", OUTLINE, &[], ED, m("Go", "blocks")),
     core("agent.ask", "Ask Agent…", AGENTS, &["cmd-j"], m("Go", "agents")),
     shell("window.minimize", "Minimize", "Window", &["cmd-m"], None, m("Window", "window")),
     shell("window.zoom", "Zoom", "Window", &[], None, m("Window", "window")),
@@ -493,7 +504,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             let n = id["window.tab-".len()..].parse().unwrap_or(0);
             windows::select_number(model, n, out);
         }
-        id if id.starts_with("daily.") => daily::command(model, id),
+        id if id.starts_with("daily.") || id == "outline.copy-link" => daily::command(model, id),
         "agent.ask" => switcher::toggle(model, switcher::SwitcherKind::Prompt),
         _ => return false,
     }

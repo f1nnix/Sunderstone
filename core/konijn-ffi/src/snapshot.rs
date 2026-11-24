@@ -115,6 +115,8 @@ pub struct CaptureResult {
     pub paths: Vec<String>,
     /// Why it failed, for the user ("Open a vault in Konijn first.").
     pub message: Option<String>,
+    /// Get Daily Note: the note's text.
+    pub text: Option<String>,
 }
 
 /// An agent's question: may it run this tool?
@@ -696,6 +698,7 @@ pub(crate) fn capture_result(r: &app::CaptureResult) -> CaptureResult {
         link: r.link.clone(),
         paths: r.paths.clone(),
         message: r.message.clone(),
+        text: r.text.clone(),
     }
 }
 

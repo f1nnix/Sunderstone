@@ -33,6 +33,7 @@
 
 pub mod agents;
 pub mod attachments;
+pub mod blocks;
 pub mod bridge;
 pub mod capabilities;
 pub mod commands;

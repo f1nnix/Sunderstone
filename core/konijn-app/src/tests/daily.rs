@@ -1,10 +1,9 @@
-//! Daily notes and blocks, end to end against the in-memory shell: the
+//! Daily notes and their blocks, end to end against the in-memory shell: the
 //! Swift `DailyNotesTests` (docs/spec-app.md §8.5), and more. The clock says
 //! 2026-11-23 (a Monday) unless a test moves it.
 
 use super::*;
 use crate::commands::MenuPlace;
-use crate::daily::{BLOCK_TEMPLATE, NO_BLOCKS};
 use crate::paths::utf16_len;
 use crate::settings::{DAILY_FOLDER, DAILY_FORMAT, DAILY_TEMPLATE};
 
@@ -57,16 +56,14 @@ fn daily_notes_registers_its_commands() {
     let place = |menu, group| Some(MenuPlace { menu, group, submenu: None });
     // (id, name, keys, menu, context)
     type Expected = (&'static str, &'static str, &'static [&'static str], Option<MenuPlace>, Option<&'static str>);
-    let expected: [Expected; 11] = [
+    let expected: [Expected; 9] = [
         ("daily.today", "Today’s Note", &["cmd-shift-enter"], place("Go", "daily"), None),
         ("daily.previous", "Previous Daily Note", &["alt-cmd-left"], place("Go", "daily"), None),
         ("daily.next", "Next Daily Note", &["alt-cmd-right"], place("Go", "daily"), None),
         ("daily.pick", "Daily Note…", &[], place("Go", "daily"), None),
         ("daily.new-block", "New Block", &["cmd-shift-m"], place("File", "daily"), None),
         ("daily.resume-block", "Resume Last Block", &["cmd-shift-j"], place("Go", "blocks"), None),
-        ("daily.previous-block", "Previous Block", &[], place("Go", "blocks"), None),
-        ("daily.next-block", "Next Block", &[], place("Go", "blocks"), None),
-        ("daily.extract-block", "Extract to Block", &["alt-cmd-x"], place("Edit", "daily"), Some("Editor")),
+        ("daily.extract-block", "Extract to Page", &["alt-cmd-x"], place("Edit", "daily"), Some("Editor")),
         ("daily.schedule-today", "Schedule Today", &[], place("Format", "schedule"), Some("Editor")),
         ("daily.push-day", "Push One Day", &[], place("Format", "schedule"), Some("Editor")),
     ];
@@ -100,8 +97,8 @@ fn daily_notes_registers_its_commands() {
             "daily.next",
             "daily.pick",
             "daily.resume-block",
-            "daily.previous-block",
-            "daily.next-block",
+            "outline.previous-block",
+            "outline.next-block",
             "agent.ask"
         ],
         "Ask Agent… ends the Go menu"
@@ -117,7 +114,7 @@ fn daily_notes_registers_its_commands() {
     // Without a vault, they can't run.
     let shell = Shell::with(&[], &[]);
     assert!(!shell.command_view("daily.today").enabled);
-    assert!(!shell.command_view("daily.next-block").enabled);
+    assert!(!shell.command_view("daily.resume-block").enabled);
 }
 
 // ----- the plugin's journey -----------------------------------------------------------
@@ -140,68 +137,46 @@ fn daily_notes_end_to_end() {
     assert_eq!(shell.note_path(), Some(today.clone()), "its window comes forward");
     assert_eq!(shell.disk(&today), format!("# {T}\nedited\n"));
 
-    // New Block: Untitled.md next to the day note, the caret in its body,
-    // in editing.
+    // New Block: a new item at the end of today's page, the caret in it,
+    // in editing. The page is open here: the editor's text comes first.
     shell.cmd("view.reading");
-    let block0 = format!("daily/{T}/Untitled.md");
     shell.cmd("daily.new-block");
-    assert_eq!(shell.note_path(), Some(block0.clone()));
-    assert_eq!(shell.disk(&block0), "---\ntags:\n---\n\n");
-    assert_eq!(shell.note().caret, Some(15));
+    assert_eq!(shell.view().run_request.map(|r| r.0).as_deref(), Some("daily.new-block"));
+    shell.run_editor("daily.new-block", 0, 0);
+    let page = format!("# {T}\nedited\n- \n");
+    assert_eq!(*shell.note().text, page);
+    assert_eq!(shell.note().caret, Some(utf16_len(&page) as u32 - 1));
     assert!(!shell.window().reading);
-    let block1 = format!("daily/{T}/Untitled 1.md");
+    assert_eq!(shell.disk(&today), page, "saved at once");
+    // From another note: the page opens; the empty item left takes it.
+    shell.open("Welcome.md");
     shell.cmd("daily.new-block");
-    assert_eq!(shell.note_path(), Some(block1.clone()));
+    assert_eq!(shell.note_path(), Some(today.clone()));
+    assert_eq!(*shell.note().text, page);
+    assert_eq!(shell.note().caret, Some(utf16_len(&page) as u32 - 1));
 
-    // Resume Last Block: the one changed last, on a new line below its text.
-    shell.put(&format!("{ROOT}/{block0}"), "---\ntags:\n---\n\nFirst thought");
-    shell.cmd("daily.resume-block");
-    assert_eq!(shell.note_path(), Some(block0.clone()));
-    let note = shell.note();
-    assert_eq!(*note.text, "---\ntags:\n---\n\nFirst thought\n");
-    assert_eq!(note.caret, Some(utf16_len(&note.text) as u32));
-    assert_eq!(shell.disk(&block0), "---\ntags:\n---\n\nFirst thought\n", "saved at once");
-    // …or at its end when its last line is blank (only the caret moves).
-    // It is open in the editor now: the editor's text comes first.
+    // Resume Last Block: the caret at the end of the page's last block.
+    shell.type_text(&format!("# {T}\nedited\n- First thought\n\n"));
     shell.cmd("daily.resume-block");
     assert_eq!(shell.view().run_request.map(|r| r.0).as_deref(), Some("daily.resume-block"));
-    assert_eq!(shell.note().version, note.version, "nothing yet");
+    let version = shell.note().version;
     shell.run_editor("daily.resume-block", 0, 0);
-    let again = shell.note();
-    assert_eq!(*again.text, *note.text);
-    assert_eq!(again.version, note.version + 1);
-    assert!(again.edits.is_empty());
-    assert_eq!(again.caret, Some(utf16_len(&again.text) as u32));
+    let note = shell.note();
+    assert_eq!(*note.text, format!("# {T}\nedited\n- First thought\n\n"), "only the caret moves");
+    assert_eq!(note.version, version + 1);
+    assert_eq!(note.caret, Some(utf16_len(&format!("# {T}\nedited\n- First thought")) as u32));
 
-    // Extract to Block: the selection moves into a new block next to the open note.
-    shell.open(&today);
-    shell.type_text(&format!("# {T}\nkeep\nmove me  \nkeep too\n"));
+    // Extract to Page: the caret's block and what is under it become a page
+    // next to the note, named for its first line; a link takes its place.
+    shell.type_text(&format!("# {T}\nedited\n- First thought #idea\n\t- detail\n\t  more\n- keep\n"));
     let text = shell.note().text;
-    shell.run_editor("daily.extract-block", line_start(&text, 3), line_start(&text, 2));
-    let block2 = format!("daily/{T}/Untitled 2.md");
-    assert_eq!(shell.note_path(), Some(block2.clone()));
-    assert_eq!(shell.disk(&block2), "---\ntags:\n---\n\nmove me\n");
-    assert_eq!(shell.note().caret, Some(utf16_len(&shell.disk(&block2)) as u32));
-    assert_eq!(shell.disk(&today), format!("# {T}\nkeep\nkeep too\n"), "cut, and saved");
-
-    // Previous / Next Block: in the order they were made; from the day note,
-    // the first or the last.
-    shell.open(&today);
-    for block in [&block0, &block1, &block2] {
-        shell.cmd("daily.next-block");
-        assert_eq!(shell.note_path().as_ref(), Some(block));
-    }
-    shell.cmd("daily.next-block");
-    assert_eq!(shell.last_notice().as_deref(), Some("This is the day’s last block"));
-    for block in [&block1, &block0] {
-        shell.cmd("daily.previous-block");
-        assert_eq!(shell.note_path().as_ref(), Some(block));
-    }
-    shell.cmd("daily.previous-block");
-    assert_eq!(shell.last_notice().as_deref(), Some("This is the day’s first block"));
-    shell.open(&today);
-    shell.cmd("daily.previous-block");
-    assert_eq!(shell.note_path(), Some(block2.clone()));
+    shell.run_editor("daily.extract-block", line_start(&text, 2) + 4, line_start(&text, 2) + 4);
+    let extracted = format!("daily/{T}/First thought.md");
+    assert_eq!(shell.disk(&extracted), "---\ntags:\n  - idea\n---\n- detail\n  more\n");
+    assert_eq!(*shell.note().text, format!("# {T}\nedited\n- [[First thought]]\n- keep\n"));
+    assert_eq!(shell.note_path(), Some(today.clone()), "the note stays open");
+    assert_eq!(shell.last_notice().as_deref(), Some("Extracted to [[First thought]]"));
+    assert_eq!(shell.disk(&today), format!("# {T}\nedited\n- [[First thought]]\n- keep\n"), "saved");
 
     // Schedule Today / Push One Day: ⏳ on the caret's line.
     shell.put("/v/Tasks.md", "- [ ] Buy milk 📅 2026-12-01 ^abc\nplain line\n  * [/] going ⏳ 2026-01-31\n\n");
@@ -230,9 +205,6 @@ fn daily_notes_end_to_end() {
     let line3 = line_start(&text, 3);
     shell.run_editor("daily.schedule-today", line3, line3);
     assert_eq!(shell.note().version, version);
-    // Not one of a day's blocks.
-    shell.cmd("daily.next-block");
-    assert_eq!(shell.last_notice().as_deref(), Some("This note isn’t one of a day’s blocks"));
 
     // Previous / Next Daily Note: the nearest days with notes.
     shell.put("/v/daily/2020-01-01/2020-01-01.md", "old");
@@ -279,41 +251,14 @@ fn daily_notes_end_to_end() {
     assert_eq!(shell.note_path(), Some(day_note("2001-02-03")));
     assert_eq!(shell.disk(&day_note("2001-02-03")), "# 2001-02-03\nSaturday 2001-02-03 2026\n");
     shell.url("konijn://plugin/daily-notes/new-block/");
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled 3.md")));
-    // Resume: the block changed last.
-    shell.put(&format!("{ROOT}/{block0}"), "---\ntags:\n---\n\nFirst thought\nmore\n");
+    assert_eq!(shell.note_path(), Some(today.clone()));
+    assert!(shell.note().text.ends_with("\n- \n"), "{}", shell.note().text);
     shell.url("konijn://plugin/daily-notes/resume-block");
-    assert_eq!(shell.note_path(), Some(block0.clone()));
+    assert_eq!(shell.note_path(), Some(today.clone()));
     // Not a link of daily notes: nothing happens.
     shell.url("konijn://plugin/nobody/today");
     shell.url("konijn://task/abc");
-    assert_eq!(shell.note_path(), Some(block0));
-}
-
-#[test]
-fn blocks_step_in_the_order_they_were_made() {
-    let mut shell = Shell::new(&daily_vault());
-    shell.cmd("daily.today");
-    // Made in this order, under names that sort the other way…
-    shell.put(&format!("{ROOT}/daily/{T}/Zebra.md"), "z");
-    shell.put(&format!("{ROOT}/daily/{T}/Apple.md"), "a");
-    shell.watch(true, &[&format!("daily/{T}/Zebra.md"), &format!("daily/{T}/Apple.md")]);
-    shell.cmd("daily.new-block");
-    let new = format!("daily/{T}/Untitled.md");
-    assert_eq!(shell.note_path(), Some(new.clone()));
-    // …and one renamed since: it keeps its place (the rename keeps the file).
-    shell.send(Event::Files(FileInput::Rename { path: format!("daily/{T}/Zebra.md"), name: "Middle".into() }));
-    let middle = format!("daily/{T}/Middle.md");
-    assert!(shell.exists(&middle));
-    shell.open(&day_note(T));
-    for block in [&middle, &format!("daily/{T}/Apple.md"), &new] {
-        shell.cmd("daily.next-block");
-        assert_eq!(shell.note_path().as_ref(), Some(block));
-    }
-    shell.cmd("daily.next-block");
-    assert_eq!(shell.last_notice().as_deref(), Some("This is the day’s last block"));
-    shell.cmd("daily.previous-block");
-    assert_eq!(shell.note_path().as_deref(), Some(format!("daily/{T}/Apple.md").as_str()));
+    assert_eq!(shell.note_path(), Some(today));
 }
 
 #[test]
@@ -327,12 +272,12 @@ fn daily_notes_with_one_file_per_day() {
     shell.cmd("daily.today");
     assert_eq!(shell.note_path().as_deref(), Some("journal/2026-11-23.md"));
     assert_eq!(shell.disk("journal/2026-11-23.md"), format!("# {T}\nMonday {T} 2026\n"));
+    // Blocks are items of the page: one file a day has them too.
+    shell.open("Welcome.md");
     shell.cmd("daily.new-block");
-    assert_eq!(shell.notices(), [NO_BLOCKS]);
-    assert_eq!(NO_BLOCKS, "Blocks need a folder for each day: set the note name to YYYY-MM-DD/YYYY-MM-DD in Settings ▸ Daily Notes");
-    shell.cmd("daily.resume-block");
-    assert_eq!(shell.notices(), [NO_BLOCKS], "the same notice, once");
     assert_eq!(shell.note_path().as_deref(), Some("journal/2026-11-23.md"));
+    assert_eq!(*shell.note().text, format!("# {T}\nMonday {T} 2026\n- \n"));
+    assert!(shell.notices().is_empty());
     // No template: an empty note.
     shell.send(Event::Settings(SettingsEdit::DailyTemplate("".into())));
     shell.url("konijn://daily/today?day=2026-01-05");
@@ -401,31 +346,30 @@ fn the_daily_notes_plugins_settings_carry_over() {
 // ----- more journeys ----------------------------------------------------------------------
 
 #[test]
-fn extract_to_block_needs_the_editors_selection() {
+fn extract_to_page_needs_the_editors_selection() {
     let mut shell = Shell::new(&vault());
     shell.open("Projects/Old.md");
     shell.send(Event::Focus(Focus { area: FocusArea::Editor, in_table: false }));
     // From a menu or a key: the shell is asked to send it with its selection.
     shell.cmd("daily.extract-block");
     assert_eq!(shell.view().run_request.map(|r| r.0).as_deref(), Some("daily.extract-block"));
-    assert!(shell.ops.iter().all(|o| !matches!(o, FsOp::Create { .. })));
-    // No selection: an empty block, in the note's folder (any folder).
+    // No selection and not in a block, or only spaces selected: nothing.
     shell.run_editor("daily.extract-block", 4, 4);
-    assert_eq!(shell.note_path().as_deref(), Some("Projects/Untitled.md"));
-    assert_eq!(shell.disk("Projects/Untitled.md"), BLOCK_TEMPLATE);
-    assert_eq!(shell.note().caret, Some(15));
-    assert_eq!(shell.disk("Projects/Old.md"), "one\ntwo\nthree\nfour\n", "nothing cut");
-    assert!(!shell.exists(&day_note(T)), "not a day's folder: no day note");
-    // Only spaces selected: nothing to extract either.
-    shell.open("Projects/Old.md");
     shell.run_editor("daily.extract-block", 3, 4);
-    assert_eq!(shell.disk("Projects/Untitled 1.md"), BLOCK_TEMPLATE);
-    assert_eq!(shell.disk("Projects/Old.md"), "one\ntwo\nthree\nfour\n");
-    // At the vault's root.
-    shell.open("Welcome.md");
-    shell.run_editor("daily.extract-block", 0, 5);
-    assert_eq!(shell.disk("Untitled.md"), "---\ntags:\n---\n\nHello\n");
-    assert_eq!(shell.disk("Welcome.md"), "\n");
+    assert_eq!(shell.notices(), ["Select text, or put the caret in a block, to extract it"], "once");
+    assert!(shell.ops.iter().all(|o| !matches!(o, FsOp::Create { .. })));
+    // A selection: its first line names the page (in the note's folder, any
+    // folder), the rest is the page; a link takes its place.
+    shell.run_editor("daily.extract-block", 4, 13);
+    assert_eq!(shell.disk("Projects/two.md"), "three\n");
+    assert_eq!(shell.disk("Projects/Old.md"), "one\n[[two]]\nfour\n");
+    assert!(!shell.exists(&day_note(T)), "not a day's folder: no day note");
+    // A long first line names it in part and opens it whole.
+    shell.type_text("- [ ] a block whose first line is far too long to be the name of a page in any sensible vault at all\n\t- [ ] sub\n");
+    shell.run_editor("daily.extract-block", 2, 2);
+    let name = "a block whose first line is far too long to be the name of a page in any";
+    assert_eq!(shell.disk(&format!("Projects/{name}.md")), "- a block whose first line is far too long to be the name of a page in any sensible vault at all\n- [ ] sub\n");
+    assert_eq!(*shell.note().text, format!("- [ ] [[{name}]]\n"), "the item keeps its box");
 }
 
 #[test]
@@ -435,12 +379,11 @@ fn extract_in_a_days_folder_makes_its_day_note_first() {
     // UTF-16 offsets: the emoji is two units.
     shell.run_editor("daily.extract-block", 2, 6);
     assert_eq!(shell.disk(&day_note("2026-11-20")), "# 2026-11-20\nFriday 2026-11-20 2026\n");
-    assert_eq!(shell.note_path().as_deref(), Some("daily/2026-11-20/Untitled.md"));
-    assert_eq!(shell.disk("daily/2026-11-20/Untitled.md"), "---\ntags:\n---\n\n😀 b\n");
-    assert_eq!(shell.disk("daily/2026-11-20/Notes.md"), "a \nrest\n");
+    assert_eq!(shell.disk("daily/2026-11-20/😀 b.md"), "");
+    assert_eq!(shell.disk("daily/2026-11-20/Notes.md"), "a [[😀 b]]\nrest\n");
     let create = shell.ops.iter().position(|o| matches!(o, FsOp::Create { base, .. } if base == "2026-11-20")).unwrap();
-    let block = shell.ops.iter().position(|o| matches!(o, FsOp::Create { base, .. } if base == "Untitled")).unwrap();
-    assert!(create < block, "the day note first");
+    let page = shell.ops.iter().position(|o| matches!(o, FsOp::Create { base, .. } if base == "😀 b")).unwrap();
+    assert!(create < page, "the day note first");
 }
 
 #[test]
@@ -482,9 +425,11 @@ fn today_follows_the_clock_and_steps_over_gaps() {
     shell.cmd("daily.next");
     assert_eq!(shell.note_path(), Some(day_note(T)));
     // Resume Last Block makes today's first block when it has none.
+    shell.open(&day_note("2026-11-20"));
     shell.cmd("daily.resume-block");
-    assert_eq!(shell.note_path().as_deref(), Some("daily/2026-11-24/Untitled.md"));
-    assert_eq!(shell.note().caret, Some(15));
+    assert_eq!(shell.note_path(), Some(day_note("2026-11-24")));
+    assert_eq!(*shell.note().text, "- \n");
+    assert_eq!(shell.note().caret, Some(2));
     // A bad day in a link does nothing.
     let ops = shell.ops.len();
     shell.url("konijn://daily/today?day=2026-02-30");
@@ -547,27 +492,27 @@ fn the_palette_hands_editor_commands_to_the_shell() {
     assert_eq!(*shell.note().text, format!("- [ ] Hello ⏳ {T}\n"));
     assert_eq!(shell.disk("Welcome.md"), format!("- [ ] Hello ⏳ {T}\n"));
     assert_eq!(shell.view().switcher.as_ref().map(|s| s.kind), None);
-    assert_eq!(commands::COMMANDS.iter().filter(|c| c.id.starts_with("daily.")).count(), 11);
+    assert_eq!(commands::COMMANDS.iter().filter(|c| c.id.starts_with("daily.")).count(), 9);
 }
 
 #[test]
-fn resume_takes_the_editors_text_when_the_block_is_open() {
+fn new_block_takes_the_editors_text_when_the_page_is_open() {
     let mut shell = Shell::new(&daily_vault());
     shell.cmd("daily.new-block");
-    let block = format!("daily/{T}/Untitled.md");
-    // Typed, not yet handed over: the core still has the template.
-    assert_eq!(*shell.note().text, BLOCK_TEMPLATE);
-    shell.cmd("daily.resume-block");
-    assert_eq!(shell.view().run_request.map(|r| r.0).as_deref(), Some("daily.resume-block"));
+    let page = day_note(T);
+    let made = format!("# {T}\nMonday {T} 2026\n- \n");
+    assert_eq!(*shell.note().text, made);
+    // Typed, not yet handed over: the core still has the empty item.
+    shell.cmd("daily.new-block");
+    assert_eq!(shell.view().run_request.map(|r| r.0).as_deref(), Some("daily.new-block"));
     let n = shell.note();
-    let typed = format!("{BLOCK_TEMPLATE}half a thought");
-    shell.send(Event::Editor(n.id, EditorInput::Run { command: "daily.resume-block".into(), text: typed.clone(), seen: n.version, anchor: 3, head: 3 }));
-    assert_eq!(shell.note_path(), Some(block.clone()));
+    let typed = format!("# {T}\nMonday {T} 2026\n- half a thought");
+    shell.send(Event::Editor(n.id, EditorInput::Run { command: "daily.new-block".into(), text: typed.clone(), seen: n.version, anchor: 3, head: 3 }));
     let note = shell.note();
-    assert_eq!(*note.text, format!("{typed}\n"));
+    assert_eq!(*note.text, format!("{typed}\n- \n"));
     assert_eq!(merge::apply_edits(&typed, &note.edits), *note.text, "edits from the editor's text");
-    assert_eq!(note.caret, Some(utf16_len(&note.text) as u32));
-    assert_eq!(shell.disk(&block), format!("{typed}\n"));
+    assert_eq!(note.caret, Some(utf16_len(&note.text) as u32 - 1));
+    assert_eq!(shell.disk(&page), format!("{typed}\n- \n"));
     assert!(note.banner.is_none(), "no conflict");
     assert!(!shell.files.keys().any(|p| p.contains("conflict")));
 }
@@ -576,14 +521,17 @@ fn resume_takes_the_editors_text_when_the_block_is_open() {
 fn new_links_and_old_ones_open_the_same_things() {
     let mut shell = Shell::new(&daily_vault());
     shell.url("konijn://daily/new-block");
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled.md")));
-    assert!(shell.exists(&day_note(T)), "the day note first");
+    assert_eq!(shell.note_path(), Some(day_note(T)));
+    assert!(shell.note().text.ends_with("\n- \n"));
+    shell.open("Welcome.md");
     shell.url("safire://plugin/daily-notes/new-block");
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled 1.md")));
-    shell.put(&format!("{ROOT}/daily/{T}/Untitled.md"), "---\ntags:\n---\n\nnote");
+    assert_eq!(shell.note_path(), Some(day_note(T)));
+    shell.put(&format!("{ROOT}/{}", day_note(T)), "- note\n");
+    shell.open("Welcome.md");
     shell.url("konijn://daily/resume-block");
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled.md")));
-    assert_eq!(*shell.note().text, "---\ntags:\n---\n\nnote\n");
+    assert_eq!(shell.note_path(), Some(day_note(T)));
+    assert_eq!(*shell.note().text, "- note\n");
+    assert_eq!(shell.note().caret, Some(6));
     shell.url("konijn://daily/today?day=2001-02-03");
     assert_eq!(shell.note_path(), Some(day_note("2001-02-03")));
     shell.url("konijn://daily/today");
@@ -599,19 +547,19 @@ fn a_command_after_another_waits_its_turn() {
     let mut shell = Shell::new(&daily_vault());
     shell.hold = |op| matches!(op, FsOp::Create { .. });
     shell.cmd("daily.new-block");
-    shell.cmd("daily.new-block");
+    shell.cmd("daily.today");
     assert_eq!(shell.held.len(), 1, "the day note is being made; the second waits");
     shell.release();
-    assert!(shell.exists(&format!("daily/{T}/Untitled.md")));
-    assert!(shell.exists(&format!("daily/{T}/Untitled 1.md")));
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled 1.md")));
+    assert_eq!(shell.note_path(), Some(day_note(T)));
+    assert!(shell.note().text.ends_with("\n- \n"));
     // A failed create says so and goes no further.
+    shell.date = (2026, 11, 24);
     shell.hold = |op| matches!(op, FsOp::Create { .. });
     shell.cmd("daily.new-block");
     let mut req = shell.held.remove(0);
     let effects = shell.core.resolve(&mut req, FsOutput::Failed("disk full".into())).unwrap();
     shell.run(effects);
     shell.hold = never;
-    assert_eq!(shell.last_notice().as_deref(), Some("Couldn’t create the block: disk full"));
-    assert_eq!(shell.note_path(), Some(format!("daily/{T}/Untitled 1.md")));
+    assert_eq!(shell.note_path(), Some(day_note(T)));
+    assert!(shell.last_notice().is_some_and(|n| n.contains("disk full")), "{:?}", shell.last_notice());
 }

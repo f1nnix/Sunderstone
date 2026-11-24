@@ -79,41 +79,46 @@ pub enum Input {
 /// lines at its ends dropped.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
-    /// A new block in today's folder named for `title` (made safe for a
-    /// file name; else `Untitled`, `Untitled 1`…): `---\ntags:\n---\n\n`,
-    /// then the text, then the files' links (`![[photo.jpg]]`), a blank
-    /// line between. `open`: it opens in the active window, in editing, the
-    /// caret at its end (a foreground intent), and the answer comes once
-    /// it shows; otherwise nothing shows. Answers the block and its link.
+    /// A new block at the end of today's page: `title` as its item with
+    /// the text's paragraphs and lists under it (without a title the text's
+    /// first paragraph is the item), the files' links (`![[photo.jpg]]`,
+    /// copied into today's folder) as items under it. `open`: the page
+    /// opens in the active window, in editing, the caret at the end of the
+    /// block's line (an empty block when there is nothing), and the answer
+    /// comes once it shows; otherwise nothing shows. Answers the page and
+    /// its link.
     NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
-    /// Text and/or files (their links) added at the end of `target`, a
-    /// blank line before. A note open in an editor gets it as an `Edit`
-    /// (the answer comes once it is saved); otherwise the file is written
-    /// only if unchanged since it was read (read again on a change).
-    /// Answers the note and its link.
-    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget },
+    /// Text and/or files (their links) added to `day`'s page (`YYYY-MM-DD`;
+    /// `None`: today) as `target` says. A note open in an editor gets it
+    /// as an `Edit` (the answer comes once it is saved); otherwise the file
+    /// is written only if unchanged since it was read (read again on a
+    /// change). Answers the page and its link.
+    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget, day: Option<String> },
     /// The files copied into today's folder. Answers their paths (and, in
     /// `link`, their links, one per line).
     SaveToDayFolder { files: Vec<String> },
-    /// The audio copied into today's folder, then a new block (named for
-    /// `title`) with `![[audio.m4a]]` and the transcript below it.
-    /// Answers the block, its link, and the audio's path.
+    /// The audio copied into today's folder, then a new block: `title`
+    /// with `![[audio.m4a]]` under it (without a title the link is the
+    /// block), the transcript's paragraphs under it. Answers the page, its
+    /// link, and the audio's path.
     VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
     /// The note of `day` (`YYYY-MM-DD`; `None`: today), made from the
     /// template if missing, opened in the active window; the answer comes
     /// once it shows.
     OpenDailyNote { day: Option<String> },
+    /// The text of `day`'s note (`None`: today; the editor's if it is
+    /// open), in the answer's `text`. Fails if the day has no note.
+    GetDailyNote { day: Option<String> },
 }
 
 /// Where Add to Today puts what it adds.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureTarget {
-    /// A new block.
+    /// A new block at the end of the page.
     NewBlock,
-    /// Today's block changed last (as Resume Last Block picks it); a new
-    /// block if there is none.
+    /// Under the page's last block; a new block if it has none.
     LastBlock,
-    /// Today's note.
+    /// The page: a new block, as `NewBlock`.
     DayNote,
 }
 
@@ -132,10 +137,11 @@ impl From<CaptureAction> for app::CaptureAction {
         use app::CaptureAction as C;
         match a {
             CaptureAction::NewBlock { text, files, title, open } => C::NewBlock { text, files, title, open },
-            CaptureAction::AddToToday { text, files, target } => C::AddToToday { text, files, target: target.into() },
+            CaptureAction::AddToToday { text, files, target, day } => C::AddToToday { text, files, target: target.into(), day },
             CaptureAction::SaveToDayFolder { files } => C::SaveToDayFolder { files },
             CaptureAction::VoiceNote { audio, transcript, title } => C::VoiceNote { audio, transcript, title },
             CaptureAction::OpenDailyNote { day } => C::OpenDailyNote { day },
+            CaptureAction::GetDailyNote { day } => C::GetDailyNote { day },
         }
     }
 }

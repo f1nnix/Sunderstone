@@ -32,6 +32,7 @@ pub mod date;
 pub mod highlight;
 mod inline;
 pub mod model;
+pub mod outline;
 pub mod properties;
 pub mod tasks;
 pub mod tex;
