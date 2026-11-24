@@ -633,6 +633,18 @@ public final class EditorTextView: NSTextView {
         setHoverItem(nil)
     }
 
+    /// Hover tracking for the fold chevrons (the text view's own areas
+    /// stay: they set the I-beam).
+    private var hoverArea: NSTrackingArea?
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
     /// The pointer is over a list item's line: its chevron shows when it has
     /// blocks under it.
     func updateHoverItem(_ inText: NSPoint) {

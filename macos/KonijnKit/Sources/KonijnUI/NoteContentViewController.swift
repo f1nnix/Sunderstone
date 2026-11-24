@@ -304,6 +304,8 @@ final class FocusBarAccessory: NSSplitViewItemAccessoryViewController {
 
     override func loadView() {
         path.pathStyle = .standard
+        path.controlSize = .small
+        path.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         path.isEditable = false
         path.focusRingType = .none
         path.target = self
@@ -334,7 +336,10 @@ final class FocusBarAccessory: NSSplitViewItemAccessoryViewController {
         path.pathItems = titles.enumerated().map { i, t in
             let item = NSPathControlItem()
             item.title = t
-            if i == 0 { item.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil) }
+            if i == 0 {
+                item.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+            }
             return item
         }
         if isHidden { isHidden = false }

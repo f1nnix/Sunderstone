@@ -403,7 +403,7 @@ enum ScriptRunner {
                 case "diskexpect":
                     // PATH|TEXT on disk (its start; "-": no such file).
                     let (path, text) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
-                    let want = text.replacingOccurrences(of: "\\n", with: "\n")
+                    let want = text.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
                     var got = "-"
                     let ok = await poll(4) {
                         got = vaultURL(store, path).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "-"
@@ -596,7 +596,7 @@ enum ScriptRunner {
                     if !(await poll(3) { !editor.awaitsAttachments }) { print("konijn script: no answer for \(name)") }
                 case "notecontains":
                     // TEXT is in the note (`\n` newlines).
-                    let want = arg.replacingOccurrences(of: "\\n", with: "\n")
+                    let want = arg.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
                     if editor.noteText.contains(want) { pass("contains \(arg)") } else { fail("want \(want.debugDescription) in\n  \(editor.noteText.debugDescription)") }
                 case "fileexpect":
                     // `fileexpect:NAME`: a file of that name is next to the open note
@@ -803,7 +803,7 @@ enum ScriptRunner {
     static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
                             pass: (String) -> Void, fail: (String) -> Void) async {
         let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n") }
+        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t") }
         func section(_ title: String) async -> PaneSection? {
             var s: PaneSection?
             _ = await poll(6) {
@@ -1075,7 +1075,7 @@ enum ScriptRunner {
     /// files from Shortcuts left).
     static func intentCommand(_ name: String, _ arg: String, store: AppStore,
                               pass: (String) -> Void, fail: (String) -> Void) async {
-        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n") }
+        let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t") }
         switch name {
         case "intent":
             let (intent, rest) = arg.split(separator: " ", maxSplits: 1).map(String.init).splitPair()

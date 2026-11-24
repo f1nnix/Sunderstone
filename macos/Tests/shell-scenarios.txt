@@ -78,7 +78,6 @@ noticeexpect:No later daily note
 noticeexpect:-
 
 name:notices queue: each shows in turn, then the subtitle is the folder again
-open:Alpha.md
 caret:0
 run:daily.next
 run:daily.extract-block
