@@ -513,6 +513,60 @@ keys:ctrl-cmd-down down
 expect:- a\n\t- x|\n- b
 keys:ctrl-cmd-up
 
+# Block mode (spec-editor.md §9.6): keys act on whole blocks.
+name:escape selects the caret's block; up and down step through blocks
+text:- a\n\t- b|\n- c\npara one\npara two\n\n# Head
+keys:escape
+blocks:1
+keys:down
+blocks:2
+keys:down
+blocks:3
+keys:down
+blocks:6
+keys:up up up
+blocks:1
+keys:enter
+expect:- a\n\t- b|\n- c\npara one\npara two\n\n# Head
+
+name:shift extends the selection and tab indents every selected block
+text:- a|\n- b\n- c\n- d
+keys:escape down shift-down
+blocks:1-2
+keys:tab
+expect:- a\n«\t- b\n\t- c»\n- d
+blocks:1-2
+keys:shift-tab
+expect:- a\n«- b\n- c»\n- d
+keys:escape
+
+name:a selected parent moves with what is under it, and delete removes it
+text:- a\n- b|\n\t- b1\n- c
+keys:escape alt-cmd-up
+expect:«- b\n\t- b1»\n- a\n- c
+blocks:0
+keys:backspace
+expect:«- a»\n- c
+blocks:0
+keys:escape
+
+name:left folds the selected block, right unfolds it, and steps skip what is folded
+text:- a|\n\t- a1\n- b
+keys:escape left
+rowh:1:0
+keys:down
+blocks:2
+keys:up right
+rowh:1:20
+keys:escape
+
+name:typing in block mode changes nothing; a click edits again
+text:- a|\n- b
+keys:escape x
+expect:«- a»\n- b
+click:6
+blocks:-
+
 # Last: renames the note (Scratch.md → Renamed.md and back).
 name:rename through the title
 text:x|

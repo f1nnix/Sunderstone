@@ -183,6 +183,11 @@ enum ScriptRunner {
                         KeyPoster.post(String(k), window: main.window)
                     }
                     try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["KONIJN_KEYSNOW_WAIT"] ?? "600") ?? 600))
+                case "blocks":
+                    // Block mode's selected blocks: their first lines, `A` or
+                    // `A-B` (0-based); `-`: not in block mode.
+                    let got = editor.blockSelectionLines ?? "-"
+                    if got == arg { pass("blocks \(arg)") } else { fail("want blocks \(arg)\n  got  \(got)") }
                 case "focusbar":
                     // The focused block's path as the bar shows it (`›`
                     // between items; empty: no bar).

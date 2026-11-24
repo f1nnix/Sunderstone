@@ -317,3 +317,70 @@ public struct OutlineView: Sendable, Equatable {
         }
     }
 }
+
+/// A block as block mode steps through them (spec-editor.md §9.6): a list
+/// item (`lines`: it with what is under it), a paragraph, a heading, or a
+/// multi-line construct (code, a table, a quote, a callout, math).
+public struct BlockRef: Sendable, Equatable {
+    /// Its first line.
+    public var line: Int
+    /// The lines it covers (an item: with what is under it).
+    public var lines: Range<Int>
+    /// Its outline item, if it is one.
+    public var item: Int?
+}
+
+extension TextModel {
+    /// The blocks in document order whose first line isn't `hidden`.
+    public func blockRefs(hidden: IndexSet = IndexSet()) -> [BlockRef] {
+        let o = outline
+        var out: [BlockRef] = []
+        var li = 0
+        let n = lineCount
+        func isPara(_ k: Int) -> Bool {
+            let l = line(k)
+            if case .paragraph = l.kind { return l.indentLevel == 0 && l.block == nil }
+            return false
+        }
+        while li < n {
+            if let i = o.item(at: li) {
+                if !hidden.contains(li) { out.append(BlockRef(line: li, lines: li..<max(o.items[i].end, li + 1), item: i)) }
+                li = max(o.items[i].contentEnd, li + 1)
+                continue
+            }
+            let l = line(li)
+            if case .blank = l.kind { li += 1; continue }
+            if o.owner(li) != nil || hidden.contains(li) { li += 1; continue }
+            if let b = l.block {
+                let end = max(doc.blocks[b].lines.upperBound, li + 1)
+                out.append(BlockRef(line: li, lines: li..<end, item: nil))
+                li = end
+                continue
+            }
+            if isPara(li) {
+                var end = li + 1
+                while end < n, isPara(end), !hidden.contains(end) { end += 1 }
+                out.append(BlockRef(line: li, lines: li..<end, item: nil))
+                li = end
+                continue
+            }
+            out.append(BlockRef(line: li, lines: li..<(li + 1), item: nil))
+            li += 1
+        }
+        return out
+    }
+
+    /// The index in `blocks` of the block the line `li` is in (the
+    /// innermost; on a blank line, the one above), if any.
+    public static func blockIndex(_ blocks: [BlockRef], at li: Int) -> Int? {
+        blocks.lastIndex { $0.line <= li && $0.lines.contains(li) } ?? blocks.lastIndex { $0.line <= li } ?? (blocks.isEmpty ? nil : 0)
+    }
+
+    /// The text range blocks `range` (indices into `blocks`) cover: from
+    /// the first one's start to the furthest end, without the last line break.
+    public func blocksRange(_ blocks: [BlockRef], _ range: ClosedRange<Int>) -> Range<Int> {
+        let start = lineRange(blocks[range.lowerBound].line).lowerBound
+        let lastLine = range.map { blocks[$0].lines.upperBound - 1 }.max() ?? blocks[range.lowerBound].line
+        return start..<lineRange(lastLine).upperBound
+    }
+}

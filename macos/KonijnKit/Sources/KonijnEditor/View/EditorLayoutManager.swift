@@ -18,6 +18,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     public var dark = false
     /// The item under the pointer that has blocks under it: its chevron shows.
     public var hoverItem: Int?
+    /// Block mode's selected blocks: their characters, and the x their
+    /// highlight starts at (the first block's bullet slot).
+    public var blockHighlight: (range: NSRange, x: CGFloat)?
     /// How far each wide table is scrolled sideways, by its first character
     /// (TableScroll.swift).
     var tableOffsets: [Int: CGFloat] = [:]
@@ -214,6 +217,7 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     // MARK: - Drawing
 
     public override func drawBackground(forGlyphRange gr: NSRange, at origin: NSPoint) {
+        drawBlockHighlight(gr, origin)
         drawBlocks(gr, origin)
         drawClippingTables(gr, origin) { drawPills($0, origin) }
         drawLineDecorations(gr, origin)
@@ -224,6 +228,24 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         drawClippingTables(gr, origin) { super.drawGlyphs(forGlyphRange: $0, at: origin) }
         drawReplacements(gr, origin)
         drawGutters(gr, origin)
+    }
+
+    /// Block mode: one rounded highlight over the selected blocks' rows.
+    func drawBlockHighlight(_ gr: NSRange, _ origin: NSPoint) {
+        guard let (range, x) = blockHighlight, let tc = textContainers.first, range.length > 0,
+              let s = textStorage, NSMaxRange(range) <= s.length else { return }
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard NSIntersectionRange(glyphs, gr).length > 0 || glyphs.location == gr.location else { return }
+        var top = CGFloat.greatestFiniteMagnitude, bottom = -CGFloat.greatestFiniteMagnitude
+        enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, _ in
+            guard used.height > 0 else { return }
+            top = min(top, used.minY)
+            bottom = max(bottom, used.maxY)
+        }
+        guard top < bottom else { return }
+        let rect = NSRect(x: origin.x + x - 6, y: origin.y + top - 2, width: tc.size.width - x + 12, height: bottom - top + 4)
+        NSColor.controlAccentColor.withAlphaComponent(dark ? 0.26 : 0.16).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
     }
 
     /// Code, callout and table backgrounds, each spanning its whole block.

@@ -272,6 +272,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public func load(_ text: String, url: URL?, caret: Int? = nil) {
         saveTimer?.invalidate()
         saveTimer = nil
+        leaveBlockMode()
         folded.removeAll()
         session.focusAnchor = nil
         self.url = url
@@ -324,6 +325,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     /// Tests: replace the note's text (no undo) and set the selection; the
     /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
+        leaveBlockMode()
         folded.removeAll()
         if session.focusAnchor != nil { setFocus(nil, notify: true) }
         replaceAll(text, caret: selection.location)
@@ -564,6 +566,179 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         session.pendingMoves = moves
     }
 
+    // MARK: - Block mode
+
+    /// Keys act on whole blocks (spec-editor.md §9.6): Escape selects the
+    /// caret's block; ↑ ↓ step, ⇧↑ ⇧↓ extend; Tab ⇧Tab, ⌥⌘↑ ⌥⌘↓, ← → (fold),
+    /// Delete, ⌘X ⌘C ⌘V act on the selected blocks; Return or Escape edits.
+    public private(set) var blockMode = false
+    /// Line starts of the anchor and head blocks.
+    var blockAnchor = 0, blockHead = 0
+    /// Set while the controller selects the blocks itself.
+    var blockSelecting = false
+    var savedSelectedAttributes: [NSAttributedString.Key: Any]?
+
+    /// The selected blocks' first lines (0-based), as `a-b` or `a`; nil
+    /// outside block mode (scenarios).
+    public var blockSelectionLines: String? {
+        guard blockMode, let (blocks, a, h, _) = currentBlocks() else { return nil }
+        let lo = blocks[min(a, h)].line, hi = blocks[max(a, h)].line
+        return lo == hi ? "\(lo)" : "\(lo)-\(hi)"
+    }
+
+    func visibleBlocks(_ m: TextModel) -> [BlockRef] { m.blockRefs(hidden: session.outlineView.hidden) }
+
+    /// The blocks now, and the anchor's and head's indices.
+    func currentBlocks() -> ([BlockRef], Int, Int, TextModel)? {
+        let m = model(for: textView)
+        let blocks = visibleBlocks(m)
+        guard !blocks.isEmpty else { return nil }
+        func index(_ start: Int) -> Int {
+            if let i = blocks.firstIndex(where: { m.lineRange($0.line).lowerBound == start }) { return i }
+            return TextModel.blockIndex(blocks, at: m.lineOf(min(start, m.length))) ?? 0
+        }
+        return (blocks, index(blockAnchor), index(blockHead), m)
+    }
+
+    public func enterBlockMode() {
+        let m = model(for: textView)
+        let blocks = visibleBlocks(m)
+        guard !blocks.isEmpty else { return NSSound.beep() }
+        let sel = selectionRange
+        let a = TextModel.blockIndex(blocks, at: m.lineOf(sel.lowerBound)) ?? 0
+        let h = sel.isEmpty ? a : (TextModel.blockIndex(blocks, at: m.lineOf(max(sel.upperBound - 1, sel.lowerBound))) ?? a)
+        selectBlocks(anchor: a, head: h, blocks, m)
+    }
+
+    func selectBlocks(anchor a: Int, head h: Int, _ blocks: [BlockRef], _ m: TextModel) {
+        blockAnchor = m.lineRange(blocks[a].line).lowerBound
+        blockHead = m.lineRange(blocks[h].line).lowerBound
+        if !blockMode {
+            blockMode = true
+            savedSelectedAttributes = textView.selectedTextAttributes
+            textView.selectedTextAttributes = [.backgroundColor: NSColor.clear]
+        }
+        let r = m.blocksRange(blocks, min(a, h)...max(a, h))
+        blockSelecting = true
+        textView.setSelectedRange(NSRange(location: r.lowerBound, length: r.count), affinity: h < a ? .upstream : .downstream, stillSelecting: false)
+        blockSelecting = false
+        let first = blocks[min(a, h)]
+        let x = first.item != nil ? (layout.lineDecor(at: m.lineRange(first.line).lowerBound)?.gutterX ?? 0) : 0
+        layout.blockHighlight = (NSRange(location: r.lowerBound, length: r.count), x)
+        session.restyleForSelection(force: true)
+        textView.needsDisplay = true
+        let head = m.lineRange(blocks[h].line)
+        textView.scrollRangeToVisible(NSRange(location: head.lowerBound, length: head.count))
+        delegate?.editorSelectionChanged(self)
+    }
+
+    /// Block mode ends: the caret goes to `caret`, else stays where the
+    /// selection is.
+    func leaveBlockMode(caret: Int? = nil) {
+        guard blockMode else { return }
+        blockMode = false
+        layout.blockHighlight = nil
+        textView.selectedTextAttributes = savedSelectedAttributes ?? textView.selectedTextAttributes
+        if let caret {
+            blockSelecting = true
+            textView.setSelectedRange(NSRange(location: min(caret, storage.length), length: 0))
+            blockSelecting = false
+        }
+        session.restyleForSelection(force: true)
+        textView.needsDisplay = true
+    }
+
+    /// After an edit in block mode: the blocks the selection covers now.
+    func reselectBlocks() {
+        guard blockMode else { return }
+        let m = model(for: textView)
+        let blocks = visibleBlocks(m)
+        guard !blocks.isEmpty else { return leaveBlockMode() }
+        let sel = selectionRange
+        // The blocks whose first lines the selection spans, those under a
+        // selected one counting as part of it.
+        let startLine = m.lineOf(sel.lowerBound)
+        let endLine = m.lineOf(max(sel.upperBound - 1, sel.lowerBound))
+        let first = blocks.firstIndex { $0.line >= startLine } ?? (TextModel.blockIndex(blocks, at: startLine) ?? 0)
+        var last = first
+        while let next = blocks.indices.first(where: { $0 > last && blocks[$0].line >= blocks[last].lines.upperBound }), blocks[next].line <= endLine {
+            last = next
+        }
+        let forward = blockHead >= blockAnchor
+        let (a, h) = forward ? (min(first, last), max(first, last)) : (max(first, last), min(first, last))
+        selectBlocks(anchor: a, head: h, blocks, m)
+    }
+
+    public func blockKey(_ key: BlockKey) {
+        guard let (blocks, a, h, m) = currentBlocks() else { return leaveBlockMode() }
+        let last = blocks.count - 1
+        let lo = min(a, h), hi = max(a, h)
+        switch key {
+        case .up: selectBlocks(anchor: max(h - 1, 0), head: max(h - 1, 0), blocks, m)
+        case .down: selectBlocks(anchor: min(h + 1, last), head: min(h + 1, last), blocks, m)
+        case .extendUp: selectBlocks(anchor: a, head: max(h - 1, 0), blocks, m)
+        case .extendDown: selectBlocks(anchor: a, head: min(h + 1, last), blocks, m)
+        case .first: selectBlocks(anchor: 0, head: 0, blocks, m)
+        case .last: selectBlocks(anchor: last, head: last, blocks, m)
+        case .all: selectBlocks(anchor: 0, head: last, blocks, m)
+        case .edit:
+            leaveBlockMode(caret: m.lineRange(blocks[h].line).upperBound)
+        case .leave:
+            leaveBlockMode()
+        case .indent, .outdent:
+            guard textView.editingAllowed, blocks[lo].item != nil else { return NSSound.beep() }
+            textView.run { mm, o in key == .indent ? mm.tab(options: o) : mm.shiftTab(options: o) }
+        case .delete:
+            guard textView.editingAllowed else { return NSSound.beep() }
+            let r = m.blocksRange(blocks, lo...hi)
+            var mm = m
+            mm.selection = Selection(r.lowerBound, r.upperBound)
+            textView.perform(mm.deleteLine())
+            // The block that took their place (or the one above) is selected.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let m2 = self.model(for: self.textView)
+                    let b2 = self.visibleBlocks(m2)
+                    guard !b2.isEmpty, let i = TextModel.blockIndex(b2, at: m2.lineOf(self.selectionRange.lowerBound)) else { return self.leaveBlockMode() }
+                    self.selectBlocks(anchor: i, head: i, b2, m2)
+                }
+            }
+        case .paste:
+            guard textView.editingAllowed, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return NSSound.beep() }
+            // Under the selected blocks, as blocks of their own.
+            let end = m.blocksRange(blocks, lo...hi).upperBound
+            let insert = "\n" + text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines)
+            textView.perform(.edit([TextEdit(end..<end, insert)], selection: Selection(end + 1, end + insert.utf16.count), kind: .other))
+        case .left:
+            let selected = Array(lo...hi)
+            let foldable = selected.compactMap { blocks[$0].item }.filter { i in
+                let s = m.lineRange(m.outline.items[i].line).lowerBound
+                return m.outline.hasChildren(i) && !folded.contains(s) && s != session.focusAnchor
+            }
+            if !foldable.isEmpty {
+                let o = m.outline
+                for i in foldable { folded.insert(m.lineRange(o.items[i].line).lowerBound) }
+                session.restyleAll()
+                rememberFolds()
+                if let (b2, a2, h2, m2) = currentBlocks() { selectBlocks(anchor: a2, head: h2, b2, m2) }
+            } else if lo == hi, let i = blocks[h].item, let p = m.outline.items[i].parent,
+                      let pi = blocks.firstIndex(where: { $0.item == p }) {
+                selectBlocks(anchor: pi, head: pi, blocks, m)
+            } else {
+                NSSound.beep()
+            }
+        case .right:
+            let o = m.outline
+            let starts = (lo...hi).compactMap { blocks[$0].item }.map { m.lineRange(o.items[$0].line).lowerBound }.filter { folded.contains($0) }
+            guard !starts.isEmpty else { return NSSound.beep() }
+            folded.subtract(starts)
+            session.restyleAll()
+            rememberFolds()
+            if let (b2, a2, h2, m2) = currentBlocks() { selectBlocks(anchor: a2, head: h2, b2, m2) }
+        }
+    }
+
     /// The caret out of what is folded away: at the end of the folded
     /// item's own text (`item`), else of the nearest item above it that shows.
     func keepCaretVisible(item: Int? = nil) {
@@ -612,8 +787,12 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         FoldStore.remember(folded, of: url, model: model(for: textView))
     }
 
-    public var stylingSelection: Range<Int> { selectionRange }
-    public var stylingPendingSelection: Range<Int>? { textView.pendingSelection?.range }
+    /// In block mode nothing is revealed: the blocks show as they read.
+    public var stylingSelection: Range<Int> { blockMode ? Self.nowhere(storage.length) : selectionRange }
+    public var stylingPendingSelection: Range<Int>? { blockMode ? Self.nowhere(storage.length) : textView.pendingSelection?.range }
+
+    /// A selection past the text: touches nothing.
+    static func nowhere(_ length: Int) -> Range<Int> { (length + 1)..<(length + 1) }
     public var stylingStyle: EditorStyle { textView?.style ?? EditorStyle() }
     public var stylingDark: Bool { textView?.effectiveAppearance.isDark ?? false }
     public var stylingWidth: CGFloat { textView?.column.width ?? 600 }
@@ -671,6 +850,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     var externalEdit = false
 
     public func textDidChange(_ notification: Notification) {
+        if blockMode {
+            // An edit of the blocks (Tab, Move Block…): the blocks it left selected.
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.reselectBlocks() } }
+        }
         if session.focusAnchor != nil, session.focusedItem == nil {
             // The focused item is gone (deleted, or no longer an item).
             setFocus(nil, notify: true)
@@ -697,6 +880,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
+        if blockMode, !blockSelecting, !textView.isApplyingPlan {
+            // Something else moved the selection (a click, Find): editing again.
+            leaveBlockMode()
+        }
         revealSelection()
         restyleForSelection()
         textView.linkCompletion.update(open: false)

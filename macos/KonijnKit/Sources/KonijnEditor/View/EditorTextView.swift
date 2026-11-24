@@ -5,6 +5,17 @@
 public import AppKit
 import KonijnMarkdown
 
+/// What a key does in block mode.
+public enum BlockKey: Sendable {
+    case up, down, extendUp, extendDown, first, last, all
+    /// ← folds (or selects the parent), → unfolds.
+    case left, right
+    case indent, outdent, delete, paste
+    /// Return or Escape: edit the block. `leave`: block mode ends where the
+    /// selection is (a click).
+    case edit, leave
+}
+
 @MainActor
 public protocol EditorTextViewDelegate: AnyObject {
     /// The text model now (text, parse, selection).
@@ -19,6 +30,10 @@ public protocol EditorTextViewDelegate: AnyObject {
     func focusItem(start: Int)
     /// Fold, unfold, focus in or out (menus and keys).
     func runViewCommand(_ kind: ViewCommand.Kind)
+    /// Block mode (spec-editor.md §9.6): keys act on whole blocks.
+    var blockMode: Bool { get }
+    func enterBlockMode()
+    func blockKey(_ key: BlockKey)
     /// A block moved (Move Block Up / Down): which old ranges move by how
     /// much, just before the edit goes in.
     func blocksMoving(_ moves: [(from: Range<Int>, by: Int)])
@@ -108,9 +123,14 @@ public final class EditorTextView: NSTextView {
 
     public var model: TextModel? { editor?.model(for: self) }
 
+    /// Set while `perform` applies a plan (its selection changes are its own).
+    public internal(set) var isApplyingPlan = false
+
     /// Do what a command planned.
     @discardableResult
     public func perform(_ plan: EditPlan, scroll: Bool = true) -> Bool {
+        isApplyingPlan = true
+        defer { isApplyingPlan = false }
         switch plan {
         case .none:
             return true
@@ -173,6 +193,8 @@ public final class EditorTextView: NSTextView {
     // MARK: - Typing
 
     public override func insertText(_ string: Any, replacementRange: NSRange) {
+        // Block mode: typing doesn't replace the blocks.
+        if editor?.blockMode == true, !hasMarkedText() { return }
         typeText(string, replacementRange: replacementRange)
         // Typing in a `[[` link opens the note list.
         if editingAllowed, !hasMarkedText() { showLinkCompletion() }
@@ -204,6 +226,7 @@ public final class EditorTextView: NSTextView {
 
     public override func insertNewline(_ sender: Any?) {
         if editor?.completionHandles(#selector(insertNewline(_:))) == true { return }
+        if let e = editor, e.blockMode { return e.blockKey(.edit) }
         guard editingAllowed else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true, NSApp.currentEvent?.type == .keyDown {
             run { m, _ in m.softNewline() }
@@ -219,22 +242,26 @@ public final class EditorTextView: NSTextView {
 
     public override func insertTab(_ sender: Any?) {
         if editor?.completionHandles(#selector(insertTab(_:))) == true { return }
+        if let e = editor, e.blockMode { return e.blockKey(.indent) }
         guard editingAllowed else { return }
         run { m, o in m.tab(options: o) }
     }
 
     public override func insertBacktab(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.outdent) }
         guard editingAllowed else { return }
         run { m, o in m.shiftTab(options: o) }
     }
 
     public override func deleteBackward(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.delete) }
         guard editingAllowed else { return }
         if hasMarkedText() { return super.deleteBackward(sender) }
         run { m, o in m.backspace(options: o) }
     }
 
     public override func deleteForward(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.delete) }
         guard editingAllowed else { return }
         run { m, o in m.deleteForward(options: o) }
     }
@@ -266,8 +293,10 @@ public final class EditorTextView: NSTextView {
 
     public override func cancelOperation(_ sender: Any?) {
         if editor?.completionHandles(#selector(cancelOperation(_:))) == true { return }
-        let s = currentSelection
-        if !s.isEmpty { select(.caret(s.head)) }
+        // Escape: the caret's block is selected (block mode); again, back
+        // to editing it.
+        guard let e = editor else { return }
+        if e.blockMode { e.blockKey(.edit) } else { e.enterBlockMode() }
     }
 
     /// Escape and ⌥⎋ open NSTextView's word completion; not here.
@@ -344,6 +373,7 @@ public final class EditorTextView: NSTextView {
 
     public override func moveUp(_ sender: Any?) {
         if editor?.completionHandles(#selector(moveUp(_:))) == true { return }
+        if let e = editor, e.blockMode { return e.blockKey(.up) }
         if editor?.isReading == true { return scrollBy(lines: -2) }
         let r = selectedRange()
         if r.length == 0, isOnFirstRow(r.location) {
@@ -355,16 +385,44 @@ public final class EditorTextView: NSTextView {
 
     public override func moveDown(_ sender: Any?) {
         if editor?.completionHandles(#selector(moveDown(_:))) == true { return }
+        if let e = editor, e.blockMode { return e.blockKey(.down) }
         if editor?.isReading == true { return scrollBy(lines: 2) }
         super.moveDown(sender)
     }
 
+    public override func moveUpAndModifySelection(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.extendUp) }
+        super.moveUpAndModifySelection(sender)
+    }
+
+    public override func moveDownAndModifySelection(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.extendDown) }
+        super.moveDownAndModifySelection(sender)
+    }
+
+    public override func moveLeft(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.left) }
+        super.moveLeft(sender)
+    }
+
+    public override func moveRight(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.right) }
+        super.moveRight(sender)
+    }
+
+    public override func selectAll(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.all) }
+        super.selectAll(sender)
+    }
+
     public override func moveToBeginningOfDocument(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.first) }
         if editor?.isReading == true { return scroll(NSPoint(x: 0, y: 0)) }
         super.moveToBeginningOfDocument(sender)
     }
 
     public override func moveToEndOfDocument(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.last) }
         if editor?.isReading == true { return scroll(NSPoint(x: 0, y: bounds.height)) }
         super.moveToEndOfDocument(sender)
     }
@@ -552,6 +610,8 @@ public final class EditorTextView: NSTextView {
     // MARK: - Mouse
 
     public override func mouseDown(with event: NSEvent) {
+        // A click edits again.
+        if let e = editor, e.blockMode { e.blockKey(.leave) }
         let pInView = convert(event.locationInWindow, from: nil)
         let p = NSPoint(x: pInView.x - textContainerOrigin.x, y: pInView.y - textContainerOrigin.y)
         let plain = !event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
@@ -684,6 +744,10 @@ public final class EditorTextView: NSTextView {
     }
 
     public override func cut(_ sender: Any?) {
+        if let e = editor, e.blockMode {
+            copy(sender)
+            return e.blockKey(.delete)
+        }
         guard editingAllowed, var m = model else { return super.cut(sender) }
         m.selection = currentSelection
         let (text, plan) = m.cut()
@@ -693,6 +757,7 @@ public final class EditorTextView: NSTextView {
     }
 
     public override func paste(_ sender: Any?) {
+        if let e = editor, e.blockMode { return e.blockKey(.paste) }
         guard editingAllowed, var m = model else { return }
         m.selection = currentSelection
         let pb = NSPasteboard.general
