@@ -49,6 +49,7 @@ pub mod notes;
 pub mod notices;
 pub mod panes;
 pub mod paths;
+pub mod refs;
 pub mod settings;
 pub mod sidebar;
 pub mod switcher;

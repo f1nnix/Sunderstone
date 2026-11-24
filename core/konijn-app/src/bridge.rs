@@ -406,7 +406,7 @@ fn state(model: &Model) -> Value {
     let vault = model.vault.as_ref();
     let note = windows::active_window(model).and_then(|w| w.note).and_then(|n| notes::find(model, n));
     let folder = note.map(|n| parent(&n.path).to_string());
-    let panes: Vec<Value> = panes::visible(model, folder.as_deref()).into_iter().filter_map(|id| pane_json(model, id)).collect();
+    let panes: Vec<Value> = panes::visible(model, model.active, folder.as_deref()).into_iter().filter_map(|id| pane_json(model, id)).collect();
     let windows: Vec<Value> = model
         .windows
         .iter()
@@ -573,7 +573,7 @@ fn notify(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
 fn list(model: &Model, params: &Value) -> Answer {
     vault_root(model, params)?;
     let folder = windows::active_path(model).map(|p| parent(&p).to_string());
-    let shown = panes::visible(model, folder.as_deref());
+    let shown = panes::visible(model, model.active, folder.as_deref());
     let panes: Vec<Value> = model
         .panes
         .list

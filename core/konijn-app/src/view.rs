@@ -508,7 +508,7 @@ fn window_views(model: &Model) -> Vec<WindowView> {
         .iter()
         .map(|w| {
             let note = w.note.and_then(|n| crate::notes::find(model, n)).map(note_view);
-            let panes = panes::visible(model, note.as_ref().map(|n| n.folder.as_str()));
+            let panes = panes::visible(model, Some(w.id), note.as_ref().map(|n| n.folder.as_str()));
             let agent = match model.vault.as_ref() {
                 Some(v) => agents::context(&v.index, &model.agents.skills, note.as_ref().map_or("", |n| n.folder.as_str())),
                 None => AgentContext::default(),

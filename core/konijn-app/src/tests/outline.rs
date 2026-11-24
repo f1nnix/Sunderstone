@@ -61,3 +61,44 @@ fn copy_block_link_gives_the_block_an_id_once() {
     assert_eq!(*shell.note().text, text);
     assert_eq!(shell.platform.last(), Some(&PlatformOp::WriteClipboard("[[Day#^t2]]".into())));
 }
+
+#[test]
+fn references_show_the_linking_blocks_live() {
+    let mut shell = Shell::new(&[
+        ("Topic.md", "# Topic\n"),
+        ("A.md", "- talked about [[Topic]]\n\t- details\n- other\n"),
+        ("B.md", "Plain line with [[topic#Head]]\n"),
+        ("daily/2026-11-23/2026-11-23.md", "- the day\n"),
+        ("Tasks.md", "- [x] shipped ✅ 2026-11-23\n- [ ] not today\n"),
+    ]);
+    let refs_of = |shell: &Shell| {
+        let v = shell.view();
+        let w = shell.window();
+        w.panes.iter().filter_map(|id| v.panes.iter().find(|p| p.id == *id)).find(|p| p.path == crate::panes::REFERENCES).cloned()
+    };
+    let w = shell.window().id;
+    shell.send(Event::Window(w, WindowInput::Open { path: "Topic.md".into(), new_window: false }));
+    let pane = refs_of(&shell).expect("a References pane");
+    assert_eq!(pane.title, "References");
+    let text = pane.text.clone().expect("its document");
+    assert!(text.contains("**[[A]]**\n- talked about [[Topic]]\n\t- details\n"), "{text}");
+    assert!(text.contains("**[[B]]**\nPlain line with [[topic#Head]]\n"), "{text}");
+    assert!(!text.contains("other"), "{text}");
+    // Its embeds edit the notes they show.
+    let at = text.find("details").unwrap();
+    let at = text[..at].encode_utf16().count() as u32;
+    shell.send(Event::Pane(pane.id, PaneInput::Edit { seen: pane.version, edits: vec![merge::TextEdit { start: at, end: at, text: "more ".into() }] }));
+    assert_eq!(shell.disk("A.md"), "- talked about [[Topic]]\n\t- more details\n- other\n");
+    // Its own lines can't be edited, nor can it be closed.
+    let pane = refs_of(&shell).unwrap();
+    shell.send(Event::Pane(pane.id, PaneInput::Edit { seen: pane.version, edits: vec![merge::TextEdit { start: 2, end: 2, text: "x".into() }] }));
+    assert_eq!(shell.platform.last(), Some(&PlatformOp::Beep));
+    // A note no other links to has none.
+    shell.send(Event::Window(w, WindowInput::Open { path: "Tasks.md".into(), new_window: false }));
+    assert!(refs_of(&shell).is_none());
+    // A day's page: the tasks dated its day.
+    shell.send(Event::Window(w, WindowInput::Open { path: "daily/2026-11-23/2026-11-23.md".into(), new_window: false }));
+    let text = refs_of(&shell).and_then(|p| p.text).expect("the day's references");
+    assert!(text.contains("- [x] shipped ✅ 2026-11-23"), "{text}");
+    assert!(!text.contains("not today"), "{text}");
+}
