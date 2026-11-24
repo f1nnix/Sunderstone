@@ -13,6 +13,15 @@ public protocol EditorTextViewDelegate: AnyObject {
     var isReading: Bool { get }
     func openLink(_ target: LinkTarget.Kind)
     func toggleFold(header: Int)
+    /// A list item's chevron: fold or unfold what is under it.
+    func toggleItemFold(start: Int)
+    /// A list item's bullet: show that block alone.
+    func focusItem(start: Int)
+    /// Fold, unfold, focus in or out (menus and keys).
+    func runViewCommand(_ kind: ViewCommand.Kind)
+    /// A block moved (Move Block Up / Down): which old ranges move by how
+    /// much, just before the edit goes in.
+    func blocksMoving(_ moves: [(from: Range<Int>, by: Int)])
     /// Files or a picture pasted or dropped, to land at `range` once the
     /// host has put them in the vault; `fallback` goes in instead if
     /// nothing could be attached; `cleanup` (a temporary folder) is removed
@@ -563,6 +572,12 @@ public final class EditorTextView: NSTextView {
             case let .chevron(header):
                 editor?.toggleFold(header: header)
                 return
+            case let .itemChevron(start):
+                editor?.toggleItemFold(start: start)
+                return
+            case let .bullet(start):
+                editor?.focusItem(start: start)
+                return
             case let .toggleProperty(r):
                 guard let m = model else { return }
                 let v = m.slice(r).lowercased() == "true" ? "false" : "true"
@@ -605,6 +620,7 @@ public final class EditorTextView: NSTextView {
     public override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let inText = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
+        updateHoverItem(inText)
         if linkTarget(at: p, any: event.modifierFlags.contains(.command)) != nil || layoutManagerTK.hit(at: inText).map(Self.isPointing) == true {
             NSCursor.pointingHand.set()
             return
@@ -612,9 +628,35 @@ public final class EditorTextView: NSTextView {
         super.mouseMoved(with: event)
     }
 
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        setHoverItem(nil)
+    }
+
+    /// The pointer is over a list item's line: its chevron shows when it has
+    /// blocks under it.
+    func updateHoverItem(_ inText: NSPoint) {
+        guard let storage = textStorage, storage.length > 0, let lm = layoutManager, let tc = textContainer else { return setHoverItem(nil) }
+        let gi = lm.glyphIndex(for: inText, in: tc, fractionOfDistanceThroughGlyph: nil)
+        let frag = lm.lineFragmentRect(forGlyphAt: gi, effectiveRange: nil)
+        guard inText.y >= frag.minY, inText.y <= frag.maxY else { return setHoverItem(nil) }
+        let ci = lm.characterIndexForGlyph(at: gi)
+        guard ci <= storage.length, let m = model else { return setHoverItem(nil) }
+        let li = m.lineOf(min(ci, storage.length))
+        let o = m.outline
+        guard let i = o.item(at: li), o.hasChildren(i) else { return setHoverItem(nil) }
+        setHoverItem(m.lineRange(li).lowerBound)
+    }
+
+    func setHoverItem(_ start: Int?) {
+        guard layoutManagerTK.hoverItem != start else { return }
+        layoutManagerTK.hoverItem = start
+        needsDisplay = true
+    }
+
     static func isPointing(_ hit: EditorLayoutManager.Hit) -> Bool {
         switch hit {
-        case .open, .checkbox, .chevron, .toggleProperty: true
+        case .open, .checkbox, .chevron, .itemChevron, .bullet, .toggleProperty: true
         case .caret: false
         }
     }

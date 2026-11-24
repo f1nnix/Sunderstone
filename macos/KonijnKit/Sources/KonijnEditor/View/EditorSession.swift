@@ -37,8 +37,15 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     public internal(set) var doc = Markdown.parse("")
     /// Each line's styling key, to restyle only what changed.
     var keys: [Int] = []
-    /// Header offsets of callouts whose fold was flipped.
+    /// Header offsets of callouts whose fold was flipped, and line starts
+    /// of folded list items.
     public var folded = Set<Int>()
+    /// The line start of the item shown alone (Focus In), if any.
+    public var focusAnchor: Int?
+    /// What the outline hid when the text was last styled, and the caret
+    /// positions inside it (the views keep the caret out of them).
+    public private(set) var outlineView = OutlineView()
+    public private(set) var hiddenOffsets: [Range<Int>] = []
     public var resolver: (any LinkResolver)?
     /// `![[…]]` lines the host knows point nowhere (an inspector pane's
     /// missing embeds), by the text between the brackets.
@@ -95,7 +102,37 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
         input.missingEmbeds = missingEmbeds
+        let view = folded.isEmpty && focusAnchor == nil ? OutlineView() : OutlineView(outline: Outline(doc: doc, text: text), doc: doc, folded: folded, focus: focusAnchor)
+        input.outline = view
+        if view != outlineView || !view.hidden.isEmpty {
+            outlineView = view
+            hiddenOffsets = view.hiddenOffsets(doc)
+        }
         return input
+    }
+
+    /// The focused item, if the anchor still is one.
+    public var focusedItem: (outline: Outline, index: Int)? {
+        guard let f = focusAnchor else { return nil }
+        let o = Outline(doc: doc, text: storage.string as NSString)
+        guard let i = o.items.firstIndex(where: { doc.lines[$0.line].range.lowerBound == f }) else { return nil }
+        return (o, i)
+    }
+
+    /// Whether `offset` is inside what the outline hides.
+    public func isHidden(_ offset: Int) -> Bool {
+        hiddenOffsets.contains { $0.contains(offset) }
+    }
+
+    /// Where the caret goes instead of `offset` when it is hidden: past
+    /// the hidden run (`forward`), else before it; nil when it isn't.
+    public func visibleOffset(_ offset: Int, forward: Bool) -> Int? {
+        guard let run = hiddenOffsets.first(where: { $0.contains(offset) }) else { return nil }
+        let len = storage.length
+        if forward, run.upperBound <= len, !isHidden(run.upperBound) { return run.upperBound }
+        if run.lowerBound > 0, !isHidden(run.lowerBound - 1) { return run.lowerBound - 1 }
+        if run.upperBound <= len, !isHidden(min(run.upperBound, len)) { return min(run.upperBound, len) }
+        return nil
     }
 
     /// Replace everything without undo (opening a note), with the caret
@@ -230,14 +267,35 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     }
 
     func shiftFolds(_ range: NSRange, _ delta: Int) {
-        guard !folded.isEmpty else { return }
+        if !pendingMoves.isEmpty {
+            // A block moved: its folds (and the focus) go with it.
+            let moves = pendingMoves
+            pendingMoves = []
+            let moved = { (at: Int) -> Int in moves.first { $0.from.contains(at) }.map { at + $0.by } ?? at }
+            folded = Set(folded.map(moved))
+            focusAnchor = focusAnchor.map(moved)
+            return
+        }
         let oldEnd = NSMaxRange(range) - delta
-        folded = Set(folded.compactMap { at in
+        let shift = { (at: Int) -> Int? in
             if at < range.location { return at }
             if at >= oldEnd { return at + delta }
             // An anchor strictly inside the edited range is dropped.
             return at == range.location ? at : nil
-        })
+        }
+        if let f = focusAnchor { focusAnchor = shift(f) ?? range.location }
+        guard !folded.isEmpty else { return }
+        folded = Set(folded.compactMap(shift))
+    }
+
+    /// Set by a block's move just before it is applied: which old ranges
+    /// move by how much (folds follow them).
+    public var pendingMoves: [(from: Range<Int>, by: Int)] = []
+
+    /// Fold (or unfold) the item whose line starts at `start`.
+    public func setFolded(_ start: Int, _ fold: Bool) {
+        if fold { folded.insert(start) } else { folded.remove(start) }
+        restyleAll()
     }
 
     public func toggleFold(header: Int) {

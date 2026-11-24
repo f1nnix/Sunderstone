@@ -62,12 +62,21 @@ public struct EditOptions: Sendable {
     public var editing = true
     /// For completing tasks.
     public var today: Date = Date()
+    /// Line starts of the folded items (Return at a folded item's end adds
+    /// a sibling after what is under it).
+    public var folded: Set<Int> = []
+    /// Line start of the item the editor focuses on, if any (Return at its
+    /// end adds a first child: its siblings aren't shown).
+    public var focusRoot: Int?
 
-    public init(autoPair: Bool = true, indentUnit: String = "\t", editing: Bool = true, today: Date = Date()) {
+    public init(autoPair: Bool = true, indentUnit: String = "\t", editing: Bool = true, today: Date = Date(),
+                folded: Set<Int> = [], focusRoot: Int? = nil) {
         self.autoPair = autoPair
         self.indentUnit = indentUnit
         self.editing = editing
         self.today = today
+        self.folded = folded
+        self.focusRoot = focusRoot
     }
 }
 

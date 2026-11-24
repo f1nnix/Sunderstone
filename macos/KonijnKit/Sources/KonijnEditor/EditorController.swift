@@ -26,11 +26,14 @@ public protocol EditorControllerDelegate: AnyObject {
     /// coordinates of the text before them; `clean`: nothing was unsent
     /// before (the text was the host's as last loaded or handed over).
     func editor(_ editor: EditorController, clicked edits: [TextEdit], clean: Bool)
+    /// The user focused a block (`focusAnchor`), or the whole note again.
+    func editorFocusChanged(_ editor: EditorController)
 }
 
 extension EditorControllerDelegate {
     /// A note's editor hands clicks over with its typing (autosave).
     public func editor(_ editor: EditorController, clicked edits: [TextEdit], clean: Bool) {}
+    public func editorFocusChanged(_ editor: EditorController) {}
 }
 
 /// A pasted or dropped file or picture, for the host to put in the vault.
@@ -270,8 +273,17 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         saveTimer?.invalidate()
         saveTimer = nil
         folded.removeAll()
+        session.focusAnchor = nil
         self.url = url
         replaceAll(text, caret: caret)
+        if let url, !embedded {
+            let folds = FoldStore.folds(of: url, model: TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)))
+            if !folds.isEmpty {
+                folded = folds
+                session.restyleAll()
+                keepCaretVisible()
+            }
+        }
         textView.undoManager?.removeAllActions()
         restyleForSelection(force: true)
         if embedded {
@@ -312,6 +324,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     /// Tests: replace the note's text (no undo) and set the selection; the
     /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
+        folded.removeAll()
+        if session.focusAnchor != nil { setFocus(nil, notify: true) }
         replaceAll(text, caret: selection.location)
         syncedVersion = version - 1
         scheduleSave()
@@ -345,7 +359,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         return Double(total)
     }
 
-    public enum ClickTarget { case character(Int), checkbox(line: Int), chevron(line: Int), property(line: Int) }
+    public enum ClickTarget { case character(Int), checkbox(line: Int), chevron(line: Int), property(line: Int), bullet(line: Int), itemChevron(line: Int) }
 
     /// Tests: where to click (text view coordinates).
     public func clickPoint(_ target: ClickTarget) -> NSPoint? {
@@ -369,6 +383,15 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
             let used = lm.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: nil)
             let size = (d.lineHeight * 0.75).rounded()
             return NSPoint(x: tc.size.width - 12 - size / 2 + o.x, y: used.midY + o.y)
+        case let .bullet(li), let .itemChevron(li):
+            guard li < doc.lines.count, let d = layout.lineDecor(at: doc.lines[li].range.lowerBound) else { return nil }
+            let g = lm.glyphIndexForCharacter(at: doc.lines[li].range.lowerBound)
+            let used = lm.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: nil)
+            if case .itemChevron = target {
+                let r = EditorLayoutManager.itemChevronRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height)
+                return NSPoint(x: r.midX + o.x, y: r.midY + o.y)
+            }
+            return NSPoint(x: d.gutterX + 9 + o.x, y: used.midY + o.y)
         case let .property(li):
             // The value's checkbox: after the key, at the property column.
             guard li < doc.lines.count, case let .frontmatter(key?, _, _) = doc.lines[li].kind,
@@ -415,6 +438,179 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     func restyleForSelection(force: Bool = false) { session.restyleForSelection(force: force) }
 
     public func toggleFold(header: Int) { session.toggleFold(header: header) }
+
+    // MARK: - Outline: folding and focus
+
+    /// The focused block: its item's line (0-based) and that line's text
+    /// (trimmed); nil: the whole note shows.
+    public var focusAnchor: (line: Int, text: String)? {
+        guard let f = session.focusAnchor, f <= storage.length else { return nil }
+        let m = model(for: textView)
+        let li = m.lineOf(f)
+        return (li, m.lineText(li).trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The focused block's path: the items above it (outermost first), then
+    /// it, each as its line and its text without the marker.
+    public var focusPath: [(line: Int, title: String)] {
+        guard let (o, i) = session.focusedItem else { return [] }
+        let m = model(for: textView)
+        return (o.ancestors(i) + [i]).map { j in
+            let li = o.items[j].line
+            let l = m.line(li)
+            let text = m.slice(l.content).trimmingCharacters(in: .whitespaces)
+            return (li, text)
+        }
+    }
+
+    public func toggleItemFold(start: Int) {
+        guard start <= storage.length else { return }
+        let fold = !folded.contains(start)
+        session.setFolded(start, fold)
+        if fold { keepCaretVisible(item: start) }
+        rememberFolds()
+    }
+
+    public func focusItem(start: Int) {
+        setFocus(start, notify: true)
+    }
+
+    /// Focus on the item whose line is `line` (nil: the whole note), as the
+    /// user asked (the path bar).
+    public func focus(line: Int?) {
+        guard let line else { return setFocus(nil, notify: true) }
+        guard line >= 0, line < doc.lines.count else { return }
+        setFocus(doc.lines[line].range.lowerBound, notify: true)
+    }
+
+    /// The core's focus (a Back step, a link): the item that was `line` with
+    /// `text`, found again (nil: none).
+    public func applyFocus(line: Int?, text: String) {
+        guard let line else {
+            if session.focusAnchor != nil { setFocus(nil, notify: false) }
+            return
+        }
+        let m = model(for: textView)
+        guard let found = TextModel.findItemLine(m, m.outline, line: line, text: text) else {
+            if session.focusAnchor != nil { setFocus(nil, notify: false) }
+            return
+        }
+        let start = m.lineRange(found).lowerBound
+        guard start != session.focusAnchor else { return }
+        setFocus(start, notify: false)
+    }
+
+    func setFocus(_ start: Int?, notify: Bool) {
+        let old = session.focusAnchor
+        session.focusAnchor = start
+        session.restyleAll()
+        if let start {
+            let sel = selectionRange
+            if session.isHidden(sel.lowerBound) || sel.lowerBound < start {
+                let m = model(for: textView)
+                let end = m.lineRange(m.lineOf(start)).upperBound
+                textView.setSelectedRange(NSRange(location: end, length: 0))
+            }
+            textView.scroll(.zero)
+        } else if old != nil {
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
+        if notify, old != start { delegate?.editorFocusChanged(self) }
+    }
+
+    public func runViewCommand(_ kind: ViewCommand.Kind) {
+        let m = model(for: textView)
+        let o = m.outline
+        let li = m.lineOf(selectionRange.lowerBound)
+        let start = { (i: Int) in m.lineRange(o.items[i].line).lowerBound }
+        let here = o.atOrAbove(li)
+        switch kind {
+        case .fold:
+            guard let i = here else { return NSSound.beep() }
+            let focusLines = session.outlineView.focusLines
+            let shown = { (j: Int) in focusLines?.contains(o.items[j].line) ?? true }
+            if o.hasChildren(i), !folded.contains(start(i)), start(i) != session.focusAnchor {
+                toggleItemFold(start: start(i))
+            } else if let p = o.items[i].parent, start(i) != session.focusAnchor, shown(p) {
+                textView.setSelectedRange(NSRange(location: m.lineRange(o.items[p].contentEnd - 1).upperBound, length: 0))
+                if !folded.contains(start(p)) { toggleItemFold(start: start(p)) }
+            } else {
+                NSSound.beep()
+            }
+        case .unfold:
+            guard let i = here, folded.contains(start(i)) else { return NSSound.beep() }
+            toggleItemFold(start: start(i))
+        case .foldAll:
+            let all = o.items.indices.filter { o.hasChildren($0) }.map(start)
+            folded.formUnion(all)
+            session.restyleAll()
+            keepCaretVisible()
+            rememberFolds()
+        case .unfoldAll:
+            folded.subtract(o.items.indices.map(start))
+            session.restyleAll()
+            rememberFolds()
+        case .focusIn:
+            guard let i = here, start(i) != session.focusAnchor else { return NSSound.beep() }
+            setFocus(start(i), notify: true)
+        case .focusOut:
+            guard let (fo, fi) = session.focusedItem else { return NSSound.beep() }
+            let parent = fo.items[fi].parent.map { doc.lines[fo.items[$0].line].range.lowerBound }
+            setFocus(parent, notify: true)
+        }
+    }
+
+    public func blocksMoving(_ moves: [(from: Range<Int>, by: Int)]) {
+        session.pendingMoves = moves
+    }
+
+    /// The caret out of what is folded away: at the end of the folded
+    /// item's own text (`item`), else of the nearest item above it that shows.
+    func keepCaretVisible(item: Int? = nil) {
+        let at = selectionRange.lowerBound
+        guard session.isHidden(at) else { return }
+        let m = model(for: textView)
+        if let item, item <= m.length {
+            let o = m.outline
+            if let i = o.item(at: m.lineOf(item)) {
+                textView.setSelectedRange(NSRange(location: m.lineRange(o.items[i].contentEnd - 1).upperBound, length: 0))
+                return
+            }
+        }
+        if let v = session.visibleOffset(at, forward: false) { textView.setSelectedRange(NSRange(location: v, length: 0)) }
+    }
+
+    /// A selection put inside hidden text (Find, a link to a line): the
+    /// folds around it open; outside the focused block, the focus goes.
+    func revealSelection() {
+        guard !session.hiddenOffsets.isEmpty else { return }
+        let at = selectionRange.lowerBound
+        guard session.isHidden(at) else { return }
+        let m = model(for: textView)
+        let o = m.outline
+        let li = m.lineOf(at)
+        if let lines = session.outlineView.focusLines, !lines.contains(li) {
+            setFocus(nil, notify: true)
+        }
+        guard let i = o.atOrAbove(li) else { return }
+        var opened = false
+        for j in o.ancestors(i) + [i] {
+            let s = m.lineRange(o.items[j].line).lowerBound
+            if folded.contains(s) && o.items[j].line != li {
+                folded.remove(s)
+                opened = true
+            }
+        }
+        if opened {
+            session.restyleAll()
+            rememberFolds()
+        }
+    }
+
+    func rememberFolds() {
+        guard let url, !embedded else { return }
+        FoldStore.remember(folded, of: url, model: model(for: textView))
+    }
 
     public var stylingSelection: Range<Int> { selectionRange }
     public var stylingPendingSelection: Range<Int>? { textView.pendingSelection?.range }
@@ -475,13 +671,33 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     var externalEdit = false
 
     public func textDidChange(_ notification: Notification) {
+        if session.focusAnchor != nil, session.focusedItem == nil {
+            // The focused item is gone (deleted, or no longer an item).
+            setFocus(nil, notify: true)
+        }
         version += 1
         scheduleSave()
         delegate?.editorDidEdit(self)
         if embedded { onHeightChange?() }
     }
 
+    public func textView(_ textView: NSTextView, willChangeSelectionFromCharacterRanges old: [NSValue], toCharacterRanges new: [NSValue]) -> [NSValue] {
+        guard !session.hiddenOffsets.isEmpty, new.count == 1 else { return new }
+        let r = new[0].rangeValue
+        let before = old.first?.rangeValue ?? r
+        if r.length == 0 {
+            let forward = r.location > before.location
+            if let v = session.visibleOffset(r.location, forward: forward) { return [NSValue(range: NSRange(location: v, length: 0))] }
+            return new
+        }
+        var a = r.location, b = NSMaxRange(r)
+        if session.isHidden(a) { a = session.visibleOffset(a, forward: true) ?? a }
+        if session.isHidden(b) { b = session.visibleOffset(b, forward: false) ?? b }
+        return [NSValue(range: NSRange(location: min(a, b), length: abs(b - a)))]
+    }
+
     public func textViewDidChangeSelection(_ notification: Notification) {
+        revealSelection()
         restyleForSelection()
         textView.linkCompletion.update(open: false)
         delegate?.editorSelectionChanged(self)
@@ -583,7 +799,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     }
 
     public var editOptions: EditOptions {
-        EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: mode == .editing)
+        EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: mode == .editing,
+                    folded: session.folded, focusRoot: session.focusAnchor)
     }
 
     public var isReading: Bool { mode == .reading }

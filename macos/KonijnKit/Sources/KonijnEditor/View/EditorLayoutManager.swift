@@ -16,6 +16,8 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     /// Images by URL, loaded by the editor.
     public var image: (URL) -> NSImage? = { _ in nil }
     public var dark = false
+    /// The item under the pointer that has blocks under it: its chevron shows.
+    public var hoverItem: Int?
     /// How far each wide table is scrolled sideways, by its first character
     /// (TableScroll.swift).
     var tableOffsets: [Int: CGFloat] = [:]
@@ -422,8 +424,13 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                 switch d.gutter {
                 case .none: break
                 case .bullet:
-                    color.setFill()
                     let cx = origin.x + d.gutterX + 11 - 2, cy = top + lh / 2
+                    if d.itemFolded {
+                        // What is under it is folded away: a halo round the bullet.
+                        color.withAlphaComponent(0.28).setFill()
+                        NSBezierPath(ovalIn: NSRect(x: cx - 7, y: cy - 7, width: 14, height: 14)).fill()
+                    }
+                    color.setFill()
                     NSBezierPath(ovalIn: NSRect(x: cx - 2.8, y: cy - 2.8, width: 5.6, height: 5.6)).fill()
                 case let .ordered(text):
                     let font = (s.attribute(.font, at: c.location, effectiveRange: nil) as? NSFont) ?? .systemFont(ofSize: 13)
@@ -435,6 +442,9 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                 case let .task(checked, _):
                     let box = Self.checkboxRect(gutterX: d.gutterX, top: top, lineHeight: lh).offsetBy(dx: origin.x, dy: 0)
                     Self.drawCheckbox(box, checked: checked)
+                }
+                if let start = d.itemStart, d.itemFolded || self.hoverItem == start {
+                    self.drawItemChevron(folded: d.itemFolded, rect: Self.itemChevronRect(gutterX: d.gutterX, top: top, lineHeight: lh).offsetBy(dx: origin.x, dy: 0))
                 }
                 if let (folded, _) = d.chevron {
                     let size = (d.lineHeight * 0.75).rounded()
@@ -591,6 +601,20 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         }
     }
 
+    /// Where a list item's fold chevron goes: left of its bullet.
+    static func itemChevronRect(gutterX: CGFloat, top: CGFloat, lineHeight: CGFloat) -> NSRect {
+        let size: CGFloat = 12
+        return NSRect(x: gutterX - size - 1, y: top + (lineHeight - size) / 2, width: size, height: size)
+    }
+
+    func drawItemChevron(folded: Bool, rect: NSRect) {
+        let name = folded ? "chevron.right" : "chevron.down"
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: folded ? "Expand" : "Collapse")?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold)) else { return }
+        let tinted = img.tinted(EditorColors.faint)
+        tinted.draw(in: rect.insetBy(dx: (rect.width - tinted.size.width) / 2, dy: (rect.height - tinted.size.height) / 2))
+    }
+
     // MARK: - Hit testing
 
     public enum Hit: Equatable {
@@ -598,6 +622,10 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         case open(LinkTarget.Kind)
         case checkbox(box: Int)
         case chevron(header: Int)
+        /// A list item's fold chevron, left of its bullet (its line start).
+        case itemChevron(Int)
+        /// A list item's bullet or number: focus on the block.
+        case bullet(Int)
         case toggleProperty(Range<Int>)
         case caret(Int)
     }
@@ -616,6 +644,16 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         if case let .task(_, box) = d.gutter {
             let r = Self.checkboxRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -3, dy: -3)
             if r.contains(point) { return .checkbox(box: box) }
+        }
+        if let start = d.itemStart, fr.first {
+            let chevron = Self.itemChevronRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -4, dy: -2)
+            if chevron.contains(point) { return .itemChevron(start) }
+            switch d.gutter {
+            case .bullet, .ordered:
+                let handle = NSRect(x: d.gutterX + 1, y: used.minY, width: EditorStyle.indent - 3, height: used.height)
+                if handle.contains(point) { return .bullet(start) }
+            default: break
+            }
         }
         if let (_, header) = d.chevron {
             let size = (d.lineHeight * 0.75).rounded()

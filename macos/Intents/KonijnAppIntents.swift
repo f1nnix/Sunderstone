@@ -6,9 +6,9 @@
 //
 // Here: Open Daily Note, Run Command (any command the palette has), Get
 // Current Vault, and the App Shortcuts. Also, the core's: CaptureIntents.swift
-// (New Block, Add to Today, Save to Day Folder, Resume Last Block, and the
-// Mac's Add Voice Note) and, on the Mac, AgentIntents.swift (Ask Agent:
-// agents don't run on the phone).
+// (New Block for Today, Add to Daily Note, Get Daily Note, Save to Day
+// Folder, Resume Last Block, and the Mac's Add Voice Note) and, on the Mac,
+// AgentIntents.swift (Ask Agent: agents don't run on the phone).
 //
 // The intents run in the app's process and act through `KonijnIntents.host`
 // (KonijnKit), which the app sets at launch.
@@ -138,8 +138,8 @@ struct KonijnAppShortcuts: AppShortcutsProvider {
             systemImageName: "calendar")
         AppShortcut(
             intent: NewBlockIntent(),
-            phrases: ["New block in \(.applicationName)", "Start a \(.applicationName) block"],
-            shortTitle: "New Block",
+            phrases: ["New block in \(.applicationName)", "New block for today in \(.applicationName)", "Start a \(.applicationName) block"],
+            shortTitle: "New Block for Today",
             systemImageName: "square.and.pencil")
         AppShortcut(
             intent: ResumeLastBlockIntent(),
@@ -148,8 +148,8 @@ struct KonijnAppShortcuts: AppShortcutsProvider {
             systemImageName: "arrow.uturn.forward")
         AppShortcut(
             intent: AddToTodayIntent(),
-            phrases: ["Add to today in \(.applicationName)", "Note something in \(.applicationName)"],
-            shortTitle: "Add to Today",
+            phrases: ["Add to today in \(.applicationName)", "Add to the daily note in \(.applicationName)", "Note something in \(.applicationName)"],
+            shortTitle: "Add to Daily Note",
             systemImageName: "text.badge.plus")
         #if os(macOS)
         AppShortcut(

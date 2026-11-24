@@ -52,20 +52,29 @@ extension KonijnIntentHost {
     public func agentRun(request: UInt64) -> KonijnAgentRun? { nil }
 }
 
-/// What a Shortcuts action asks the core to write (or open). Files are
-/// absolute paths, copied into today's folder.
+/// What a Shortcuts action asks the core to write (or open, or read).
+/// Files are absolute paths, copied into the day's folder. Blocks are
+/// items of the day's page.
 public enum KonijnCapture: Sendable, Equatable {
     case newBlock(text: String?, files: [String], title: String?, open: Bool)
-    case addToToday(text: String?, files: [String], target: KonijnCaptureTarget)
+    /// `day`: `YYYY-MM-DD`, `nil` for today.
+    case addToToday(text: String?, files: [String], target: KonijnCaptureTarget, day: String?)
     case saveToDayFolder(files: [String])
     case voiceNote(audio: String, transcript: String?, title: String?)
     /// `day`: `YYYY-MM-DD`, `nil` for today.
     case openDailyNote(day: String?)
+    /// The day's note's text (`day` as above), in the answer's `text`.
+    case getDailyNote(day: String?)
 }
 
-/// Where Add to Today puts what it adds.
+/// Where Add to Daily Note puts what it adds.
 public enum KonijnCaptureTarget: Sendable, Equatable {
-    case newBlock, lastBlock, dayNote
+    /// A new block at the end of the page.
+    case newBlock
+    /// Under the page's last block.
+    case lastBlock
+    /// The page (a new block).
+    case dayNote
 }
 
 /// The core's answer to a capture.
@@ -79,13 +88,16 @@ public struct KonijnCaptureAnswer: Sendable, Equatable {
     public var paths: [String]
     /// Why it failed, for the user.
     public var message: String?
+    /// Get Daily Note: the note's text.
+    public var text: String?
 
-    public init(ok: Bool, path: String? = nil, link: String? = nil, paths: [String] = [], message: String? = nil) {
+    public init(ok: Bool, path: String? = nil, link: String? = nil, paths: [String] = [], message: String? = nil, text: String? = nil) {
         self.ok = ok
         self.path = path
         self.link = link
         self.paths = paths
         self.message = message
+        self.text = text
     }
 }
 

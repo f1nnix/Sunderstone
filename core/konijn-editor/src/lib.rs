@@ -26,6 +26,7 @@
 mod commands;
 mod editor_commands;
 mod link_query;
+mod outline;
 mod scenario_text;
 mod text;
 mod unicode;

@@ -1,8 +1,9 @@
 // The actions that write into the vault (the core's captures, see
-// core/README.md "Shortcuts (App Intents)"): New Block, Add to Today, Save
-// to Day Folder, Add Voice Note (the Mac's: it transcribes there); and
-// Resume Last Block. Both apps have them. They need no window (only an open
-// vault, which a capture at launch waits for), so they run in the
+// core/README.md "Shortcuts (App Intents)"): New Block for Today, Add to
+// Daily Note, Save to Day Folder, Add Voice Note (the Mac's: it transcribes
+// there); Get Daily Note; and Resume Last Block. Blocks are items of the
+// day's page (an outline). Both apps have them. They need no window (only
+// an open vault, which a capture at launch waits for), so they run in the
 // background, except New Block with Open and Resume Last Block, which show
 // Konijn.
 //
@@ -18,26 +19,26 @@ import UniformTypeIdentifiers
 // MARK: - New Block
 
 struct NewBlockIntent: AppIntent {
-    static let title: LocalizedStringResource = "New Block"
+    static let title: LocalizedStringResource = "New Block for Today"
     static let description = IntentDescription(
-        "Makes a new block in today’s folder, with the text and the files (copied into the folder) if given, and gives its link. With Open, Konijn shows it, ready for typing.")
+        "Adds a block at the end of today’s page: the title as its first line and the text under it (without a title, the text’s first paragraph is the block), and the files, copied into today’s folder, as its links. Gives the page’s link. With Open, Konijn shows it, ready for typing.")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     @Parameter(title: "Text", description: "The block’s text.", inputOptions: String.IntentInputOptions(keyboardType: .default, multiline: true),
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var text: String?
 
-    @Parameter(title: "Title", description: "The block’s name; Untitled when empty.")
+    @Parameter(title: "Title", description: "The block’s first line, with the text under it.")
     var title: String?
 
     @Parameter(title: "Files", description: "Files copied into today’s folder and linked from the block.")
     var files: [IntentFile]?
 
-    @Parameter(title: "Open", description: "Show the block in Konijn, ready for typing.", default: false)
+    @Parameter(title: "Open", description: "Show today’s page in Konijn, ready for typing in the block.", default: false)
     var open: Bool
 
     static var parameterSummary: some ParameterSummary {
-        Summary("New block with \(\.$text)") {
+        Summary("New block for today with \(\.$text)") {
             \.$title
             \.$files
             \.$open
@@ -60,48 +61,49 @@ struct NewBlockIntent: AppIntent {
     }
 }
 
-// MARK: - Add to Today
+// MARK: - Add to Daily Note
 
-/// Where Add to Today adds.
+/// Where Add to Daily Note adds.
 enum CaptureTargetOption: String, AppEnum {
     case newBlock
     case lastBlock
-    case dayNote
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Place"
     static let caseDisplayRepresentations: [CaptureTargetOption: DisplayRepresentation] = [
-        .newBlock: DisplayRepresentation(title: "New Block", subtitle: "A new block in today’s folder"),
-        .lastBlock: DisplayRepresentation(title: "Last Block", subtitle: "Today’s block changed last (a new one if there is none)"),
-        .dayNote: DisplayRepresentation(title: "Today’s Note", subtitle: "The daily note itself"),
+        .newBlock: DisplayRepresentation(title: "New Block", subtitle: "A block of its own at the end of the page"),
+        .lastBlock: DisplayRepresentation(title: "Under the Last Block", subtitle: "Under the page’s last block (a new one if there is none)"),
     ]
 
     var target: KonijnCaptureTarget {
         switch self {
         case .newBlock: .newBlock
         case .lastBlock: .lastBlock
-        case .dayNote: .dayNote
         }
     }
 }
 
 struct AddToTodayIntent: AppIntent {
-    static let title: LocalizedStringResource = "Add to Today"
+    static let title: LocalizedStringResource = "Add to Daily Note"
     static let description = IntentDescription(
-        "Adds text and files to today in Konijn, without showing it: to a new block, today’s last block, or the daily note. Gives the link of the note it added to.")
+        "Adds text and files to a day’s page in Konijn (today’s unless you pick a day), without showing it: as a new block, or under the page’s last block. Gives the page’s link.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Text", description: "What to add.", inputOptions: String.IntentInputOptions(keyboardType: .default, multiline: true),
-               requestValueDialog: "What should go into today?", inputConnectionBehavior: .connectToPreviousIntentResult)
+               requestValueDialog: "What should go into the day?", inputConnectionBehavior: .connectToPreviousIntentResult)
     var text: String?
 
-    @Parameter(title: "Files", description: "Files copied into today’s folder and linked where the text goes.")
+    @Parameter(title: "Files", description: "Files copied into the day’s folder and linked where the text goes.")
     var files: [IntentFile]?
 
-    @Parameter(title: "To", description: "Where it goes.", default: .newBlock)
+    @Parameter(title: "As", description: "Where it goes.", default: .newBlock)
     var target: CaptureTargetOption
 
+    @Parameter(title: "Day", description: "The day whose page it goes to; today when empty.", kind: .date)
+    var day: Date?
+
     static var parameterSummary: some ParameterSummary {
-        Summary("Add \(\.$text) to \(\.$target)") {
+        Summary("Add \(\.$text) to the daily note as \(\.$target)") {
+            \.$day
             \.$files
         }
     }
@@ -116,13 +118,41 @@ struct AddToTodayIntent: AppIntent {
             text = try await $text.requestValue("What should go into today?")
         }
         let target = target.target
+        let day = day.map(dayString)
         let link = try await KonijnIntents.performing("AddToToday", foreground: false) { host in
             let staged = try StagedFiles(files)
             defer { staged.cleanUp() }
-            let answer = await host.capture(.addToToday(text: text, files: staged.paths, target: target))
-            return try answer.link(or: "Konijn couldn’t add to today.")
+            let answer = await host.capture(.addToToday(text: text, files: staged.paths, target: target, day: day))
+            return try answer.link(or: "Konijn couldn’t add to the daily note.")
         }
         return .result(value: link)
+    }
+}
+
+// MARK: - Get Daily Note
+
+struct GetDailyNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Daily Note"
+    static let description = IntentDescription(
+        "Gives the text of a day’s page in Konijn (today’s unless you pick a day): its blocks, as Markdown. The day must have a note.")
+    static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "Day", description: "The day whose page to read; today when empty.", kind: .date)
+    var day: Date?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Get the daily note of \(\.$day)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let day = day.map(dayString)
+        let text = try await KonijnIntents.performing("GetDailyNote", foreground: false) { host in
+            let answer = await host.capture(.getDailyNote(day: day))
+            guard answer.ok else { throw KonijnIntentError(answer.message ?? "Konijn couldn’t read the daily note.") }
+            return answer.text ?? ""
+        }
+        return .result(value: text)
     }
 }
 
@@ -162,7 +192,7 @@ struct SaveToDayFolderIntent: AppIntent {
 struct AddVoiceNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Voice Note"
     static let description = IntentDescription(
-        "Saves a recording into today’s folder and makes a new block with it and, if asked, its transcript (made on this Mac). Gives the block’s link.")
+        "Saves a recording into today’s folder and adds a block to today’s page with it and, if asked, its transcript under it (made on this Mac). Gives the page’s link.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Audio", description: "The recording (Record Audio’s, say).", supportedContentTypes: [.audio],
@@ -172,7 +202,7 @@ struct AddVoiceNoteIntent: AppIntent {
     @Parameter(title: "Transcribe", description: "Put the transcript under the recording (on-device speech recognition).", default: true)
     var transcribe: Bool
 
-    @Parameter(title: "Title", description: "The block’s name; Untitled when empty.")
+    @Parameter(title: "Title", description: "The block’s first line, with the recording under it.")
     var title: String?
 
     static var parameterSummary: some ParameterSummary {
@@ -217,7 +247,7 @@ struct AddVoiceNoteIntent: AppIntent {
 struct ResumeLastBlockIntent: AppIntent {
     static let title: LocalizedStringResource = "Resume Last Block"
     static let description = IntentDescription(
-        "Opens today’s block changed last in Konijn, the caret at its end (a new block if there is none today).")
+        "Opens today’s page in Konijn, the caret at the end of its last block (in a new block if it has none).")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @MainActor

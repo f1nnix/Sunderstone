@@ -34,7 +34,9 @@ fn enter_numbers_and_renumbers() {
     assert_eq!(run("3) a|", |m, o| m.newline(o)), "3) a\n4) |");
     assert_eq!(run("1. a|\n2. b\n3. c", |m, o| m.newline(o)), "1. a\n2. |\n3. b\n4. c");
     // Deeper items and blank lines are skipped; a higher level stops it.
-    assert_eq!(run("1. a|\n\t1. x\n2. b\n\n3. c", |m, o| m.newline(o)), "1. a\n2. |\n\t1. x\n3. b\n\n4. c");
+    assert_eq!(run("1. a\n2. b|\n\t1. x\n\n3. c", |m, o| m.newline(o)), "1. a\n2. b\n\t1. |\n\t2. x\n\n3. c", "under an item with children: its first child");
+    assert_eq!(run("1. a\n\t1. x|\n2. b\n\n3. c", |m, o| m.newline(o)), "1. a\n\t1. x\n\t2. |\n2. b\n\n3. c");
+    assert_eq!(run("1. a|\n2. b\n\n3. c", |m, o| m.newline(o)), "1. a\n2. |\n3. b\n\n4. c");
 }
 
 #[test]

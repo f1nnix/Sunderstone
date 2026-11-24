@@ -126,6 +126,10 @@ public final class LineDecor: NSObject, @unchecked Sendable {
     public var fenceLabel: String?
     /// A foldable callout header: whether it is folded, and its offset.
     public var chevron: (folded: Bool, header: Int)?
+    /// A list item's line start (its bullet is a block's handle), and
+    /// whether what is under it is folded away.
+    public var itemStart: Int?
+    public var itemFolded = false
     public var chevronColor: NSColor?
     /// An embedded image below the text.
     public var image: URL?

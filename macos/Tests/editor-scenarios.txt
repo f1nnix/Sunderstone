@@ -418,6 +418,101 @@ note:Demo.md
 open:Scratch.md
 note:Scratch.md
 
+# Outliner: a block is a list item with what is under it (spec-editor.md
+# "Outliner").
+name:enter at the end of an item with children makes its first child
+text:- a|\n\t- b
+keys:enter
+expect:- a\n\t- |\n\t- b
+
+name:move block up takes what is under it along
+text:- a\n\t- a1\n- b|\n\t- b1
+keys:alt-cmd-up
+expect:- b|\n\t- b1\n- a\n\t- a1
+
+name:move block down takes what is under it along
+text:- a|\n\t- a1\n- b\n\t- b1\n- c
+keys:alt-cmd-down
+expect:- b\n\t- b1\n- a|\n\t- a1\n- c
+
+name:move block stays among its siblings
+text:- a\n\t- x|\n- b
+keys:alt-cmd-up
+expect:- a\n\t- x|\n- b
+
+name:next and previous block step over what is under a block
+text:- a|\n\t- x\n- b
+run:outline.next-block
+expect:- a\n\t- x\n- |b
+run:outline.previous-block
+expect:- |a\n\t- x\n- b
+
+name:fold hides what is under an item and unfold shows it
+text:- a|\n\t- x\n\t  more\n- b
+keys:ctrl-cmd-left
+rowh:1:0
+rowh:2:0
+rowh:3:20
+keys:ctrl-cmd-right
+rowh:1:20
+
+name:fold from a child folds its parent and the caret goes up
+text:- a\n\t- x|\n- b
+keys:ctrl-cmd-left
+rowh:1:0
+expect:- a|\n\t- x\n- b
+
+name:down steps over a folded item's children
+text:- a|\n\t- x\n- b
+keys:ctrl-cmd-left down
+expect:- a\n\t- x\n- b|
+
+name:return at a folded item's end adds a sibling after what is under it
+text:- a|\n\t- x\n- b
+keys:ctrl-cmd-left enter
+expect:- a\n\t- x\n- |\n- b
+
+name:the fold chevron left of the bullet folds and unfolds
+text:- a|\n\t- x\n- b
+clickfold:0
+rowh:1:0
+clickfold:0
+rowh:1:20
+
+name:focus in shows the caret's block alone and focus out the one above
+text:- a\n\t- x|\n\t\t- y\n- b
+keys:ctrl-cmd-down
+rowh:0:0
+rowh:3:0
+focusbar:Scratch › a › x
+keys:ctrl-cmd-up
+focusbar:Scratch › a
+rowh:3:0
+keys:ctrl-cmd-up
+focusbar:
+rowh:3:20
+
+name:a bullet's click focuses its block and back shows the note again
+text:- a\n\t- x\n- b|
+clickbullet:1
+focusbar:Scratch › a › x
+rowh:2:0
+run:go.back
+focusbar:
+rowh:2:20
+
+name:return at the focused block's end adds its first child
+text:- a|\n- b
+keys:ctrl-cmd-down enter
+expect:- a\n\t- |\n- b
+keys:ctrl-cmd-up
+
+name:the caret stays in the focused block
+text:- a\n\t- x|\n- b
+keys:ctrl-cmd-down down
+expect:- a\n\t- x|\n- b
+keys:ctrl-cmd-up
+
 # Last: renames the note (Scratch.md → Renamed.md and back).
 name:rename through the title
 text:x|

@@ -28,6 +28,8 @@ public struct StyleInput {
     /// `![[…]]` lines known to point nowhere (an inspector pane's missing
     /// embeds), by the text between the brackets: shown as not found.
     public var missingEmbeds: Set<String> = []
+    /// What folded items and the focused block hide.
+    public var outline = OutlineView()
 
     public init(text: NSString, doc: Document, selection: Range<Int>?, style: EditorStyle, dark: Bool,
                 resolver: (any LinkResolver)?, folded: Set<Int>, today: LocalDate, width: CGFloat,
@@ -145,6 +147,8 @@ public struct Styler {
             h.combine(size.height)
         }
         h.combine(collapsedByFold(li))
+        h.combine(input.outline.foldedItems.contains(li))
+        h.combine(input.outline.focusLevel)
         if case .embed = l.kind { h.combine(isMissingEmbed(l)) }
         return h.finalize()
     }
@@ -303,8 +307,10 @@ public struct Styler {
         return (fold == "-") != input.folded.contains(b.range.lowerBound)
     }
 
-    /// The line is inside a folded callout that isn't revealed (below its header).
+    /// The line is inside a folded callout that isn't revealed (below its
+    /// header), under a folded item, or outside the focused block.
     func collapsedByFold(_ li: Int) -> Bool {
+        if input.outline.hidden.contains(li) { return true }
         guard let b = block(doc.lines[li]), li > b.lines.lowerBound, isFolded(b), !blockRevealed(b) else { return false }
         return true
     }
@@ -540,7 +546,7 @@ public struct Styler {
             }
             var textX = x
             if l.indentLevel > 0 {
-                textX += EditorStyle.indent * CGFloat(l.indentLevel)
+                textX += EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel, 0))
             }
             para.firstIndent = textX
             para.headIndent = textX
@@ -586,8 +592,11 @@ public struct Styler {
     func styleListItem(_ li: Int, x: CGFloat, decor: LineDecor, para: inout Para, into s: NSMutableAttributedString, inCallout: Bool, revealedBlock: Bool) {
         let l = doc.lines[li]
         guard let list = l.list else { return }
-        let level = CGFloat(list.level)
+        let base = input.outline.focusLevel
+        let level = CGFloat(max(list.level - base, 0))
         let gx = x + EditorStyle.indent * level
+        decor.itemStart = l.range.lowerBound
+        decor.itemFolded = input.outline.foldedItems.contains(li)
         let revealed = inPrefix(list.prefix)
         let textX = revealed ? gx + 4 : gx + EditorStyle.indent
         para.firstIndent = textX
@@ -612,7 +621,7 @@ public struct Styler {
             }
             decor.gutterColor = EditorColors.faint
         }
-        decor.guides = (0..<list.level).map { x + EditorStyle.indent * CGFloat($0) + 11 - 2.5 }
+        decor.guides = (0..<max(list.level - base, 0)).map { x + EditorStyle.indent * CGFloat($0) + 11 - 2.5 }
         quotePrefix(l, revealed: inCallout ? revealedBlock : touches(l.range), s)
         if checked {
             s.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,

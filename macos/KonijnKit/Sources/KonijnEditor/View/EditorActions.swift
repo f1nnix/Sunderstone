@@ -30,6 +30,26 @@ extension EditorTextView {
     @objc public func moveLineDown(_ sender: Any?) { edit { m, _ in m.moveLineDown() } }
     @objc public func duplicateLine(_ sender: Any?) { edit { m, _ in m.duplicateLine() } }
     @objc public func deleteLine(_ sender: Any?) { edit { m, _ in m.deleteLine() } }
+    @objc public func moveBlockUp(_ sender: Any?) { moveBlock(-1) }
+    @objc public func moveBlockDown(_ sender: Any?) { moveBlock(1) }
+    @objc public func selectPreviousBlock(_ sender: Any?) { run { m, _ in m.stepBlock(-1) } }
+    @objc public func selectNextBlock(_ sender: Any?) { run { m, _ in m.stepBlock(1) } }
+    @objc public func foldBlock(_ sender: Any?) { editor?.runViewCommand(.fold) }
+    @objc public func unfoldBlock(_ sender: Any?) { editor?.runViewCommand(.unfold) }
+    @objc public func foldAllBlocks(_ sender: Any?) { editor?.runViewCommand(.foldAll) }
+    @objc public func unfoldAllBlocks(_ sender: Any?) { editor?.runViewCommand(.unfoldAll) }
+    @objc public func focusInBlock(_ sender: Any?) { editor?.runViewCommand(.focusIn) }
+    @objc public func focusOutBlock(_ sender: Any?) { editor?.runViewCommand(.focusOut) }
+
+    func moveBlock(_ d: Int) {
+        guard editingAllowed else { NSSound.beep(); return }
+        guard var m = model else { return }
+        m.selection = currentSelection
+        let (plan, moves) = m.moveBlock(d)
+        if case .none = plan { NSSound.beep(); return }
+        editor?.blocksMoving(moves)
+        perform(plan)
+    }
 
     /// Make Upper Case etc. act on the word at the caret when nothing is selected.
     public override func uppercaseWord(_ sender: Any?) { edit { m, _ in m.changeCase(.upper) } }
@@ -53,6 +73,7 @@ extension EditorTextView {
         #selector(setHeading1(_:)), #selector(setHeading2(_:)), #selector(setHeading3(_:)),
         #selector(setHeading4(_:)), #selector(setHeading5(_:)), #selector(setHeading6(_:)),
         #selector(moveLineUp(_:)), #selector(moveLineDown(_:)), #selector(duplicateLine(_:)), #selector(deleteLine(_:)),
+        #selector(moveBlockUp(_:)), #selector(moveBlockDown(_:)),
     ]
 
     static let tableActions: Set<Selector> = [

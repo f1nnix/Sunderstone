@@ -27,6 +27,9 @@ public final class NoteContentViewController: NSViewController, EditorController
     let windowID: UInt64
     public let editor = EditorController()
     let banner = BannerAccessory()
+    let focusBar = FocusBarAccessory()
+    /// The core's focus last applied (`WindowSnapshot.focus_serial`).
+    private var appliedFocus: UInt64 = 0
     private var emptyState: NSView?
 
     /// The note the editor shows, the version its text derives from (the
@@ -71,6 +74,7 @@ public final class NoteContentViewController: NSViewController, EditorController
             self.store.send(.editor(note: id, input: .banner(action: action)))
         }
         editor.delegate = self
+        focusBar.onChoose = { [weak self] line in self?.editor.focus(line: line) }
         view = root
         showEmptyState(true)
     }
@@ -89,6 +93,7 @@ public final class NoteContentViewController: NSViewController, EditorController
                 editor.readOnly = false
             }
             showBanner(nil)
+            focusBar.show(nil)
             showEmptyState(true)
             return
         }
@@ -102,6 +107,7 @@ public final class NoteContentViewController: NSViewController, EditorController
             editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init))
             showEmptyState(false)
             sendSelection()
+            appliedFocus = 0
         } else {
             // Renamed or moved: attachments go next to it where it is now.
             if editor.url != url { editor.url = url }
@@ -110,6 +116,12 @@ public final class NoteContentViewController: NSViewController, EditorController
         }
         let mode: EditorMode = ws.reading ? .reading : .editing
         if editor.mode != mode { editor.setMode(mode) }
+        // The block the core says the window focuses (Back, Forward, a link).
+        if ws.focusSerial != appliedFocus {
+            appliedFocus = ws.focusSerial
+            editor.applyFocus(line: ws.focusLine.map(Int.init), text: ws.focusText)
+            updateFocusBar()
+        }
         // Links for pastes and drops, once each, where they happened.
         for a in note.attached where editor.awaitsAttachment(a.request) {
             editor.attached(a.request, text: a.text)
@@ -215,7 +227,23 @@ public final class NoteContentViewController: NSViewController, EditorController
         flush()
     }
 
-    public func editorDidEdit(_ editor: EditorController) {}
+    public func editorDidEdit(_ editor: EditorController) {
+        if editor.focusAnchor != nil { updateFocusBar() }
+    }
+
+    /// The user focused a block (or the whole note): the core records it
+    /// (Back returns), the path bar shows it.
+    public func editorFocusChanged(_ editor: EditorController) {
+        let anchor = editor.focusAnchor
+        store.send(.window(window: windowID, input: .focus(line: anchor.map { UInt32($0.line) }, text: anchor?.text ?? "")))
+        updateFocusBar()
+    }
+
+    func updateFocusBar() {
+        let path = editor.focusPath
+        let title = store.snapshot.windows.first { $0.id == windowID }?.title ?? ""
+        focusBar.show(path.isEmpty ? nil : [(nil, title)] + path.map { (Optional($0.line), $0.title) })
+    }
 
     public func editorSelectionChanged(_ editor: EditorController) {
         if view.window?.isKeyWindow == true { store.updateFocus() }
@@ -253,6 +281,76 @@ public final class NoteContentViewController: NSViewController, EditorController
         }
         store.send(.editor(note: id, input: .attach(request: attachRequests, items: core)))
         return attachRequests
+    }
+}
+
+/// The focused block's path: the note, the blocks above the focused one and
+/// it, as a path control in a bar under the toolbar (shown while a block is
+/// focused). Choosing an item focuses that block (the note: all of it).
+@MainActor
+final class FocusBarAccessory: NSSplitViewItemAccessoryViewController {
+    var onChoose: ((Int?) -> Void)?
+    let path = NSPathControl()
+    private var lines: [Int?] = []
+    /// The items shown (for scripts).
+    private(set) var titles: [String] = []
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        path.pathStyle = .standard
+        path.isEditable = false
+        path.focusRingType = .none
+        path.target = self
+        path.action = #selector(chose)
+        path.setAccessibilityLabel("Focused block")
+        path.translatesAutoresizingMaskIntoConstraints = false
+        let box = NSView()
+        box.addSubview(path)
+        NSLayoutConstraint.activate([
+            path.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            path.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -12),
+            path.topAnchor.constraint(equalTo: box.topAnchor, constant: 4),
+            path.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -4),
+        ])
+        view = box
+    }
+
+    /// `items`: each item's line (nil: the note) and title; nil hides the bar.
+    func show(_ items: [(Int?, String)]?) {
+        _ = view
+        guard let items, items.count > 1 else {
+            titles = []
+            if !isHidden { isHidden = true }
+            return
+        }
+        lines = items.map(\.0)
+        titles = items.map { Self.short($0.1) }
+        path.pathItems = titles.enumerated().map { i, t in
+            let item = NSPathControlItem()
+            item.title = t
+            if i == 0 { item.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil) }
+            return item
+        }
+        if isHidden { isHidden = false }
+    }
+
+    /// A block's text as a path item: its first words.
+    static func short(_ s: String) -> String {
+        let plain = s.replacingOccurrences(of: "[[", with: "").replacingOccurrences(of: "]]", with: "")
+        return plain.count > 40 ? String(plain.prefix(38)) + "…" : plain
+    }
+
+    @objc private func chose() {
+        guard let item = path.clickedPathItem, let i = path.pathItems.firstIndex(of: item), i < lines.count else { return }
+        // The last item is the focused block itself.
+        if i == lines.count - 1 { return }
+        onChoose?(lines[i])
     }
 }
 

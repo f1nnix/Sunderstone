@@ -36,6 +36,10 @@ public enum EditorCommands {
         EditorCommand("edit.move-line-down", "Move Line Down", "Edit", "moveLineDown:", ["alt-down"]) { m, _ in m.moveLineDown() },
         EditorCommand("edit.duplicate-line", "Duplicate Line", "Edit", "duplicateLine:", ["cmd-shift-d"]) { m, _ in m.duplicateLine() },
         EditorCommand("edit.delete-line", "Delete Line", "Edit", "deleteLine:", ["cmd-shift-k"]) { m, _ in m.deleteLine() },
+        EditorCommand("outline.move-up", "Move Block Up", "Edit", "moveBlockUp:", ["alt-cmd-up"]) { m, _ in m.moveBlockUp() },
+        EditorCommand("outline.move-down", "Move Block Down", "Edit", "moveBlockDown:", ["alt-cmd-down"]) { m, _ in m.moveBlockDown() },
+        EditorCommand("outline.previous-block", "Previous Block", "Outline", "selectPreviousBlock:") { m, _ in m.stepBlock(-1) },
+        EditorCommand("outline.next-block", "Next Block", "Outline", "selectNextBlock:") { m, _ in m.stepBlock(1) },
     ]
 
     /// The Format menu.
@@ -65,4 +69,35 @@ public enum EditorCommands {
     public static let all: [EditorCommand] = edit + format + table
 
     public static func command(_ id: String) -> EditorCommand? { all.first { $0.id == id } }
+
+    /// Folding and focus: they change what shows, not the text.
+    public static let view: [ViewCommand] = [
+        ViewCommand("outline.fold", "Fold", "foldBlock:", ["ctrl-cmd-left"], .fold),
+        ViewCommand("outline.unfold", "Unfold", "unfoldBlock:", ["ctrl-cmd-right"], .unfold),
+        ViewCommand("outline.fold-all", "Fold All", "foldAllBlocks:", [], .foldAll),
+        ViewCommand("outline.unfold-all", "Unfold All", "unfoldAllBlocks:", [], .unfoldAll),
+        ViewCommand("outline.focus", "Focus In", "focusInBlock:", ["ctrl-cmd-down"], .focusIn),
+        ViewCommand("outline.unfocus", "Focus Out", "focusOutBlock:", ["ctrl-cmd-up"], .focusOut),
+    ]
+
+    public static func viewCommand(_ id: String) -> ViewCommand? { view.first { $0.id == id } }
+}
+
+/// A command that changes what the editor shows (folding, focus).
+public struct ViewCommand: Sendable {
+    public enum Kind: Sendable { case fold, unfold, foldAll, unfoldAll, focusIn, focusOut }
+    public var id: String
+    public var name: String
+    /// The text view's action on the Mac.
+    public var action: String
+    public var defaults: [String]
+    public var kind: Kind
+
+    init(_ id: String, _ name: String, _ action: String, _ defaults: [String], _ kind: Kind) {
+        self.id = id
+        self.name = name
+        self.action = action
+        self.defaults = defaults
+        self.kind = kind
+    }
 }

@@ -55,6 +55,10 @@ pub enum Command {
     MoveLineDown,
     DuplicateLine,
     DeleteLine,
+    MoveBlockUp,
+    MoveBlockDown,
+    PreviousBlock,
+    NextBlock,
     TableAddRow,
     TableDeleteRow,
     TableAddColumn,
@@ -142,6 +146,10 @@ impl TextModel {
             Command::MoveLineDown => self.move_line_down(),
             Command::DuplicateLine => self.duplicate_line(),
             Command::DeleteLine => self.delete_line(),
+            Command::MoveBlockUp => self.move_block(-1),
+            Command::MoveBlockDown => self.move_block(1),
+            Command::PreviousBlock => self.step_block(-1),
+            Command::NextBlock => self.step_block(1),
             Command::TableAddRow => self.table_add_row(),
             Command::TableDeleteRow => self.table_delete_row(),
             Command::TableAddColumn => self.table_add_column(),
@@ -214,12 +222,16 @@ const fn table_cmd(id: &'static str, name: &'static str, action: &'static str, c
     EditorCommand { id, name, category: "Table", action, defaults: &[], in_table: true, command }
 }
 
-static ALL: [EditorCommand; 24] = [
+static ALL: [EditorCommand; 28] = [
     // Edit ▸ the line commands.
     cmd("edit.move-line-up", "Move Line Up", "Edit", "moveLineUp:", &["alt-up"], Command::MoveLineUp),
     cmd("edit.move-line-down", "Move Line Down", "Edit", "moveLineDown:", &["alt-down"], Command::MoveLineDown),
     cmd("edit.duplicate-line", "Duplicate Line", "Edit", "duplicateLine:", &["cmd-shift-d"], Command::DuplicateLine),
     cmd("edit.delete-line", "Delete Line", "Edit", "deleteLine:", &["cmd-shift-k"], Command::DeleteLine),
+    cmd("outline.move-up", "Move Block Up", "Edit", "moveBlockUp:", &["alt-cmd-up"], Command::MoveBlockUp),
+    cmd("outline.move-down", "Move Block Down", "Edit", "moveBlockDown:", &["alt-cmd-down"], Command::MoveBlockDown),
+    cmd("outline.previous-block", "Previous Block", "Outline", "selectPreviousBlock:", &[], Command::PreviousBlock),
+    cmd("outline.next-block", "Next Block", "Outline", "selectNextBlock:", &[], Command::NextBlock),
     // The Format menu.
     cmd("format.bold", "Bold", "Format", "toggleBold:", &["cmd-b"], Command::Bold),
     cmd("format.italic", "Italic", "Format", "toggleItalic:", &["cmd-i"], Command::Italic),
@@ -264,17 +276,17 @@ pub struct EditorCommands;
 impl EditorCommands {
     /// Edit ▸ the line commands.
     pub fn edit() -> &'static [EditorCommand] {
-        &ALL[..4]
+        &ALL[..8]
     }
 
     /// The Format menu.
     pub fn format() -> &'static [EditorCommand] {
-        &ALL[4..20]
+        &ALL[8..24]
     }
 
     /// Table editing, offered in a table.
     pub fn table() -> &'static [EditorCommand] {
-        &ALL[20..]
+        &ALL[24..]
     }
 
     /// Edit, Format and Table, in that order.

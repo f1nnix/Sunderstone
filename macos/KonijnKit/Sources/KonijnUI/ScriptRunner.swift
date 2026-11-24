@@ -183,6 +183,12 @@ enum ScriptRunner {
                         KeyPoster.post(String(k), window: main.window)
                     }
                     try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["KONIJN_KEYSNOW_WAIT"] ?? "600") ?? 600))
+                case "focusbar":
+                    // The focused block's path as the bar shows it (`›`
+                    // between items; empty: no bar).
+                    let bar = main.content.focusBar
+                    let got = bar.isHidden ? "" : bar.titles.joined(separator: " › ")
+                    if got == arg { pass("focus bar") } else { fail("want focus bar \(arg.debugDescription)\n  got \(got.debugDescription)") }
                 case "state":
                     print("STATE note=\(editor.url?.lastPathComponent ?? "-") dirty=\(editor.isDirty) sel=\(tv.selectedRange())")
                     print("TEXT \(editor.noteText.debugDescription)")
@@ -540,14 +546,17 @@ enum ScriptRunner {
                     let li = Int(p.first ?? "0") ?? 0, want = Double(p.last ?? "0") ?? 0
                     let got = editor.lineHeightOnScreen(li)
                     if abs(got - want) < 0.6 { pass("line \(li) \(want)") } else { fail("want line \(li) height \(want)\n  got \(got)") }
-                case "click", "clickbox", "clickchevron", "clickprop":
+                case "click", "clickbox", "clickchevron", "clickprop", "clickbullet", "clickfold":
                     // A mouse click on character N, or on line N's checkbox,
-                    // callout chevron or property checkbox.
+                    // callout chevron, property checkbox, bullet (focus) or
+                    // fold chevron (left of the bullet).
                     let target: EditorController.ClickTarget? = Int(arg).map { n in
                         switch name {
                         case "click": .character(n)
                         case "clickbox": .checkbox(line: n)
                         case "clickchevron": .chevron(line: n)
+                        case "clickbullet": .bullet(line: n)
+                        case "clickfold": .itemChevron(line: n)
                         default: .property(line: n)
                         }
                     }

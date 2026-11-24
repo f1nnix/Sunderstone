@@ -99,6 +99,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         split.hasPanes = { [weak self] in self?.hasPanes ?? false }
         // The note's banner: under the toolbar, over the note's column.
         contentItem.addTopAlignedAccessoryViewController(content.banner)
+        // The focused block's path (Focus In), under it.
+        contentItem.addTopAlignedAccessoryViewController(content.focusBar)
         window.contentViewController = split
 
         let toolbar = NSToolbar(identifier: "KonijnMain")

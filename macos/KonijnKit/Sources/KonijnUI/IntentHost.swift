@@ -94,13 +94,13 @@ final class AppIntentHost: KonijnIntentHost {
         case let .newBlock(text, files, title, open):
             if open { bringForward(store) }
             action = .newBlock(text: text, files: files, title: title, open: open)
-        case let .addToToday(text, files, target):
+        case let .addToToday(text, files, target, day):
             let t: CaptureTarget = switch target {
             case .newBlock: .newBlock
             case .lastBlock: .lastBlock
             case .dayNote: .dayNote
             }
-            action = .addToToday(text: text, files: files, target: t)
+            action = .addToToday(text: text, files: files, target: t, day: day)
         case let .saveToDayFolder(files):
             action = .saveToDayFolder(files: files)
         case let .voiceNote(audio, transcript, title):
@@ -108,6 +108,8 @@ final class AppIntentHost: KonijnIntentHost {
         case let .openDailyNote(day):
             bringForward(store)
             action = .openDailyNote(day: day)
+        case let .getDailyNote(day):
+            action = .getDailyNote(day: day)
         }
         let n = request()
         // Open notes hand their text over first (Add to Today may write to one).
@@ -117,7 +119,7 @@ final class AppIntentHost: KonijnIntentHost {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
             if let r = store.core.captureResult(request: n) {
-                return KonijnCaptureAnswer(ok: r.ok, path: r.path, link: r.link, paths: r.paths, message: r.message)
+                return KonijnCaptureAnswer(ok: r.ok, path: r.path, link: r.link, paths: r.paths, message: r.message, text: r.text)
             }
             try? await Task.sleep(for: .milliseconds(50))
         }

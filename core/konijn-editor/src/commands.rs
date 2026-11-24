@@ -474,6 +474,9 @@ impl TextModel {
         {
             return self.table_next_row(li, Some(ci));
         }
+        if let Some(plan) = self.newline_at_item_end(options) {
+            return plan;
+        }
         if let (LineKind::ListItem, Some(list)) = (&l.kind, &l.list)
             && head >= list.prefix.end
         {
@@ -549,7 +552,7 @@ impl TextModel {
     }
 
     /// Edits that renumber the ordered siblings after line `li`.
-    fn renumber_edits(&self, li: usize, level: usize, start: u64) -> Vec<TextEdit> {
+    pub(crate) fn renumber_edits(&self, li: usize, level: usize, start: u64) -> Vec<TextEdit> {
         let mut next = start;
         let mut edits = Vec::new();
         for l in self.doc().lines.iter().skip(li + 1) {

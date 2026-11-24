@@ -38,6 +38,11 @@ enum ScriptedIntents {
                 guard let target = CaptureTargetOption(rawValue: t) else { throw KonijnIntentError("no target \(t)") }
                 i.target = target
             }
+            i.day = try p["day"].map(date)
+            return KonijnScriptedIntent(value: try await i.perform().value)
+        case "GetDailyNote":
+            let i = GetDailyNoteIntent()
+            i.day = try p["day"].map(date)
             return KonijnScriptedIntent(value: try await i.perform().value)
         case "SaveToDayFolder":
             let i = SaveToDayFolderIntent()

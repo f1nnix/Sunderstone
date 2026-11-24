@@ -281,6 +281,7 @@ extension TextModel {
         if options.editing, let (_, ci, _) = tableCell(at: head) {
             return tableNextRow(li, column: ci)
         }
+        if let plan = newlineAtItemEnd(options: options) { return plan }
         if case .listItem = l.kind, let list = l.list, head >= list.prefix.upperBound {
             let content = slice(list.prefix.upperBound..<l.range.upperBound).trimmingCharacters(in: .whitespaces)
             if content.isEmpty && sel.upperBound >= l.range.upperBound {

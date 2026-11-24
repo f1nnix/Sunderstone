@@ -130,12 +130,17 @@ pub struct EditOptions {
     /// For completing tasks (the shell's local date: the editor reads no
     /// clock).
     pub today: LocalDate,
+    /// Line starts of the folded items (Return at a folded item's end adds
+    /// a sibling after what is under it).
+    pub folded: std::collections::BTreeSet<usize>,
+    /// Line start of the focused item (Return at its end adds a first child).
+    pub focus_root: Option<usize>,
 }
 
 impl EditOptions {
     /// The defaults (auto-pairing, tab indents, editing) for `today`.
     pub fn new(today: LocalDate) -> Self {
-        EditOptions { auto_pair: true, indent_unit: "\t".into(), editing: true, today }
+        EditOptions { auto_pair: true, indent_unit: "\t".into(), editing: true, today, folded: Default::default(), focus_root: None }
     }
 }
 

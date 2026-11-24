@@ -26,6 +26,7 @@ enum ShellActions {
     static func action(_ id: String) -> Action? {
         if let a = table[id] { return a }
         if let c = EditorCommands.command(id) { return Action(selector: Selector((c.action))) }
+        if let v = EditorCommands.viewCommand(id) { return Action(selector: Selector((v.action))) }
         if id.hasPrefix("text."), let sel = text[String(id.dropFirst(5))] { return Action(selector: Selector((sel))) }
         return nil
     }
