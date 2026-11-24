@@ -170,6 +170,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     files::pump(model, out);
     attachments::pump(model, out);
     daily::pump(model, out);
+    bridge::pump(model, out);
     crate::refs::refresh(model, out);
     panes::refresh(model, out);
     notes::cleanup(model);

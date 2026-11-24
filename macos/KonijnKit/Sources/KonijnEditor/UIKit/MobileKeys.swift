@@ -16,13 +16,14 @@ extension MobileEditorController {
     /// The active shortcuts, resolved once per controller.
     static func resolveKeys() -> [KeyBinding] {
         let shared = EditorCommands.all.map { CommandKeys(id: $0.id, defaults: $0.defaults, context: "Editor") }
-        return Keymap.resolve(shared + extraKeys, user: Keymap.loadUser()).filter(\.active)
+        let view = EditorCommands.view.map { CommandKeys(id: $0.id, defaults: $0.defaults, context: "Editor") }
+        return Keymap.resolve(shared + view + extraKeys, user: Keymap.loadUser()).filter(\.active)
     }
 
     func makeKeyCommands() -> [UIKeyCommand] {
         var out: [UIKeyCommand] = []
         for b in bindings {
-            let title = EditorCommands.command(b.command)?.name ?? (b.command == "text.outdent" ? "Outdent" : b.command)
+            let title = EditorCommands.command(b.command)?.name ?? EditorCommands.viewCommand(b.command)?.name ?? (b.command == "text.outdent" ? "Outdent" : b.command)
             if let c = Self.keyCommand(b.keys, title: title, action: #selector(keyCommandFired(_:)), id: b.command) { out.append(c) }
         }
         for (key, id) in [(UIKeyCommand.inputUpArrow, "up"), (UIKeyCommand.inputDownArrow, "down"), ("\r", "enter"),
@@ -88,7 +89,15 @@ extension MobileEditorController {
     /// Run an editor command by id; false if it can't run here.
     @discardableResult
     public func run(_ id: String) -> Bool {
+        if let v = EditorCommands.viewCommand(id) {
+            runViewCommand(v.kind)
+            return true
+        }
         guard textView.isEditable else { return false }
+        if id == "outline.move-up" || id == "outline.move-down" {
+            moveBlock(id == "outline.move-up" ? -1 : 1)
+            return true
+        }
         if id == "text.outdent" { return perform(model.shiftTab(options: options)) }
         if id == "text.indent" { return perform(model.tab(options: options)) }
         guard let c = EditorCommands.command(id) else { return false }

@@ -99,7 +99,10 @@ fn tools_list_has_every_tool_with_its_schema() {
     let answers = session(o.env.clone(), &[request(1, "tools/list", json!({}))]);
     let tools = answers[0]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["ui_state", "ui_open", "ui_reveal", "ui_notify", "panes_list", "panes_put", "panes_remove", "panes_pin", "approve"]);
+    assert_eq!(
+        names,
+        ["ui_state", "ui_open", "ui_reveal", "ui_notify", "panes_list", "panes_put", "panes_remove", "panes_pin", "approve", "blocks_get", "blocks_add", "refs"]
+    );
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(!t["description"].as_str().unwrap().is_empty());

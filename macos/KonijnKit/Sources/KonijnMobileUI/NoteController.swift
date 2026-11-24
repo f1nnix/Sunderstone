@@ -29,6 +29,8 @@ final class NoteController: MobileEditorDelegate {
     /// The selection as last told to the core (`Select`), and the debounce.
     private var sentSelection: (note: UInt64, anchor: UInt32, head: UInt32)?
     private var selectionTimer: Timer?
+    /// The core's focus last applied (`WindowSnapshot.focus_serial`).
+    private var appliedFocus: UInt64 = 0
 
     init(store: MobileStore) {
         self.store = store
@@ -48,6 +50,7 @@ final class NoteController: MobileEditorDelegate {
                 sentSelection = nil
                 editor.load("", url: nil)
                 editor.readOnly = false
+                store.focusPath = []
             }
             return
         }
@@ -60,11 +63,18 @@ final class NoteController: MobileEditorDelegate {
             editor.readOnly = note.readOnly
             editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init))
             sendSelection()
+            appliedFocus = 0
         } else {
             // Renamed or moved.
             if editor.url != url { editor.url = url }
             editor.readOnly = note.readOnly
             if note.version != observedVersion { versionMoved(note) }
+        }
+        // The block the core says the window focuses (Back, a link).
+        if let ws, ws.focusSerial != appliedFocus {
+            appliedFocus = ws.focusSerial
+            editor.applyFocus(line: ws.focusLine.map(Int.init), text: ws.focusText)
+            updateFocusPath()
         }
     }
 
@@ -145,6 +155,23 @@ final class NoteController: MobileEditorDelegate {
     func editor(_ editor: MobileEditorController, editing: Bool) {
         store.editing = editing
         store.updateFocus()
+    }
+
+    /// The user focused a block (or the whole note): the core records it
+    /// (Back returns), the bar shows its path.
+    func editorFocusChanged(_ editor: MobileEditorController) {
+        if let w = windowID {
+            let anchor = editor.focusAnchor
+            store.send(.window(window: w, input: .focus(line: anchor.map { UInt32($0.line) }, text: anchor?.text ?? "")))
+        }
+        updateFocusPath()
+    }
+
+    func updateFocusPath() {
+        let path = editor.focusPath
+        let title = store.activeWindow?.note?.title ?? ""
+        let crumbs = path.isEmpty ? [] : [FocusCrumb(line: nil, title: title)] + path.map { FocusCrumb(line: $0.line, title: $0.title) }
+        if crumbs != store.focusPath { store.focusPath = crumbs }
     }
 }
 #endif

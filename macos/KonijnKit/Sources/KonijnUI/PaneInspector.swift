@@ -590,6 +590,11 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
             return i
         }
         menu.autoenablesItems = false
+        if item.references {
+            // The notes that link here: no file to pin, move, open or close.
+            _ = add("Notes That Link Here", #selector(togglePin), enabled: false)
+            return
+        }
         if item.transient {
             // A run's pane: no file to pin, move or open.
             _ = add(item.running ? "Cancel Run" : "Close Pane", item.running ? #selector(cancelRun) : #selector(closePane))

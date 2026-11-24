@@ -39,9 +39,12 @@ public protocol MobileEditorDelegate: AnyObject {
     /// coordinates of the text before them; `clean`: nothing was unsent
     /// before.
     func editor(_ editor: MobileEditorController, clicked edits: [TextEdit], clean: Bool)
+    /// The user focused a block (`focusAnchor`), or the whole note again.
+    func editorFocusChanged(_ editor: MobileEditorController)
 }
 
 extension MobileEditorDelegate {
+    public func editorFocusChanged(_ editor: MobileEditorController) {}
     public func editorSelectionChanged(_ editor: MobileEditorController) {}
     public func editor(_ editor: MobileEditorController, editing: Bool) {}
     /// A note's editor hands taps over with its typing (autosave).
@@ -121,6 +124,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         }
     }
     var undoItem: UIBarButtonItem?
+    /// The caret as last seen (which way it moved, to step over what is hidden).
+    var lastCaret = 0
     var tablePan: UIPanGestureRecognizer?
     var panTable: EditorLayoutManager.TableExtent?
     var panStart: CGFloat = 0
@@ -279,9 +284,11 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         saveTimer = nil
         completion.close()
         session.folded.removeAll()
+        session.focusAnchor = nil
         session.layout.tableOffsets.removeAll()
         self.url = url
         swapText(text, caret: caret)
+        restoreFolds()
         session.restyleForSelection(force: true)
         textView.undoManager?.removeAllActions()
         version += 1
@@ -394,12 +401,16 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     // MARK: - Editing
 
-    public var options: EditOptions { EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true) }
+    public var options: EditOptions {
+        EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: true, folded: session.folded, focusRoot: session.focusAnchor)
+    }
 
     /// Tests: replace the note's text (no undo) and set the selection; the
     /// text is handed over on the next autosave, like typed text.
     public func loadForTest(_ text: String, selection: NSRange) {
         loadViewIfNeeded()
+        session.folded.removeAll()
+        if session.focusAnchor != nil { setFocus(nil, notify: true) }
         swapText(text, caret: selection.location)
         textView.selectedRange = selection
         textView.undoManager?.removeAllActions()
@@ -447,6 +458,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
 
     public func textViewDidChange(_ tv: UITextView) {
+        if session.focusAnchor != nil, session.focusedItem == nil { setFocus(nil, notify: true) }
         version += 1
         scheduleSave()
         updateBar()
@@ -454,6 +466,11 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     }
 
     public func textViewDidChangeSelection(_ tv: UITextView) {
+        if !applying {
+            let old = lastCaret
+            lastCaret = tv.selectedRange.location
+            keepSelectionVisible(from: old)
+        }
         session.restyleForSelection()
         delegate?.editorSelectionChanged(self)
         guard !applying else { return }
@@ -586,6 +603,10 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         case let .hit(.chevron(header)):
             session.toggleFold(header: header)
             reportHeight()
+        case let .hit(.itemChevron(start)):
+            toggleItemFold(start: start)
+        case let .hit(.bullet(start)):
+            setFocus(start, notify: true)
         case let .hit(.toggleProperty(r)):
             guard !readOnly else { return }
             let v = model.slice(r).lowercased() == "true" ? "false" : "true"

@@ -14,6 +14,7 @@
 //! folder above the working directory that has `.obsidian` (else the
 //! topmost one with `.konijn`).
 
+pub mod blocks;
 pub mod client;
 pub mod files;
 pub mod mcp;

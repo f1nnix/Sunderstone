@@ -315,6 +315,9 @@ struct NotesView: View {
                         store.send(.editor(note: note.id, input: .banner(action: action)))
                     }
                 }
+                if !store.focusPath.isEmpty {
+                    FocusPathBar(path: store.focusPath) { line in store.note.editor.focus(line: line) }
+                }
                 NoteEditor(store: store)
             }
             .navigationTitle(title(w.id, note.title))
@@ -359,6 +362,40 @@ struct NotesView: View {
             store.flush()
             store.send(.window(window: window, input: .renameNote(name: trimmed)))
         }
+    }
+}
+
+/// The focused block's path over the note: the note and the blocks above
+/// the focused one, each a button that focuses it (the note: all of it).
+struct FocusPathBar: View {
+    let path: [FocusCrumb]
+    let choose: (Int?) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(Array(path.enumerated()), id: \.offset) { i, crumb in
+                    if i > 0 {
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    let last = i == path.count - 1
+                    Button {
+                        choose(crumb.line)
+                    } label: {
+                        Text(crumb.title.count > 32 ? String(crumb.title.prefix(30)) + "…" : crumb.title)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(last ? .primary : .secondary)
+                    .disabled(last)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Focused block")
     }
 }
 

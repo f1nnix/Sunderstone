@@ -23,6 +23,10 @@ Usage:
   konijn panes remove <name|path> [--folder F]
   konijn panes pin <name|path> [--folder F]
   konijn panes unpin <name|path> [--folder F]
+  konijn blocks [<path>] [--day YYYY-MM-DD]  a note's blocks (default: today's page)
+  konijn add <text> [--title T] [--day YYYY-MM-DD] [--under-last]
+                                           a block added to a day's page
+  konijn refs <path> [--day YYYY-MM-DD]    the blocks that link to a note
   konijn approve <tool_name> [<input JSON>] [--tool-use-id ID]
   konijn version
 
@@ -38,7 +42,7 @@ struct Usage(String);
 fn parse(args: &[String]) -> Result<(String, Value), Usage> {
     let mut words = Vec::new();
     let mut flags: Vec<(String, Option<String>)> = Vec::new();
-    let takes_value = ["--line", "--title", "--body", "--file", "--order", "--icon", "--folder", "--tool-use-id"];
+    let takes_value = ["--line", "--title", "--body", "--file", "--order", "--icon", "--folder", "--tool-use-id", "--day"];
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a.starts_with("--") && a.len() > 2 {
@@ -159,6 +163,40 @@ fn parse(args: &[String]) -> Result<(String, Value), Usage> {
             Some(other) => return Err(Usage(format!("no command “panes {other}”"))),
             None => return Err(Usage("panes what? (list, put, remove, pin, unpin)".into())),
         },
+        Some("blocks") => {
+            known(&["--day"])?;
+            count(2)?;
+            if let Some(p) = words.get(1) {
+                out["path"] = json!(p);
+            }
+            if let Some(d) = flag("--day") {
+                out["day"] = json!(d);
+            }
+            "blocks_get"
+        }
+        Some("add") => {
+            known(&["--title", "--day", "--under-last"])?;
+            count(2)?;
+            out["text"] = json!(arg(1, "the text")?);
+            for (f, key) in [("--title", "title"), ("--day", "day")] {
+                if let Some(v) = flag(f) {
+                    out[key] = json!(v);
+                }
+            }
+            if has("--under-last") {
+                out["under_last"] = json!(true);
+            }
+            "blocks_add"
+        }
+        Some("refs") => {
+            known(&["--day"])?;
+            count(2)?;
+            out["path"] = json!(arg(1, "the note")?);
+            if let Some(d) = flag("--day") {
+                out["day"] = json!(d);
+            }
+            "refs"
+        }
         Some("approve") => {
             known(&["--tool-use-id"])?;
             count(3)?;

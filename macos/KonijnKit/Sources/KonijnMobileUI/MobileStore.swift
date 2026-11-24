@@ -72,6 +72,9 @@ public final class MobileStore {
     var compactColumn: NavigationSplitViewColumn = .sidebar
     /// The keyboard is up in the note.
     public internal(set) var editing = false
+    /// The focused block's path (the note, the blocks above it, it): what
+    /// the bar over the note shows; empty: the whole note shows.
+    public internal(set) var focusPath: [FocusCrumb] = []
     /// A name being asked for: the note's (Rename…) or a row's (a new folder).
     struct Renaming: Identifiable, Equatable {
         /// The window's note (Rename…), a row the core is naming (a new
@@ -566,5 +569,11 @@ struct OutlineNode: Identifiable, Equatable {
         }
         return level(until: nodes.count)
     }
+}
+
+/// One step of the focused block's path: its item's line (nil: the note).
+public struct FocusCrumb: Hashable, Sendable {
+    public var line: Int?
+    public var title: String
 }
 #endif

@@ -9,7 +9,7 @@ use konijn_app::bridge::{self, APPROVE_TIMEOUT_MS, INVALID_PARAMS, NO_VAULT, OTH
 use serde_json::{Value, json};
 
 use crate::client::{self, CallError};
-use crate::{Env, files};
+use crate::{Env, blocks, files};
 
 /// Why a tool failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +196,56 @@ pub const TOOLS: &[Tool] = &[
             )
         },
     },
+    Tool {
+        name: "blocks_get",
+        title: "Read a note's blocks",
+        description: "A note's outline as JSON: Konijn's notes are outlines (a block is a list item, with its continuation lines and the items nested under it). Each block: line (1-based), text (without the bullet), more (continuation lines), task (its box: \" \" or \"x\"), id (its ^id, for [[note#^id]] links), children. Lines of text outside lists come as kind \"text\". Without path, a day's page (day, else today). Works without the app.",
+        read_only: true,
+        destructive: false,
+        schema: || {
+            object(
+                json!({
+                    "path": { "type": "string", "description": "The note: vault-relative or absolute path (./ and ../ from the working folder)." },
+                    "day": { "type": "string", "description": "YYYY-MM-DD: that day's page (when no path is given; default today)." },
+                }),
+                &[],
+            )
+        },
+    },
+    Tool {
+        name: "blocks_add",
+        title: "Add a block to a day",
+        description: "Adds a block to a day's page (today unless day is given), at the end: the title as its line with the text's paragraphs and lists under it (without a title, the text's first paragraph is the line), or with under_last the text under the page's last block. Through the app when it runs (an open editor gets it at once), else on the file. Prefer it to editing the day's file for quick notes.",
+        read_only: false,
+        destructive: false,
+        schema: || {
+            object(
+                json!({
+                    "text": { "type": "string", "description": "What to add (Markdown; paragraphs and lists become nested blocks)." },
+                    "title": { "type": "string", "description": "The block's own line, with the text under it." },
+                    "day": { "type": "string", "description": "YYYY-MM-DD; default today." },
+                    "under_last": { "type": "boolean", "description": "Put the text under the page's last block instead of a new block." },
+                }),
+                &["text"],
+            )
+        },
+    },
+    Tool {
+        name: "refs",
+        title: "Blocks that link to a note",
+        description: "The blocks of other notes that link to a note ([[note]], [[note#…]], ![[note]]), each with its path, line and the block's text (the item with what is under it); for a day's page also the tasks done, scheduled or due that day. Works without the app.",
+        read_only: true,
+        destructive: false,
+        schema: || {
+            object(
+                json!({
+                    "path": { "type": "string", "description": "The note: vault-relative or absolute path." },
+                    "day": { "type": "string", "description": "YYYY-MM-DD: the note is that day's page (found by itself for daily/D/D.md)." },
+                }),
+                &["path"],
+            )
+        },
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Tool> {
@@ -244,6 +294,7 @@ pub fn call(env: &Env, name: &str, args: &Value, on_connect: OnConnect<'_>) -> R
         "ui_notify" => app(env, name, args, client::TIMEOUT, on_connect),
         "panes_list" | "panes_put" | "panes_remove" | "panes_pin" => panes(env, name, args, on_connect),
         "approve" => Ok(approve(env, args, on_connect)),
+        "blocks_get" | "blocks_add" | "refs" => blocks_tool(env, name, args, on_connect),
         _ => Err(ToolError::invalid(format!("Konijn has no tool “{name}”"))),
     }
 }
@@ -288,6 +339,83 @@ fn panes(env: &Env, name: &str, mut args: Value, on_connect: OnConnect<'_>) -> R
     })
 }
 
+/// The vault the caller works in: its own (`KONIJN_VAULT`, the folder
+/// above), else the app's.
+fn vault_of(env: &Env, on_connect: OnConnect<'_>) -> Result<std::path::PathBuf, ToolError> {
+    if let Some(v) = &env.vault {
+        return Ok(v.clone());
+    }
+    let state = app(env, "ui_state", json!({}), client::TIMEOUT, on_connect)?;
+    state["vault"]["root"].as_str().map(std::path::PathBuf::from).ok_or_else(|| ToolError::failed("no vault: run it in a vault's folder, or open one in Konijn"))
+}
+
+/// A day's page: as the app's settings say, else Konijn's default place.
+fn day_path(env: &Env, day: &str, on_connect: OnConnect<'_>) -> String {
+    let mut params = json!({ "day": day });
+    if let Some(v) = env.vault.as_ref().and_then(|v| v.to_str()) {
+        params["vault"] = json!(v);
+    }
+    match app(env, "daily_path", params, client::TIMEOUT, on_connect) {
+        Ok(v) => v["path"].as_str().map(str::to_string).unwrap_or_else(|| blocks::default_day_path(day)),
+        Err(_) => blocks::default_day_path(day),
+    }
+}
+
+fn blocks_tool(env: &Env, name: &str, args: Value, on_connect: OnConnect<'_>) -> Result<Value, ToolError> {
+    let day = args.get("day").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()).map(str::to_string);
+    if let Some(d) = &day
+        && konijn_app::dates::day_from_str(d).is_none()
+    {
+        return Err(ToolError::invalid(format!("“{d}” isn’t a day (YYYY-MM-DD)")));
+    }
+    let path = args.get("path").and_then(Value::as_str).map(|p| env.resolve(p));
+    match name {
+        "blocks_get" => {
+            let vault = vault_of(env, on_connect)?;
+            let path = match path {
+                Some(p) => p,
+                None => day_path(env, day.as_deref().unwrap_or(&blocks::today()), on_connect),
+            };
+            blocks::get(&vault, &path)
+        }
+        "blocks_add" => {
+            let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut params = args.clone();
+            if let Some(v) = env.vault.as_ref().and_then(|v| v.to_str()) {
+                params["vault"] = json!(v);
+            }
+            match app(env, "blocks_add", params, client::TIMEOUT, on_connect) {
+                Ok(mut v) => {
+                    v["via"] = json!("app");
+                    Ok(v)
+                }
+                Err(e) if e.code == NOT_RUNNING || e.code == OTHER_VAULT || e.code == NO_VAULT => {
+                    let vault = env.vault.clone().ok_or_else(|| ToolError::failed("no vault: run it in a vault's folder"))?;
+                    let day = day.unwrap_or_else(blocks::today);
+                    let title = args.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+                    let under_last = args.get("under_last").and_then(Value::as_bool).unwrap_or(false);
+                    let mut v = blocks::add(&vault, &blocks::default_day_path(&day), &text, title, under_last)?;
+                    v["via"] = json!("files");
+                    Ok(v)
+                }
+                Err(e) => Err(e),
+            }
+        }
+        _ => {
+            let vault = vault_of(env, on_connect)?;
+            let path = path.ok_or_else(|| ToolError::invalid("“path” is missing"))?;
+            // A day's page in the default place says its day itself.
+            let day = day.or_else(|| {
+                let p = std::path::Path::new(&path);
+                let stem = p.file_stem()?.to_str()?;
+                let parent = p.parent()?.file_name()?.to_str()?;
+                (stem == parent && konijn_app::dates::day_from_str(stem).is_some()).then(|| stem.to_string())
+            });
+            blocks::references(&vault, &path, day.as_deref())
+        }
+    }
+}
+
 /// A denial in Claude Code's terms.
 fn deny(message: &str) -> Value {
     bridge::decision(false, &Value::Null, message)
@@ -327,7 +455,7 @@ mod tests {
                 assert!(s["properties"].get(r.as_str().unwrap()).is_some(), "{}: {r}", t.name);
             }
         }
-        assert_eq!(list()["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(list()["tools"].as_array().unwrap().len(), 12);
         assert!(find("approve").is_some() && find("nope").is_none());
     }
 }

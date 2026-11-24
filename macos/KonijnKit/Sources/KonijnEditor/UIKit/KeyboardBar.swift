@@ -1,7 +1,7 @@
 #if os(iOS)
 // The bar over the keyboard: checklist, a text-style menu (bold … code,
-// headings, list, table), a note link, outdent and indent, undo (redo on a
-// long press). On iPhone it's the keyboard's accessory bar; on iPad the
+// headings, list, table), a note link, outdent and indent, the Outline menu
+// (move, fold, focus), undo (redo on a long press). On iPhone it's the keyboard's accessory bar; on iPad the
 // same buttons go in the shortcuts bar, which also shows with a hardware
 // keyboard. (Done, which hides the keyboard, is the app's: in the
 // navigation bar while the note is being edited.)
@@ -44,6 +44,8 @@ extension MobileEditorController {
                                    }]))
         undo.accessibilityLabel = "Undo"
         undoItem = undo
+        let outline = UIBarButtonItem(title: "Outline", image: UIImage(systemName: "list.bullet.indent"), menu: outlineMenu())
+        outline.accessibilityLabel = "Outline"
         return [
             [
                 button("Checklist", "checklist") { [weak self] in self?.run("format.toggle-task") },
@@ -53,6 +55,7 @@ extension MobileEditorController {
             [
                 button("Outdent", "decrease.indent") { [weak self] in self?.run("text.outdent") },
                 button("Indent", "increase.indent") { [weak self] in self?.run("text.indent") },
+                outline,
             ],
             [undo],
         ]

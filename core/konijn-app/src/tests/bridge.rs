@@ -438,3 +438,30 @@ impl Shell {
         (*pane.text.clone().unwrap()).clone()
     }
 }
+
+// ----- blocks ------------------------------------------------------------------------------
+
+#[test]
+fn blocks_add_writes_a_days_page_and_ui_state_has_the_caret_block() {
+    let mut shell = Shell::new(&[("Welcome.md", "- a\n\t- b\n")]);
+    let p = shell.ok("daily_path", json!({ "day": "2026-11-30" }));
+    assert_eq!((p["path"].as_str(), p["exists"].as_bool()), (Some("daily/2026-11-30/2026-11-30.md"), Some(false)));
+    assert_eq!(shell.ok("daily_path", json!({}))["day"], "2026-11-23", "today");
+    let id = shell.request_on(1, "blocks_add", json!({ "text": "first\n\nunder it", "day": "2026-11-30" }));
+    let a = shell.answer(id).expect("answered once written").unwrap();
+    assert_eq!(a["path"], "daily/2026-11-30/2026-11-30.md");
+    assert_eq!(shell.disk("daily/2026-11-30/2026-11-30.md"), "- first\n\t- under it\n");
+    let id = shell.request_on(1, "blocks_add", json!({ "text": "more", "day": "2026-11-30", "under_last": true }));
+    assert!(shell.answer(id).unwrap().is_ok());
+    let id = shell.request_on(1, "blocks_add", json!({ "title": "Call", "text": "notes", "day": "2026-11-30" }));
+    assert!(shell.answer(id).unwrap().is_ok());
+    assert_eq!(shell.disk("daily/2026-11-30/2026-11-30.md"), "- first\n\t- under it\n\t- more\n- Call\n\t- notes\n");
+    assert_eq!(shell.ask_core("blocks_add", json!({ "text": " " })).unwrap_err().code, bridge::INVALID_PARAMS);
+    // The caret's block, and what it is under.
+    shell.show_note("Welcome.md");
+    let n = shell.note();
+    shell.send(Event::Editor(n.id, EditorInput::Select { anchor: 7, head: 7 }));
+    let s = shell.ok("ui_state", json!({}));
+    assert_eq!(s["block"], json!({ "line": 2, "text": "b", "under": ["a"], "block": "\t- b" }));
+    assert_eq!(s["focus"], Value::Null);
+}

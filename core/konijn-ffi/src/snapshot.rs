@@ -178,6 +178,10 @@ pub struct PaneItem {
     /// cancels the run while it runs (`running`) and dismisses the pane
     /// once it ended; `PaneInput::Cancel` only cancels.
     pub transient: bool,
+    /// The window's References pane (no file): the notes that link to its
+    /// note, their blocks as live embeds. Can't be pinned, moved, opened or
+    /// closed; only its embeds edit.
+    pub references: bool,
     /// Its run (`AgentRun.id`), for a transient pane.
     pub run: Option<u64>,
     /// Its run is under way: show a Cancel button.
@@ -772,6 +776,7 @@ pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
         version: p.version,
         ready: p.text.is_some(),
         transient: p.run.is_some(),
+        references: p.path == app::panes::REFERENCES,
         run: p.run.map(|r| r.0),
         running: p.running,
     }
