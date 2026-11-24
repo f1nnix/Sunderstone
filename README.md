@@ -42,8 +42,15 @@ next to the note, and a bar under the toolbar offers it.
 - **Links**: `[[note]]`, `[[note#heading|alias]]`, `[text](url)`, bare
   URLs. A click on a link opens it (⌘-click always); a link to a note that
   doesn't exist makes it. `[[` completes note names.
-- **Lists and tasks**: Return continues a list, Tab and ⇧Tab nest,
-  checkboxes toggle with a click or ⌘L. Tasks in the
+- **Outlines**: lists are outlines, as in Logseq — a block is an item with
+  what is nested under it. Tab and ⇧Tab nest, ⌥⌘↑ / ⌥⌘↓ move a block with
+  its children, ⌃⌘← / ⌃⌘→ (or the chevron left of a bullet) fold and
+  unfold, ⌃⌘↓ (or a click on a bullet) shows one block alone with its path
+  above, ⌃⌘↑ and ⌘[ go back out. ⌥⌘C copies a link to the block
+  (`[[note#^id]]`, which opens it focused). Return under an item with
+  children starts its first child.
+- **Lists and tasks**: Return continues a list, checkboxes toggle with a
+  click or ⌘L. Tasks in the
   [Tasks](https://publish.obsidian.md/tasks/) format (`📅 2026-11-20`,
   `⏳`, `🔁 every week`, priorities) show their fields quietly; a recurring
   task checked off gets its next one.
@@ -66,23 +73,27 @@ next to the note, and a bar under the toolbar offers it.
 
 ### Daily notes and blocks
 
-A note for every day, and the day's other notes — *blocks*, one per topic —
-next to it: by default `daily/2026-11-23/2026-11-23.md` and its blocks in
-the same folder.
+A page for every day — by default `daily/2026-11-23/2026-11-23.md` — whose
+items are the day's *blocks*: whatever you write down, in order, nested as
+you like. Pages made from a day's blocks live in its folder.
 
 - Go ▸ Today's Note (⇧⌘↩) opens today's note, made from the template if it
   doesn't exist yet (`{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`,
   `{{time:HH:mm}}`, `{{title}}`).
 - Go ▸ Previous / Next Daily Note (⌥⌘← / ⌥⌘→): the nearest day with notes;
   Go ▸ Daily Note…: pick a day.
-- File ▸ New Block (⇧⌘M): `Untitled.md` in today's folder; Go ▸ Resume Last
-  Block (⇧⌘J): today's block changed last, the caret at its end; Go ▸
-  Previous / Next Block: the open day's blocks in the order they were made.
-- Edit ▸ Extract to Block (⌥⌘X): the selection into a new block.
+- File ▸ New Block (⇧⌘M): a new item at the end of today's page; Go ▸
+  Resume Last Block (⇧⌘J): the caret at the end of today's last block; Go ▸
+  Previous / Next Block: between sibling blocks.
+- Edit ▸ Extract to Page (⌥⌘X): the caret's block (or the selection) into a
+  page of its own named for its first line, a link in its place.
+- The right sidebar's **References** shows the blocks of other notes that
+  link to the open one, live and editable; for a day's page also the tasks
+  done, scheduled or due that day.
 - Format ▸ Schedule Today / Push One Day: ⏳ on the caret's line (a line
   that isn't a task becomes one).
 - Settings ▸ Daily Notes: the folder, the name format (moment.js tokens; a
-  `/` makes folders, and blocks need a folder per day) and the template.
+  `/` makes folders) and the template.
 - Links: `konijn://daily/today` (`?day=YYYY-MM-DD`), `konijn://daily/new-block`,
   `konijn://daily/resume-block`.
 
@@ -102,7 +113,9 @@ must be installed) and shows as a pane: its steps, the files it changed and
 its answer. When it wants to run a command or another tool that isn't a
 file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
 `konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
-at, opening notes, writing panes, notifications.
+at (and the block at the caret), opening notes, writing panes,
+notifications, and the blocks of notes: `blocks_get`, `blocks_add`, `refs`
+(also as `konijn blocks`, `konijn add`, `konijn refs`).
 
 How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
 (`.claude/skills/<name>/SKILL.md`), write panes, and use Konijn's tools from
@@ -111,7 +124,8 @@ Claude Code outside the app: [macos/docs/agents-guide.md](macos/docs/agents-guid
 ### Shortcuts
 
 Konijn's actions in Shortcuts, Spotlight and Siri, also when Konijn isn't
-running: Open Daily Note, New Block, Add to Today, Save to Day Folder,
+running: Open Daily Note, New Block for Today, Add to Daily Note (any day,
+as a block or under the last one), Get Daily Note, Save to Day Folder,
 Resume Last Block, Run Command (any palette command), Get Current Vault,
 and on the Mac Add Voice Note (transcribed on the device) and Ask Agent
 (a prompt or a skill; gives the agent's answer). The ones that only write

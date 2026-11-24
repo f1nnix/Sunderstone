@@ -5,7 +5,7 @@
 
 name:launched in the background, an action shows nothing
 intent:AddToToday text=quietly
-intentexpect:[[Untitled]]
+intentexpect:[[{today}]]
 headlessexpect:yes
 windowsvisible:0
 

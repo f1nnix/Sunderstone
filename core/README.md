@@ -94,10 +94,12 @@ Code's permission prompt). Agent runs get `KONIJN_SOCKET` and, through
 The app's Shortcuts actions write into the vault through the core, with no
 window or editor needed (the app may have been launched in the background
 for the shortcut), only an open vault: `Event::Capture { request, action }`
-(FFI `Input.capture(request:action:)`) with New Block, Add to Today (a new
-block, the last block, the day note), Save to Day Folder, Add Voice Note
-(the transcript comes from the shell) and Open Daily Note
-(`konijn_app::daily::capture` has the rules). Every capture is answered,
+(FFI `Input.capture(request:action:)`) with New Block for Today, Add to
+Daily Note (any day: a new block, or under the page's last block), Save
+to Day Folder, Add Voice Note (the transcript comes from the shell), Open
+Daily Note and Get Daily Note (its text). Blocks are items of the day's
+page, an outline (`konijn_markdown::outline`); `konijn_app::daily::capture`
+has the rules. Every capture is answered,
 also when it fails: the last 16 answers are in `ViewModel::captures`
 (FFI `Core.captureResult(request:)`, `Snapshot.captureVersion`). An
 intent picks a `request` number unique while the app runs, sends the

@@ -16,18 +16,17 @@ intent:GetVault
 intentexpect:^/
 intentexpect:~IntentsVault
 
-name:New Block makes a block in today's folder with its text, gives its link, and shows nothing
+name:New Block for Today adds a block to today's page, gives the page's link, and shows nothing
 intent:NewBlock text=Hello\nworld|title=Call Anna
-intentexpect:[[Call Anna]]
-diskexpect:daily/{today}/Call Anna.md|---\ntags:\n---\n\nHello\nworld\n
-diskexpect:daily/{today}/{today}.md|# {today}\n
+intentexpect:[[{today}]]
+diskexpect:daily/{today}/{today}.md|# {today}\n- Call Anna\n\t- Hello\n\t  world\n
 note:Home.md
 windowsexpect:1|1|Home|Home
 
-name:New Block with no title is Untitled; files (a file, and data) are copied in and linked, the data's folder removed
-intent:NewBlock files=Tests/Fixtures/attachment.pdf,data:Tests/Fixtures/memo.txt
-intentexpect:[[Untitled]]
-diskexpect:daily/{today}/Untitled.md|---\ntags:\n---\n\n![[attachment.pdf]]\n![[memo.txt]]\n
+name:without a title the text is the block; files (a file, and data) are copied in and linked under it, the data's folder removed
+intent:NewBlock text=see these|files=Tests/Fixtures/attachment.pdf,data:Tests/Fixtures/memo.txt
+intentexpect:[[{today}]]
+diskcontains:daily/{today}/{today}.md|\n- see these\n\t- ![[attachment.pdf]]\n\t- ![[memo.txt]]\n
 diskexpect:daily/{today}/memo.txt|Remember the milk.
 diskexists:daily/{today}/attachment.pdf|yes
 stagedexpect:0
@@ -36,40 +35,54 @@ name:a file that isn't there fails before Konijn writes anything
 intent:NewBlock text=x|files=Tests/Fixtures/missing.pdf
 intentexpect:error:no file Tests/Fixtures/missing.pdf
 
-name:New Block with Open shows it, in editing, ready for typing
-intent:NewBlock text=An idea|title=Idea|open=yes
-intentexpect:[[Idea]]
-note:Idea.md
+name:New Block for Today with Open shows today's page, in editing, ready for typing
+intent:NewBlock text=An idea|open=yes
+intentexpect:[[{today}]]
+note:{today}.md
 mode:editing
+notecontains:\n- An idea\n
 
-name:Add to Today adds to a new block by default
+name:Add to Daily Note adds a new block by default
 open:Home.md
 intent:AddToToday text=first thought
-intentexpect:[[Untitled 1]]
-diskexpect:daily/{today}/Untitled 1.md|---\ntags:\n---\n\nfirst thought\n
+intentexpect:[[{today}]]
+diskcontains:daily/{today}/{today}.md|\n- first thought\n
 note:Home.md
 
-name:… to the block changed last today
+name:… or under the page's last block
 intent:AddToToday text=second thought|target=lastBlock
-intentexpect:[[Untitled 1]]
-diskexpect:daily/{today}/Untitled 1.md|---\ntags:\n---\n\nfirst thought\n\nsecond thought\n
-
-name:… or to today's note, with a file (a name the vault has gets a suffix)
-intent:AddToToday text=paid|files=Tests/Fixtures/attachment.pdf|target=dayNote
 intentexpect:[[{today}]]
-diskexpect:daily/{today}/{today}.md|# {today}\n\npaid\n\n![[attachment-
+diskcontains:daily/{today}/{today}.md|\n- first thought\n\t- second thought\n
 
-name:Add to Today with nothing to add fails, asking nothing in a scripted run
+name:… with a file (a name the vault has gets a suffix)
+intent:AddToToday text=paid|files=Tests/Fixtures/attachment.pdf
+intentexpect:[[{today}]]
+diskcontains:daily/{today}/{today}.md|\n- paid\n\t- ![[attachment-
+
+name:… or to another day's page, made from the template
+intent:AddToToday text=planned|day=2026-03-04
+intentexpect:[[2026-03-04]]
+diskexpect:daily/2026-03-04/2026-03-04.md|# 2026-03-04\n- planned\n
+
+name:Add to Daily Note with nothing to add fails, asking nothing in a scripted run
 intent:AddToToday
 intentexpect:error:Give text or files to add.
 
-name:Add to Today into a note open in an editor goes through the editor
+name:Add to Daily Note into a page open in an editor goes through the editor
 open:daily/{today}/{today}.md
-intent:AddToToday text=from my phone|target=dayNote
+intent:AddToToday text=from my phone
 intentexpect:[[{today}]]
 notecontains:paid
-notecontains:\n\nfrom my phone\n
-diskcontains:daily/{today}/{today}.md|\n\nfrom my phone\n
+notecontains:\n- from my phone\n
+diskcontains:daily/{today}/{today}.md|\n- from my phone\n
+
+name:Get Daily Note gives a day's page
+intent:GetDailyNote day=2026-03-04
+intentexpect:# 2026-03-04\n- planned\n
+
+name:… and fails for a day without one
+intent:GetDailyNote day=2001-01-01
+intentexpect:error:2001-01-01 has no daily note
 
 name:Save to Day Folder copies files and gives their links
 open:Home.md
@@ -83,26 +96,27 @@ intent:SaveToDayFolder
 intentexpect:error:Give files to save.
 
 name:Add Voice Note without a transcript: the recording in today's folder, a block with it
+open:Home.md
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no|title=Voice 14:32
-intentexpect:[[Voice 14-32]]
+intentexpect:[[{today}]]
 intentexpect:dialog:Saved without a transcript.
-diskexpect:daily/{today}/Voice 14-32.md|---\ntags:\n---\n\n![[voice.m4a]]\n
+diskcontains:daily/{today}/{today}.md|\n- Voice 14:32\n\t- ![[voice.m4a]]\n
 diskexists:daily/{today}/voice.m4a|yes
 
 name:Add Voice Note transcribing, where Konijn may not use speech recognition: no transcript, and it says why
 skipunless:nospeech
 intent:AddVoiceNote audio=data:Tests/Fixtures/voice.m4a|title=Unheard
-intentexpect:[[Unheard]]
+intentexpect:[[{today}]]
 intentexpect:dialog:^No transcript: Konijn hasn’t been allowed to use speech recognition
-diskexpect:daily/{today}/Unheard.md|---\ntags:\n---\n\n![[voice-
+diskcontains:daily/{today}/{today}.md|\n- Unheard\n\t- ![[voice-
 stagedexpect:0
 
 name:Add Voice Note transcribing on this Mac puts the transcript under the recording
 skipunless:speech
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|title=Heard
-intentexpect:[[Heard]]
+intentexpect:[[{today}]]
 intentexpect:dialog:~milk
-diskcontains:daily/{today}/Heard.md|milk
+diskcontains:daily/{today}/{today}.md|milk
 
 name:Open Daily Note opens today's note
 intent:OpenDailyNote
@@ -113,12 +127,14 @@ intent:OpenDailyNote day=2026-01-02
 note:2026-01-02.md
 diskexpect:daily/2026-01-02/2026-01-02.md|# 2026-01-02\n
 
-name:Resume Last Block opens today's block changed last
-intent:NewBlock text=the latest|title=Latest
-intentexpect:[[Latest]]
+name:Resume Last Block opens today's page at the end of its last block
+open:Home.md
+intent:NewBlock text=the latest
+intentexpect:[[{today}]]
 intent:ResumeLastBlock
-note:Latest.md
+note:{today}.md
 mode:editing
+notecontains:\n- the latest\n
 
 name:Run Command runs a command of the palette
 intent:RunCommand command=daily.today

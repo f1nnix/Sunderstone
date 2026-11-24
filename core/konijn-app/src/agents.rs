@@ -841,6 +841,8 @@ pub fn system_prompt(root: &str, cwd: &str, note: Option<&str>) -> String {
     }
     s.push_str(
         " Notes link each other with [[wiki links]] by name; change notes in place and keep their frontmatter. \
+Notes are outlines: a block is a list item (- text) with its continuation lines (indented by two spaces after its tabs) and the items nested under it (one tab deeper). \
+Each day has a page (daily notes; konijn mcp's blocks_add adds a block to one, blocks_get reads a note's blocks, refs finds the blocks that link to a note); new blocks go at its end. Keep the tabs as they are. \
 Konijn shows panes beside the note: the Markdown files in a .konijn/panes folder (the vault's, everywhere; a folder's, while a note in that folder is open). \
 A pane's frontmatter may set title, pinned (true or false), order (a number) and icon (an SF Symbol name). \
 A line that is only ![[note#^block-id]], ![[note#Heading]] or ![[note]] shows that part of the note live, and edits there go into the note; \

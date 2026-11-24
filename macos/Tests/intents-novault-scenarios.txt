@@ -7,7 +7,7 @@ wait:300
 name:a capture without a vault fails saying so
 intent:NewBlock text=x
 intentexpect:error:Open a vault in Konijn first.
-intent:AddToToday text=x|target=dayNote
+intent:AddToToday text=x
 intentexpect:error:Open a vault in Konijn first.
 intent:SaveToDayFolder files=Tests/Fixtures/receipt.txt
 intentexpect:error:Open a vault in Konijn first.
