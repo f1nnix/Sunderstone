@@ -270,12 +270,59 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         }
         add("New Note", "square.and.pencil") { .files(input: .newNote(folder: folder)) }
         add("New Folder", "folder.badge.plus") { .files(input: .newFolder(folder: folder)) }
+        // Agents in a folder, or (the empty area) in the vault.
+        if n == nil || n?.isFolder == true {
+            addAgentItems(menu, folder: folder ?? "")
+        }
         guard let n else { return }
         menu.addItem(.separator())
         add("Rename", "pencil") { .sidebar(input: .beginRename(path: n.path)) }
         add("Reveal in Finder", "finder") { .files(input: .reveal(path: n.path)) }
         menu.addItem(.separator())
         add("Move to Trash", "trash") { .files(input: .trash(path: n.path)) }
+    }
+
+    /// Ask Agent Here…, Run Skill ▸ (the skills an agent in `folder` gets:
+    /// its own and those above it; ⌥ edits one) and New Skill…, for
+    /// `folder` (`""`: the vault).
+    func addAgentItems(_ menu: NSMenu, folder: String) {
+        guard store.commandsByID["agent.ask"]?.enabled == true else { return }
+        let send = { [weak self] (input: Input) in
+            guard let self else { return }
+            self.store.flushEditors()
+            self.store.send(input)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionMenuItem(folder.isEmpty ? "Ask Agent in Vault…" : "Ask Agent Here…", symbol: "sparkles") {
+            send(.switcher(input: .openAgent(panel: .ask, folder: folder)))
+        })
+        let skills = store.core.folderAgentContext(folder: folder)?.skills ?? []
+        let sub = NSMenu()
+        for k in skills {
+            let run = ActionMenuItem(k.name) {
+                send(.agent(input: .start(folder: folder, skill: k.name, prompt: nil, note: nil)))
+            }
+            run.toolTip = k.description.isEmpty ? nil : k.description
+            sub.addItem(run)
+            let edit = ActionMenuItem("Edit “\(k.name)”") { [weak self] in
+                guard let self, let w = self.store.activeWindow?.id ?? self.store.snapshot.activeWindow else { return }
+                send(.window(window: w, input: .open(path: k.path, newWindow: false)))
+            }
+            edit.isAlternate = true
+            edit.keyEquivalentModifierMask = .option
+            sub.addItem(edit)
+        }
+        if !skills.isEmpty { sub.addItem(.separator()) }
+        sub.addItem(ActionMenuItem("Choose a Skill…", symbol: "list.bullet") {
+            send(.switcher(input: .openAgent(panel: .runSkill, folder: folder)))
+        })
+        let runSkill = NSMenuItem(title: "Run Skill", action: nil, keyEquivalent: "")
+        runSkill.image = NSImage(systemSymbolName: "play.circle", accessibilityDescription: nil)
+        runSkill.submenu = sub
+        menu.addItem(runSkill)
+        menu.addItem(ActionMenuItem("New Skill…", symbol: "plus.circle") {
+            send(.switcher(input: .openAgent(panel: .newSkill, folder: folder)))
+        })
     }
 
     // MARK: - Inline rename

@@ -182,6 +182,14 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     /// Selection and highlight rectangles cover a line's text, not the space
     /// above and below it.
     public override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
+        // Block mode draws the blocks' highlight instead of the selection,
+        // also while the text isn't the key view (the unemphasized colour).
+        // (A text background, `==highlight==`, is the text's attribute.)
+        if let (block, _) = blockHighlight, range.length > 0, NSIntersectionRange(range, block).length == range.length,
+           let storage = textStorage, range.location < storage.length,
+           (storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? NSColor) != color {
+            return
+        }
         var out: [NSRect] = []
         let origin = textViewOrigin
         // Nothing but a scrolled table reaches past the text column; its

@@ -1,19 +1,21 @@
 # Agents' panes in the window's inspector: discovery, which window shows
 # which, live embeds both ways (a box ticked in a pane is ticked in its note
 # on disk; a note changed on disk changes the pane), typing, pin, move,
-# collapse, the pane menu, links, the inspector's toggle, agent runs' panes
-# (a konijn://agent link, Ask Agent…, Cancel, close). Edits files behind
+# tabs, the pane menu, links, the inspector's toggle, agent runs' panes
+# (a konijn://agent link, Ask Agent…, Cancel, close, replies), skills from
+# a folder's menu and Run Skill…, New Skill…. Edits files behind
 # the app's back, so it runs on a copy of PanesVault (script/scenarios.sh):
 #   Konijn <copy of macos/Tests/PanesVault> --open Home.md --size 1100x640 --script @Tests/panes-scenarios.txt
-# paneexpect: TITLES|COLLAPSED|PINNED|INSPECTOR (shown/hidden)|TOGGLE (yes/no)|DOT (yes/no: a run under way) — "-" for none, empty parts not checked
+# paneexpect: TITLES (the tabs)|CHOSEN (the chosen tab)|PINNED|INSPECTOR (shown/hidden)|TOGGLE (yes/no)|DOT (yes/no: a run under way) — "-" for none, empty parts not checked
 # paneembeds: the notes the pane's embeds show, in order; `!LINK`: missing, drawn as not found
 # Closing a pane moves its file to the Trash: not done here (the menu item's state is checked).
 # Agent runs use Tests/Fixtures/fake-agent.sh (setting:agent_command), never the real `claude`.
 
 wait:600
 
-name:the vault's panes show in the inspector, pinned first, with the toolbar's toggle
-paneexpect:Picture of the day,News|-|Picture of the day|shown|yes
+name:the vault's panes are the inspector's tabs, pinned first, the first chosen, with the toolbar's toggle
+paneexpect:Picture of the day,News|Picture of the day|Picture of the day|shown|yes
+replyexpect:hidden
 
 name:a pane's embeds show their notes as they are
 panecontains:Picture of the day|- [ ] Buy milk ^milk
@@ -55,15 +57,18 @@ panetype:Picture of the day|after:Three things today.| Sunny.
 paneflush
 diskexpect:.konijn/panes/picture.md|---\ntitle: Picture of the day\npinned: true\norder: 1\nicon: sun.max\n---\n**Monday.** Three things today. Sunny. [Refresh](konijn://agent?skill=picture-of-the-day)\n\n![[Tasks#^milk]]\n
 
-name:collapsing is kept by the core
-panetoggle:News
+name:a click on a tab shows its pane alone; another note keeps the tab chosen
+panetab:News
 paneexpect:Picture of the day,News|News
-panetoggle:News
-paneexpect:Picture of the day,News|-
+open:Projects/Plan.md
+paneexpect:Picture of the day,Project,News|News
+open:Home.md
+panetab:Picture of the day
+paneexpect:Picture of the day,News|Picture of the day
 
-name:the pane menu: Pin, Open as Note, Move Up/Down, Close Pane (not a pinned one)
-panemenuexpect:Picture of the day|Unpin,Open as Note,—,Move Up (off),Move Down,—,Close Pane (off)
-panemenuexpect:News|Pin,Open as Note,—,Move Up,Move Down (off),—,Close Pane
+name:the pane menu: Pin, Open as Note, Move Left/Right, Close Pane (not a pinned one)
+panemenuexpect:Picture of the day|Unpin,Open as Note,—,Move Left (off),Move Right,—,Close Pane (off)
+panemenuexpect:News|Pin,Open as Note,—,Move Left,Move Right (off),—,Close Pane
 
 name:pin and unpin rewrite the pane's frontmatter
 panemenu:News|Pin
@@ -72,18 +77,10 @@ diskexpect:.konijn/panes/news.md|---\ntitle: News\nicon: newspaper\npinned: true
 panemenu:News|Unpin
 paneexpect:Picture of the day,News||Picture of the day
 
-name:moved before a pinned pane, a pane is pinned there; Move Down puts it back
-panemenu:News|Move Up
+name:moved before a pinned pane, a pane is pinned there; Move Right puts it back
+panemenu:News|Move Left
 paneexpect:News,Picture of the day||News,Picture of the day
-panemenu:News|Move Down
-paneexpect:Picture of the day,News||Picture of the day,News
-panemenu:News|Unpin
-paneexpect:Picture of the day,News||Picture of the day
-
-name:a pane dropped by its header moves the same way
-panedrop:News|0
-paneexpect:News,Picture of the day||News,Picture of the day
-panedrop:News|2
+panemenu:News|Move Right
 paneexpect:Picture of the day,News||Picture of the day,News
 panemenu:News|Unpin
 paneexpect:Picture of the day,News||Picture of the day
@@ -115,17 +112,25 @@ paneexpect:Picture of the day,Weather,News
 diskdelete:.konijn/panes/weather.md
 paneexpect:Picture of the day,News
 
-name:a konijn://agent link starts a run: its pane comes first, read-only, and says what the agent did
+name:a konijn://agent link starts a run: its tab comes first, chosen, read-only, and says what the agent did
 setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
 paneclicklink:Picture of the day|Refresh
-paneexpect:Run: picture-of-the-day,Picture of the day,News
+paneexpect:Run: picture-of-the-day,Picture of the day,News|Run: picture-of-the-day
 panerunning:Run: picture-of-the-day|no
 panecontains:Run: picture-of-the-day|Wrote Agent.md.
 panecontains:Run: picture-of-the-day|[[Agent]]
 diskexpect:Agent.md|Written by the agent.
 panemenuexpect:Run: picture-of-the-day|Close Pane
+
+name:a run that ended takes a reply: its session goes on in the same tab
+replyexpect:shown|enabled|Reply to the agent…
+panereply:echo once more
+panecontains:Run: picture-of-the-day|Wrote Agent.md.
+panecontains:Run: picture-of-the-day|\n---\n\n> echo once more\n
+panecontains:Run: picture-of-the-day|Echo: a reply to fake-scenario in
+paneexpect:Run: picture-of-the-day,Picture of the day,News|Run: picture-of-the-day
 paneclose:Run: picture-of-the-day
-paneexpect:Picture of the day,News|||shown|yes|no
+paneexpect:Picture of the day,News|Picture of the day|Picture of the day|shown|yes|no
 
 name:Ask Agent… is the switcher as a prompt; Return starts a run, which shows the inspector
 inspector:toggle
@@ -136,9 +141,10 @@ keys:s l o w space t a s k
 switcherexpect:prompt|slow task||slow task|yes
 keys:enter
 switcherexpect:-||-||no
-paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
+paneexpect:Run: slow task,Picture of the day,News|Run: slow task||shown|yes|no
 panerunning:Run: slow task|yes
 panecontains:Run: slow task|Thinking it over.
+replyexpect:shown|disabled|The agent is working…
 
 name:while a run is under way and the inspector is hidden, its toggle has a dot
 inspector:toggle
@@ -154,6 +160,38 @@ paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
 panecontains:Run: slow task|Cancelled
 paneclose:Run: slow task
 paneexpect:Picture of the day,News
+
+name:a folder's menu asks an agent there, runs a skill there (its own and those above), and makes one
+sbmenuexpect:Projects|New Note,New Folder,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Projects › Run Skill|picture-of-the-day,Edit “picture-of-the-day”,—,Choose a Skill…
+sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…
+sbmenu:Projects|Run Skill › picture-of-the-day
+paneexpect:Run: picture-of-the-day,Picture of the day,News|Run: picture-of-the-day
+panecontains:Run: picture-of-the-day|Skill `picture-of-the-day` · in `Projects` · Done
+diskexpect:Projects/Agent.md|Written by the agent.
+paneclose:Run: picture-of-the-day
+sbmenu:Projects|New Skill…
+switcherexpect:prompt||||yes
+keys:T i d y space u p
+switcherexpect:prompt|Tidy up||tidy-up|yes
+keys:enter
+note:SKILL.md
+diskexpect:Projects/.claude/skills/tidy-up/SKILL.md|---\nname: tidy-up\ndescription: \n---\n# Tidy up\n\nWhat to do, step by step.\n
+wait:800
+sbmenuexpect:Projects › Run Skill|picture-of-the-day,Edit “picture-of-the-day”,tidy-up,Edit “tidy-up”,—,Choose a Skill…
+open:Home.md
+
+name:Run Skill… lists the note's folder's skills; the last row makes a new one
+open:Projects/Plan.md
+run:agent.run-skill
+switcherexpect:commands||0|picture-of-the-day,tidy-up,New Skill…|yes
+keys:t i d
+switcherexpect:commands|tid|0|tidy-up|yes
+keys:escape
+open:Home.md
+run:agent.run-skill
+switcherexpect:commands||0|picture-of-the-day,New Skill…|yes
+keys:escape
 
 name:a note others link to has a References pane: their blocks, live and editable
 diskwrite:Linker.md|- see [[Quote]]\n\t- why it matters\n- other\n

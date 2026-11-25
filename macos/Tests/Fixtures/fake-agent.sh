@@ -3,7 +3,10 @@
 # `claude`): writes Claude Code's stream-json. Arguments: the prompt, the
 # folder it runs in. A prompt with "slow" in it waits (to be cancelled);
 # with "echo", it answers what it was asked and where, and writes nothing;
-# with "fail", it ends saying it failed.
+# with "fail", it ends saying it failed. `--resume <session>` first (a
+# reply): "echo" answers that it was a reply to that session.
+resumed=""
+if [ "$1" = "--resume" ]; then resumed="$2"; shift 2; fi
 echo '{"type":"system","subtype":"init","session_id":"fake-scenario"}'
 case "$1" in
   *slow*)
@@ -15,6 +18,7 @@ case "$1" in
       *summarize*) what="the summarize skill" ;;
       *) what="a prompt" ;;
     esac
+    [ -n "$resumed" ] && what="a reply to $resumed"
     echo '{"type":"result","subtype":"success","is_error":false,"result":"Echo: '"$what"' in '"$(basename "$2")"'.","duration_ms":5,"total_cost_usd":0.001}'
     exit 0
     ;;

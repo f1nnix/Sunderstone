@@ -105,17 +105,25 @@ you like. Pages made from a day's blocks live in its folder.
 ### Panes and agents
 
 Panes are Markdown files agents write into `.konijn/panes` folders: the
-vault's show in every window, a folder's while a note in it is open. A line
+vault's show in every window, a folder's while a note in it is open. Each
+pane is a tab of the inspector (with the window's agent runs and its
+References). A line
 that is only `![[note#^id]]`, `![[note#Heading]]` or `![[note]]` shows that
 part of the note live, and what you change there — ticking a task, typing —
-goes into the note. Pin a pane, drag it to reorder, collapse it, open it as
-a note; closing an unpinned pane moves its file to the Trash.
+goes into the note. Pin a pane, move it left or right among the tabs, open
+it as a note; closing an unpinned pane moves its file to the Trash.
 
 To start an agent: **Ask Agent…** (⌘J) and type what it should do, or
-choose a skill in the palette, or a `konijn://agent?skill=…` link in a
-pane. It runs in the active note's folder (Claude Code by default, which
-must be installed) and shows as a pane: its steps, the files it changed and
-its answer. When it wants to run a command or another tool that isn't a
+**Run Skill…** (or "Skill: <name>" in the palette), or a
+`konijn://agent?skill=…` link in a pane, or a folder's context menu in the
+sidebar (Ask Agent Here…, Run Skill ▸; the empty area's for the whole
+vault). It runs in the active note's folder, or the folder you chose
+(Claude Code by default, which must be installed), and shows as a tab of
+the inspector: its steps, the files it changed and its answer; once it
+ended, the field under it answers it and the same session goes on.
+**New Skill…** (Go menu, or a folder's menu) makes
+`<folder>/.claude/skills/<name>/SKILL.md` and opens it; a folder's skills
+are its own and those of the folders above it. When it wants to run a command or another tool that isn't a
 file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
 `konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
 at (and the block at the caret), opening notes, writing panes,

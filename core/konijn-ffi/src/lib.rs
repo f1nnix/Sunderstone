@@ -381,6 +381,19 @@ impl Core {
         view.windows.iter().find(|w| w.id.0 == window).map(|w| snapshot::agent_context(&w.agent))
     }
 
+    /// What an agent started in `folder` gets (vault-relative or absolute;
+    /// `""`: the vault): the folder chain's rules files and the skills
+    /// there, its own and those above it, a folder's skill hiding one of
+    /// the same name above it (the sidebar's menu of a folder). `None`
+    /// without a vault.
+    pub fn folder_agent_context(&self, folder: String) -> Option<AgentContext> {
+        let view = self.view();
+        let vault = view.vault.as_ref()?;
+        let rel = konijn_app::paths::to_rel(&vault.root, &folder).unwrap_or(folder);
+        let rel = rel.trim_matches('/').to_string();
+        Some(snapshot::agent_context(&konijn_app::agents::context(&view.index, &view.skills, &rel)))
+    }
+
     /// Tells the core the app quits, waits for the last saves (up to ~20 s)
     /// and stops the runtime. Blocks: call it off the main thread, never
     /// from a `Host` method. Later calls do nothing.

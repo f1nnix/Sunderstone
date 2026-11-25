@@ -99,9 +99,11 @@ fn daily_notes_registers_its_commands() {
             "daily.resume-block",
             "outline.previous-block",
             "outline.next-block",
-            "agent.ask"
+            "agent.ask",
+            "agent.run-skill",
+            "agent.new-skill"
         ],
-        "Ask Agent… ends the Go menu"
+        "the agents' commands end the Go menu"
     );
     assert_eq!(menu("File").last(), Some(&"daily.new-block"));
     assert_eq!(menu("Edit").last(), Some(&"daily.extract-block"));

@@ -10,8 +10,10 @@
 //! names, keys and menu places (the end of the File, Edit, Format and Go
 //! menus).
 //!
-//! Agents: Ask Agent… (`agent.ask`, ⌘J, the end of the Go menu: one item
-//! isn't worth a menu of its own) opens the prompt; every skill the active
+//! Agents: Ask Agent… (`agent.ask`, ⌘J), Run Skill… (`agent.run-skill`)
+//! and New Skill… (`agent.new-skill`), at the end of the Go menu (three
+//! items aren't worth a menu of their own), open the prompt, the skills
+//! of the active note's folder and a new skill's name; every skill the active
 //! note's folder has is a command of its own, `agent.skill:<name>`, listed
 //! in the palette as "Skill: <name>" ([`crate::agents`]). ⌘J was Jump to
 //! Selection's, which keeps its menu item without a default key.
@@ -213,6 +215,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("outline.previous-block", "Previous Block", OUTLINE, &[], ED, m("Go", "blocks")),
     shell("outline.next-block", "Next Block", OUTLINE, &[], ED, m("Go", "blocks")),
     core("agent.ask", "Ask Agent…", AGENTS, &["cmd-j"], m("Go", "agents")),
+    core("agent.run-skill", "Run Skill…", AGENTS, &[], m("Go", "agents")),
+    core("agent.new-skill", "New Skill…", AGENTS, &[], m("Go", "agents")),
     shell("window.minimize", "Minimize", "Window", &["cmd-m"], None, m("Window", "window")),
     shell("window.zoom", "Zoom", "Window", &[], None, m("Window", "window")),
     core("window.previous-tab", "Show Previous Tab", "Window", &["cmd-shift-[", "ctrl-shift-tab"], m("Window", "tabs")),
@@ -379,7 +383,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
-        "agent.ask" => vault && model.shell.agents,
+        "agent.ask" | "agent.run-skill" | "agent.new-skill" => vault && model.shell.agents,
         "daily.previous-block" | "daily.next-block" => note,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
@@ -507,6 +511,8 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
         }
         id if id.starts_with("daily.") || id == "outline.copy-link" => daily::command(model, id),
         "agent.ask" => switcher::toggle(model, switcher::SwitcherKind::Prompt),
+        "agent.run-skill" => switcher::toggle(model, switcher::SwitcherKind::Skills),
+        "agent.new-skill" => switcher::toggle(model, switcher::SwitcherKind::NewSkill),
         _ => return false,
     }
     true

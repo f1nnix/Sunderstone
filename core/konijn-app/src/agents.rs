@@ -537,6 +537,9 @@ pub struct Run {
     /// Ended a moment ago: the watcher's news still counts as its own.
     settling: bool,
     pub collapsed: bool,
+    /// The documents of its earlier turns (a reply continues it), oldest
+    /// first: they come before the current one in its pane.
+    pub history: Vec<String>,
     /// The pane's document, and its version (moves when the text does).
     pub text: Arc<String>,
     pub version: u64,
@@ -549,6 +552,12 @@ impl Run {
     /// Starting or running.
     pub fn running(&self) -> bool {
         matches!(self.state, RunState::Starting | RunState::Running)
+    }
+
+    /// It ended and can be answered: the program said which session it was
+    /// (Claude Code's `stream-json` does), so a reply resumes it.
+    pub fn can_reply(&self) -> bool {
+        !self.running() && self.session.is_some()
     }
 
     /// Changes seen on disk now count as its own.
@@ -722,9 +731,21 @@ fn status(r: &Run) -> String {
     }
 }
 
-/// A run's pane document: what was asked, where and how it goes, the
-/// steps, the files it changed and its result.
+/// A run's pane document: its earlier turns, a rule after each, then the
+/// current one.
 pub fn compose(r: &Run, vault_name: &str) -> String {
+    let mut s = String::new();
+    for turn in &r.history {
+        s.push_str(turn);
+        s.push_str("\n---\n\n");
+    }
+    s.push_str(&compose_turn(r, vault_name));
+    s
+}
+
+/// A turn of a run: what was asked, where and how it goes, the steps, the
+/// files it changed and its result (the skill only on the first).
+fn compose_turn(r: &Run, vault_name: &str) -> String {
     let mut s = String::new();
     if let Some(p) = r.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         for line in p.lines() {
@@ -735,7 +756,7 @@ pub fn compose(r: &Run, vault_name: &str) -> String {
         s.push('\n');
     }
     let mut meta = Vec::new();
-    if let Some(k) = &r.skill {
+    if let Some(k) = r.skill.as_ref().filter(|_| r.history.is_empty()) {
         meta.push(format!("Skill {}", code(k)));
     }
     meta.push(format!("in {}", if r.folder.is_empty() { code(vault_name) } else { code(&r.folder) }));
@@ -817,6 +838,9 @@ pub enum AgentInput {
     Cancel(RunId),
     /// Drop a run and its pane (one under way is cancelled first).
     Dismiss(RunId),
+    /// Answer a run that ended: its agent's session goes on with `text`, in
+    /// the same pane ([`Run::can_reply`]).
+    Reply { run: RunId, text: String },
 }
 
 pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
@@ -824,6 +848,7 @@ pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
         AgentInput::Start { folder, skill, prompt, note, request } => start_for(model, request, folder, skill, prompt, note, out),
         AgentInput::Cancel(run) => cancel(model, run, out),
         AgentInput::Dismiss(run) => dismiss(model, run, out),
+        AgentInput::Reply { run, text } => reply_to(model, run, &text, out),
     }
 }
 
@@ -898,11 +923,17 @@ pub fn without_bridge(args: Vec<String>, config: &str) -> Vec<String> {
     out
 }
 
-/// The prompt the program gets: the user's, after the skill to use.
-pub fn prompt_text(skill: Option<&str>, prompt: Option<&str>) -> String {
+/// The prompt the program gets: the user's, after the skill to use (with
+/// its file, when known: an agent may not look for skills above the
+/// folder it runs in).
+pub fn prompt_text(skill: Option<&str>, file: Option<&str>, prompt: Option<&str>) -> String {
+    let skill = skill.map(|s| match file {
+        Some(f) => format!("Use the “{s}” skill ({f})."),
+        None => format!("Use the “{s}” skill."),
+    });
     match (skill, prompt) {
-        (Some(s), Some(p)) => format!("Use the “{s}” skill.\n\n{p}"),
-        (Some(s), None) => format!("Use the “{s}” skill."),
+        (Some(s), Some(p)) => format!("{s}\n\n{p}"),
+        (Some(s), None) => s,
         (None, Some(p)) => p.to_string(),
         (None, None) => String::new(),
     }
@@ -947,41 +978,59 @@ pub fn start_for(
         None => note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(),
     };
     let cwd = paths::join(&root, &folder);
-    let note_abs = note.as_deref().map(|n| paths::join(&root, n));
-    let mut run = new_run(model, request, skill, prompt, note, folder, cwd.clone(), root.clone());
+    // The skill's own file, for an agent that doesn't look above its folder.
+    let skill_file = skill.as_deref().and_then(|k| {
+        context(&vault.index, &model.agents.skills, &folder).skills.into_iter().find(|s| s.name == k).map(|s| paths::join(&root, &s.path))
+    });
+    let mut run = new_run(model, request, skill, prompt, note, folder, cwd, root);
     let id = run.id;
+    run.refresh(&name);
+    add(model, run);
+    let Some(r) = model.agents.run(id) else { return };
+    let text = prompt_text(r.skill.as_deref(), skill_file.as_deref(), r.prompt.as_deref());
+    launch(model, id, &text, None, out);
+}
 
+/// Starts run `id`'s program with `text` (the prompt it gets), resuming
+/// session `resume` (a reply: `--resume <session>` after the program).
+fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &mut Out) {
+    let name = vault_name(model);
+    let Some(r) = model.agents.run(id) else { return };
+    let (root, cwd, skill) = (r.vault_root.clone(), r.cwd.clone(), r.skill.clone());
+    let note_abs = r.note.as_deref().map(|n| paths::join(&root, n));
     let mcp = bridge::mcp_setup(model, &root);
     let mut system = system_prompt(&root, &cwd, note_abs.as_deref());
     if mcp.is_some() {
         system.push_str(bridge::SYSTEM_HINT);
     }
-    let text = prompt_text(run.skill.as_deref(), run.prompt.as_deref());
     let vars = [
-        ("prompt", text.as_str()),
+        ("prompt", text),
         ("system", system.as_str()),
         ("cwd", cwd.as_str()),
         ("vault", root.as_str()),
         ("note", note_abs.as_deref().unwrap_or("")),
-        ("skill", run.skill.as_deref().unwrap_or("")),
+        ("skill", skill.as_deref().unwrap_or("")),
         ("mcp_config", mcp.as_ref().map_or("", |m| m.config.as_str())),
     ];
     let template = model.settings.agent_command();
     let mut args = template.iter().map(|a| expand(a, &vars));
     let program = args.next().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
+    let mut args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
 
     let Some(program) = program else {
-        run.state = RunState::Failed { message: "the agent_command setting names no program".into() };
-        run.refresh(&name);
-        return add(model, run);
+        if let Some(r) = model.agents.run_mut(id) {
+            r.state = RunState::Failed { message: "the agent_command setting names no program".into() };
+            r.refresh(&name);
+        }
+        return;
     };
-    run.refresh(&name);
-    add(model, run);
+    if let Some(session) = resume {
+        args.splice(0..0, ["--resume".to_string(), session.to_string()]);
+    }
     // The agent reads the notes from disk: what the core has goes there first.
     notes::save_all(model, out);
     out.time(TimeOp::Now, move |o| Reply::Agents(AgentsReply::Now { run: id, out: o }));
-    let mut env = vec![("KONIJN_VAULT".to_string(), root), ("KONIJN_RUN".to_string(), id.0.to_string())];
+    let mut env = vec![("KONIJN_VAULT".to_string(), root.clone()), ("KONIJN_RUN".to_string(), id.0.to_string())];
     if let Some(n) = note_abs {
         env.push(("KONIJN_NOTE".into(), n));
     }
@@ -999,6 +1048,100 @@ pub fn start_for(
         }
         None => out.agent_start(id, op),
     }
+}
+
+// ----- making skills -----------------------------------------------------------------------
+
+/// A skill's name as its folder and frontmatter have it: lowercase ASCII
+/// letters, digits and hyphens (Cyrillic spelled in Latin letters), at most
+/// 64 characters: “Sort the Day” → `sort-the-day`, «Разбор дня» →
+/// `razbor-dnya`.
+pub fn skill_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        let latin = match c {
+            'a'..='z' | '0'..='9' => c.to_string(),
+            'а' => "a".into(), 'б' => "b".into(), 'в' => "v".into(), 'г' => "g".into(), 'д' => "d".into(),
+            'е' | 'э' => "e".into(), 'ё' => "yo".into(), 'ж' => "zh".into(), 'з' => "z".into(), 'и' => "i".into(),
+            'й' => "y".into(), 'к' => "k".into(), 'л' => "l".into(), 'м' => "m".into(), 'н' => "n".into(),
+            'о' => "o".into(), 'п' => "p".into(), 'р' => "r".into(), 'с' => "s".into(), 'т' => "t".into(),
+            'у' => "u".into(), 'ф' => "f".into(), 'х' => "kh".into(), 'ц' => "ts".into(), 'ч' => "ch".into(),
+            'ш' => "sh".into(), 'щ' => "shch".into(), 'ы' => "y".into(), 'ю' => "yu".into(), 'я' => "ya".into(),
+            'ъ' | 'ь' => String::new(),
+            _ if c.is_alphanumeric() => String::new(),
+            _ => "-".into(),
+        };
+        for l in latin.chars() {
+            if l == '-' && (out.is_empty() || out.ends_with('-')) {
+                continue;
+            }
+            out.push(l);
+        }
+    }
+    let mut out = out.trim_end_matches('-').to_string();
+    if out.len() > 64 {
+        out.truncate(64);
+        out = out.trim_end_matches('-').to_string();
+    }
+    out
+}
+
+/// A new skill's `SKILL.md`: its name, an empty description to write, and
+/// a heading with the name as typed.
+pub fn skill_template(slug: &str, title: &str) -> String {
+    format!("---\nname: {slug}\ndescription: \n---\n# {}\n\nWhat to do, step by step.\n", title.trim())
+}
+
+/// New Skill…: `<folder>/.claude/skills/<slug>/SKILL.md` made from the
+/// template and opened in window `window`, the caret at its description
+/// (one that is there already just opens).
+pub fn new_skill(model: &mut Model, window: crate::ids::WindowId, folder: &str, name: &str, out: &mut Out) {
+    let slug = skill_slug(name);
+    let Some(vault) = model.vault.as_ref() else { return };
+    if slug.is_empty() {
+        return out.platform(PlatformOp::Beep);
+    }
+    let path = format!("{}/{slug}/{SKILL_FILE}", child(folder, SKILLS_DIR));
+    if model.agents.skills.iter().any(|s| s.path == path) || model.agents.files.contains_key(&path) {
+        return windows::open(model, window, &path, windows::OpenHow::default(), out);
+    }
+    let abs = vault.abs(&path);
+    let text = skill_template(&slug, name);
+    let caret = paths::utf16_len(text.split('\n').take(3).collect::<Vec<_>>().join("\n").as_str()) as u32;
+    out.fs(FsOp::Put { path: abs, text }, move |o| Reply::Agents(AgentsReply::SkillMade { window, path, caret, out: o }));
+}
+
+/// What a reply says when the run can't take one.
+pub const CANT_REPLY: &str = "This run can’t be continued: its agent didn’t say which session it was";
+
+/// The user answers run `id` (it ended): the same agent session goes on
+/// with `text`, in the same pane, after what the run said so far.
+pub fn reply_to(model: &mut Model, id: RunId, text: &str, out: &mut Out) {
+    let text = text.trim();
+    let name = vault_name(model);
+    let Some(r) = model.agents.run_mut(id) else { return };
+    if text.is_empty() || r.running() {
+        return out.platform(PlatformOp::Beep);
+    }
+    let Some(session) = r.session.clone() else { return notices::show(model, CANT_REPLY, out) };
+    let turn = compose_turn(r, &name);
+    r.history.push(turn);
+    r.request = None;
+    r.prompt = Some(text.to_string());
+    r.state = RunState::Starting;
+    r.cancelling = false;
+    r.pid = None;
+    r.started = None;
+    r.steps.clear();
+    r.changed.clear();
+    r.result = None;
+    r.exit_code = None;
+    r.stderr.clear();
+    r.pending.clear();
+    r.asking = None;
+    r.settling = false;
+    r.refresh(&name);
+    launch(model, id, text, Some(&session), out);
 }
 
 /// What a start says where agents don't run (`ShellInfo::agents`).
@@ -1074,6 +1217,7 @@ fn new_run(
         asking: None,
         settling: false,
         collapsed: false,
+        history: Vec::new(),
         text: Arc::default(),
         version: 0,
         rev: 0,
@@ -1170,6 +1314,8 @@ pub enum AgentsReply {
     /// A file the watcher reported while `runs` attributed changes, looked
     /// at (`Stat`): when it changed.
     Changed { path: String, runs: Vec<RunId>, out: FsOutput },
+    /// New Skill… wrote `path`: it opens in `window`, the caret at `caret`.
+    SkillMade { window: crate::ids::WindowId, path: String, caret: u32, out: FsOutput },
 }
 
 pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
@@ -1228,6 +1374,14 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
                 _ => None,
             };
             attribute(model, &path, &runs, changed_ns);
+        }
+        AgentsReply::SkillMade { window, path, caret, out: answer } => {
+            if let FsOutput::Failed(e) = answer {
+                return notices::show(model, &format!("Couldn’t make the skill: {e}"), out);
+            }
+            let window = if windows::index_of(model, window).is_some() { window } else { windows::ensure_window(model) };
+            // The watcher tells discovery about it.
+            windows::open(model, window, &path, windows::OpenHow { caret: Some(caret), ..windows::OpenHow::default() }, out);
         }
         AgentsReply::Settled { run } => {
             if let Some(r) = model.agents.run_mut(run) {
@@ -1310,8 +1464,9 @@ mod tests {
         let vars = [("prompt", "say {cwd}"), ("cwd", "/v/job")];
         assert_eq!(expand("{prompt}", &vars), "say {cwd}");
         assert_eq!(expand("--dir={cwd}/x {other} {", &vars), "--dir=/v/job/x {other} {");
-        assert_eq!(prompt_text(Some("tidy"), Some("only today")), "Use the “tidy” skill.\n\nonly today");
-        assert_eq!(prompt_text(None, Some("hi")), "hi");
+        assert_eq!(prompt_text(Some("tidy"), None, Some("only today")), "Use the “tidy” skill.\n\nonly today");
+        assert_eq!(prompt_text(Some("tidy"), Some("/v/.claude/skills/tidy/SKILL.md"), None), "Use the “tidy” skill (/v/.claude/skills/tidy/SKILL.md).");
+        assert_eq!(prompt_text(None, None, Some("hi")), "hi");
     }
 
     #[test]

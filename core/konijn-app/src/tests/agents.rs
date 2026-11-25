@@ -73,7 +73,8 @@ impl Shell {
     /// The fake agent writes `event` for run `run`.
     fn agent(&mut self, run: &RunView, event: AgentEvent) {
         let mut effects = Vec::new();
-        if let Some((_, req)) = self.agent_runs.iter_mut().find(|(r, _)| *r == run.id.0) {
+        // The latest start of the run (a reply starts it again).
+        if let Some((_, req)) = self.agent_runs.iter_mut().rev().find(|(r, _)| *r == run.id.0) {
             effects = self.core.resolve(req, event).unwrap();
         }
         self.run(effects);
@@ -87,7 +88,7 @@ impl Shell {
     }
 
     fn start_op(&self, run: &RunView) -> AgentOp {
-        self.agent_runs.iter().find(|(r, _)| *r == run.id.0).map(|(_, req)| req.operation.clone()).expect("started")
+        self.agent_runs.iter().rev().find(|(r, _)| *r == run.id.0).map(|(_, req)| req.operation.clone()).expect("started")
     }
 
     fn ask(&mut self, prompt: &str) {
@@ -496,7 +497,8 @@ fn agent_links_and_skill_commands_start_runs_in_the_notes_folder() {
     let run = shell.last_run();
     assert_eq!((run.skill.as_deref(), run.prompt.as_deref(), run.folder.as_str()), (Some("day-picture"), Some("For tomorrow"), "job/deep"));
     let AgentOp::Start { args, .. } = shell.start_op(&run) else { panic!() };
-    assert_eq!(args[1], "Use the “day-picture” skill.\n\nFor tomorrow");
+    // The skill's file: the nearest folder's of that name.
+    assert_eq!(args[1], "Use the “day-picture” skill (/v/job/.claude/skills/day-picture/SKILL.md).\n\nFor tomorrow");
     assert_eq!(run.title, "Run: day-picture");
     assert!(shell.run_text().starts_with("> For tomorrow\n\nSkill `day-picture` · in `job/deep` · Starting…\n"));
     // A link that asks for nothing: a beep.
@@ -550,4 +552,158 @@ fn another_vault_drops_the_runs() {
     assert!(shell.runs().is_empty());
     assert_eq!(shell.agent_cancels, [run.id.0]);
     assert!(shell.context().skills.is_empty());
+}
+
+// ----- replies -----------------------------------------------------------------------------
+
+#[test]
+fn a_reply_resumes_the_session_in_the_same_pane() {
+    let mut shell = start_shell();
+    shell.go("job/Spec.md");
+    shell.ask("Tick Bob off");
+    let run = shell.last_run();
+    let pane = shell.run_pane(&run).id;
+    // Not while it runs.
+    assert!(!shell.last_run().can_reply);
+    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "and Ann".into() }));
+    assert!(shell.platform.contains(&PlatformOp::Beep));
+    shell.agent(&run, AgentEvent::Started { pid: 1 });
+    shell.agent_lines(&run, RUN);
+    shell.agent(&run, AgentEvent::Exited { code: Some(0) });
+    assert!(shell.last_run().can_reply && shell.run_pane(&run).can_reply);
+    let first = shell.run_text();
+
+    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "  Now tick Ann off too  ".into() }));
+    let again = shell.last_run();
+    assert_eq!((again.id, again.state.clone(), again.prompt.as_deref()), (run.id, RunState::Starting, Some("Now tick Ann off too")));
+    assert!(again.steps.is_empty() && again.changed.is_empty() && !again.can_reply);
+    assert_eq!(shell.run_pane(&again).id, pane, "the same pane");
+    let AgentOp::Start { args, cwd, .. } = shell.start_op(&again) else { panic!() };
+    assert_eq!(cwd, "/v/job");
+    assert_eq!(args[..4], ["--resume", "0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10", "-p", "Now tick Ann off too"]);
+    assert_eq!(shell.run_text(), format!("{first}\n---\n\n> Now tick Ann off too\n\nin `job` · Starting…\n"));
+    shell.agent(&again, AgentEvent::Started { pid: 2 });
+    shell.agent_lines(&again, r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":1000,"num_turns":1,"result":"Ann is ticked off.","session_id":"0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10","total_cost_usd":0.01}"#);
+    shell.agent(&again, AgentEvent::Exited { code: Some(0) });
+    let text = shell.run_text();
+    assert!(text.starts_with(&first) && text.ends_with("in `job` · Done\n\n**Result**\nAnn is ticked off.\n\n_1.0 s · $0.0100 · 1 turn_\n"), "{text}");
+    assert_eq!(shell.last_run().title, "Run: Tick Bob off", "the title stays");
+}
+
+#[test]
+fn a_run_without_a_session_cant_be_answered() {
+    let mut shell = start_shell();
+    shell.ask("one");
+    let run = shell.last_run();
+    shell.agent(&run, AgentEvent::Started { pid: 1 });
+    shell.agent(&run, AgentEvent::Exited { code: Some(0) });
+    assert!(!shell.last_run().can_reply);
+    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "more".into() }));
+    assert!(shell.notices().iter().any(|n| n.contains("can’t be continued")), "{:?}", shell.notices());
+    assert_eq!(shell.last_run().state, RunState::Done { ok: true });
+}
+
+// ----- Run Skill… and New Skill… -------------------------------------------------------------
+
+#[test]
+fn run_skill_lists_the_folders_skills_and_runs_one_there() {
+    let mut shell = start_shell();
+    shell.go("job/deep/Inner.md");
+    let rs = shell.command_view("agent.run-skill");
+    assert_eq!((rs.name, rs.category, rs.menu.map(|m| m.menu)), ("Run Skill…", "Agents", Some("Go")));
+    shell.cmd("agent.run-skill");
+    let s = shell.view().switcher.unwrap();
+    assert_eq!((s.kind, s.placeholder), (SwitcherKind::Skills, "Run a skill…"));
+    let rows: Vec<(String, Option<String>, Option<String>)> = s.rows.iter().map(|r| (r.title.clone(), r.subtitle.clone(), r.detail.clone())).collect();
+    assert_eq!(
+        rows,
+        [
+            ("day-picture".into(), Some("The job's day picture.".into()), Some("job".into())),
+            ("review".into(), Some("Reviews the spec.".into()), Some("job".into())),
+            ("tidy".into(), None, Some("v".into())),
+            ("New Skill…".into(), None, Some("job/deep".into())),
+        ]
+    );
+    // Typing filters; what matches nothing can be made.
+    shell.send(Event::Switcher(SwitcherInput::Query("spec".into())));
+    let titles: Vec<String> = shell.view().switcher.unwrap().rows.iter().map(|r| r.title.clone()).collect();
+    assert_eq!(titles, ["review", "New Skill “spec”"]);
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    let run = shell.last_run();
+    assert_eq!((run.skill.as_deref(), run.folder.as_str(), run.note.as_deref()), (Some("review"), "job/deep", Some("job/deep/Inner.md")));
+    let AgentOp::Start { args, .. } = shell.start_op(&run) else { panic!() };
+    assert_eq!(args[1], "Use the “review” skill (/v/job/.claude/skills/review/SKILL.md).");
+    // ⌘↩ opens the skill's file.
+    shell.cmd("agent.run-skill");
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: true }));
+    assert_eq!(shell.note_path().as_deref(), Some("job/.claude/skills/day-picture/SKILL.md"));
+    assert!(shell.note().text.contains("The job's day picture."));
+}
+
+#[test]
+fn the_sidebar_opens_the_agents_panels_for_a_folder() {
+    let mut shell = start_shell();
+    shell.go("job/Spec.md");
+    // Another folder's skills: daily's own and the vault's.
+    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Skills, folder: "daily".into() }));
+    let titles: Vec<String> = shell.view().switcher.unwrap().rows.iter().map(|r| r.title.clone()).collect();
+    assert_eq!(titles, ["day-picture", "journal", "tidy", "New Skill…"]);
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    let run = shell.last_run();
+    assert_eq!((run.skill.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("day-picture"), "daily", "/v/daily"));
+    // Ask Agent… for the vault itself.
+    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Prompt, folder: String::new() }));
+    shell.send(Event::Switcher(SwitcherInput::Query("Tidy the vault".into())));
+    assert_eq!(shell.view().switcher.unwrap().rows[0].detail.as_deref(), Some("v"));
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    let run = shell.last_run();
+    assert_eq!((run.prompt.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("Tidy the vault"), "", "/v"));
+    // A folder that isn't there.
+    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Skills, folder: "nowhere".into() }));
+    assert!(shell.view().switcher.is_none());
+    assert!(shell.notices().iter().any(|n| n.contains("nowhere")));
+}
+
+#[test]
+fn new_skill_makes_its_file_and_opens_it() {
+    let mut shell = start_shell();
+    shell.go("job/Spec.md");
+    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::NewSkill, folder: "daily".into() }));
+    let s = shell.view().switcher.unwrap();
+    assert_eq!((s.placeholder, s.empty), ("Name the new skill", Some("Name the skill, then press Return")));
+    shell.send(Event::Switcher(SwitcherInput::Query("Разбор дня".into())));
+    let row = shell.view().switcher.unwrap().rows[0].clone();
+    assert_eq!((row.title.as_str(), row.detail.as_deref()), ("razbor-dnya", Some("daily")));
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    let path = "daily/.claude/skills/razbor-dnya/SKILL.md";
+    assert_eq!(shell.note_path().as_deref(), Some(path));
+    assert_eq!(*shell.note().text, "---\nname: razbor-dnya\ndescription: \n---\n# Разбор дня\n\nWhat to do, step by step.\n");
+    assert_eq!(shell.note().caret, Some("---\nname: razbor-dnya\ndescription: ".encode_utf16().count() as u32));
+    // Discovery hears of it from the watcher; then the folder has it.
+    shell.watch(true, &[path]);
+    shell.go("daily/2026-11-23/2026-11-23.md");
+    assert!(shell.skill_names().iter().any(|(n, _)| n == "razbor-dnya"), "{:?}", shell.skill_names());
+    // Its name again: it opens.
+    shell.go("job/Spec.md");
+    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::NewSkill, folder: "daily".into() }));
+    shell.send(Event::Switcher(SwitcherInput::Query("razbor dnya".into())));
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    assert_eq!(shell.note_path().as_deref(), Some(path));
+    // From Run Skill…'s last row, with nothing typed: the name comes first.
+    shell.cmd("agent.run-skill");
+    let last = shell.view().switcher.unwrap().rows.len() - 1;
+    shell.send(Event::Switcher(SwitcherInput::Choose { index: last as u32 as usize, new_window: false }));
+    assert_eq!(shell.view().switcher.unwrap().kind, SwitcherKind::NewSkill);
+}
+
+#[test]
+fn skill_names_are_plain_ascii() {
+    use crate::agents::skill_slug;
+    assert_eq!(skill_slug("Sort the Day"), "sort-the-day");
+    assert_eq!(skill_slug("  Разбор   дня! "), "razbor-dnya");
+    assert_eq!(skill_slug("Щука и ёж"), "shchuka-i-yozh");
+    assert_eq!(skill_slug("v2 — notes_and_more"), "v2-notes-and-more");
+    assert_eq!(skill_slug("日本"), "");
+    assert_eq!(skill_slug("!!!"), "");
+    assert_eq!(skill_slug(&"a".repeat(70)).len(), 64);
 }

@@ -186,6 +186,9 @@ pub struct PaneItem {
     pub run: Option<u64>,
     /// Its run is under way: show a Cancel button.
     pub running: bool,
+    /// Its run ended and can be answered (`AgentInput::Reply`).
+    #[uniffi(default = false)]
+    pub can_reply: bool,
 }
 
 /// An agent run (`Core::agent_runs`, newest first).
@@ -216,6 +219,9 @@ pub struct AgentRun {
     /// The agent's session id (Claude Code's `session_id`: `claude
     /// --resume <id>` continues it).
     pub session: Option<String>,
+    /// It ended and can be answered (`AgentInput::Reply`).
+    #[uniffi(default = false)]
+    pub can_reply: bool,
     /// What it did, in order.
     pub steps: Vec<AgentStep>,
     /// Files it changed: vault-relative (absolute outside the vault).
@@ -515,10 +521,15 @@ pub struct SwitcherSnapshot {
     pub row_count: u32,
     /// Moves when the rows changed (`Core::switcher_rows`).
     pub rows_version: u64,
-    /// Ask Agent… (`kind` says `Commands`): the query is free text for the
-    /// agent; its one row says what Return does (the query, and in
-    /// `detail` the folder the run starts in); Return starts the run, with
-    /// nothing typed it does nothing. Opened by the command `agent.ask`.
+    /// Ask Agent… and New Skill… (`kind` says `Commands`): the query is free
+    /// text (for the agent; the skill's name); its one row says what Return
+    /// does (the query, and in `detail` the folder the run starts in or the
+    /// skill goes to); Return starts the run or makes the skill, with
+    /// nothing typed it does nothing. Opened by `agent.ask`,
+    /// `agent.new-skill` and `SwitcherInput::OpenAgent`. Run Skill… is a
+    /// list as the palette's (rows: a skill's name, its description as the
+    /// subtitle, where it comes from as the detail; the last row makes a
+    /// new skill); ⌘↩ opens a skill's `SKILL.md`.
     pub prompt: bool,
 }
 
@@ -672,7 +683,7 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
             empty: w.empty.map(str::to_string),
             row_count: u32_of(w.rows.len()),
             rows_version: t.switcher_rows.version(list_key(&w.rows)),
-            prompt: w.kind == app::SwitcherKind::Prompt,
+            prompt: matches!(w.kind, app::SwitcherKind::Prompt | app::SwitcherKind::NewSkill),
         }),
         notice_count: u32_of(view.notices.len()),
         notices_version: t.notices.version(list_key(&view.notices)),
@@ -782,6 +793,7 @@ pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
         references: p.path == app::panes::REFERENCES,
         run: p.run.map(|r| r.0),
         running: p.running,
+        can_reply: p.can_reply,
     }
 }
 
@@ -807,6 +819,7 @@ pub(crate) fn agent_run(r: &app::view::RunView) -> AgentRun {
         },
         cancelling: r.cancelling,
         session: r.session.clone(),
+        can_reply: r.can_reply,
         steps: r.steps.iter().map(|s| AgentStep { tool: s.tool.clone(), text: s.text.clone(), failed: s.failed }).collect(),
         changed: r.changed.clone(),
         result: r.result.clone(),

@@ -59,6 +59,8 @@ pub struct ViewModel {
     pub panes: Arc<Vec<PaneView>>,
     /// Agent runs, newest first (each is also a transient pane).
     pub runs: Arc<Vec<RunView>>,
+    /// Every skill of the vault (`agents::context` picks a folder's).
+    pub skills: Arc<Vec<crate::agents::Skill>>,
     /// Agents' questions waiting for the user, oldest first: show the
     /// first (Allow / Deny), answer with `Event::Approve`.
     pub approvals: Arc<Vec<ApprovalView>>,
@@ -103,6 +105,8 @@ pub struct RunView {
     pub state: RunState,
     pub cancelling: bool,
     pub session: Option<String>,
+    /// It ended and can be answered (`AgentInput::Reply`).
+    pub can_reply: bool,
     /// What it did, each in a line.
     pub steps: Vec<StepView>,
     /// Files it changed: vault-relative, absolute outside the vault.
@@ -152,6 +156,8 @@ pub struct PaneView {
     /// The run is under way (Close cancels it; once it ended, Close
     /// dismisses the pane).
     pub running: bool,
+    /// The run ended and can be answered (`AgentInput::Reply`).
+    pub can_reply: bool,
 }
 
 impl PartialEq for PaneView {
@@ -168,6 +174,7 @@ impl PartialEq for PaneView {
             && self.read_only == o.read_only
             && self.run == o.run
             && self.running == o.running
+            && self.can_reply == o.can_reply
             && match (&self.text, &o.text) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -433,6 +440,7 @@ fn run_view(r: &Run) -> RunView {
         state: r.state.clone(),
         cancelling: r.cancelling,
         session: r.session.clone(),
+        can_reply: r.can_reply(),
         steps: r
             .steps
             .iter()
@@ -476,6 +484,7 @@ fn pane_views(model: &Model) -> Vec<PaneView> {
         embeds: Arc::default(),
         run: Some(r.id),
         running: r.running(),
+        can_reply: r.can_reply(),
     });
     let files = model
         .panes
@@ -498,6 +507,7 @@ fn pane_views(model: &Model) -> Vec<PaneView> {
             embeds: p.doc.as_ref().map(|d| d.embeds.clone()).unwrap_or_default(),
             run: None,
             running: false,
+            can_reply: false,
         });
     runs.chain(files).collect()
 }
@@ -619,6 +629,7 @@ pub fn view(model: &Model) -> ViewModel {
         quitting: model.quitting,
         panes: model.derived.panes.clone(),
         runs: model.derived.runs.clone(),
+        skills: model.agents.skills.clone(),
         approvals: model.derived.approvals.clone(),
         captures: model.daily.captures.clone(),
     }

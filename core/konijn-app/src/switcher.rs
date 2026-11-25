@@ -13,6 +13,14 @@
 //!   query, in the folder the run starts in); Return starts a run with it
 //!   in the active note's folder. The palette lists the skills of that
 //!   folder too, as "Skill: <name>" ([`crate::agents`]).
+//! * Run Skill… (Skills): the skills an agent in the folder gets (its own
+//!   and those above it), filtered by name and description; Return runs
+//!   one there, ⌘↩ opens its `SKILL.md`. The last row makes a new skill:
+//!   named as typed, or New Skill… with nothing typed.
+//! * New Skill… (NewSkill): a name; Return makes
+//!   `<folder>/.claude/skills/<name>/SKILL.md` and opens it.
+//! * Ask Agent…, Run Skill… and New Skill… work in a folder given when they
+//!   open (the sidebar's menu), else in the active note's.
 //! * Opening the kind that is open closes it; typing selects the first row.
 
 use std::sync::Arc;
@@ -36,7 +44,15 @@ pub enum SwitcherKind {
     Days,
     /// Ask Agent…: what an agent should do (the query); Return starts it.
     Prompt,
+    /// Run Skill…: a skill to run (rows' ids: the skills' `SKILL.md`, or
+    /// [`NEW_SKILL_ROW`]).
+    Skills,
+    /// New Skill…: its name (the query); Return makes it.
+    NewSkill,
 }
+
+/// The id of Run Skill…'s last row: a new skill.
+pub const NEW_SKILL_ROW: &str = "agent.new-skill";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SwitcherRow {
@@ -64,6 +80,16 @@ pub struct Switcher {
     pub origin: Focus,
     /// The window it opened over.
     pub window: Option<WindowId>,
+    /// The folder agents' kinds work in (vault-relative, `""`: the vault);
+    /// `None`: the window's note's.
+    pub folder: Option<String>,
+}
+
+impl Switcher {
+    /// The folder Ask Agent…, Run Skill… and New Skill… work in.
+    pub fn agent_folder(&self, model: &Model) -> String {
+        self.folder.clone().unwrap_or_else(|| agents::folder_of(model, self.window))
+    }
 }
 
 impl SwitcherKind {
@@ -73,6 +99,8 @@ impl SwitcherKind {
             SwitcherKind::Commands => "Search Commands",
             SwitcherKind::Days => "Find a day…",
             SwitcherKind::Prompt => "What should the agent do?",
+            SwitcherKind::Skills => "Run a skill…",
+            SwitcherKind::NewSkill => "Name the new skill",
         }
     }
 }
@@ -80,6 +108,9 @@ impl SwitcherKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SwitcherInput {
     Open(SwitcherKind),
+    /// One of the agents' kinds (Prompt, Skills, NewSkill) for `folder`
+    /// (vault-relative or absolute; `""`: the vault), not the note's.
+    OpenIn { kind: SwitcherKind, folder: String },
     Query(String),
     /// ↑ (-1) / ↓ (1).
     Move(i32),
@@ -94,6 +125,7 @@ pub enum SwitcherInput {
 pub fn input(model: &mut Model, input: SwitcherInput, out: &mut Out) {
     match input {
         SwitcherInput::Open(kind) => toggle(model, kind),
+        SwitcherInput::OpenIn { kind, folder } => open_in(model, kind, &folder, out),
         SwitcherInput::Query(q) => {
             if let Some(s) = model.switcher.as_mut() {
                 s.query = q;
@@ -129,6 +161,22 @@ pub fn toggle(model: &mut Model, kind: SwitcherKind) {
     show(model, kind, Vec::new(), 0);
 }
 
+/// Opens an agents' kind working in `folder` (one that isn't in the vault:
+/// a notice).
+pub fn open_in(model: &mut Model, kind: SwitcherKind, folder: &str, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    let rel = vault.rel(folder.trim()).filter(|f| f.is_empty() || vault.is_folder(f));
+    let Some(rel) = rel else {
+        let message = format!("There’s no folder “{folder}” in the vault");
+        return crate::notices::show(model, &message, out);
+    };
+    show(model, kind, Vec::new(), 0);
+    if let Some(s) = model.switcher.as_mut() {
+        s.folder = Some(rel);
+    }
+    refresh(model);
+}
+
 /// Opens `kind` choosing from `items` (Days), with `selected` selected.
 pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, selected: usize) {
     model.switcher = Some(Switcher {
@@ -140,6 +188,7 @@ pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, sele
         items: Arc::new(items),
         origin: model.focus,
         window: model.active,
+        folder: None,
     });
     refresh(model);
 }
@@ -231,13 +280,62 @@ pub fn refresh(model: &mut Model) {
             if query.is_empty() {
                 (Vec::new(), Some("Describe the task, then press Return"))
             } else {
-                let folder = agents::folder_of(model, s.window);
-                let place = if folder.is_empty() { model.vault.as_ref().map(|v| v.name.clone()) } else { Some(folder) };
                 let row = SwitcherRow {
                     id: "agent.ask".into(),
                     title: query.lines().next().unwrap_or(query).to_string(),
                     subtitle: Some("Ask Agent".into()),
-                    detail: place,
+                    detail: place(model, &s.agent_folder(model)),
+                };
+                (vec![row], None)
+            }
+        }
+        SwitcherKind::Skills => {
+            let folder = s.agent_folder(model);
+            let skills = match model.vault.as_ref() {
+                Some(v) => agents::context(&v.index, &model.agents.skills, &folder).skills,
+                None => Vec::new(),
+            };
+            let query = s.query.trim();
+            let mut scored: Vec<(i64, usize, SwitcherRow)> = skills
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, k)| {
+                    let score = if query.is_empty() {
+                        Some(0)
+                    } else {
+                        let by_name = fuzzy_score(query, &k.name).map(|x| x + 10);
+                        let by_description = fuzzy_score(query, &k.description);
+                        by_name.into_iter().chain(by_description).max()
+                    };
+                    let row = SwitcherRow {
+                        id: k.path.clone(),
+                        title: k.name.clone(),
+                        subtitle: Some(agents::stream::first_line(&k.description, 80)).filter(|d| !d.is_empty()),
+                        detail: place(model, &k.folder),
+                    };
+                    score.map(|x| (x, i, row))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut rows: Vec<SwitcherRow> = scored.into_iter().map(|x| x.2).collect();
+            rows.push(SwitcherRow {
+                id: NEW_SKILL_ROW.into(),
+                title: if query.is_empty() { "New Skill…".into() } else { format!("New Skill “{}”", agents::skill_slug(query)) },
+                subtitle: None,
+                detail: place(model, &folder),
+            });
+            (rows, None)
+        }
+        SwitcherKind::NewSkill => {
+            let slug = agents::skill_slug(&s.query);
+            if slug.is_empty() {
+                (Vec::new(), Some("Name the skill, then press Return"))
+            } else {
+                let row = SwitcherRow {
+                    id: NEW_SKILL_ROW.into(),
+                    title: slug,
+                    subtitle: Some("New Skill".into()),
+                    detail: place(model, &s.agent_folder(model)),
                 };
                 (vec![row], None)
             }
@@ -267,6 +365,11 @@ pub fn refresh(model: &mut Model) {
     }
 }
 
+/// A folder as rows name it: the vault's name for the vault.
+fn place(model: &Model, folder: &str) -> Option<String> {
+    if folder.is_empty() { model.vault.as_ref().map(|v| v.name.clone()) } else { Some(folder.to_string()) }
+}
+
 fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut Out) {
     let Some(s) = model.switcher.take() else { return };
     let row = s.rows.get(index.unwrap_or(s.selected)).cloned();
@@ -283,8 +386,44 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
             }
             model.focus = s.origin;
             let note = windows::note_path(model, window);
-            let folder = agents::folder_of(model, Some(window));
+            let folder = s.agent_folder(model);
             agents::start(model, Some(folder), None, Some(prompt), note, out);
+        }
+        (SwitcherKind::Skills, Some(row)) if row.id == NEW_SKILL_ROW => {
+            let folder = s.agent_folder(model);
+            if s.query.trim().is_empty() {
+                // Name it first.
+                show(model, SwitcherKind::NewSkill, Vec::new(), 0);
+                if let Some(n) = model.switcher.as_mut() {
+                    n.origin = s.origin;
+                    n.window = s.window;
+                    n.folder = Some(folder);
+                }
+                return refresh(model);
+            }
+            model.focus = s.origin;
+            agents::new_skill(model, window, &folder, &s.query, out);
+        }
+        (SwitcherKind::Skills, Some(row)) => {
+            model.focus = s.origin;
+            let skill = model.agents.skills.iter().find(|k| k.path == row.id).cloned();
+            let Some(skill) = skill else { return };
+            if new_window {
+                // ⌘↩: the skill's instructions, to edit.
+                return windows::open(model, window, &skill.path, OpenHow::default(), out);
+            }
+            let note = windows::note_path(model, window);
+            let folder = s.agent_folder(model);
+            agents::start(model, Some(folder), Some(skill.name), None, note, out);
+        }
+        (SwitcherKind::NewSkill, _) => {
+            if agents::skill_slug(&s.query).is_empty() {
+                model.switcher = Some(s);
+                return;
+            }
+            model.focus = s.origin;
+            let folder = s.agent_folder(model);
+            agents::new_skill(model, window, &folder, &s.query, out);
         }
         (SwitcherKind::Commands, Some(row)) if agents::skill_command(&row.id).is_some() => {
             model.focus = s.origin;

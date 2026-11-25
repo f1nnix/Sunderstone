@@ -417,19 +417,31 @@ enum ScriptRunner {
                     if ok { pass("disk \(path)") } else { fail("want \(path) on disk: \(want.debugDescription)\n  got  \(got.debugDescription)") }
                 case "sbmenuexpect":
                     // ROW|ITEMS: the sidebar's context menu on the row named ROW
-                    // ("-": the empty area), its titles with "—" for separators.
-                    let (row, items) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    // ("-": the empty area), its titles with "—" for separators;
+                    // `ROW › ITEM`: that item's submenu.
+                    let (path, items) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
+                    let steps = path.components(separatedBy: " › ")
+                    let row = steps[0]
                     let ov = main.sidebar.outline
                     let menu = NSMenu()
                     main.sidebar.fillMenu(menu, row: row == "-" ? -1 : sidebarRow(ov, row) ?? -1)
-                    let got = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: ",")
-                    if got == items { pass("menu \(row)") } else { fail("want menu \(items)\n  got  \(got)") }
+                    var shown = menu.items
+                    for step in steps.dropFirst() { shown = shown.first { $0.title == step }?.submenu?.items ?? [] }
+                    let got = shown.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: ",")
+                    if got == items { pass("menu \(path)") } else { fail("want menu \(items)\n  got  \(got)") }
                 case "sbmenu":
-                    // ROW|TITLE: choose an item of the row's context menu.
+                    // ROW|TITLE: choose an item of the row's context menu
+                    // ("-": the empty area's; `A › B`: B in A's submenu).
                     let (row, title) = arg.split(separator: "|", maxSplits: 1).map(String.init).splitPair()
                     let menu = NSMenu()
-                    main.sidebar.fillMenu(menu, row: sidebarRow(main.sidebar.outline, row) ?? -1)
-                    if let item = menu.items.first(where: { $0.title == title }), let action = item.action {
+                    main.sidebar.fillMenu(menu, row: row == "-" ? -1 : sidebarRow(main.sidebar.outline, row) ?? -1)
+                    var found: NSMenuItem?
+                    var level = menu.items
+                    for step in title.components(separatedBy: " › ") {
+                        found = level.first { $0.title == step }
+                        level = found?.submenu?.items ?? []
+                    }
+                    if let item = found, let action = item.action {
                         NSApp.sendAction(action, to: item.target, from: item)
                         await settle(store)
                     } else {
@@ -789,7 +801,8 @@ enum ScriptRunner {
     }
 
     /// The inspector's panes, in the key window:
-    /// `paneexpect:TITLES|COLLAPSED|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)|DOT(yes/no: runs under way)`
+    /// `paneexpect:TITLES|CHOSEN|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)|DOT(yes/no: runs under way)`
+    /// (CHOSEN: the chosen tab's title)
     /// (titles comma-separated in order, "-" for none; empty parts aren't
     /// checked) · `panetext:TITLE|TEXT` (the pane's text, `\n` newlines) ·
     /// `panecontains:TITLE|TEXT` · `paneembeds:TITLE|SOURCES` (its embeds'
@@ -798,13 +811,16 @@ enum ScriptRunner {
     /// TEXT) · `paneclicklink:TITLE|TEXT` (a click on TEXT) ·
     /// `panetype:TITLE|AT|TEXT` (the caret at AT, a number or `end` or
     /// `after:TEXT`, and TEXT typed) · `paneflush` (typing handed over now)
-    /// · `panetoggle:TITLE` (a click on its header) · `panemenu:TITLE|ITEM`
+    /// · `panetab:TITLE` (a click on its tab) · `panemenu:TITLE|ITEM`
     /// · `panemenuexpect:TITLE|ITEMS` ("—" separators, `(off)` disabled) ·
     /// `panesource:TITLE|N` (a click on embed N's mark) · `paneundo:TITLE` ·
-    /// `panedrop:TITLE|INDEX` (dropped before section INDEX, as a drag of
-    /// its header drops it) · `paneclose:TITLE` / `panecancel:TITLE` (a
-    /// run's pane: its × or Cancel button) · `panerunning:TITLE|yes/no`
-    /// · `inspector:toggle` (the toolbar's inspector button).
+    /// `paneclose:TITLE` / `panecancel:TITLE` (a run's pane: its × or
+    /// Cancel button) · `panerunning:TITLE|yes/no` · `inspector:toggle`
+    /// (the toolbar's inspector button) · `panereply:TEXT` (typed into the
+    /// chosen run's reply field, then Return) ·
+    /// `replyexpect:shown/hidden|enabled/disabled|PLACEHOLDER` (the reply
+    /// field; empty parts aren't checked). Clicking or typing in a pane
+    /// chooses its tab first, as a person would.
     static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
                             pass: (String) -> Void, fail: (String) -> Void) async {
         let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
@@ -816,6 +832,15 @@ enum ScriptRunner {
                 return (s?.shownVersion ?? 0) != 0
             }
             if s == nil { print("NO PANE \(title)") }
+            return s
+        }
+        /// The pane titled `title`, its tab chosen (to click or type in it).
+        func shownSection(_ title: String) async -> PaneSection? {
+            guard let s = await section(title) else { return nil }
+            if main.inspector.selectedID != s.paneID {
+                main.inspector.select(s.paneID, byUser: false)
+                try? await Task.sleep(for: .milliseconds(150))
+            }
             return s
         }
         switch name {
@@ -851,7 +876,7 @@ enum ScriptRunner {
             }
             if ok { pass("embeds \(parts[0])") } else { fail("want embeds \(parts[1])\n  got  \(got)") }
         case "paneclickbox", "paneclicklink":
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            guard parts.count >= 2, let s = await shownSection(parts[0]) else { return }
             let editor = s.editor, tv = editor.textView!
             let at = (editor.noteText as NSString).range(of: unescape(parts[1])).location
             guard at != NSNotFound else { return fail("no \(parts[1].debugDescription) in pane \(parts[0])") }
@@ -868,7 +893,7 @@ enum ScriptRunner {
             try? await Task.sleep(for: .milliseconds(200))
             await settle(store)
         case "panetype":
-            guard parts.count >= 3, let s = await section(parts[0]) else { return }
+            guard parts.count >= 3, let s = await shownSection(parts[0]) else { return }
             let tv = s.editor.textView!
             let ns = s.editor.noteText as NSString
             var at = ns.length
@@ -887,12 +912,25 @@ enum ScriptRunner {
         case "paneflush":
             store.flushEditors()
             await settle(store)
-        case "panetoggle":
-            guard let s = await section(arg) else { return }
-            // Down and up (the header tells a click from a drag).
-            let p = s.header.title.convert(NSPoint(x: 2, y: s.header.title.bounds.midY), to: nil)
-            MousePoster.click(at: p, view: s.header)
+        case "panetab":
+            guard let s = await section(arg), let b = main.inspector.tabBar.button(s.paneID) else { return print("NO TAB \(arg)") }
+            b.performClick(nil)
             await settle(store)
+        case "panereply":
+            let bar = main.inspector.replyBar
+            guard !bar.isHidden, bar.field.isEnabled else { return fail("no reply field for \(arg)") }
+            main.window?.makeFirstResponder(bar.field)
+            bar.field.stringValue = unescape(arg)
+            bar.send()
+            await settle(store)
+        case "replyexpect":
+            let bar = main.inspector.replyBar
+            var got: [String] = []
+            let ok = await poll(6) {
+                got = [bar.isHidden ? "hidden" : "shown", bar.field.isEnabled ? "enabled" : "disabled", bar.field.placeholderString ?? ""]
+                return zip(parts, got).allSatisfy { $0.isEmpty || $0 == $1 }
+            }
+            if ok { pass("reply \(arg)") } else { fail("want reply \(arg)\n  got  \(got.joined(separator: "|"))") }
         case "paneclose", "panecancel":
             // The header's close (×) or Cancel button, clicked.
             guard let s = await section(arg) else { return }
@@ -910,10 +948,6 @@ enum ScriptRunner {
                 return got == parts[1]
             }
             if ok { pass("running \(arg)") } else { fail("want running \(arg)\n  got  \(got)") }
-        case "panedrop":
-            guard parts.count >= 2, let s = await section(parts[0]), let index = Int(parts[1]) else { return }
-            if !main.inspector.drop(s.paneID, at: index) { print("konijn script: no move for \(arg)") }
-            await settle(store)
         case "panemenu":
             guard parts.count >= 2, let s = await section(parts[0]) else { return }
             let menu = NSMenu()
@@ -936,6 +970,7 @@ enum ScriptRunner {
             if got == parts[1] { pass("pane menu \(parts[0])") } else { fail("want pane menu \(parts[1])\n  got  \(got)") }
         case "panesource":
             guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            _ = await shownSection(parts[0])
             let marks = s.editor.textView.subviews.compactMap { $0 as? EmbedMarkView }.filter { !$0.isHidden }.sorted { $0.frame.minY < $1.frame.minY }
             guard let n = Int(parts[1]), marks.indices.contains(n) else { return fail("no mark \(parts[1]) in pane \(parts[0]) (\(marks.count))") }
             let m = marks[n]
@@ -1214,7 +1249,7 @@ enum ScriptRunner {
         guard let w = store.activeWindow else { return [] }
         let sections = w.inspector.sections
         func list(_ s: [PaneSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
-        return [list(sections), list(sections.filter(\.collapsed)), list(sections.filter(\.item.pinned)),
+        return [list(sections), w.inspector.selected?.item.title ?? "-", list(sections.filter(\.item.pinned)),
                 w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no",
                 w.inspectorToggleBadged ? "yes" : "no"]
     }

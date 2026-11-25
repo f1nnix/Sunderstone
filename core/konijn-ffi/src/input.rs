@@ -172,6 +172,10 @@ pub enum AgentInput {
     Cancel { run: u64 },
     /// Drop run `run` and its pane (one under way is cancelled first).
     Dismiss { run: u64 },
+    /// Answer run `run`, which ended (`AgentRun.can_reply`,
+    /// `PaneItem.can_reply`): its agent's session goes on with `text` in the
+    /// same pane, after what it said so far.
+    Reply { run: u64, text: String },
 }
 
 impl From<AgentInput> for app::AgentInput {
@@ -181,6 +185,7 @@ impl From<AgentInput> for app::AgentInput {
             AgentInput::Start { folder, skill, prompt, note, request } => A::Start { folder, skill, prompt, note, request },
             AgentInput::Cancel { run } => A::Cancel(app::RunId(run)),
             AgentInput::Dismiss { run } => A::Dismiss(app::RunId(run)),
+            AgentInput::Reply { run, text } => A::Reply { run: app::RunId(run), text },
         }
     }
 }
@@ -575,15 +580,31 @@ impl From<app::SwitcherKind> for SwitcherKind {
             app::SwitcherKind::Days => SwitcherKind::Days,
             // A panel like the palette's; `SwitcherSnapshot.prompt` says
             // which (a kind of its own would break the shells' switches).
-            app::SwitcherKind::Prompt => SwitcherKind::Commands,
+            app::SwitcherKind::Prompt | app::SwitcherKind::Skills | app::SwitcherKind::NewSkill => SwitcherKind::Commands,
         }
     }
+}
+
+/// The agents' panels (the palette's kind, `SwitcherSnapshot.prompt` for a
+/// typed answer).
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AgentPanel {
+    /// Ask Agent…: a prompt.
+    Ask,
+    /// Run Skill…: the skills of the folder (its own and those above).
+    RunSkill,
+    /// New Skill…: a name.
+    NewSkill,
 }
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum SwitcherInput {
     /// Opens `kind`, or closes it if it is what's open.
     Open { kind: SwitcherKind },
+    /// Opens an agents' panel working in `folder` (vault-relative or
+    /// absolute; `""`: the vault), or in the active note's folder (`None`,
+    /// as its command does: toggling).
+    OpenAgent { panel: AgentPanel, folder: Option<String> },
     Query { query: String },
     /// ↑ (-1) / ↓ (1).
     Move { delta: i32 },
@@ -600,6 +621,17 @@ impl From<SwitcherInput> for app::SwitcherInput {
         use app::SwitcherInput as S;
         match i {
             SwitcherInput::Open { kind } => S::Open(kind.into()),
+            SwitcherInput::OpenAgent { panel, folder } => {
+                let kind = match panel {
+                    AgentPanel::Ask => app::SwitcherKind::Prompt,
+                    AgentPanel::RunSkill => app::SwitcherKind::Skills,
+                    AgentPanel::NewSkill => app::SwitcherKind::NewSkill,
+                };
+                match folder {
+                    Some(folder) => S::OpenIn { kind, folder },
+                    None => S::Open(kind),
+                }
+            }
             SwitcherInput::Query { query } => S::Query(query),
             SwitcherInput::Move { delta } => S::Move(delta),
             SwitcherInput::Confirm { new_window } => S::Confirm { new_window },

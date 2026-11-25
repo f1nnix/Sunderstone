@@ -1,30 +1,39 @@
 #if os(macOS)
 // The window's inspector (its right sidebar): the panes agents write into
-// `.konijn/panes` folders (konijn-app panes.rs), one section each, in the
-// core's order (`WindowSnapshot.panes`: the vault's, and the folders' the
-// window's note is in). The split view's inspector item holds it; the
-// window shows it, and its toolbar toggle, only while it has panes.
+// `.konijn/panes` folders (konijn-app panes.rs), the window's agent runs
+// and its References, one tab each, in the core's order
+// (`WindowSnapshot.panes`: the runs, the vault's panes and the folders'
+// the window's note is in, References last). The split view's inspector
+// item holds it; the window shows it, and its toolbar toggle, only while it
+// has panes.
 //
-// A section is a header (the pane's symbol and title, a pin when pinned, a
-// menu and the disclosure chevron) over the pane's composed document in
-// the note's own editor (`EditorController(embedded:)`: Live Preview, the
-// same type and colours), as tall as its text. Embeds, the parts that come
-// from notes, have a rule in the leading margin: hovering it names the
-// note, a click opens it there (`konijn://open?path=&line=`); one that
-// points nowhere reads "not found". A header dragged moves its pane
-// (`PaneInput.move`, as Move Up/Down in its menu).
+// The tabs are a row of the system's accessory bar buttons (a symbol and
+// the title, shortened; the whole title in its tooltip), scrolled sideways
+// when they don't fit; a tab's context menu is its pane's. Under them the
+// chosen pane: a header (the pane's symbol and title, a pin when pinned,
+// its menu) over its composed document in the note's own editor
+// (`EditorController(embedded:)`: Live Preview, the same type and
+// colours). Embeds, the parts that come from notes, have a rule in the
+// leading margin: hovering it names the note, a click opens it there
+// (`konijn://open?path=&line=`); one that points nowhere reads "not
+// found". Move Left / Move Right in its menu move a pane among the others
+// (`PaneInput.move`).
 //
-// Agent runs are transient panes, first and read-only: no pin, menu or
-// drag; while one runs, a spinner and Cancel; its × stops it, or once it
-// ended, dismisses it. A run started from the window shows the inspector.
+// Agent runs are transient panes, first and read-only: no pin or menu;
+// while one runs, a spinner and Cancel; its × stops it, or once it ended,
+// dismisses it. A run started from the window shows the inspector with its
+// tab chosen, and its document follows its end while it grows (unless
+// scrolled up). Under a run's pane, a field answers it once it ended
+// (`AgentInput.reply`): the agent's session goes on in the same tab.
 //
 // Editing (konijn-ffi `PaneInput`): a click on a checkbox goes at once as
 // exact edits of the shown version; typing is handed over as the whole
 // text 600 ms after it stops (and before anything that may show another
-// note, and on quit). When the pane's version moves: the same text is only
-// recorded; with nothing unsent the core's text replaces ours (an edit it
-// turned down comes back that way); with something unsent ours goes over,
-// with the version it comes from, and the core merges.
+// note, on choosing another tab, and on quit). When the pane's version
+// moves: the same text is only recorded; with nothing unsent the core's
+// text replaces ours (an edit it turned down comes back that way); with
+// something unsent ours goes over, with the version it comes from, and the
+// core merges.
 
 import AppKit
 import KonijnRust
@@ -36,9 +45,20 @@ final class PaneInspectorViewController: NSViewController {
     unowned let store: AppStore
     let windowID: UInt64
     let scroll = NSScrollView()
+    let tabBar = PaneTabBar()
+    let replyBar = ReplyBar()
     private let stack = NSStackView()
-    /// The sections shown, in order.
+    private var scrollToBottom: NSLayoutConstraint!
+    private var scrollToReply: NSLayoutConstraint!
+    /// The sections, in order; only the chosen one shows.
     private(set) var sections: [PaneSection] = []
+    /// The chosen tab's pane.
+    private(set) var selectedID: UInt64?
+    /// Where each tab was scrolled to, while it isn't shown.
+    private var scrolledTo: [UInt64: CGFloat] = [:]
+    /// The chosen run's document follows its end as it grows.
+    private var followsEnd = true
+    private var applied = false
 
     init(store: AppStore, window: UInt64) {
         self.store = store
@@ -49,12 +69,13 @@ final class PaneInspectorViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
+        let root = NSView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        scroll.automaticallyAdjustsContentInsets = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsetsZero
         let document = InspectorDocumentView()
-        document.inspector = self
         document.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -63,7 +84,34 @@ final class PaneInspectorViewController: NSViewController {
         document.addSubview(stack)
         scroll.documentView = document
         let clip = scroll.contentView
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(userScrolled(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
+        for v in [tabBar, scroll, replyBar] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        tabBar.onSelect = { [weak self] id in self?.select(id, byUser: true) }
+        tabBar.menuFor = { [weak self] id in
+            guard let s = self?.section(id) else { return nil }
+            let menu = NSMenu()
+            s.fillMenu(menu)
+            return menu
+        }
+        replyBar.onSend = { [weak self] text in self?.reply(text) }
+        replyBar.isHidden = true
+        scrollToBottom = scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        scrollToReply = scroll.bottomAnchor.constraint(equalTo: replyBar.topAnchor)
         NSLayoutConstraint.activate([
+            tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollToBottom,
+            replyBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            replyBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            replyBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
@@ -73,13 +121,14 @@ final class PaneInspectorViewController: NSViewController {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12),
         ])
         scroll.setAccessibilityLabel("Panes")
-        view = scroll
+        view = root
     }
 
     /// The window's panes (`ids`, in order), from the vault's (`items`).
     func update(_ ids: [UInt64], items: [UInt64: PaneItem]) {
         _ = view
         let shown = ids.filter { items[$0] != nil }
+        let before = sections.map(\.paneID)
         var byID: [UInt64: PaneSection] = [:]
         for s in sections { byID[s.paneID] = s }
         var next: [PaneSection] = []
@@ -92,22 +141,22 @@ final class PaneInspectorViewController: NSViewController {
             s.flush()
             s.removeFromParent()
             s.view.removeFromSuperview()
-        }
-        if next.map(\.paneID) != sections.map(\.paneID) {
-            for v in stack.arrangedSubviews { stack.removeArrangedSubview(v) }
-            for s in next {
-                stack.addArrangedSubview(s.view)
-                if s.widthConstraint == nil {
-                    s.widthConstraint = s.view.widthAnchor.constraint(equalTo: stack.widthAnchor)
-                    s.widthConstraint?.isActive = true
-                }
-            }
+            scrolledTo[s.paneID] = nil
         }
         sections = next
-        for (i, s) in next.enumerated() {
-            s.isFirst = i == 0
-            s.apply(items[s.paneID]!)
+        for s in next { s.apply(items[s.paneID]!) }
+        // A run just started from this window: its tab.
+        let fresh = next.first { $0.item.transient && !before.contains($0.paneID) }
+        if let fresh, applied, store.snapshot.activeWindow == windowID {
+            select(fresh.paneID, byUser: false)
+        } else if selectedID == nil || !next.contains(where: { $0.paneID == selectedID }) {
+            // Gone: the tab in its place, else the first.
+            let at = selectedID.flatMap { id in before.firstIndex(of: id) } ?? 0
+            select(next.isEmpty ? nil : next[min(at, next.count - 1)].paneID, byUser: false)
+        } else {
+            showSelected()
         }
+        applied = true
     }
 
     private func makeSection(_ item: PaneItem) -> PaneSection {
@@ -122,6 +171,90 @@ final class PaneInspectorViewController: NSViewController {
     /// The section titled `title` (scripts).
     func section(titled title: String) -> PaneSection? { sections.first { $0.item.title == title } }
 
+    var selected: PaneSection? { selectedID.flatMap(section) }
+
+    /// Tab `id` chosen (by a click: `byUser`); the one before keeps where
+    /// it was scrolled to and hands its typing over.
+    func select(_ id: UInt64?, byUser: Bool) {
+        _ = view
+        if let old = selected, old.paneID != id {
+            old.flush()
+            if let r = view.window?.firstResponder as? NSView, r.isDescendant(of: old.view) { view.window?.makeFirstResponder(nil) }
+            scrolledTo[old.paneID] = scroll.contentView.bounds.minY
+        }
+        let changed = id != selectedID
+        selectedID = id
+        showSelected()
+        guard changed, let s = selected else { return }
+        view.layoutSubtreeIfNeeded()
+        if s.item.transient {
+            followsEnd = true
+            scrollToEnd()
+        } else {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: scrolledTo[s.paneID] ?? 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        // A click: the keyboard to its text, or to the reply of a run that
+        // can be answered.
+        if byUser { view.window?.makeFirstResponder(s.item.canReply ? replyBar.field : s.editor.textView) }
+    }
+
+    /// Only the chosen tab's pane is in the inspector (the others wait out
+    /// of it); the tabs and the reply field as they are now.
+    private func showSelected() {
+        let want = selected?.view
+        if stack.arrangedSubviews.first !== want || stack.arrangedSubviews.count > 1 {
+            for v in stack.arrangedSubviews {
+                stack.removeArrangedSubview(v)
+                v.removeFromSuperview()
+            }
+            if let s = selected {
+                stack.addArrangedSubview(s.view)
+                // Made again: taken out, it lost the constraint.
+                s.widthConstraint = s.view.widthAnchor.constraint(equalTo: stack.widthAnchor)
+                s.widthConstraint?.isActive = true
+                s.refreshHeight()
+            }
+        }
+        tabBar.show(sections.map { PaneTabBar.Tab(id: $0.paneID, title: $0.item.title, symbol: $0.item.icon, running: $0.item.running) }, selected: selectedID)
+        let run = selected?.item.transient == true ? selected?.item : nil
+        replyBar.isHidden = run == nil
+        scrollToBottom.isActive = run == nil
+        scrollToReply.isActive = run != nil
+        if let run {
+            let placeholder = run.running ? "The agent is working…" : run.canReply ? "Reply to the agent…" : "This run can’t be continued"
+            replyBar.show(enabled: run.canReply, placeholder: placeholder)
+        }
+    }
+
+    private func reply(_ text: String) {
+        guard let run = selected?.item, run.canReply, let id = run.run else { return NSSound.beep() }
+        store.flushEditors()
+        store.send(.agent(input: .reply(run: id, text: text)))
+        followsEnd = true
+    }
+
+    /// The chosen pane grew (its height settled): a run's follows its end.
+    func sectionResized(_ s: PaneSection) {
+        guard s.paneID == selectedID, s.item.transient, followsEnd else { return }
+        scrollToEnd()
+    }
+
+    private func scrollToEnd() {
+        guard let doc = scroll.documentView else { return }
+        doc.layoutSubtreeIfNeeded()
+        let y = max(0, doc.frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Scrolled by hand: a run follows its end again once back at it.
+    @objc private func userScrolled(_ n: Notification) {
+        guard let doc = scroll.documentView else { return }
+        let bottom = scroll.contentView.bounds.maxY
+        followsEnd = doc.frame.height - bottom < 24
+    }
+
     /// Hand every pane's typing over.
     func flush() {
         for s in sections { s.flush() }
@@ -135,105 +268,279 @@ final class PaneInspectorViewController: NSViewController {
         for s in sections { s.editor.restyleAll() }
     }
 
-    /// Whether `responder` is one of the panes' text views.
+    /// Whether `responder` is one of the panes' text views (or the reply).
     func owns(_ responder: NSResponder?) -> Bool {
         sections.contains { $0.editor.textView === responder }
-    }
-
-    /// Where a pane dragged to `y` (in `view`) drops: before section
-    /// `index` (the count: after the last), and the y of the line between.
-    /// Runs' panes stay first: nothing drops above them.
-    func dropPlace(at y: CGFloat, in view: NSView) -> (index: Int, lineY: CGFloat) {
-        for (i, s) in sections.enumerated() where !s.item.transient {
-            let f = s.view.convert(s.view.bounds, to: view)
-            if y < f.midY { return (i, f.minY + 4) }
-        }
-        let last = sections.last.map { $0.view.convert($0.view.bounds, to: view).maxY } ?? 0
-        return (sections.count, last)
-    }
-
-    /// Pane `id` dropped before section `index`: moved there by the core
-    /// (next to a pinned pane it is pinned, next to another unpinned).
-    func drop(_ id: UInt64, at index: Int) -> Bool {
-        guard let from = sections.firstIndex(where: { $0.paneID == id }), !sections[from].item.transient,
-              index != from, index != from + 1, index >= sections.prefix(while: { $0.item.transient }).count else { return false }
-        if index < sections.count {
-            store.send(.pane(pane: id, input: .move(target: sections[index].paneID, after: false)))
-        } else if let last = sections.last {
-            store.send(.pane(pane: id, input: .move(target: last.paneID, after: true)))
-        }
-        return true
+            || (responder as? NSView)?.isDescendant(of: replyBar) == true
     }
 
     /// The pane shown before / after `id` in this window, among those that
-    /// move (not runs' panes).
+    /// move (not runs' panes nor References).
     func neighbour(of id: UInt64, after: Bool) -> PaneSection? {
         guard let i = sections.firstIndex(where: { $0.paneID == id }) else { return nil }
         let j = after ? i + 1 : i - 1
-        guard sections.indices.contains(j), !sections[j].item.transient else { return nil }
+        guard sections.indices.contains(j), !sections[j].item.transient, !sections[j].item.references else { return nil }
         return sections[j]
     }
 }
 
-extension NSPasteboard.PasteboardType {
-    /// A pane's header dragged within an inspector (its id).
-    static let konijnPane = NSPasteboard.PasteboardType("app.konijn.pane")
-}
-
-/// The inspector's scrolled content, from the top. Panes dragged by their
-/// headers drop between the others: a line shows where.
+/// The inspector's scrolled content, from the top.
 @MainActor
 final class InspectorDocumentView: NSView {
-    weak var inspector: PaneInspectorViewController?
-    private let insertion = NSBox()
-    private var dropIndex: Int?
+    override var isFlipped: Bool { true }
+}
+
+// MARK: - The tabs
+
+/// The inspector's tabs: the system's accessory bar buttons in a row,
+/// scrolled sideways when they don't fit, the chosen one on. A right click
+/// gives the tab's pane menu.
+@MainActor
+final class PaneTabBar: NSView {
+    struct Tab: Equatable {
+        var id: UInt64
+        var title: String
+        var symbol: String?
+        var running: Bool
+    }
+
+    static let height: CGFloat = 34
+    /// The longest title a tab shows (the tooltip has it whole).
+    static let titleLength = 18
+    var onSelect: ((UInt64) -> Void)?
+    var menuFor: ((UInt64) -> NSMenu?)?
+    private let scroll = NSScrollView()
+    private let row = NSStackView()
+    private let separator = NSBox()
+    private var buttons: [UInt64: TabButton] = [:]
+    private(set) var tabs: [Tab] = []
+    private(set) var selected: UInt64?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        insertion.boxType = .custom
-        insertion.borderWidth = 0
-        insertion.cornerRadius = 1
-        insertion.fillColor = .controlAccentColor
-        insertion.isHidden = true
-        addSubview(insertion)
-        registerForDraggedTypes([.konijnPane])
+        row.orientation = .horizontal
+        row.spacing = 2
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(row)
+        scroll.documentView = document
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.verticalScrollElasticity = .none
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        addSubview(separator)
+        let clip = scroll.contentView
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: bottomAnchor),
+            document.topAnchor.constraint(equalTo: clip.topAnchor),
+            document.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
+            row.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor),
+            row.topAnchor.constraint(equalTo: document.topAnchor),
+            row.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+        ])
+        let fit = document.trailingAnchor.constraint(equalTo: row.trailingAnchor)
+        fit.priority = .defaultLow
+        fit.isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel("Panes")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func show(_ next: [Tab], selected id: UInt64?) {
+        let reorder = next.map(\.id) != tabs.map(\.id)
+        var keep: [UInt64: TabButton] = [:]
+        for t in next {
+            let b = buttons[t.id] ?? makeButton(t.id)
+            b.set(t)
+            b.state = t.id == id ? .on : .off
+            keep[t.id] = b
+        }
+        for (id, b) in buttons where keep[id] == nil { b.removeFromSuperview() }
+        buttons = keep
+        if reorder {
+            for v in row.arrangedSubviews { row.removeArrangedSubview(v) }
+            for t in next { if let b = keep[t.id] { row.addArrangedSubview(b) } }
+        }
+        tabs = next
+        let moved = selected != id
+        selected = id
+        if moved, let id, let b = buttons[id] {
+            layoutSubtreeIfNeeded()
+            b.scrollToVisible(b.bounds.insetBy(dx: -12, dy: 0))
+        }
+    }
+
+    private func makeButton(_ id: UInt64) -> TabButton {
+        let b = TabButton()
+        b.paneID = id
+        b.target = self
+        b.action = #selector(clicked(_:))
+        b.menuFor = { [weak self] in self?.menuFor?(id) }
+        return b
+    }
+
+    @objc private func clicked(_ sender: TabButton) {
+        // A click on the chosen tab leaves it on.
+        sender.state = .on
+        onSelect?(sender.paneID)
+    }
+
+    /// The tab of pane `id` (scripts).
+    func button(_ id: UInt64) -> NSButton? { buttons[id] }
+}
+
+@MainActor
+private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+}
 
-    private func dragged(_ info: any NSDraggingInfo) -> UInt64? {
-        guard info.draggingSource is PaneHeaderView else { return nil }
-        return info.draggingPasteboard.string(forType: .konijnPane).flatMap { UInt64($0) }
+/// A tab: the pane's symbol and title, on while chosen.
+@MainActor
+final class TabButton: NSButton {
+    var paneID: UInt64 = 0
+    var menuFor: (() -> NSMenu?)?
+    private var shown: PaneTabBar.Tab?
+
+    init() {
+        super.init(frame: .zero)
+        bezelStyle = .accessoryBar
+        setButtonType(.pushOnPushOff)
+        controlSize = .small
+        font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        lineBreakMode = .byTruncatingTail
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    override func draggingEntered(_ info: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(info) }
+    required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func draggingUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
-        guard dragged(info) != nil, let inspector else { return [] }
-        let y = convert(info.draggingLocation, from: nil).y
-        let (index, lineY) = inspector.dropPlace(at: y, in: self)
-        dropIndex = index
-        insertion.frame = NSRect(x: PaneHeaderView.inset, y: lineY - 1, width: bounds.width - 2 * PaneHeaderView.inset, height: 2)
-        insertion.isHidden = false
-        return .move
+    func set(_ t: PaneTabBar.Tab) {
+        guard t != shown else { return }
+        shown = t
+        let short = t.title.count > PaneTabBar.titleLength ? String(t.title.prefix(PaneTabBar.titleLength - 1)).trimmingCharacters(in: .whitespaces) + "…" : t.title
+        title = short
+        let name = t.running ? "ellipsis.circle" : t.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil ? $0 : nil } ?? "doc.text"
+        image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        symbolConfiguration = .init(pointSize: 11, weight: .regular)
+        toolTip = t.running ? "\(t.title) — running" : t.title
+        setAccessibilityLabel(t.running ? "\(t.title), running" : t.title)
     }
 
-    override func draggingExited(_ info: (any NSDraggingInfo)?) {
-        insertion.isHidden = true
-        dropIndex = nil
+    override func menu(for event: NSEvent) -> NSMenu? { menuFor?() }
+}
+
+// MARK: - Answering a run
+
+/// Under a run's pane: a field to answer it (Return sends, ⌥↩ a new line)
+/// once it ended, and its send button.
+@MainActor
+final class ReplyBar: NSView, NSTextFieldDelegate {
+    let field = NSTextField()
+    let sendButton = NSButton()
+    var onSend: ((String) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let separator = NSBox()
+        separator.boxType = .separator
+        field.isBordered = true
+        field.bezelStyle = .roundedBezel
+        field.usesSingleLineMode = false
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        field.lineBreakMode = .byWordWrapping
+        field.maximumNumberOfLines = 6
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.delegate = self
+        field.setAccessibilityLabel("Reply to the agent")
+        sendButton.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: "Send")
+        sendButton.isBordered = false
+        sendButton.bezelStyle = .accessoryBarAction
+        sendButton.imagePosition = .imageOnly
+        sendButton.symbolConfiguration = .init(pointSize: 18, weight: .regular)
+        sendButton.contentTintColor = .controlAccentColor
+        sendButton.toolTip = "Send (Return)"
+        sendButton.target = self
+        sendButton.action = #selector(send)
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+        for v in [separator, field, sendButton] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            separator.topAnchor.constraint(equalTo: topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            field.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 10),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PaneHeaderView.inset - 4),
+            field.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            sendButton.leadingAnchor.constraint(equalTo: field.trailingAnchor, constant: 6),
+            sendButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(PaneHeaderView.inset - 6)),
+            sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor),
+        ])
     }
 
-    override func draggingEnded(_ info: any NSDraggingInfo) {
-        insertion.isHidden = true
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(enabled: Bool, placeholder: String) {
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
+        field.isEnabled = enabled
+        sendButton.isEnabled = enabled
     }
 
-    override func performDragOperation(_ info: any NSDraggingInfo) -> Bool {
-        insertion.isHidden = true
-        guard let id = dragged(info), let index = dropIndex, let inspector else { return false }
-        dropIndex = nil
-        return inspector.drop(id, at: index)
+    override func layout() {
+        super.layout()
+        let w = field.frame.width - 8
+        if w > 0, abs(field.preferredMaxLayoutWidth - w) > 0.5 {
+            field.preferredMaxLayoutWidth = w
+            field.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        field.invalidateIntrinsicContentSize()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)) {
+            if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                send()
+            }
+            return true
+        }
+        return false
+    }
+
+    /// The field's text to the agent, and the field cleared.
+    @objc func send() {
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard field.isEnabled, !text.isEmpty else { return NSSound.beep() }
+        field.stringValue = ""
+        field.invalidateIntrinsicContentSize()
+        onSend?(text)
     }
 }
 
@@ -263,8 +570,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
     private var replacing = false
     private var heightScheduled = false
     var widthConstraint: NSLayoutConstraint?
-    /// Collapsed as last asked, until the core agrees.
-    private var pendingCollapsed: Bool?
 
     struct Embed: Equatable {
         var range: NSRange
@@ -286,12 +591,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         }
     }
 
-    var isFirst = false {
-        didSet { separator.isHidden = isFirst }
-    }
-
-    var collapsed: Bool { pendingCollapsed ?? item.collapsed }
-
     init(store: AppStore, window: UInt64, item: PaneItem) {
         self.store = store
         windowID = window
@@ -307,11 +606,10 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         root.translatesAutoresizingMaskIntoConstraints = false
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
+        // One pane at a time, under the tabs: no rule above it.
+        separator.isHidden = true
         header.translatesAutoresizingMaskIntoConstraints = false
-        header.onToggle = { [weak self] in self?.toggleCollapsed() }
         header.paneID = paneID
-        header.chevron.target = self
-        header.chevron.action = #selector(chevronClicked(_:))
         header.menuButton.target = self
         header.menuButton.action = #selector(showMenu(_:))
         header.cancelButton.target = self
@@ -357,7 +655,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         editor.textView.setAccessibilityLabel(item.title)
         NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)),
                                                name: NSTextStorage.didProcessEditingNotification, object: editor.textView.textStorage)
-        showCollapsed(item.collapsed)
+        showExpanded()
     }
 
     // MARK: - The core's pane
@@ -369,8 +667,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         editor.textView.setAccessibilityLabel(p.title)
         editor.url = URL(filePath: p.absPath)
         editor.readOnly = p.readOnly
-        if let pending = pendingCollapsed, pending == p.collapsed { pendingCollapsed = nil }
-        showCollapsed(collapsed)
         if p.ready, p.version != shownVersion { versionMoved() }
     }
 
@@ -480,7 +776,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
     private func layoutMarks() {
         guard let tv = editor.textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         let length = tv.textStorage?.length ?? 0
-        let shown = collapsed ? [] : embeds.filter { !$0.missing && $0.sourcePath != nil && $0.range.length > 0 && NSMaxRange($0.range) <= length }
+        let shown = embeds.filter { !$0.missing && $0.sourcePath != nil && $0.range.length > 0 && NSMaxRange($0.range) <= length }
         while marks.count > shown.count { marks.removeLast().removeFromSuperview() }
         while marks.count < shown.count {
             let m = EmbedMarkView()
@@ -514,6 +810,9 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
     // MARK: - Size
 
+    /// Its height again (put back into the inspector).
+    func refreshHeight() { scheduleHeight() }
+
     private func scheduleHeight() {
         guard !heightScheduled else { return }
         heightScheduled = true
@@ -528,36 +827,19 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
     private func updateHeight() {
         let h = editor.fittingHeight
-        if abs(bodyHeight.constant - h) > 0.5 { bodyHeight.constant = h }
+        if abs(bodyHeight.constant - h) > 0.5 {
+            bodyHeight.constant = h
+            inspector?.sectionResized(self)
+        }
         layoutMarks()
     }
 
-    // MARK: - Collapsing
-
-    private func showCollapsed(_ c: Bool) {
-        header.chevron.state = c ? .off : .on
-        header.setAccessibilityExpanded(!c)
-        guard editor.view.isHidden != c || !(expandedBottom.isActive || collapsedBottom.isActive) else { return }
-        editor.view.isHidden = c
-        // One bottom at a time (deactivated first: both at once conflict).
-        (c ? expandedBottom : collapsedBottom).isActive = false
-        (c ? collapsedBottom : expandedBottom).isActive = true
-        if !c { scheduleHeight() } else { layoutMarks() }
-    }
-
-    func toggleCollapsed() {
-        let c = !collapsed
-        if c { flush() }
-        if c, let r = view.window?.firstResponder as? NSView, r.isDescendant(of: editor.view) {
-            view.window?.makeFirstResponder(nil)
-        }
-        pendingCollapsed = c
-        showCollapsed(c)
-        store.send(.pane(pane: paneID, input: .setCollapsed(collapsed: c)))
-    }
-
-    @objc private func chevronClicked(_ sender: NSButton) {
-        toggleCollapsed()
+    /// The document under the header (a tab shows its pane whole).
+    private func showExpanded() {
+        guard !expandedBottom.isActive else { return }
+        collapsedBottom.isActive = false
+        expandedBottom.isActive = true
+        scheduleHeight()
     }
 
     // MARK: - The menu
@@ -580,7 +862,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         fillMenu(menu)
     }
 
-    /// Pin, Open as Note, Move Up/Down, Close Pane.
+    /// Pin, Open as Note, Move Left/Right, Close Pane.
     func fillMenu(_ menu: NSMenu) {
         func add(_ title: String, _ action: Selector, enabled: Bool = true) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: enabled ? action : nil, keyEquivalent: "")
@@ -603,8 +885,8 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         _ = add(item.pinned ? "Unpin" : "Pin", #selector(togglePin))
         _ = add("Open as Note", #selector(openAsNote))
         menu.addItem(.separator())
-        _ = add("Move Up", #selector(movePaneUp), enabled: inspector?.neighbour(of: paneID, after: false) != nil)
-        _ = add("Move Down", #selector(movePaneDown), enabled: inspector?.neighbour(of: paneID, after: true) != nil)
+        _ = add("Move Left", #selector(movePaneUp), enabled: inspector?.neighbour(of: paneID, after: false) != nil)
+        _ = add("Move Right", #selector(movePaneDown), enabled: inspector?.neighbour(of: paneID, after: true) != nil)
         menu.addItem(.separator())
         let close = add("Close Pane", #selector(closePane), enabled: !item.pinned)
         close.toolTip = item.pinned ? "Unpin the pane to close it." : "Moves the pane’s file to the Trash."
@@ -693,25 +975,20 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
 // MARK: - The header
 
-/// A pane's header: its symbol, title and pin, the menu, the chevron. A
-/// click on it (not on a button) collapses or expands the pane, as the
-/// chevron does; dragged, it moves the pane among the others.
+/// A pane's header: its symbol, title and pin, the menu; a run's spinner,
+/// Cancel and close buttons.
 @MainActor
-final class PaneHeaderView: NSView, NSDraggingSource {
+final class PaneHeaderView: NSView {
     static let inset: CGFloat = 16
     let icon = NSImageView()
     let title = NSTextField(labelWithString: "")
     let pin = NSImageView()
     let menuButton = NSButton()
-    let chevron = NSButton()
     /// A run's pane: under way, its Cancel button; its close button.
     let spinner = NSProgressIndicator()
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     let closeButton = NSButton()
-    var onToggle: (() -> Void)?
     var paneID: UInt64 = 0
-    /// Dragging moves it (not a run's pane).
-    var movable = true
     private var shownSymbol: String?
 
     override init(frame: NSRect) {
@@ -755,15 +1032,9 @@ final class PaneHeaderView: NSView, NSDraggingSource {
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
         for v in [spinner, cancelButton, closeButton] { v.isHidden = true }
-        chevron.bezelStyle = .disclosure
-        chevron.setButtonType(.onOff)
-        chevron.title = ""
-        chevron.state = .on
-        chevron.setAccessibilityLabel("Show or Hide")
-        chevron.setContentHuggingPriority(.required, for: .horizontal)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [icon, spinner, title, pin, spacer, cancelButton, menuButton, closeButton, chevron])
+        let stack = NSStackView(views: [icon, spinner, title, pin, spacer, cancelButton, menuButton, closeButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
@@ -778,8 +1049,7 @@ final class PaneHeaderView: NSView, NSDraggingSource {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             heightAnchor.constraint(equalToConstant: 28),
         ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.disclosureTriangle)
+        setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -793,7 +1063,6 @@ final class PaneHeaderView: NSView, NSDraggingSource {
             icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
         }
         pin.isHidden = !pinned
-        movable = run == nil
         menuButton.isHidden = run != nil
         closeButton.isHidden = run == nil
         let running = run == true
@@ -809,47 +1078,7 @@ final class PaneHeaderView: NSView, NSDraggingSource {
             spinner.isHidden = true
             icon.isHidden = false
         }
-        setAccessibilityLabel(pinned ? "\(t), pinned" : running ? "\(t), running" : t)
-    }
-
-    /// The title and symbol are labels: their clicks come here. A click
-    /// toggles; a drag of a few points moves the pane.
-    override func mouseDown(with event: NSEvent) {
-        guard event.clickCount == 1, let window else { return }
-        let start = event.locationInWindow
-        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-            if next.type == .leftMouseUp {
-                onToggle?()
-                return
-            }
-            let p = next.locationInWindow
-            if hypot(p.x - start.x, p.y - start.y) > 4 {
-                if movable { beginDrag(event) }
-                return
-            }
-        }
-    }
-
-    private func beginDrag(_ event: NSEvent) {
-        let item = NSPasteboardItem()
-        item.setString(String(paneID), forType: .konijnPane)
-        let drag = NSDraggingItem(pasteboardWriter: item)
-        let image = NSImage(size: bounds.size)
-        if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
-            cacheDisplay(in: bounds, to: rep)
-            image.addRepresentation(rep)
-        }
-        drag.setDraggingFrame(bounds, contents: image)
-        beginDraggingSession(with: [drag], event: event, source: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? .move : []
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onToggle?()
-        return true
+        title.setAccessibilityLabel(pinned ? "\(t), pinned" : running ? "\(t), running" : t)
     }
 }
 
