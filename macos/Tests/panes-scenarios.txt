@@ -162,7 +162,7 @@ paneclose:Run: slow task
 paneexpect:Picture of the day,News
 
 name:a folder's menu asks an agent there, runs a skill there (its own and those above), and makes one
-sbmenuexpect:Projects|New Note,New Folder,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Projects|New Note,New Folder,Search in Folder…,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
 sbmenuexpect:Projects › Run Skill|picture-of-the-day,Edit “picture-of-the-day”,—,Choose a Skill…
 sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…
 sbmenu:Projects|Run Skill › picture-of-the-day

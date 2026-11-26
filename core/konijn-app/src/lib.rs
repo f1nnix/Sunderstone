@@ -50,6 +50,7 @@ pub mod notices;
 pub mod panes;
 pub mod paths;
 pub mod refs;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod switcher;

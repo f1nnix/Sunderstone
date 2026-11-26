@@ -270,6 +270,10 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         }
         add("New Note", "square.and.pencil") { .files(input: .newNote(folder: folder)) }
         add("New Folder", "folder.badge.plus") { .files(input: .newFolder(folder: folder)) }
+        if let n, n.isFolder {
+            // Search Notes in it: only its notes (by name; Tab: in the text).
+            add("Search in Folder…", "magnifyingglass") { .switcher(input: .openSearch(folder: n.path, fullText: false)) }
+        }
         // Agents in a folder, or (the empty area) in the vault.
         if n == nil || n?.isFolder == true {
             addAgentItems(menu, folder: folder ?? "")

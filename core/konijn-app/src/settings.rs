@@ -243,6 +243,9 @@ pub struct AppState {
     pub last_notes: BTreeMap<String, String>,
     /// Vault path → the notes open in its windows, in order (two or more).
     pub open_tabs: BTreeMap<String, Vec<String>>,
+    /// Vault path → its notes opened lately, most recent first (absolute
+    /// paths; Search Notes lists them when nothing is typed).
+    pub recent_notes: BTreeMap<String, Vec<String>>,
     /// Vault path → the panes shown collapsed (vault-relative paths of
     /// their files, sorted).
     pub collapsed_panes: BTreeMap<String, Vec<String>>,
@@ -260,6 +263,7 @@ impl Default for AppState {
             last_vault: None,
             last_notes: BTreeMap::new(),
             open_tabs: BTreeMap::new(),
+            recent_notes: BTreeMap::new(),
             collapsed_panes: BTreeMap::new(),
             sidebar_visible: true,
             sidebar_width: 250.0,
@@ -290,6 +294,9 @@ impl AppState {
         if let Some(Value::Object(m)) = map.remove("collapsed_panes") {
             s.collapsed_panes = lists(m);
         }
+        if let Some(Value::Object(m)) = map.remove("recent_notes") {
+            s.recent_notes = lists(m);
+        }
         take_bool(&mut map, "sidebar_visible", &mut s.sidebar_visible);
         take_f64(&mut map, "sidebar_width", &mut s.sidebar_width);
         take_f64(&mut map, "text_scale", &mut s.text_scale);
@@ -312,6 +319,9 @@ impl AppState {
         if !self.collapsed_panes.is_empty() {
             fields.insert("collapsed_panes".into(), lists(&self.collapsed_panes));
         }
+        if !self.recent_notes.is_empty() {
+            fields.insert("recent_notes".into(), lists(&self.recent_notes));
+        }
         fields.insert("sidebar_visible".into(), self.sidebar_visible.into());
         fields.insert("sidebar_width".into(), self.sidebar_width.into());
         fields.insert("text_scale".into(), self.text_scale.into());
@@ -327,6 +337,24 @@ impl AppState {
             return false;
         }
         self.last_notes.insert(vault.into(), note.into());
+        true
+    }
+
+    /// The vault's notes opened lately, most recent first.
+    pub fn recent_notes(&self, vault: &str) -> &[String] {
+        self.recent_notes.get(vault).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// False if that changes nothing.
+    pub fn set_recent_notes(&mut self, notes: Vec<String>, vault: &str) -> bool {
+        if self.recent_notes(vault) == notes.as_slice() {
+            return false;
+        }
+        if notes.is_empty() {
+            self.recent_notes.remove(vault);
+        } else {
+            self.recent_notes.insert(vault.into(), notes);
+        }
         true
     }
 

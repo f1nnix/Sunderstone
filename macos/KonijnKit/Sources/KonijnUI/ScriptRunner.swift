@@ -197,8 +197,10 @@ enum ScriptRunner {
                 case "state":
                     print("STATE note=\(editor.url?.lastPathComponent ?? "-") dirty=\(editor.isDirty) sel=\(tv.selectedRange())")
                     print("TEXT \(editor.noteText.debugDescription)")
-                case "png":
-                    if let view = main.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                case "png", "panelpng":
+                    // The window's content (panelpng: the switcher panel's) drawn by the app itself.
+                    let w = name == "panelpng" ? store.switcher : main.window
+                    if let view = w?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                         view.cacheDisplay(in: view.bounds, to: rep)
                         try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg))
                     }
@@ -354,6 +356,16 @@ enum ScriptRunner {
                         return matches(parts, got)
                     }
                     if ok { pass("switcher \(arg)") } else { fail("want switcher \(arg)\n  got  \(got.joined(separator: "|"))") }
+                case "searchexpect":
+                    // MODE(titles/full)|PLACE(all, the folder's name, - when there is none)|ROW 0's LINE:
+                    // Search Notes' row under the field, and the first row's line (full text).
+                    let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    var got: [String] = []
+                    let ok = await poll(2) {
+                        got = searchState(store)
+                        return matches(parts, got)
+                    }
+                    if ok { pass("search \(arg)") } else { fail("want search \(arg)\n  got  \(got.joined(separator: "|"))") }
                 case "switcherclick":
                     // A click on row N (from 0) of the panel.
                     if let panel = store.switcher, let row = Int(arg), row < panel.table.numberOfRows {
@@ -1305,6 +1317,14 @@ enum ScriptRunner {
         let sel = p.table.selectedRow >= 0 ? String(p.table.selectedRow) : "-"
         let titles = p.rows.prefix(count).map(\.title).joined(separator: ",")
         return [kind, p.field.stringValue, sel, titles, p.isKeyWindow ? "yes" : "no"]
+    }
+
+    /// MODE|PLACE|ROW 0'S LINE of Search Notes (`searchexpect`).
+    static func searchState(_ store: AppStore) -> [String] {
+        guard let p = store.switcher, p.isVisible, p.kind == .notes else { return ["-", "-", ""] }
+        let mode = p.mode.selectedSegment == 1 ? "full" : "titles"
+        let place = p.place.isHidden ? "-" : p.place.selectedSegment == 1 ? (p.place.label(forSegment: 1) ?? "") : "all"
+        return [mode, place, p.rows.first?.subtitle ?? ""]
     }
 
     /// SYMBOL|MESSAGE|BUTTONS of the key window's banner, or "-".

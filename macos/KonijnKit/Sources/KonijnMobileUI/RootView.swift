@@ -1,9 +1,10 @@
 #if os(iOS)
 // The iOS app's window: the vault picker (VaultPicker), or the vault's notes
-// (the core's sidebar tree) and the open note in the Live Preview editor,
-// with the panes beside it (iPad) or in a sheet (iPhone). The list
-// searches, makes notes and folders, renames, shares and trashes them; the
-// note's title renames it and finds in it; Commands opens the palette.
+// (the core's sidebar tree, a screen per folder: FolderList) and the open
+// note in the Live Preview editor, with the panes beside it (iPad) or in a
+// sheet (iPhone). The list searches, makes notes and folders, renames,
+// shares and trashes them; the note's title renames it and finds in it;
+// Commands opens the palette.
 // Everything goes to the core (MobileStore) and comes back in its snapshot.
 
 public import SwiftUI
@@ -81,7 +82,6 @@ public struct RootView: View {
 
 struct NotesView: View {
     @Bindable var store: MobileStore
-    @State private var query = ""
     @State private var newName = ""
 
     var editor: MobileEditorController { store.note.editor }
@@ -112,9 +112,6 @@ struct NotesView: View {
             Button("Cancel", role: .cancel) { cancelRename() }
         }
         .onChange(of: store.renaming) { newName = store.renaming?.name ?? "" }
-        // A note opened from the search ends it (an open search would keep
-        // sheets such as the palette from showing).
-        .onChange(of: store.note.notePath) { if store.compactColumn == .detail { store.searching = false } }
         .overlay(alignment: .top) {
             if let toast = store.toast {
                 // Under the navigation bar, clear of the title.
@@ -129,151 +126,15 @@ struct NotesView: View {
 
     // MARK: The list
 
+    /// The vault's folders, a screen each: the top, then the folders gone
+    /// into (Back goes up one).
     var sidebar: some View {
-        List(selection: selection) {
-            if store.vaults.downloading > 0 {
-                // A vault new to this device: iCloud is still sending notes.
-                Label("Downloading ^[\(store.vaults.downloading) note](inflect: true)…", systemImage: "icloud.and.arrow.down")
-                    .foregroundStyle(.secondary)
-            }
-            if query.isEmpty {
-                tree(store.outline)
-            } else {
-                ForEach(searchResults, id: \.path) { note in
-                    SearchRow(name: note.name, folder: note.detail)
-                        .tag(note.path)
-                        .contextMenu { noteMenu(note.path) }
-                        .swipeActions { trashButton(note.path) }
+        NavigationStack(path: $store.folderPath) {
+            FolderList(store: store, folder: "")
+                .navigationDestination(for: FolderRoute.self) { route in
+                    FolderList(store: store, folder: route.path)
                 }
-            }
         }
-        .overlay {
-            if !query.isEmpty, searchResults.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else if query.isEmpty, store.outline.isEmpty, store.vaults.downloading == 0 {
-                ContentUnavailableView {
-                    Label("No Notes", systemImage: "doc.text")
-                } description: {
-                    Text("This vault is empty.")
-                } actions: {
-                    Button("New Note") { store.send(.files(input: .newNote(folder: nil))) }
-                }
-            }
-        }
-        .searchable(text: $query, isPresented: $store.searching,
-                    placement: phone ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: "Notes")
-        .searchToolbarBehavior(.minimize)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
-        .navigationTitle(store.snapshot.vault?.name ?? "Konijn")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("New Folder", systemImage: "folder.badge.plus") { store.run("file.new-folder") }
-                    Button("Daily Note…", systemImage: "calendar") { store.run("daily.pick") }
-                    Button("Commands", systemImage: "command") { store.run("file.command-palette") }
-                    Button("Settings…", systemImage: "gearshape") { store.sheet = .settings }
-                    Divider()
-                    Button("Open Another Vault…", systemImage: "folder") { store.vaults.choose() }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-            }
-            ToolbarItemGroup(placement: .bottomBar) {
-                Button("Today’s Note", systemImage: "calendar.badge.clock") { store.run("daily.today") }
-            }
-            if phone {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            }
-            ToolbarItemGroup(placement: .bottomBar) {
-                Button("New Note", systemImage: "square.and.pencil") { store.run("file.new-note") }
-            }
-        }
-        .refreshable { store.send(.activated) }
-    }
-
-    /// The list's selection: the window's note; a tap opens one.
-    var selection: Binding<String?> {
-        Binding {
-            phone && store.compactColumn == .sidebar ? nil : store.note.notePath
-        } set: { path in
-            if let path { store.open(path) }
-        }
-    }
-
-    var searchResults: [LinkCompletion] {
-        store.core.completeLinks(query: query, limit: 50)
-    }
-
-    /// The vault's tree. A folder opens and closes where it is, with a tap
-    /// on its row: it is never selected, so never opened as a note.
-    func tree(_ nodes: [OutlineNode]) -> AnyView {
-        AnyView(ForEach(nodes) { node in
-            if node.folder {
-                DisclosureGroup(isExpanded: expanded(node.path)) {
-                    tree(node.children)
-                } label: {
-                    Label(node.name, systemImage: "folder")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture { withAnimation(.snappy) { toggle(node.path) } }
-                        .selectionDisabled()
-                        .contextMenu { folderMenu(node.path) }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint(isExpanded(node.path) ? "Closes the folder" : "Opens the folder")
-                }
-            } else {
-                Text(node.name)
-                    .tag(node.path)
-                    .contextMenu { noteMenu(node.path) }
-                    .swipeActions { trashButton(node.path) }
-            }
-        })
-    }
-
-    func isExpanded(_ path: String) -> Bool { store.rows[path]?.expanded ?? false }
-
-    func expanded(_ path: String) -> Binding<Bool> {
-        Binding { isExpanded(path) } set: { open in
-            store.send(.sidebar(input: .setExpanded(path: path, expanded: open)))
-        }
-    }
-
-    func toggle(_ path: String) {
-        store.send(.sidebar(input: .setExpanded(path: path, expanded: !isExpanded(path))))
-    }
-
-    @ViewBuilder func noteMenu(_ path: String) -> some View {
-        Button("Rename…", systemImage: "pencil") { store.renaming = .init(target: .file(path: path), name: name(of: path)) }
-        if let root = store.snapshot.vault?.root {
-            ShareLink(item: URL(filePath: root).appending(path: path))
-        }
-        Divider()
-        trashButton(path)
-    }
-
-    @ViewBuilder func folderMenu(_ path: String) -> some View {
-        Button("New Note", systemImage: "square.and.pencil") {
-            store.flush()
-            store.expectNote()
-            store.send(.files(input: .newNote(folder: path)))
-        }
-        Button("New Folder", systemImage: "folder.badge.plus") { store.send(.files(input: .newFolder(folder: path))) }
-        Divider()
-        Button("Rename…", systemImage: "pencil") { store.renaming = .init(target: .file(path: path), name: name(of: path)) }
-        trashButton(path)
-    }
-
-    func trashButton(_ path: String) -> some View {
-        Button("Move to Trash", systemImage: "trash", role: .destructive) {
-            store.flush()
-            store.send(.files(input: .trash(path: path)))
-        }
-    }
-
-    func name(of path: String) -> String {
-        let last = (path as NSString).lastPathComponent
-        return last.lowercased().hasSuffix(".md") ? String(last.dropLast(3)) : last
     }
 
     // MARK: Rename
@@ -454,20 +315,6 @@ struct BannerView: View {
         .padding(.top, 6)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Note banner")
-    }
-}
-
-/// A note found by the list's search: its name, and its folder under it.
-struct SearchRow: View {
-    let name: String
-    let folder: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text((name as NSString).lastPathComponent).foregroundStyle(.primary)
-            if let folder { Text(folder).font(.footnote).foregroundStyle(.secondary) }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

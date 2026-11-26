@@ -21,8 +21,57 @@ pub struct LinkCompletion {
     pub detail: Option<String>,
 }
 
+/// A note the list's search found (`Core::search_notes`).
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct NoteHit {
+    /// Vault-relative, with extension.
+    pub path: String,
+    /// The note's name.
+    pub name: String,
+    /// The folder it is in; `None` at the top.
+    pub folder: Option<String>,
+    /// What matched in `name`: bold.
+    pub name_marks: Vec<crate::snapshot::TextMark>,
+    /// Full text: the line shown (1-based), where the caret goes.
+    pub line: Option<u32>,
+    /// Full text: that line, trimmed, cut around the match when long.
+    pub snippet: Option<String>,
+    pub snippet_marks: Vec<crate::snapshot::TextMark>,
+    /// Full text: how many other lines have one of the words.
+    pub more: u32,
+}
+
 #[uniffi::export]
 impl Core {
+    /// Search Notes as the switcher does it (konijn_app::search), for the
+    /// shells' own search fields: by name (fuzzy, any case, words in any
+    /// order) or in the text (every word, any case), under `folder`
+    /// (vault-relative; `None`: every note), best first, at most `limit`.
+    /// Nothing typed: the notes opened lately, then the newest.
+    pub fn search_notes(&self, query: String, folder: Option<String>, full_text: bool, limit: u32) -> Vec<NoteHit> {
+        let view = self.view();
+        let options = konijn_app::search::Options {
+            full_text,
+            folder: folder.as_deref().unwrap_or(""),
+            limit: limit as usize,
+            recent: &view.recent_notes,
+            current: None,
+        };
+        konijn_app::search::search(&view.index, &view.corpus, &query, &options)
+            .into_iter()
+            .map(|h| NoteHit {
+                folder: Some(h.folder).filter(|f| !f.is_empty()),
+                name_marks: crate::snapshot::marks(&h.name_marks),
+                snippet_marks: crate::snapshot::marks(&h.snippet_marks),
+                path: h.path,
+                name: h.name,
+                line: h.line,
+                snippet: h.snippet,
+                more: h.more,
+            })
+            .collect()
+    }
+
     /// A wiki link's target (`[[target]]`, without `#heading` or `|alias`)
     /// names a note: a trailing `.md` is dropped; with a `/` it is the
     /// note's vault-relative path, else its name (any case).

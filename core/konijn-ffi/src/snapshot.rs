@@ -44,6 +44,9 @@ pub struct Snapshot {
     /// link queries on `Core` (`note_exists`, `resolve_file`…) answer may
     /// have changed, so links drawn as found or missing may need a restyle.
     pub index_version: u64,
+    /// Moves when what `Core::search_notes` finds may have changed: a
+    /// note's text read or edited, a note opened (the recent ones).
+    pub search_version: u64,
     /// Native windows (tabs of one window group on the Mac), in tab order.
     /// A new id is a window to make, a missing one a window to close.
     pub windows: Vec<WindowSnapshot>,
@@ -531,6 +534,21 @@ pub struct SwitcherSnapshot {
     /// subtitle, where it comes from as the detail; the last row makes a
     /// new skill); ⌘↩ opens a skill's `SKILL.md`.
     pub prompt: bool,
+    /// Search Notes (`Notes`): in the notes' text (Full Text), else by name
+    /// (Titles). `SwitcherInput::FullText` changes it.
+    pub full_text: bool,
+    /// Search Notes: the folder it can be limited to (vault-relative; the
+    /// one it was opened for, else the window's note's); `None` at the top.
+    pub scope: Option<String>,
+    /// Search Notes: only the notes under `scope` (`SwitcherInput::InFolder`).
+    pub in_folder: bool,
+}
+
+/// A run of text to show marked (what matched): UTF-16 code units.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct TextMark {
+    pub start: u32,
+    pub length: u32,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -542,6 +560,9 @@ pub struct SwitcherRow {
     pub subtitle: Option<String>,
     /// Quiet text at the trailing edge, or under the title for notes.
     pub detail: Option<String>,
+    /// What matched in `title` and in `subtitle` (Search Notes): bold.
+    pub title_marks: Vec<TextMark>,
+    pub subtitle_marks: Vec<TextMark>,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -646,6 +667,7 @@ pub(crate) struct Trackers {
     panes: Tracker<usize>,
     runs: Tracker<usize>,
     captures: Tracker<usize>,
+    recent: Tracker<usize>,
     /// Per window: its agent context.
     agent: std::collections::HashMap<u64, Tracker<usize>>,
 }
@@ -661,6 +683,7 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         vault: view.vault.as_ref().map(|v| VaultSnapshot { root: v.root.clone(), name: v.name.clone() }),
         // Without a vault the view makes a fresh empty index every time.
         index_version: t.index.version(if view.vault.is_none() { 0 } else { addr(&view.index) }),
+        search_version: view.corpus.version + t.recent.version(addr(&view.recent_notes)),
         windows: {
             t.agent.retain(|id, _| view.windows.iter().any(|w| w.id.0 == *id));
             view.windows.iter().map(|w| window(w, t.agent.entry(w.id.0).or_default().version(addr(&w.agent)))).collect()
@@ -684,6 +707,9 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
             row_count: u32_of(w.rows.len()),
             rows_version: t.switcher_rows.version(list_key(&w.rows)),
             prompt: matches!(w.kind, app::SwitcherKind::Prompt | app::SwitcherKind::NewSkill),
+            full_text: w.full_text,
+            scope: w.scope.clone(),
+            in_folder: w.in_folder,
         }),
         notice_count: u32_of(view.notices.len()),
         notices_version: t.notices.version(list_key(&view.notices)),
@@ -907,7 +933,18 @@ pub(crate) fn sidebar_row(r: &app::sidebar::SidebarRow) -> SidebarRow {
 }
 
 pub(crate) fn switcher_row(r: &app::switcher::SwitcherRow) -> SwitcherRow {
-    SwitcherRow { id: r.id.clone(), title: r.title.clone(), subtitle: r.subtitle.clone(), detail: r.detail.clone() }
+    SwitcherRow {
+        id: r.id.clone(),
+        title: r.title.clone(),
+        subtitle: r.subtitle.clone(),
+        detail: r.detail.clone(),
+        title_marks: marks(&r.title_marks),
+        subtitle_marks: marks(&r.subtitle_marks),
+    }
+}
+
+pub(crate) fn marks(m: &[(u32, u32)]) -> Vec<TextMark> {
+    m.iter().map(|(start, length)| TextMark { start: *start, length: *length }).collect()
 }
 
 pub(crate) fn notice(n: &app::notices::Notice) -> NoticeItem {

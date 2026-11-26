@@ -272,6 +272,24 @@ final class AppChecks {
         opened = await until { store.note.notePath == "Projects/Plan.md" && store.snapshot.switcher == nil }
         check("Quick Open finds and opens a note", listed && found && opened, "rows \(store.switcherRows.map(\.title)), note \(store.note.notePath ?? "none")")
 
+        // The list: a folder is a screen of its own, with what is in it.
+        store.folderPath = [FolderRoute(path: "Projects")]
+        let inside = store.children(of: "Projects").map(\.name)
+        check("a folder's screen lists what is in it", inside == ["Plan"] && store.folderPath.count == 1, "\(inside)")
+        store.folderPath = []
+
+        // The list's search: in the notes' text, any case, the line marked;
+        // nothing typed, the notes opened last.
+        let hits = store.core.searchNotes(query: "OUTLINE", folder: nil, fullText: true, limit: 10)
+        let hit = hits.first
+        check("the list's search finds words in the notes' text", hit?.path == "Projects/Plan.md" && hit?.line == 2
+              && hit?.snippet == "[ ] Draft the outline ^d1" && hit?.snippetMarks.first?.start == 14,
+              "\(hits.map { "\($0.path):\($0.line ?? 0) \($0.snippet ?? "")" })")
+        let recent = store.core.searchNotes(query: "", folder: nil, fullText: false, limit: 3).map(\.path)
+        check("with nothing typed it lists the notes opened last", recent.first == "Projects/Plan.md", "\(recent)")
+        let narrowed = store.core.searchNotes(query: "", folder: "Projects", fullText: false, limit: 10).map(\.path)
+        check("a folder's search keeps to the folder", narrowed == ["Projects/Plan.md"], "\(narrowed)")
+
         // Today's Note: made (from the settings' folder and format) and opened.
         store.run("daily.today")
         let name = "\(Self.today).md"

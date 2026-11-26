@@ -11,6 +11,11 @@
 // Ask Agent… (⌘J) is the same panel as a prompt (`SwitcherSnapshot.prompt`,
 // the palette's kind): sparkles instead of the magnifying glass, the core's
 // one row saying what Return starts and where.
+//
+// Search Notes (⌘O by name, ⇧⌘F in the text) has a row under the field, as
+// Finder's search does: Titles | Full Text (Tab), and All Notes | the
+// folder (⇧Tab) when there is one to limit it to. What matched is bold; a
+// full-text row shows the line that has the words, its folder at the end.
 
 import AppKit
 import KonijnRust
@@ -22,6 +27,12 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     let table = NSTableView()
     let scroll = NSScrollView()
     let emptyLabel = NSTextField(labelWithString: "")
+    /// Search Notes: Titles | Full Text, and All Notes | the folder.
+    let mode = NSSegmentedControl(labels: ["Titles", "Full Text"], trackingMode: .selectOne, target: nil, action: nil)
+    let place = NSSegmentedControl(labels: ["All Notes", ""], trackingMode: .selectOne, target: nil, action: nil)
+    private let options = NSStackView()
+    private var ruleUnderField: NSLayoutConstraint!
+    private var ruleUnderOptions: NSLayoutConstraint!
     private let rule = NSBox()
     private(set) var rows: [SwitcherRow] = []
     private(set) var kind: SwitcherKind?
@@ -98,17 +109,41 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
         emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        for (c, tip) in [(mode, "Tab"), (place, "⇧Tab")] {
+            c.controlSize = .small
+            c.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            c.target = self
+            c.toolTip = tip
+            c.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        mode.action = #selector(modeChanged)
+        place.action = #selector(placeChanged)
+        mode.setAccessibilityLabel("Search in")
+        place.setAccessibilityLabel("Where")
+        let gap = NSView()
+        gap.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        options.orientation = .horizontal
+        options.setViews([mode, gap, place], in: .leading)
+        options.translatesAutoresizingMaskIntoConstraints = false
+        options.isHidden = true
+
         background.addSubview(field)
+        background.addSubview(options)
         background.addSubview(rule)
         background.addSubview(scroll)
         background.addSubview(emptyLabel)
         listHeight = scroll.heightAnchor.constraint(equalToConstant: 0)
         width = background.widthAnchor.constraint(equalToConstant: Self.maxWidth)
+        ruleUnderField = rule.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 14)
+        ruleUnderOptions = rule.topAnchor.constraint(equalTo: options.bottomAnchor, constant: 10)
         NSLayoutConstraint.activate([
             field.topAnchor.constraint(equalTo: background.topAnchor, constant: 14),
             field.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 14),
             field.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -14),
-            rule.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 14),
+            options.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 10),
+            options.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 14),
+            options.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -14),
+            ruleUnderField,
             rule.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: background.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: rule.bottomAnchor),
@@ -133,8 +168,9 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
             prompt = s.prompt
             showPromptSymbol(s.prompt)
         }
-        field.placeholderString = s.placeholder
-        field.setAccessibilityLabel(s.placeholder)
+        showOptions(s)
+        field.placeholderString = s.kind == .notes && s.fullText ? "Search in Notes" : s.placeholder
+        field.setAccessibilityLabel(field.placeholderString)
         if opened || (field.currentEditor() == nil && field.stringValue != s.query) {
             field.stringValue = s.query
         }
@@ -167,6 +203,46 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
             present(over: parent)
         } else if let parent {
             place(over: parent)
+        }
+    }
+
+    /// Search Notes' row: the mode, and the folder it can be limited to.
+    private func showOptions(_ s: SwitcherSnapshot) {
+        let shown = s.kind == .notes && !s.prompt
+        options.isHidden = !shown
+        ruleUnderOptions.isActive = shown
+        ruleUnderField.isActive = !shown
+        guard shown else { return }
+        mode.selectedSegment = s.fullText ? 1 : 0
+        if let scope = s.scope {
+            place.isHidden = false
+            let name = (scope as NSString).lastPathComponent
+            place.setLabel(name, forSegment: 1)
+            place.setToolTip("Only the notes in “\(scope)” (⇧Tab)", forSegment: 1)
+            place.setWidth(0, forSegment: 1)
+            place.selectedSegment = s.inFolder ? 1 : 0
+        } else {
+            place.isHidden = true
+        }
+    }
+
+    @objc private func modeChanged() {
+        store.send(.switcher(input: .fullText(on: mode.selectedSegment == 1)))
+        makeFirstResponder(field)
+    }
+
+    @objc private func placeChanged() {
+        store.send(.switcher(input: .inFolder(on: place.selectedSegment == 1)))
+        makeFirstResponder(field)
+    }
+
+    /// Tab: Titles ↔ Full Text; ⇧Tab: All Notes ↔ the folder.
+    private func toggleOption(folder: Bool) {
+        guard kind == .notes, !prompt, let s = store.snapshot.switcher else { return }
+        if folder {
+            if s.scope != nil { store.send(.switcher(input: .inFolder(on: !s.inFolder))) }
+        } else {
+            store.send(.switcher(input: .fullText(on: !s.fullText)))
         }
     }
 
@@ -236,8 +312,10 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
             confirm(newWindow: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
         case #selector(NSResponder.cancelOperation(_:)):
             requestClose()
-        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
-            break
+        case #selector(NSResponder.insertTab(_:)):
+            toggleOption(folder: false)
+        case #selector(NSResponder.insertBacktab(_:)):
+            toggleOption(folder: true)
         default:
             return false
         }
@@ -371,6 +449,11 @@ final class SwitcherCell: NSTableCellView {
             name = "sparkles"
             line = [r.subtitle, r.detail.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
             trailing = "↩"
+        case .notes where r.subtitle != nil:
+            // Full text: the line with the words, the folder at the end.
+            name = "text.magnifyingglass"
+            line = r.subtitle
+            trailing = r.detail.map { ($0 as NSString).lastPathComponent }
         case .notes:
             name = "doc.text"
             line = r.detail.map { $0.split(separator: "/").joined(separator: " › ") }
@@ -385,9 +468,16 @@ final class SwitcherCell: NSTableCellView {
             trailing = nil
         }
         symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        row = r
+        lineText = line ?? ""
+        lineMarks = kind == .notes && r.subtitle != nil ? r.subtitleMarks : []
         title.stringValue = r.title
         secondary.stringValue = line ?? ""
         secondary.isHidden = line?.isEmpty ?? true
+        // A note's folder gives way to its line.
+        let folderAtEnd = kind == .notes
+        shortcut.setContentCompressionResistancePriority(folderAtEnd ? .defaultLow - 1 : .required, for: .horizontal)
+        shortcut.lineBreakMode = folderAtEnd ? .byTruncatingHead : .byClipping
         shortcut.stringValue = trailing ?? ""
         shortcut.isHidden = trailing == nil
         setAccessibilityLabel([r.title, line, trailing].compactMap { $0 }.joined(separator: ", "))
@@ -398,14 +488,40 @@ final class SwitcherCell: NSTableCellView {
         didSet { applyStyle() }
     }
 
-    /// White on the selection, quiet colours elsewhere.
+    private var row: SwitcherRow?
+    private var lineText = ""
+    private var lineMarks: [TextMark] = []
+
+    /// White on the selection, quiet colours elsewhere; what matched bold.
     private func applyStyle() {
         let selected = backgroundStyle == .emphasized
-        title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
+        let main: NSColor = selected ? .alternateSelectedControlTextColor : .labelColor
         let quiet: NSColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
+        title.textColor = main
         secondary.textColor = quiet
         shortcut.textColor = quiet
+        if let r = row, !r.titleMarks.isEmpty {
+            title.attributedStringValue = Self.marked(r.title, r.titleMarks, font: title.font!, color: main)
+        }
+        if !lineMarks.isEmpty {
+            secondary.attributedStringValue = Self.marked(lineText, lineMarks, font: secondary.font!, color: quiet, markColor: main)
+        }
         symbol.contentTintColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+    }
+
+    /// `text` with the runs `marks` (UTF-16) in bold.
+    static func marked(_ text: String, _ marks: [TextMark], font: NSFont, color: NSColor, markColor: NSColor? = nil) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+        let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+        let length = (text as NSString).length
+        for m in marks where Int(m.start) + Int(m.length) <= length {
+            s.addAttributes([.font: bold, .foregroundColor: markColor ?? color], range: NSRange(location: Int(m.start), length: Int(m.length)))
+        }
+        if let p = NSMutableParagraphStyle.default.mutableCopy() as? NSMutableParagraphStyle {
+            p.lineBreakMode = .byTruncatingTail
+            s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: length))
+        }
+        return s
     }
 }
 #endif

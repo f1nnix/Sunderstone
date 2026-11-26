@@ -1123,7 +1123,10 @@ fn quick_open_finds_and_creates_notes() {
     let v = shell.view();
     let s = v.switcher.as_ref().unwrap();
     assert_eq!(s.placeholder, "Search Notes");
-    assert_eq!(s.rows.len(), 3);
+    // Nothing typed: every note but the one shown, the newest first (none
+    // opened before).
+    assert_eq!(s.rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Old", "Welcome"]);
+    assert!(!s.full_text && s.scope.is_none());
     shell.send(Event::Switcher(SwitcherInput::Query("wel".into())));
     let v = shell.view();
     let rows = &v.switcher.as_ref().unwrap().rows;
@@ -1143,6 +1146,68 @@ fn quick_open_finds_and_creates_notes() {
     shell.cmd("file.open-note");
     shell.cmd("file.open-note");
     assert!(shell.view().switcher.is_none());
+}
+
+#[test]
+fn search_notes_lists_recent_notes_and_finds_text_in_a_folder() {
+    let mut shell = Shell::new(&[
+        ("Welcome.md", "Hello\n"),
+        ("Projects/Old.md", "one\ntwo\nthree four\n"),
+        ("Projects/Plan.md", "- [ ] Four things\n"),
+        ("Other.md", "Two of them\n"),
+    ]);
+    let w = shell.window().id;
+    for p in ["Projects/Plan.md", "Welcome.md", "Projects/Old.md"] {
+        shell.send(Event::Window(w, WindowInput::OpenLink { target: p.into(), new_window: false }));
+    }
+    let titles = |shell: &Shell| shell.view().switcher.as_ref().unwrap().rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
+    // Most recent first (not the note shown), then the rest.
+    shell.cmd("file.open-note");
+    assert_eq!(titles(&shell), ["Welcome", "Plan", "Other"]);
+    let v = shell.view();
+    let s = v.switcher.as_ref().unwrap();
+    assert_eq!(s.scope.as_deref(), Some("Projects"));
+    // Full text: the line, marked, where the caret goes.
+    shell.send(Event::Switcher(SwitcherInput::FullText(true)));
+    shell.send(Event::Switcher(SwitcherInput::Query("FOUR".into())));
+    assert_eq!(titles(&shell), ["Old", "Plan"]);
+    let v = shell.view();
+    let row = &v.switcher.as_ref().unwrap().rows[1];
+    assert_eq!(row.subtitle.as_deref(), Some("[ ] Four things"));
+    assert_eq!(row.subtitle_marks, [(4, 4)]);
+    assert_eq!(row.line, Some(1));
+    shell.send(Event::Switcher(SwitcherInput::Query("two".into())));
+    assert_eq!(titles(&shell), ["Old", "Other"]);
+    shell.send(Event::Switcher(SwitcherInput::InFolder(true)));
+    assert_eq!(titles(&shell), ["Old"]);
+    // Nothing found in the text: Return makes no note.
+    shell.send(Event::Switcher(SwitcherInput::Query("zebra".into())));
+    assert_eq!(shell.view().switcher.as_ref().unwrap().empty, Some("No Matches"));
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    assert!(shell.view().switcher.is_some());
+    shell.send(Event::Switcher(SwitcherInput::Query("three".into())));
+    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    assert_eq!(shell.note_path().as_deref(), Some("Projects/Old.md"));
+    // ⌘O by name, ⇧⌘F in the text; the other one changes it, the same closes it.
+    shell.cmd("file.find-in-notes");
+    assert!(shell.view().switcher.as_ref().unwrap().full_text);
+    shell.cmd("file.open-note");
+    assert!(!shell.view().switcher.as_ref().unwrap().full_text);
+    shell.cmd("file.open-note");
+    assert!(shell.view().switcher.is_none());
+    // A folder's search: only its notes, by name.
+    shell.send(Event::Switcher(SwitcherInput::OpenSearch { folder: Some("Projects".into()), full_text: false }));
+    let v = shell.view();
+    let s = v.switcher.as_ref().unwrap();
+    assert!(s.in_folder && !s.full_text);
+    assert_eq!(titles(&shell), ["Plan"]);
+    shell.send(Event::Switcher(SwitcherInput::Close));
+    shell.send(Event::Switcher(SwitcherInput::OpenSearch { folder: Some("Nowhere".into()), full_text: false }));
+    assert!(shell.view().switcher.is_none());
+    // The recent notes are kept for the next launch.
+    shell.advance(1000);
+    let state = settings::AppState::from_json(&shell.store["state.json"]).unwrap();
+    assert_eq!(state.recent_notes("/v"), ["/v/Projects/Old.md", "/v/Welcome.md", "/v/Projects/Plan.md", "/v/Other.md"]);
 }
 
 #[test]

@@ -44,6 +44,11 @@ public final class MobileStore {
     public private(set) var snapshot: Snapshot
     /// The vault's tree, as nested nodes for the list.
     private(set) var outline: [OutlineNode] = []
+    /// The vault's folders, by path: a folder's screen finds its notes here.
+    private(set) var foldersByPath: [String: OutlineNode] = [:]
+    /// The folders the list has gone into, from the top (its navigation
+    /// stack: back goes up one).
+    var folderPath: [FolderRoute] = []
     /// The core's visible sidebar rows, by path (folders' expansion).
     private(set) var rows: [String: SidebarRow] = [:]
     /// Every command, in the core's order, and by id.
@@ -87,8 +92,6 @@ public final class MobileStore {
     var renaming: Renaming?
     /// The notice over the notes.
     private(set) var toast: NoticeItem?
-    /// The list's search is open.
-    public var searching = false
     /// `--script` runs: the bare editor the editor scenarios type into.
     var scenarioEditor: MobileEditorController?
 
@@ -223,6 +226,26 @@ public final class MobileStore {
         send(.window(window: w, input: .open(path: path, newWindow: false)))
     }
 
+    /// Open the note at `path` with the caret at the start of `line`
+    /// (1-based; a full-text search's result).
+    func open(_ path: String, line: UInt32?) {
+        guard let line else { return open(path) }
+        flush()
+        openAsked = Date()
+        if note.notePath == path { compactColumn = .detail }
+        var url = URLComponents()
+        url.scheme = "konijn"
+        url.host = "open"
+        url.queryItems = [URLQueryItem(name: "path", value: path), URLQueryItem(name: "line", value: String(line))]
+        if let s = url.url?.absoluteString { send(.openUrl(url: s)) }
+    }
+
+    /// The notes and folders in `folder` (vault-relative; "": the top), as
+    /// the sidebar orders them: folders first.
+    func children(of folder: String) -> [OutlineNode] {
+        folder.isEmpty ? outline : foldersByPath[folder]?.children ?? []
+    }
+
     /// A link in the note (or a pane): a note's in the window, `konijn://`
     /// to the core, the rest to the system.
     func openLink(_ link: LinkTarget.Kind) {
@@ -331,6 +354,22 @@ public final class MobileStore {
         if initial || next.sidebar.treeVersion != seen.tree || vaultMoved {
             seen.tree = next.sidebar.treeVersion
             outline = OutlineNode.build(core.sidebarTree())
+            var folders: [String: OutlineNode] = [:]
+            func add(_ nodes: [OutlineNode]) {
+                for n in nodes where n.folder {
+                    folders[n.path] = n
+                    add(n.children)
+                }
+            }
+            add(outline)
+            foldersByPath = folders
+            // A folder gone (renamed, trashed, another vault): the list goes
+            // back to the folder above it that is left.
+            if vaultMoved {
+                folderPath = []
+            } else if let gone = folderPath.firstIndex(where: { folders[$0.path] == nil }) {
+                folderPath.removeSubrange(gone...)
+            }
         }
         seen.vaultRoot = next.vault?.root
         // Where the vault's `.trash` is.

@@ -31,10 +31,10 @@ use crate::index::fuzzy_score;
 use crate::keys;
 use crate::model::Model;
 use crate::windows::OpenHow;
-use crate::{Out, agents, daily, files, windows};
+use crate::{Out, agents, daily, files, search, windows};
 
-/// How many notes Quick Open lists.
-pub const NOTE_LIMIT: usize = 12;
+/// How many notes Search Notes lists.
+pub const NOTE_LIMIT: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SwitcherKind {
@@ -54,16 +54,23 @@ pub enum SwitcherKind {
 /// The id of Run Skill…'s last row: a new skill.
 pub const NEW_SKILL_ROW: &str = "agent.new-skill";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SwitcherRow {
     /// A note's path, or a command's id.
     pub id: String,
     pub title: String,
-    /// Quiet text right after the title (a command's category).
+    /// Quiet text right after the title (a command's category); a note's
+    /// line that has the words (Search Notes' full text).
     pub subtitle: Option<String>,
     /// Quiet text at the trailing edge, or under the title for notes (a
     /// note's folder, a command's shortcut).
     pub detail: Option<String>,
+    /// What matched in `title`, and in `subtitle`: (start, length) in
+    /// UTF-16 units, to show in bold.
+    pub title_marks: Vec<(u32, u32)>,
+    pub subtitle_marks: Vec<(u32, u32)>,
+    /// A note's line (1-based) the caret goes to (full text).
+    pub line: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -83,6 +90,15 @@ pub struct Switcher {
     /// The folder agents' kinds work in (vault-relative, `""`: the vault);
     /// `None`: the window's note's.
     pub folder: Option<String>,
+    /// Search Notes: in the notes' text, not only their names.
+    pub full_text: bool,
+    /// Search Notes: the folder it can be limited to (the one it was
+    /// opened for, else the window's note's; `None` at the top).
+    pub scope: Option<String>,
+    /// Search Notes: only the notes under `scope`.
+    pub in_folder: bool,
+    /// The corpus version the rows were found in.
+    pub corpus_seen: u64,
 }
 
 impl Switcher {
@@ -111,7 +127,14 @@ pub enum SwitcherInput {
     /// One of the agents' kinds (Prompt, Skills, NewSkill) for `folder`
     /// (vault-relative or absolute; `""`: the vault), not the note's.
     OpenIn { kind: SwitcherKind, folder: String },
+    /// Search Notes, for `folder` (vault-relative or absolute) or the
+    /// whole vault, in the notes' text or only their names.
+    OpenSearch { folder: Option<String>, full_text: bool },
     Query(String),
+    /// Search Notes: in the text (Full Text) or by name (Titles).
+    FullText(bool),
+    /// Search Notes: only in the scope's folder, or in every note.
+    InFolder(bool),
     /// ↑ (-1) / ↓ (1).
     Move(i32),
     /// Return (⌘↩: `new_window`).
@@ -126,6 +149,21 @@ pub fn input(model: &mut Model, input: SwitcherInput, out: &mut Out) {
     match input {
         SwitcherInput::Open(kind) => toggle(model, kind),
         SwitcherInput::OpenIn { kind, folder } => open_in(model, kind, &folder, out),
+        SwitcherInput::OpenSearch { folder, full_text } => open_search(model, folder.as_deref(), full_text, out),
+        SwitcherInput::FullText(on) => {
+            if let Some(s) = model.switcher.as_mut().filter(|s| s.kind == SwitcherKind::Notes && s.full_text != on) {
+                s.full_text = on;
+                s.selected = 0;
+                refresh(model);
+            }
+        }
+        SwitcherInput::InFolder(on) => {
+            if let Some(s) = model.switcher.as_mut().filter(|s| s.kind == SwitcherKind::Notes && s.scope.is_some() && s.in_folder != on) {
+                s.in_folder = on;
+                s.selected = 0;
+                refresh(model);
+            }
+        }
         SwitcherInput::Query(q) => {
             if let Some(s) = model.switcher.as_mut() {
                 s.query = q;
@@ -177,6 +215,46 @@ pub fn open_in(model: &mut Model, kind: SwitcherKind, folder: &str, out: &mut Ou
     refresh(model);
 }
 
+/// Open Note… (⌘O, by name) and Find in Notes… (⇧⌘F, in the text): Search
+/// Notes in that mode; in the other mode it changes to this one; in this
+/// one it closes.
+pub fn toggle_search(model: &mut Model, full_text: bool, out: &mut Out) {
+    match model.switcher.as_mut() {
+        Some(s) if s.kind == SwitcherKind::Notes && s.full_text == full_text => model.switcher = None,
+        Some(s) if s.kind == SwitcherKind::Notes => {
+            s.full_text = full_text;
+            s.selected = 0;
+            refresh(model);
+        }
+        _ => open_search(model, None, full_text, out),
+    }
+}
+
+/// Search Notes for `folder` (only the notes under it) or the vault, by
+/// name or in the text (a folder that isn't in the vault: a notice).
+pub fn open_search(model: &mut Model, folder: Option<&str>, full_text: bool, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    let rel = match folder.map(str::trim) {
+        None => None,
+        Some(f) => match vault.rel(f).filter(|r| r.is_empty() || vault.is_folder(r)) {
+            Some(r) => Some(r),
+            None => {
+                let message = format!("There’s no folder “{f}” in the vault");
+                return crate::notices::show(model, &message, out);
+            }
+        },
+    };
+    show(model, SwitcherKind::Notes, Vec::new(), 0);
+    if let Some(s) = model.switcher.as_mut() {
+        s.full_text = full_text;
+        if let Some(rel) = rel.filter(|r| !r.is_empty()) {
+            s.scope = Some(rel);
+            s.in_folder = true;
+        }
+    }
+    refresh(model);
+}
+
 /// Opens `kind` choosing from `items` (Days), with `selected` selected.
 pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, selected: usize) {
     model.switcher = Some(Switcher {
@@ -189,8 +267,29 @@ pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, sele
         origin: model.focus,
         window: model.active,
         folder: None,
+        full_text: false,
+        // The window's note's folder.
+        scope: (kind == SwitcherKind::Notes)
+            .then(|| windows::note_path(model, model.active?))
+            .flatten()
+            .map(|p| crate::paths::parent(&p).to_string())
+            .filter(|f| !f.is_empty()),
+        in_folder: false,
+        corpus_seen: 0,
     });
     refresh(model);
+}
+
+/// More of the notes' text is known: the full text's rows again (while
+/// the notes are being read, every 64 notes).
+pub fn corpus_changed(model: &mut Model) {
+    let version = model.corpus.version;
+    let complete = model.refs.complete();
+    let Some(s) = model.switcher.as_ref() else { return };
+    let behind = version.saturating_sub(s.corpus_seen);
+    if s.kind == SwitcherKind::Notes && s.full_text && behind > 0 && (complete || behind >= 64) {
+        refresh(model);
+    }
 }
 
 /// Recomputes the rows (the query or the vault changed).
@@ -199,18 +298,28 @@ pub fn refresh(model: &mut Model) {
     let (rows, empty) = match s.kind {
         SwitcherKind::Notes => {
             let Some(vault) = model.vault.as_ref() else { return };
-            let rows: Vec<SwitcherRow> = vault
-                .index
-                .search(&s.query, NOTE_LIMIT)
-                .into_iter()
-                .map(|n| SwitcherRow {
-                    id: n.path.clone(),
-                    title: n.stem.clone(),
-                    subtitle: None,
-                    detail: Some(n.folder().to_string()).filter(|f| !f.is_empty()),
-                })
-                .collect();
-            let empty = (rows.is_empty() && vault.index.notes.is_empty() && s.query.is_empty()).then_some("No Notes");
+            let current = s.window.and_then(|w| windows::note_path(model, w));
+            let options = search::Options {
+                full_text: s.full_text,
+                folder: if s.in_folder { s.scope.as_deref().unwrap_or("") } else { "" },
+                limit: NOTE_LIMIT,
+                recent: &model.recent_notes,
+                current: current.as_deref(),
+            };
+            let rows: Vec<SwitcherRow> =
+                search::search(&vault.index, &model.corpus, &s.query, &options).into_iter().map(note_row).collect();
+            let typed = !search::terms(&s.query).is_empty();
+            let empty = if !rows.is_empty() {
+                None
+            } else if vault.index.notes.is_empty() {
+                Some("No Notes")
+            } else if s.full_text && typed && !model.refs.complete() {
+                Some("Still reading the notes…")
+            } else if s.full_text && typed {
+                Some("No Matches")
+            } else {
+                None
+            };
             (rows, empty)
         }
         SwitcherKind::Commands => {
@@ -271,6 +380,7 @@ pub fn refresh(model: &mut Model) {
                         // A folder's skill says which folder.
                         Item::Skill { folder, .. } => Some(folder.clone()).filter(|f| !f.is_empty()),
                     },
+                    ..SwitcherRow::default()
                 })
                 .collect();
             (rows, None)
@@ -285,6 +395,7 @@ pub fn refresh(model: &mut Model) {
                     title: query.lines().next().unwrap_or(query).to_string(),
                     subtitle: Some("Ask Agent".into()),
                     detail: place(model, &s.agent_folder(model)),
+                    ..SwitcherRow::default()
                 };
                 (vec![row], None)
             }
@@ -312,6 +423,7 @@ pub fn refresh(model: &mut Model) {
                         title: k.name.clone(),
                         subtitle: Some(agents::stream::first_line(&k.description, 80)).filter(|d| !d.is_empty()),
                         detail: place(model, &k.folder),
+                        ..SwitcherRow::default()
                     };
                     score.map(|x| (x, i, row))
                 })
@@ -323,6 +435,7 @@ pub fn refresh(model: &mut Model) {
                 title: if query.is_empty() { "New Skill…".into() } else { format!("New Skill “{}”", agents::skill_slug(query)) },
                 subtitle: None,
                 detail: place(model, &folder),
+                ..SwitcherRow::default()
             });
             (rows, None)
         }
@@ -336,6 +449,7 @@ pub fn refresh(model: &mut Model) {
                     title: slug,
                     subtitle: Some("New Skill".into()),
                     detail: place(model, &s.agent_folder(model)),
+                    ..SwitcherRow::default()
                 };
                 (vec![row], None)
             }
@@ -356,12 +470,28 @@ pub fn refresh(model: &mut Model) {
             (scored.into_iter().map(|x| x.2.clone()).collect(), None)
         }
     };
+    let corpus = model.corpus.version;
     if let Some(s) = model.switcher.as_mut() {
+        s.corpus_seen = corpus;
         if *s.rows != rows {
             s.rows = Arc::new(rows);
         }
         s.empty = empty;
         s.selected = s.selected.min(s.rows.len().saturating_sub(1));
+    }
+}
+
+/// A note Search Notes found, as its row: the name, the folder, and for
+/// the full text the line with the words.
+pub fn note_row(h: search::Hit) -> SwitcherRow {
+    SwitcherRow {
+        id: h.path,
+        title: h.name,
+        subtitle: h.snippet,
+        detail: Some(h.folder).filter(|f| !f.is_empty()),
+        title_marks: h.name_marks,
+        subtitle_marks: h.snippet_marks,
+        line: h.line,
     }
 }
 
@@ -375,8 +505,18 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
     let row = s.rows.get(index.unwrap_or(s.selected)).cloned();
     let window = s.window.filter(|w| windows::index_of(model, *w).is_some()).unwrap_or_else(|| windows::ensure_window(model));
     match (s.kind, row) {
-        (SwitcherKind::Notes, Some(row)) => windows::open(model, window, &row.id, OpenHow::new_window(new_window), out),
-        (SwitcherKind::Notes, None) if !s.query.trim().is_empty() => files::open_link(model, window, &s.query, new_window, out),
+        (SwitcherKind::Notes, Some(row)) => {
+            let how = OpenHow { line: row.line, ..OpenHow::new_window(new_window) };
+            windows::open(model, window, &row.id, how, out)
+        }
+        // By name, what is typed opens or makes that note (not a text search).
+        (SwitcherKind::Notes, None) if !s.full_text && !s.query.trim().is_empty() => {
+            files::open_link(model, window, &s.query, new_window, out)
+        }
+        (SwitcherKind::Notes, None) if !s.query.trim().is_empty() => {
+            // Nothing found in the text: it stays.
+            model.switcher = Some(s);
+        }
         (SwitcherKind::Prompt, _) => {
             let prompt = s.query.trim().to_string();
             if prompt.is_empty() {

@@ -148,6 +148,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.paste-plain", "Paste and Match Style", "Edit", &["alt-cmd-shift-v"], ED, m("Edit", "clipboard")),
     shell("edit.delete", "Delete", "Edit", &[], ED, m("Edit", "clipboard")),
     shell("edit.select-all", "Select All", "Edit", &["cmd-a"], ED, m("Edit", "clipboard")),
+    core("file.find-in-notes", "Find in Notes…", "Edit", &["cmd-shift-f"], sub("Edit", "find", "Find")),
     shell("edit.find", "Find…", "Edit", &["cmd-f"], FIND, sub("Edit", "find", "Find")),
     shell("edit.find-replace", "Find and Replace…", "Edit", &["alt-cmd-f"], FIND, sub("Edit", "find", "Find")),
     shell("edit.find-next", "Find Next", "Edit", &["cmd-g"], FIND, sub("Edit", "find", "Find")),
@@ -381,7 +382,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
             windows > 1 && (n == 9 || n <= windows)
         }
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
-        "file.new-note" | "file.new-folder" | "file.open-note" | "file.new-tab" => vault,
+        "file.new-note" | "file.new-folder" | "file.open-note" | "file.find-in-notes" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
         "agent.ask" | "agent.run-skill" | "agent.new-skill" => vault && model.shell.agents,
         "daily.previous-block" | "daily.next-block" => note,
@@ -447,7 +448,8 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
         "file.new-note" => files::new_note(model, None),
         "file.new-folder" => files::new_folder(model, None),
         "file.new-tab" => windows::new_tab(model, out),
-        "file.open-note" => switcher::toggle(model, switcher::SwitcherKind::Notes),
+        "file.open-note" => switcher::toggle_search(model, false, out),
+        "file.find-in-notes" => switcher::toggle_search(model, true, out),
         "file.command-palette" => switcher::toggle(model, switcher::SwitcherKind::Commands),
         "file.close-tab" => match window {
             Some(w) => windows::close(model, w, out),

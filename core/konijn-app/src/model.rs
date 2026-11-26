@@ -90,6 +90,11 @@ pub struct Model {
     pub notices: Vec<Notice>,
     /// Recently run commands, most recent first.
     pub recent: Vec<String>,
+    /// The vault's notes opened lately, most recent first (vault-relative;
+    /// state.json keeps them per vault).
+    pub recent_notes: Arc<Vec<String>>,
+    /// The text of every note read so far (Search Notes' full text).
+    pub corpus: Arc<crate::search::Corpus>,
     /// Where the keyboard is (the shell says).
     pub focus: Focus,
     pub files: Files,
@@ -172,6 +177,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     daily::pump(model, out);
     bridge::pump(model, out);
     crate::refs::refresh(model, out);
+    switcher::corpus_changed(model);
     panes::refresh(model, out);
     notes::cleanup(model);
     if model.quitting {

@@ -113,12 +113,16 @@ pub fn rescan(model: &mut Model, out: &mut Out) {
     let refs = &mut model.refs;
     if refs.generation != generation {
         *refs = Refs { generation, version: refs.version + 1, ..Refs::default() };
+        Arc::make_mut(&mut model.corpus).clear();
     }
-    let present: HashSet<&String> = notes.iter().collect();
+    let present: HashSet<&str> = notes.iter().map(String::as_str).collect();
     let before = refs.notes.len();
-    refs.notes.retain(|p, _| present.contains(p));
+    refs.notes.retain(|p, _| present.contains(p.as_str()));
     if refs.notes.len() != before {
         refs.version += 1;
+    }
+    if model.corpus.stale(|p| present.contains(p)) {
+        Arc::make_mut(&mut model.corpus).retain(|p| present.contains(p));
     }
     for p in &notes {
         if !refs.notes.contains_key(p) {
@@ -154,6 +158,7 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
         model.refs.from_open.insert(path.clone(), Arc::as_ptr(&text) as usize);
         let refs = scan(&text);
         model.refs.set(&path, refs);
+        Arc::make_mut(&mut model.corpus).set(&path, &text);
     }
     pump(model, out);
 }
@@ -182,9 +187,15 @@ pub fn reply(model: &mut Model, reply: RefsReply, out: &mut Out) {
             let open = model.notes.iter().any(|n| n.path == reply.path && !n.discarded);
             if !open {
                 model.refs.set(&reply.path, scan(&file.text));
+                Arc::make_mut(&mut model.corpus).set(&reply.path, &Arc::new(file.text));
             }
         }
-        FsOutput::NotFound if model.refs.notes.remove(&reply.path).is_some() => model.refs.version += 1,
+        FsOutput::NotFound => {
+            if model.refs.notes.remove(&reply.path).is_some() {
+                model.refs.version += 1;
+            }
+            Arc::make_mut(&mut model.corpus).remove(&reply.path);
+        }
         _ => {}
     }
     pump(model, out);

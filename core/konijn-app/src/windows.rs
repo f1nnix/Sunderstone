@@ -20,6 +20,8 @@
 //!   Show Next Tab and Show Tab N stay within the active window's group; a
 //!   new window joins the group of the one it is made after.
 
+use std::sync::Arc;
+
 use crate::ids::{NoteId, WindowId};
 use crate::model::{self, Model, Reply};
 use crate::notes::{self, Note};
@@ -774,6 +776,22 @@ pub fn follow(model: &mut Model, from: &str, to: &str, out: &mut Out) {
         }
     }
     sidebar::follow(model, from, to);
+    if model.recent_notes.iter().any(|p| paths::remap(p, from, to).is_some()) {
+        let list = Arc::make_mut(&mut model.recent_notes);
+        for p in list.iter_mut() {
+            if let Some(moved) = paths::remap(p, from, to) {
+                *p = moved;
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|p| seen.insert(p.clone()));
+        if save_recent(model, &root) {
+            crate::settings::state_changed(model, out);
+        }
+    }
+    if model.corpus.has_under(from) {
+        Arc::make_mut(&mut model.corpus).moved(from, to);
+    }
     let path = active_path(model);
     sidebar::set_active(model, path.as_deref());
     save_tabs(model, out);
@@ -830,10 +848,23 @@ pub fn save_tabs(model: &mut Model, out: &mut Out) {
     let mut changed = model.state.set_tabs(tabs, &root);
     if let Some(path) = active_path(model) {
         changed |= model.state.set_last_note(&paths::join(&root, &path), &root);
+        if model.recent_notes.first() != Some(&path) {
+            let list = Arc::make_mut(&mut model.recent_notes);
+            list.retain(|p| *p != path);
+            list.insert(0, path);
+            list.truncate(crate::search::RECENT_LIMIT);
+            changed |= save_recent(model, &root);
+        }
     }
     if changed {
         crate::settings::state_changed(model, out);
     }
+}
+
+/// The recent notes into state.json; false if that changes nothing.
+fn save_recent(model: &mut Model, root: &str) -> bool {
+    let list = model.recent_notes.iter().map(|p| paths::join(root, p)).collect();
+    model.state.set_recent_notes(list, root)
 }
 
 #[cfg(test)]

@@ -36,6 +36,11 @@ pub struct ViewModel {
     /// What links resolve against (empty without a vault): the shells'
     /// link styling, `[[` completion and attachments ask it synchronously.
     pub index: Arc<VaultIndex>,
+    /// The notes' text (Search Notes; the shells' own search asks it
+    /// synchronously, with `recent_notes`).
+    pub corpus: Arc<crate::search::Corpus>,
+    /// The vault's notes opened lately, most recent first.
+    pub recent_notes: Arc<Vec<String>>,
     pub windows: Arc<Vec<WindowView>>,
     pub active_window: Option<WindowId>,
     pub sidebar: SidebarView,
@@ -301,6 +306,11 @@ pub struct SwitcherView {
     pub selected: Option<usize>,
     /// Instead of rows ("No Notes").
     pub empty: Option<&'static str>,
+    /// Search Notes: in the text (else by name).
+    pub full_text: bool,
+    /// Search Notes: the folder it can be limited to, and whether it is.
+    pub scope: Option<String>,
+    pub in_folder: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -603,6 +613,8 @@ pub fn view(model: &Model) -> ViewModel {
         ready: model.ready,
         vault: model.vault.as_ref().map(|v| VaultView { root: v.root.clone(), name: v.name.clone() }),
         index: model.vault.as_ref().map(|v| v.index.clone()).unwrap_or_default(),
+        corpus: model.corpus.clone(),
+        recent_notes: model.recent_notes.clone(),
         windows: model.derived.windows.clone(),
         active_window: model.active,
         sidebar: SidebarView {
@@ -620,6 +632,9 @@ pub fn view(model: &Model) -> ViewModel {
             rows: s.rows.clone(),
             selected: (!s.rows.is_empty()).then_some(s.selected),
             empty: s.empty,
+            full_text: s.full_text,
+            scope: s.scope.clone(),
+            in_folder: s.in_folder,
         }),
         notices: model.derived.notices.clone(),
         commands: model.derived.commands.clone(),

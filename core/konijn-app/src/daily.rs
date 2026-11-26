@@ -322,6 +322,7 @@ pub fn pick_rows(days: &[Day], today: LocalDate) -> (Vec<SwitcherRow>, usize) {
         title: dates::format(Moment::day(day), PICK_TITLE),
         subtitle: None,
         detail: (!detail.is_empty()).then_some(detail),
+        ..SwitcherRow::default()
     };
     let mut rows: Vec<SwitcherRow> =
         days.iter().rev().map(|d| row(d.day, if d.day == today { "Today".into() } else { describe(d) })).collect();

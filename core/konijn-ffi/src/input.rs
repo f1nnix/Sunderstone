@@ -605,7 +605,14 @@ pub enum SwitcherInput {
     /// absolute; `""`: the vault), or in the active note's folder (`None`,
     /// as its command does: toggling).
     OpenAgent { panel: AgentPanel, folder: Option<String> },
+    /// Search Notes for `folder` (only the notes under it; vault-relative
+    /// or absolute) or the whole vault, by name or in the text.
+    OpenSearch { folder: Option<String>, full_text: bool },
     Query { query: String },
+    /// Search Notes: in the text (Full Text), or by name (Titles).
+    FullText { on: bool },
+    /// Search Notes: only in `SwitcherSnapshot.scope`, or every note.
+    InFolder { on: bool },
     /// ↑ (-1) / ↓ (1).
     Move { delta: i32 },
     /// Return (⌘↩: `new_window`).
@@ -632,7 +639,10 @@ impl From<SwitcherInput> for app::SwitcherInput {
                     None => S::Open(kind),
                 }
             }
+            SwitcherInput::OpenSearch { folder, full_text } => S::OpenSearch { folder, full_text },
             SwitcherInput::Query { query } => S::Query(query),
+            SwitcherInput::FullText { on } => S::FullText(on),
+            SwitcherInput::InFolder { on } => S::InFolder(on),
             SwitcherInput::Move { delta } => S::Move(delta),
             SwitcherInput::Confirm { new_window } => S::Confirm { new_window },
             SwitcherInput::Choose { index, new_window } => S::Choose { index: index as usize, new_window },

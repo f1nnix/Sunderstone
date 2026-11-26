@@ -72,6 +72,41 @@ switcherexpect:days||0||yes
 keys:escape
 switcherexpect:-||-||no
 
+name:Search Notes lists the notes opened last, not the one shown
+run:file.open-note
+switcherexpect:notes||0|Alpha,Gamma|yes
+searchexpect:titles|-|
+keys:escape
+switcherexpect:-||-||no
+
+name:⇧⌘F finds words in the notes' text in any case, with the line; Tab changes the mode
+run:file.find-in-notes
+searchexpect:full|-|
+keys:p r o j e c t space n o t e
+switcherexpect:notes|project note|0|Omega|yes
+searchexpect:full|-|Another project note.
+keys:tab
+searchexpect:titles|-|
+switcherexpect:notes|project note|-||yes
+keys:tab
+searchexpect:full|-|Another project note.
+keys:enter
+switcherexpect:-||-||no
+note:Omega.md
+
+name:⇧Tab limits Search Notes to the folder of the note shown
+run:file.open-note
+searchexpect:titles|all|
+switcherexpect:notes||0|Beta,Alpha|yes
+keys:shift-tab
+searchexpect:titles|Projects|
+switcherexpect:notes||0|Gamma|yes
+keys:escape
+run:file.open-note
+keys:b e t
+keys:enter
+note:Beta.md
+
 name:a notice shows in the window's subtitle while the core keeps it
 run:daily.next
 noticeexpect:No later daily note
@@ -223,7 +258,7 @@ barexpect:tabs|Alpha,Beta
 
 name:the sidebar's context menu: Finder's items, in its order
 sbmenuexpect:Alpha|Open in New Tab,—,New Note,New Folder,—,Rename,Reveal in Finder,—,Move to Trash
-sbmenuexpect:Projects|New Note,New Folder,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Projects|New Note,New Folder,Search in Folder…,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
 sbmenuexpect:Projects › Run Skill|Choose a Skill…
 sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…
 

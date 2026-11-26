@@ -4,7 +4,8 @@
 // The core filters and ranks (`SwitcherInput.query`), says which row is
 // chosen, and acts on Return or a tap (`confirm`, `choose`); closing the
 // sheet closes it (`close`). The palette offers what can run where the
-// keyboard was when it opened.
+// keyboard was when it opened. Search Notes has the scope bar (Titles, Full
+// Text) and, when the note shown is in a folder, a menu to search only it.
 
 import SwiftUI
 import KonijnRust
@@ -12,6 +13,7 @@ import KonijnRust
 struct SwitcherSheet: View {
     let store: MobileStore
     @State private var query = ""
+    @State private var mode: SearchMode = .titles
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -23,6 +25,20 @@ struct SwitcherSheet: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
+                    if kind == .notes, let scope = s?.scope {
+                        // Search Notes over a note in a folder: that folder only, or every note.
+                        let name = (scope as NSString).lastPathComponent
+                        let inFolder = s?.inFolder == true
+                        HStack {
+                            Label(inFolder ? "In \(name)" : "All Notes", systemImage: inFolder ? "folder" : "tray.full")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(inFolder ? "All Notes" : "Only in \(name)") {
+                                store.send(.switcher(input: .inFolder(on: !inFolder)))
+                            }
+                        }
+                        .font(.subheadline)
+                    }
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
                         Button { choose(i) } label: {
                             SwitcherRowView(row: row, kind: kind, selected: s?.selected == UInt32(i))
@@ -40,6 +56,11 @@ struct SwitcherSheet: View {
             }
             .listStyle(.plain)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: s?.placeholder ?? "")
+            .modifier(NotesScopes(on: kind == .notes, mode: $mode))
+            .onChange(of: mode) {
+                if (mode == .fullText) != s?.fullText { store.send(.switcher(input: .fullText(on: mode == .fullText))) }
+            }
+            .onChange(of: s?.fullText) { mode = s?.fullText == true ? .fullText : .titles }
             .searchFocused($focused)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
@@ -54,6 +75,7 @@ struct SwitcherSheet: View {
             }
             .task {
                 query = s?.query ?? ""
+                mode = s?.fullText == true ? .fullText : .titles
                 // (Asked for at once, the focus is lost while the sheet comes up.)
                 try? await Task.sleep(for: .milliseconds(150))
                 focused = true
@@ -86,6 +108,23 @@ struct SwitcherSheet: View {
     }
 }
 
+/// Search Notes' scope bar: Titles, Full Text (no bar for the other kinds).
+struct NotesScopes: ViewModifier {
+    let on: Bool
+    @Binding var mode: SearchMode
+
+    func body(content: Content) -> some View {
+        if on {
+            content.searchScopes($mode, activation: .onSearchPresentation) {
+                Text("Titles").tag(SearchMode.titles)
+                Text("Full Text").tag(SearchMode.fullText)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 /// A row: the title, its folder or category quietly after it, a command's
 /// shortcut at the end; the core's choice marked.
 struct SwitcherRowView: View {
@@ -97,7 +136,10 @@ struct SwitcherRowView: View {
         HStack(spacing: 6) {
             if kind == .notes {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).foregroundStyle(.primary)
+                    Text(marked(row.title, row.titleMarks)).foregroundStyle(.primary)
+                    if let line = row.subtitle {
+                        Text(marked(line, row.subtitleMarks)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     if let folder = row.detail { Text(folder).font(.footnote).foregroundStyle(.secondary) }
                 }
             } else {

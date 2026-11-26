@@ -288,6 +288,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     crate::refs::rescan(model, out);
 
     let Some(vault) = model.vault.as_ref() else { return };
+    model.recent_notes = Arc::new(model.state.recent_notes(&root).iter().filter_map(|p| vault.rel(p)).collect());
     let exists = |p: &str| vault.index.note(p).is_some();
     let target = opening
         .note
