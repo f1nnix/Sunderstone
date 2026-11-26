@@ -67,6 +67,18 @@ public final class EditorTextView: NSTextView {
 
     var layoutManagerTK: EditorLayoutManager { layoutManager as! EditorLayoutManager }
 
+    // Markdown is plain text: `--` stays two hyphens (a table's rule needs
+    // them), quotes stay straight and nothing is replaced as you type,
+    // whatever was asked (the context menu has no Substitutions).
+    public override var isAutomaticDashSubstitutionEnabled: Bool { get { false } set {} }
+    public override var isAutomaticQuoteSubstitutionEnabled: Bool { get { false } set {} }
+    public override var isAutomaticTextReplacementEnabled: Bool { get { false } set {} }
+    private static let substitutions: Set<Selector?> = [
+        #selector(NSTextView.orderFrontSubstitutionsPanel(_:)),
+        #selector(NSTextView.toggleAutomaticDashSubstitution(_:)),
+        #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)),
+    ]
+
     // MARK: - Geometry
 
     /// The text column's x and width for the current bounds.
@@ -877,6 +889,10 @@ public final class EditorTextView: NSTextView {
             setSelectedRange(NSRange(location: at, length: 0))
         }
         guard let menu = super.menu(for: event) else { return nil }
+        // No Substitutions (smart dashes would break a table's rule).
+        for item in menu.items where item.submenu?.items.contains(where: { Self.substitutions.contains($0.action) }) == true {
+            menu.removeItem(item)
+        }
         // The host's own items for that place first (a pane's embed: its source).
         if at != NSNotFound, let items = contextMenuItems?(at), !items.isEmpty {
             for (i, item) in items.enumerated() { menu.insertItem(item, at: i) }

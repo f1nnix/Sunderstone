@@ -640,9 +640,14 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         if let mayEdit, !edits.allSatisfy({ mayEdit(NSRange(location: $0.range.lowerBound, length: $0.range.count)) }) { return }
         let clean = !isDirty
         let wasEditable = textView.isEditable
+        // The note stays where it is: a tick never scrolls.
+        let offset = textView.contentOffset
         textView.isEditable = true
         let done = perform(plan, scroll: false, save: true)
         textView.isEditable = wasEditable
+        if !embedded, textView.contentOffset != offset {
+            textView.setContentOffset(offset, animated: false)
+        }
         guard done else { return }
         delegate?.editor(self, clicked: edits, clean: clean)
     }

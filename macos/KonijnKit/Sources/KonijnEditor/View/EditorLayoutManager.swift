@@ -551,9 +551,28 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
     }
 
     static func checkboxRect(gutterX: CGFloat, top: CGFloat, lineHeight: CGFloat) -> NSRect {
+        // Larger on iOS, for a finger.
+        #if os(iOS)
+        let size: CGFloat = 17
+        #else
         let size: CGFloat = 14
+        #endif
         let bx = gutterX + (EditorStyle.indent - size) / 2 - 2
         return NSRect(x: bx, y: (top + (lineHeight - size) / 2).rounded(), width: size, height: size)
+    }
+
+    /// Where a click or tap ticks the checkbox of a task whose first line
+    /// fragment is `frag` (`used`: its used part): the box and a little
+    /// round it on the Mac; on iOS the whole gutter cell, the line's full
+    /// height and a little into the text, for a finger (not left of the
+    /// gutter when a fold chevron shows there).
+    static func checkboxHitRect(gutterX: CGFloat, frag: NSRect, used: NSRect, chevronShown: Bool) -> NSRect {
+        #if os(iOS)
+        let left = chevronShown ? gutterX - 1 : gutterX - 10
+        return NSRect(x: left, y: frag.minY, width: gutterX + EditorStyle.indent + 6 - left, height: frag.height)
+        #else
+        return checkboxRect(gutterX: gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -3, dy: -3)
+        #endif
     }
 
     static func drawCheckbox(_ box: NSRect, checked: Bool) {
@@ -675,8 +694,8 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         guard frag.contains(NSPoint(x: frag.midX, y: point.y)) else { return nil }
         let used = lineFragmentUsedRect(forGlyphAt: gi, effectiveRange: nil)
         guard let fr = fragment(fragGlyphs), let d = lineDecor(at: fr.char) else { return nil }
-        if case let .task(_, box) = d.gutter {
-            let r = Self.checkboxRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -3, dy: -3)
+        if case let .task(_, box) = d.gutter, fr.first {
+            let r = Self.checkboxHitRect(gutterX: d.gutterX, frag: frag, used: used, chevronShown: d.itemFolded)
             if r.contains(point) { return .checkbox(box: box) }
         }
         if let start = d.itemStart, fr.first {
