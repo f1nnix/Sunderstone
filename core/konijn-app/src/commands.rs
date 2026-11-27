@@ -138,6 +138,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("file.rename", "Rename…", "File", &["f2"], m("File", "note")),
     core("file.reveal-in-finder", "Reveal in Finder", "File", &[], m("File", "note")),
     core("file.reveal-in-sidebar", "Reveal in Sidebar", "File", &["alt-cmd-j"], m("File", "note")),
+    core("file.add-to-panes", "Add to Panes", "File", &[], m("File", "note")),
     core("file.move-to-trash", "Move to Trash", "File", &[], m("File", "note")),
     core("daily.new-block", "New Block", DAILY, &["cmd-shift-m"], m("File", "daily")),
     shell("edit.undo", "Undo", "Edit", &["cmd-z"], ED, m("Edit", "undo")),
@@ -381,7 +382,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
             let n: usize = id["window.tab-".len()..].parse().unwrap_or(0);
             windows > 1 && (n == 9 || n <= windows)
         }
-        "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.move-to-trash" | "file.save" => note,
+        "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.add-to-panes" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.find-in-notes" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
         "agent.ask" | "agent.run-skill" | "agent.new-skill" => vault && model.shell.agents,
@@ -481,6 +482,11 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
                 sidebar::set_visible(model, true, out);
                 sidebar::reveal(model, &p);
                 model.sidebar.focus_requests += 1;
+            }
+        }
+        "file.add-to-panes" => {
+            if let (Some(w), Some(p)) = (window, path) {
+                crate::panes::add_note(model, w, &p, out);
             }
         }
         "file.move-to-trash" => {

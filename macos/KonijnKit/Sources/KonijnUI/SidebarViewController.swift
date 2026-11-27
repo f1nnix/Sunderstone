@@ -266,6 +266,10 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         // own (Rename, Reveal in Finder), Move to Trash last on its own.
         if let n, !n.isFolder {
             add("Open in New Tab", "plus.square.on.square") { .sidebar(input: .open(path: n.path, newWindow: true)) }
+            if (n.path as NSString).pathExtension.lowercased() == "md" {
+                // Beside every note, in the inspector (a pane that is the note).
+                add("Add to Panes", "rectangle.stack.badge.plus") { .files(input: .addToPanes(path: n.path)) }
+            }
             menu.addItem(.separator())
         }
         add("New Note", "square.and.pencil") { .files(input: .newNote(folder: folder)) }

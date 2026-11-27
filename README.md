@@ -113,6 +113,11 @@ part of the note live, and what you change there — ticking a task, typing —
 goes into the note. Pin a pane, move it left or right among the tabs, open
 it as a note; closing an unpinned pane moves its file to the Trash.
 
+To keep a note beside you yourself: **Add to Panes** (File menu, or a
+note's context menu in the sidebar; on iPhone the note's title menu). It
+writes a pane that is the whole note, live, and shows it; Close Pane takes
+it away again (the note stays).
+
 To start an agent: **Ask Agent…** (⌘J) and type what it should do, or
 **Run Skill…** (or "Skill: <name>" in the palette), or a
 `konijn://agent?skill=…` link in a pane, or a folder's context menu in the
@@ -166,9 +171,9 @@ iOS a `.trash` folder where the volume has no Trash).
 The iOS app opens a vault from Files (an Obsidian vault in iCloud Drive, a
 File Provider) or one of its own (On My iPhone ▸ Konijn, iCloud Drive ▸
 Konijn), with the same editor, Quick Open, palette, daily notes, panes
-(beside the note on iPad, in a sheet on iPhone) and Shortcuts actions.
-Agents don't run on iOS; the panes they wrote on the Mac show and edit
-there.
+(tabs beside the note on iPad, in a sheet on iPhone; Add to Panes too) and
+Shortcuts actions. Agents don't run on iOS; the panes they wrote on the Mac
+show and edit there.
 
 ## Building
 

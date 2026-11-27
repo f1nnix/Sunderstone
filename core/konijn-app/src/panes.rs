@@ -48,6 +48,13 @@
 //! its file to the Trash; a pane opens as a note; collapsing is the app's
 //! state (state.json).
 //!
+//! Add to Panes puts a note there by hand ([`add_note`]): a pane of the
+//! vault's that is the whole note as a live embed, `.konijn/panes/<its
+//! name>.md` holding `![[its name]]`, shown chosen in the window's
+//! inspector (`Window::pane_request`); Close Pane takes it away (the pane's
+//! file, not the note). Renaming a note rewrites the links in pane files
+//! as in notes.
+//!
 //! Agent runs are panes too, transient ones without a file
 //! ([`crate::agents`]): they come first, in every window; input for them
 //! goes to [`agents::pane_input`].
@@ -64,6 +71,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use konijn_markdown::properties::{Value, parse_properties, set_property};
+use serde_json::Value as Json;
 use konijn_markdown::{self as md, BlockKind, Document, InlineKind, LineKind};
 
 use crate::capabilities::*;
@@ -697,6 +705,19 @@ pub struct Pane {
 }
 
 impl Pane {
+    /// It is the whole note at `path`: one embed of the note without a
+    /// part, alone in its body.
+    fn shows_whole(&self, path: &str) -> bool {
+        let (Some(parsed), Some(doc)) = (&self.parsed, &self.doc) else { return false };
+        let ([spec], [embed]) = (parsed.embeds.as_slice(), doc.embeds.as_slice()) else { return false };
+        if embed.source.as_deref() != Some(path) || spec.link.contains('#') {
+            return false;
+        }
+        let units: Vec<u16> = parsed.text.encode_utf16().collect();
+        let blank = |r: Range<usize>| units.get(r).is_some_and(|u| String::from_utf16_lossy(u).trim().is_empty());
+        blank(parsed.body.min(spec.range.start)..spec.range.start) && blank(spec.range.end.min(units.len())..units.len())
+    }
+
     fn new(id: PaneId, path: String, scope: String, stamp: Stamp) -> Pane {
         let meta = Meta { title: stem(file_name(&path)).to_string(), pinned: false, order: None, icon: None };
         Pane {
@@ -937,6 +958,8 @@ pub struct Panes {
     /// Per window: the note and the references' version its References
     /// pane was made for, and whether it has one.
     made_for: HashMap<WindowId, (String, u64, bool)>,
+    /// Added to Panes, written, to show in the window once a scan finds it.
+    to_show: Vec<(WindowId, String)>,
 }
 
 impl Panes {
@@ -952,6 +975,11 @@ impl Panes {
 
     pub fn get(&self, id: PaneId) -> Option<&Pane> {
         self.list.iter().find(|p| p.id == id)
+    }
+
+    /// The pane files (vault-relative), as the last scan found them.
+    pub fn pane_files(&self) -> impl Iterator<Item = &str> {
+        self.list.iter().filter(|p| p.window.is_none()).map(|p| p.path.as_str())
     }
 
     fn get_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
@@ -1301,6 +1329,8 @@ fn move_pane(model: &mut Model, id: PaneId, target: PaneId, after: bool, out: &m
 pub enum PanesReply {
     Scanned { generation: u64, out: FsOutput },
     File { generation: u64, path: String, op: u64, out: FsOutput },
+    /// Add to Panes wrote `path`, for `window`.
+    Added { generation: u64, window: WindowId, path: String, out: FsOutput },
 }
 
 /// Another vault opened: its panes are looked for.
@@ -1359,6 +1389,19 @@ pub fn trash_failed(model: &mut Model, path: &str) {
 pub fn reply(model: &mut Model, reply: PanesReply, out: &mut Out) {
     match reply {
         PanesReply::Scanned { generation, out: answer } => scanned(model, generation, answer, out),
+        PanesReply::Added { generation, window, path, out: answer } => {
+            if generation != model.panes.generation {
+                return;
+            }
+            match answer {
+                FsOutput::Written(_) => {
+                    model.panes.to_show.push((window, path));
+                    rescan(model, out);
+                }
+                FsOutput::Failed(why) => notices::show(model, &format!("Couldn’t add it to the panes: {why}"), out),
+                _ => {}
+            }
+        }
         PanesReply::File { generation, path, op, out: answer } => {
             if generation != model.panes.generation {
                 return;
@@ -1423,6 +1466,67 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
     }
     if queued {
         rescan(model, out);
+    }
+}
+
+// ----- Add to Panes --------------------------------------------------------------------------
+
+/// Add to Panes: the note at `path` (vault-relative) beside every note, as
+/// a pane of the vault's that is the whole note as a live embed:
+/// `.konijn/panes/<its name>.md` (numbered when taken, titled with the
+/// name then) holding `![[its name]]`, or its path when another note has
+/// the name. Shown chosen in `window`'s inspector once the scan finds it.
+/// A pane that is that note already is shown instead.
+pub fn add_note(model: &mut Model, window: WindowId, path: &str, out: &mut Out) {
+    let Some(vault) = model.vault.as_ref() else { return };
+    if vault.index.note(path).is_none() {
+        return out.platform(PlatformOp::Beep);
+    }
+    let has = model.panes.list.iter().find(|p| p.scope.is_empty() && p.window.is_none() && !p.closing && p.shows_whole(path));
+    if let Some(id) = has.map(|p| p.id) {
+        return show(model, window, id);
+    }
+    let name = stem(file_name(path));
+    let link = match vault.index.resolve_note(name) {
+        Some(n) if n.path == path => name.to_string(),
+        _ => path.strip_suffix(&format!(".{}", extension(path))).unwrap_or(path).to_string(),
+    };
+    let taken: HashSet<String> = model.panes.list.iter().map(|p| p.path.to_lowercase()).collect();
+    let file = (0..1000)
+        .map(|n| if n == 0 { name.to_string() } else { format!("{name} {n}") })
+        .find(|f| !taken.contains(&format!("{DIR}/{f}.md").to_lowercase()))
+        .unwrap_or_else(|| name.to_string());
+    let mut text = format!("![[{link}]]\n");
+    if file != name {
+        text = set_property(&text, "title", &Json::String(name.to_string()).to_string());
+    }
+    let rel = format!("{DIR}/{file}.md");
+    let (abs, generation) = (vault.abs(&rel), model.panes.generation);
+    out.fs(FsOp::Put { path: abs, text }, move |o| Reply::Panes(PanesReply::Added { generation, window, path: rel, out: o }));
+}
+
+/// Added to Panes and written: shown once a scan found it and its file was
+/// read (windows show only read panes); dropped when no scan to come may
+/// find it.
+fn show_added(model: &mut Model) {
+    for (window, path) in std::mem::take(&mut model.panes.to_show) {
+        match model.panes.list.iter().find(|p| p.path == path && !p.closing) {
+            Some(p) if p.loaded => {
+                let id = p.id;
+                show(model, window, id);
+            }
+            Some(_) => model.panes.to_show.push((window, path)),
+            None if model.panes.scanning || model.panes.scan_queued => model.panes.to_show.push((window, path)),
+            None => {}
+        }
+    }
+}
+
+/// The shell is asked to show pane `id` in `window`'s inspector, chosen.
+fn show(model: &mut Model, window: WindowId, id: PaneId) {
+    if let Some(w) = windows::get_mut(model, window) {
+        w.pane_request = Some(id);
+        w.pane_requests += 1;
     }
 }
 
@@ -1526,6 +1630,7 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
     for (path, f) in files.iter_mut() {
         f.kick(path, &root, generation, out);
     }
+    show_added(model);
 }
 
 #[cfg(test)]

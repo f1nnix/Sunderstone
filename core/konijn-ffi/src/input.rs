@@ -534,6 +534,9 @@ pub enum FileInput {
     Trash { path: String },
     /// Reveal in Finder.
     Reveal { path: String },
+    /// Add to Panes: the note beside every note, shown in the active
+    /// window's inspector.
+    AddToPanes { path: String },
 }
 
 impl From<FileInput> for app::FileInput {
@@ -546,6 +549,7 @@ impl From<FileInput> for app::FileInput {
             FileInput::Move { from, to, update_links } => F::Move { from, to, update_links },
             FileInput::Trash { path } => F::Trash { path },
             FileInput::Reveal { path } => F::Reveal { path },
+            FileInput::AddToPanes { path } => F::AddToPanes { path },
         }
     }
 }

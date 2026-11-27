@@ -497,3 +497,47 @@ fn embeds_follow_notes_that_come_and_go() {
     assert!(shell.pane("more").version > v);
     assert!(shell.disk("job/Spec.md").contains("Spec body"));
 }
+
+// ----- Add to Panes ----------------------------------------------------------------------------
+
+#[test]
+fn add_to_panes_puts_a_note_beside_every_note() {
+    let mut shell = Shell::new(&pane_vault());
+    shell.show(PROJECT);
+    let asked = shell.window().pane_requests;
+    shell.cmd("file.add-to-panes");
+    // A pane of the vault's that is the whole note, by its name.
+    assert_eq!(shell.disk(".konijn/panes/Project X.md"), "![[Project X]]\n");
+    let pane = shell.pane("Project X");
+    assert!(shell.pane_text("Project X").contains("- [ ] ship it ^c3d4"), "{:?}", shell.pane_text("Project X"));
+    // Shown, chosen, in the window; beside every note.
+    assert_eq!((shell.window().pane_requests, shell.window().pane_request), (asked + 1, Some(pane.id)));
+    shell.show("Welcome.md");
+    assert!(shell.shown_panes().contains(&"Project X".to_string()), "{:?}", shell.shown_panes());
+    // Again (from the sidebar): the same pane shown again, no second file.
+    shell.send(Event::Files(FileInput::AddToPanes { path: PROJECT.into() }));
+    assert_eq!((shell.window().pane_requests, shell.window().pane_request), (asked + 2, Some(pane.id)));
+    assert!(!shell.exists(".konijn/panes/Project X 1.md"));
+    // Its text edits the note.
+    shell.pane_edit("Project X", "free text", "free", "plain");
+    assert!(shell.disk(PROJECT).contains("plain text"), "{:?}", shell.disk(PROJECT));
+    // Another note of that name: by its path, in a numbered file, titled.
+    shell.put("/v/other/Project X.md", "Other\n");
+    shell.watch(true, &["other/Project X.md"]);
+    shell.send(Event::Files(FileInput::AddToPanes { path: "other/Project X.md".into() }));
+    assert_eq!(shell.disk(".konijn/panes/Project X 1.md"), "---\ntitle: \"Project X\"\n---\n![[other/Project X]]\n");
+    let other = shell.panes().into_iter().find(|p| p.path == ".konijn/panes/Project X 1.md").expect("the second pane");
+    assert_eq!((other.title.as_str(), shell.window().pane_request), ("Project X", Some(other.id)));
+    assert_eq!(other.text.as_deref().map(String::as_str), Some("Other\n"));
+    // A note renamed with its links: the pane follows it.
+    shell.send(Event::Files(FileInput::Rename { path: PROJECT.into(), name: "Project Y".into() }));
+    assert_eq!(shell.disk(".konijn/panes/Project X.md"), "![[Project Y]]\n");
+    // Close Pane: the pane's file to the Trash, the note stays.
+    shell.send(Event::Pane(pane.id, PaneInput::Close));
+    assert!(shell.trashed.contains(&format!("{ROOT}/.konijn/panes/Project X.md")));
+    assert!(shell.exists("job/Project Y.md"));
+    // Not a note: a beep.
+    let beeps = shell.beeps();
+    shell.send(Event::Files(FileInput::AddToPanes { path: "img.png".into() }));
+    assert_eq!(shell.beeps(), beeps + 1);
+}

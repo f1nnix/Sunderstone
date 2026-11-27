@@ -249,6 +249,18 @@ final class AppChecks {
         store.showingPanes = true
         let picture = store.windowPanes.first { $0.title == "Picture of the day" }
         let section = picture.flatMap { store.section($0.id) }
+
+        // Each pane a tab: only the chosen one shows.
+        let firstID = store.windowPanes.first?.id
+        check("the panes are tabs, the first chosen at first", store.shownPane?.id == firstID, "shown \(store.shownPane?.title ?? "none")")
+        if let news = store.windowPanes.first(where: { $0.title == "News" }), let newsSection = store.section(news.id) {
+            store.choosePane(news.id)
+            let only = await until { newsSection.editor.viewIfLoaded?.window != nil && section?.editor.viewIfLoaded?.window == nil }
+            check("a tab chosen shows its pane, and only it", store.shownPane?.title == "News" && only, "shown \(store.shownPane?.title ?? "none")")
+        } else {
+            check("a tab chosen shows its pane, and only it", false, "no News pane")
+        }
+        if let picture { store.choosePane(picture.id) }
         let shown = await until { section?.editor.noteText.contains("Three things today") == true }
         check("a pane's document shows in its editor", shown, section?.editor.noteText.debugDescription ?? "no section")
 
@@ -261,6 +273,13 @@ final class AppChecks {
         } else {
             check("a tick in a pane edits the note it embeds", false, "no Buy milk in the pane")
         }
+        store.showingPanes = false
+
+        // Add to Panes: the note's own pane, shown and chosen.
+        store.send(.files(input: .addToPanes(path: "Quote.md")))
+        let added = await until { store.showingPanes && store.shownPane?.title == "Quote" }
+        check("Add to Panes shows the note's pane, chosen", added && disk(".konijn/panes/Quote.md") == "![[Quote]]\n",
+              "shown \(store.shownPane?.title ?? "none"), file \(disk(".konijn/panes/Quote.md").debugDescription)")
         store.showingPanes = false
 
         // Quick Open is the core's switcher.

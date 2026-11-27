@@ -5,16 +5,19 @@
 // and those of the folders its note is in). Agents don't run on the phone;
 // what they wrote on the Mac comes with the vault.
 //
-// A section is a header (the pane's symbol and title, a pin when pinned,
-// the chevron that folds it, a menu) over the pane's composed document in
-// the note's own editor, embedded (`MobileEditorController(embedded:)`:
-// Live Preview, as tall as its text). Embeds, the parts that come from
-// notes, edit those notes: a tap on a checkbox goes at once as exact edits
-// of the shown version (`PaneInput.edit`); typing is handed over as the
-// whole text 600 ms after it stops. When the pane's version moves: the
-// same text is only recorded; with nothing unsent the core's text replaces
-// ours; with something unsent ours goes over, with the version it comes
-// from, and the core merges. A run's pane (an agent's on the Mac) is
+// As on the Mac, each pane is a tab: a row of them (a symbol and the title)
+// over the chosen one (`MobileStore.chosenPane`; when its pane goes, the tab
+// in its place). A long press on a tab gives its pane's menu, as does the
+// pane's header (its symbol and title, a pin when pinned, the menu) over
+// its composed document in the note's own editor, embedded
+// (`MobileEditorController(embedded:)`: Live Preview, as tall as its
+// text). Embeds, the parts that come from notes, edit those notes: a tap
+// on a checkbox goes at once as exact edits of the shown version
+// (`PaneInput.edit`); typing is handed over as the whole text 600 ms after
+// it stops, and on choosing another tab. When the pane's version moves:
+// the same text is only recorded; with nothing unsent the core's text
+// replaces ours; with something unsent ours goes over, with the version it
+// comes from, and the core merges. A run's pane (an agent's on the Mac) is
 // read-only.
 
 import SwiftUI
@@ -37,8 +40,6 @@ final class PaneSection: MobileEditorDelegate {
     /// until the core's next version).
     @ObservationIgnored private(set) var embeds: [Embed] = []
     @ObservationIgnored private var replacing = false
-    /// Collapsed as last asked, until the core agrees.
-    private var pendingCollapsed: Bool?
 
     struct Embed: Equatable {
         var range: NSRange
@@ -82,15 +83,12 @@ final class PaneSection: MobileEditorDelegate {
         }
     }
 
-    var collapsed: Bool { pendingCollapsed ?? item.collapsed }
-
     // MARK: - The core's pane
 
     func apply(_ p: PaneItem) {
         item = p
         editor.url = p.transient ? nil : URL(filePath: p.absPath)
         editor.readOnly = p.readOnly
-        if let pending = pendingCollapsed, pending == p.collapsed { pendingCollapsed = nil }
         if p.ready, p.version != shownVersion { versionMoved() }
     }
 
@@ -131,12 +129,6 @@ final class PaneSection: MobileEditorDelegate {
         guard shownVersion != 0, editor.isDirty else { return }
         store.send(.pane(pane: paneID, input: .textChanged(text: editor.noteText, seen: shownVersion)))
         editor.markSynced()
-    }
-
-    func setCollapsed(_ c: Bool) {
-        flush()
-        pendingCollapsed = c
-        store.send(.pane(pane: paneID, input: .setCollapsed(collapsed: c)))
     }
 
     // MARK: - Embeds
@@ -210,24 +202,27 @@ final class PaneSection: MobileEditorDelegate {
     }
 }
 
-/// The active window's panes.
+/// The active window's panes: their tabs over the chosen one.
 struct PanesView: View {
     let store: MobileStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let panes = store.windowPanes
+        let shown = store.shownPane
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(panes, id: \.id) { p in
-                        if let s = store.section(p.id) {
-                            PaneSectionView(section: s)
-                            if p.id != panes.last?.id { Divider().padding(.horizontal, 16) }
-                        }
-                    }
+                if let p = shown, let s = store.section(p.id) {
+                    PaneSectionView(section: s)
+                        .padding(.bottom, 16)
                 }
-                .padding(.bottom, 16)
+            }
+            // Each tab from its top.
+            .id(shown?.id)
+            .safeAreaBar(edge: .top) {
+                if !panes.isEmpty {
+                    PaneTabs(store: store, panes: panes, chosen: shown?.id)
+                }
             }
             .overlay {
                 if panes.isEmpty {
@@ -248,64 +243,93 @@ struct PanesView: View {
     }
 }
 
-/// A pane: its header over its document.
+/// The tabs: a row of buttons (the pane's symbol and title), scrolled
+/// sideways when they don't fit, the chosen one tinted.
+struct PaneTabs: View {
+    let store: MobileStore
+    let panes: [PaneItem]
+    let chosen: UInt64?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(panes, id: \.id) { p in
+                        tab(p).id(p.id)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onAppear { if let chosen { proxy.scrollTo(chosen, anchor: .center) } }
+            .onChange(of: chosen) {
+                guard let chosen else { return }
+                withAnimation(.snappy) { proxy.scrollTo(chosen, anchor: .center) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Panes")
+    }
+
+    @ViewBuilder func tab(_ p: PaneItem) -> some View {
+        let on = p.id == chosen
+        Button {
+            store.choosePane(p.id)
+        } label: {
+            Label {
+                Text(p.title).lineLimit(1).frame(maxWidth: 180)
+            } icon: {
+                Image(systemName: PaneSectionView.symbol(p))
+            }
+            .font(.subheadline.weight(on ? .semibold : .regular))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(on ? Color.accentColor.opacity(0.14) : .clear, in: .capsule)
+            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let s = store.section(p.id) { PaneMenu(section: s) }
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The chosen pane: its header over its document.
 struct PaneSectionView: View {
     @Bindable var section: PaneSection
+
+    static func symbol(_ p: PaneItem) -> String {
+        p.icon ?? (p.transient ? "sparkles" : p.references ? "link" : "doc.text")
+    }
 
     var body: some View {
         let p = section.item
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: p.icon ?? (p.transient ? "sparkles" : "doc.text"))
+                Image(systemName: Self.symbol(p))
                     .foregroundStyle(.secondary)
                     .frame(width: 22)
                 Text(p.title)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if p.pinned {
                     Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
                         .accessibilityLabel("Pinned")
                 }
                 Spacer(minLength: 4)
-                Menu {
-                    if !p.transient {
-                        Button(p.pinned ? "Unpin" : "Pin", systemImage: p.pinned ? "pin.slash" : "pin") {
-                            section.store.send(.pane(pane: p.id, input: .pin(pinned: !p.pinned)))
-                        }
-                        Button("Open as Note", systemImage: "doc.text") {
-                            section.flush()
-                            section.store.showingPanes = false
-                            section.store.send(.pane(pane: p.id, input: .open(newWindow: false)))
-                        }
+                if !p.references {
+                    Menu {
+                        PaneMenu(section: section)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: 32, height: 32)
+                            .contentShape(.rect)
                     }
-                    let sources = section.sources
-                    if !sources.isEmpty {
-                        Section("From") {
-                            ForEach(sources, id: \.sourcePath) { e in
-                                Button(e.title, systemImage: "arrow.up.forward.square") { section.openSource(e) }
-                            }
-                        }
-                    }
-                    if p.transient {
-                        Button("Close", systemImage: "xmark", role: .destructive) {
-                            section.store.send(.pane(pane: p.id, input: .close))
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: 32, height: 32)
-                        .contentShape(.rect)
+                    .accessibilityLabel("\(p.title) actions")
                 }
-                .accessibilityLabel("\(p.title) actions")
-                Button {
-                    withAnimation(.snappy) { section.setCollapsed(!section.collapsed) }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .rotationEffect(.degrees(section.collapsed ? -90 : 0))
-                        .frame(width: 32, height: 32)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel(section.collapsed ? "Expand \(p.title)" : "Collapse \(p.title)")
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16)
@@ -313,10 +337,61 @@ struct PaneSectionView: View {
             .padding(.bottom, 4)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
-            if !section.collapsed {
-                PaneEditorView(editor: section.editor)
-                    .frame(height: max(section.height, 24))
-                    .accessibilityLabel(p.title)
+            PaneEditorView(editor: section.editor)
+                .frame(height: max(section.height, 24))
+                .accessibilityLabel(p.title)
+        }
+    }
+}
+
+/// A pane's menu (the Mac's): Pin, Open as Note, Move Left / Right, the
+/// notes its embeds come from, Close Pane (its file to the Trash; not while
+/// pinned). A run's: Close Pane.
+struct PaneMenu: View {
+    let section: PaneSection
+
+    var body: some View {
+        let p = section.item
+        let store = section.store
+        if p.transient {
+            Button("Close Pane", systemImage: "xmark") {
+                store.send(.pane(pane: p.id, input: .close))
+            }
+        } else if !p.references {
+            Button(p.pinned ? "Unpin" : "Pin", systemImage: p.pinned ? "pin.slash" : "pin") {
+                store.send(.pane(pane: p.id, input: .pin(pinned: !p.pinned)))
+            }
+            Button("Open as Note", systemImage: "doc.text") {
+                section.flush()
+                store.showingPanes = false
+                store.send(.pane(pane: p.id, input: .open(newWindow: false)))
+            }
+            Section {
+                let left = store.paneNeighbour(of: p.id, after: false)
+                let right = store.paneNeighbour(of: p.id, after: true)
+                Button("Move Left", systemImage: "arrow.left") {
+                    if let left { store.send(.pane(pane: p.id, input: .move(target: left.id, after: false))) }
+                }
+                .disabled(left == nil)
+                Button("Move Right", systemImage: "arrow.right") {
+                    if let right { store.send(.pane(pane: p.id, input: .move(target: right.id, after: true))) }
+                }
+                .disabled(right == nil)
+            }
+            let sources = section.sources
+            if !sources.isEmpty {
+                Section("From") {
+                    ForEach(sources, id: \.sourcePath) { e in
+                        Button(e.title, systemImage: "arrow.up.forward.square") { section.openSource(e) }
+                    }
+                }
+            }
+            Section {
+                Button("Close Pane", systemImage: "trash", role: .destructive) {
+                    section.flush()
+                    store.send(.pane(pane: p.id, input: .close))
+                }
+                .disabled(p.pinned)
             }
         }
     }

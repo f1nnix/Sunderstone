@@ -112,6 +112,26 @@ paneexpect:Picture of the day,Weather,News
 diskdelete:.konijn/panes/weather.md
 paneexpect:Picture of the day,News
 
+name:Add to Panes puts the note beside every note: its tab, chosen, shows the inspector
+inspector:toggle
+paneexpect:Picture of the day,News|||hidden|yes
+open:Quote.md
+run:file.add-to-panes
+paneexpect:Picture of the day,Quote,News|Quote||shown|yes
+diskexpect:.konijn/panes/Quote.md|![[Quote]]\n
+panecontains:Quote|Be kind.
+open:Home.md
+paneexpect:Picture of the day,Quote,News|Quote
+
+name:the sidebar's Add to Panes; added again, the same pane is chosen
+sbmenu:Tasks|Add to Panes
+paneexpect:Picture of the day,Tasks,Quote,News|Tasks
+sbmenu:Quote|Add to Panes
+paneexpect:Picture of the day,Tasks,Quote,News|Quote
+diskdelete:.konijn/panes/Quote.md
+diskdelete:.konijn/panes/Tasks.md
+paneexpect:Picture of the day,News
+
 name:a konijn://agent link starts a run: its tab comes first, chosen, read-only, and says what the agent did
 setting:agent_command=Tests/Fixtures/fake-agent.sh {prompt} {cwd}
 paneclicklink:Picture of the day|Refresh

@@ -46,6 +46,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private var closingFromCore = false
     private var seenRename: UInt64
     private var seenFocus: UInt64
+    private var seenPaneRequest: UInt64
+    /// Add to Panes asked for this pane; chosen once the inspector has it.
+    private var pendingPane: UInt64?
     /// What this window last told the core about the sidebar, until the
     /// core's snapshot agrees (another update may come first).
     private var pendingVisible: (Bool, Date)?
@@ -61,6 +64,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         self.store = store
         snapshot = ws
         seenRename = ws.renameRequests
+        seenPaneRequest = ws.paneRequests
         // The note's own request (it was shown before the window was made)
         // puts the keyboard in it once it is in.
         seenFocus = 0
@@ -220,6 +224,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             store.setInspectorShown(true, apply: false)
         }
         panesApplied = true
+        // Add to Panes: its pane shows, chosen (once the inspector has it).
+        if snapshot.paneRequests != seenPaneRequest {
+            seenPaneRequest = snapshot.paneRequests
+            pendingPane = snapshot.paneRequest
+        }
+        if let id = pendingPane, inspector.section(id) != nil {
+            pendingPane = nil
+            if !store.inspectorShown { store.setInspectorShown(true, apply: false) }
+            inspector.select(id, byUser: false)
+        }
         let want = hasPanes && store.inspectorShown
         inspectorWanted = want
         updateToggleBadge()

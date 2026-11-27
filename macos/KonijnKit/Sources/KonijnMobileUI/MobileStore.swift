@@ -73,6 +73,13 @@ public final class MobileStore {
     public var sheet: Sheet?
     /// The panes (an inspector beside the note on iPad, a sheet on iPhone).
     public var showingPanes = false
+    /// The Panes view's chosen tab (`keepPaneChoice`).
+    private(set) var chosenPane: UInt64?
+    /// The window's panes when the choice was last kept (for the tab in the
+    /// place of one that went).
+    @ObservationIgnored private var paneOrder: [UInt64] = []
+    /// Add to Panes asked for this pane: chosen and shown once the window has it.
+    @ObservationIgnored private var pendingPane: UInt64?
     /// iPhone: the list or the note.
     var compactColumn: NavigationSplitViewColumn = .sidebar
     /// The keyboard is up in the note.
@@ -117,6 +124,7 @@ public final class MobileStore {
         var panes: UInt64 = 0
         var vaultRoot: String?
         var renames: [UInt64: UInt64] = [:]
+        var paneRequests: [UInt64: UInt64] = [:]
         var noteID: UInt64?
         var theme: String?
         var noticesAnnounced: UInt64 = 0
@@ -398,6 +406,8 @@ public final class MobileStore {
             panesByID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             syncSections()
         }
+        // The window's panes follow its note (its folders') as well.
+        keepPaneChoice()
         if let s = next.switcher, s.rowsVersion != seen.switcherRows || old.switcher?.kind != s.kind || old.switcher == nil {
             seen.switcherRows = s.rowsVersion
             switcherRows = core.switcherRows(start: 0, count: min(s.rowCount, 500))
@@ -410,6 +420,15 @@ public final class MobileStore {
         note.apply(window)
         noteShown(window, vaultMoved: vaultMoved)
         if let w = window {
+            // Add to Panes: its pane shows, chosen (once the window has it).
+            let asked = seen.paneRequests[w.id] ?? w.paneRequests
+            seen.paneRequests[w.id] = w.paneRequests
+            if w.paneRequests > asked { pendingPane = w.paneRequest }
+            if let id = pendingPane, windowPanes.contains(where: { $0.id == id }) {
+                pendingPane = nil
+                choosePane(id)
+                showingPanes = true
+            }
             let last = seen.renames[w.id] ?? w.renameRequests
             seen.renames[w.id] = w.renameRequests
             if w.renameRequests > last, let n = w.note {
@@ -563,6 +582,42 @@ public final class MobileStore {
     }
 
     func section(_ id: UInt64) -> PaneSection? { sections[id] }
+
+    /// The pane the Panes view shows: its chosen tab.
+    var shownPane: PaneItem? {
+        let panes = windowPanes
+        return panes.first { $0.id == chosenPane } ?? panes.first
+    }
+
+    /// Tab `id` chosen; the one before hands its typing over.
+    func choosePane(_ id: UInt64) {
+        guard id != chosenPane else { return }
+        if let old = chosenPane { sections[old]?.flush() }
+        chosenPane = id
+        paneOrder = windowPanes.map(\.id)
+    }
+
+    /// The chosen tab while the window has its pane; gone (or none yet),
+    /// the tab in its place, else the first.
+    private func keepPaneChoice() {
+        let ids = windowPanes.map(\.id)
+        defer { paneOrder = ids }
+        guard !ids.isEmpty else { return }
+        if let c = chosenPane, ids.contains(c) { return }
+        let at = chosenPane.flatMap { paneOrder.firstIndex(of: $0) } ?? 0
+        let next = ids[min(at, ids.count - 1)]
+        if chosenPane != next { chosenPane = next }
+    }
+
+    /// The pane next to `id` among the ones that move (not runs, not
+    /// References): Move Left / Move Right.
+    func paneNeighbour(of id: UInt64, after: Bool) -> PaneItem? {
+        let panes = windowPanes
+        guard let i = panes.firstIndex(where: { $0.id == id }) else { return nil }
+        let j = after ? i + 1 : i - 1
+        guard panes.indices.contains(j), !panes[j].transient, !panes[j].references else { return nil }
+        return panes[j]
+    }
 
     // MARK: - The Files app
 

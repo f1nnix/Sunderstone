@@ -257,7 +257,7 @@ run:file.close-tab
 barexpect:tabs|Alpha,Beta
 
 name:the sidebar's context menu: Finder's items, in its order
-sbmenuexpect:Alpha|Open in New Tab,—,New Note,New Folder,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Alpha|Open in New Tab,Add to Panes,—,New Note,New Folder,—,Rename,Reveal in Finder,—,Move to Trash
 sbmenuexpect:Projects|New Note,New Folder,Search in Folder…,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
 sbmenuexpect:Projects › Run Skill|Choose a Skill…
 sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…

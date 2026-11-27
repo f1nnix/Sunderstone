@@ -165,6 +165,10 @@ pub struct Window {
     pub rename_requests: u64,
     /// Bumped to ask the shell to put the keyboard in the editor.
     pub focus_requests: u64,
+    /// Bumped to ask the shell to show `pane_request` in the inspector
+    /// (Add to Panes).
+    pub pane_requests: u64,
+    pub pane_request: Option<crate::ids::PaneId>,
     /// The block shown alone, if any (Focus In).
     pub focus: Option<FocusAnchor>,
     /// Bumped when the core sets `focus` (an open, Back, Forward, a link).
@@ -330,6 +334,8 @@ pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
         reading: model.settings.opens_in_reading(),
         rename_requests: 0,
         focus_requests: 0,
+        pane_requests: 0,
+        pane_request: None,
         focus: None,
         focus_serial: 0,
     };

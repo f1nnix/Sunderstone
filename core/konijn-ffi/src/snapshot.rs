@@ -356,6 +356,10 @@ pub struct WindowSnapshot {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
+    /// Show the pane `pane_request` in the inspector, chosen, when this
+    /// grows (Add to Panes).
+    pub pane_requests: u64,
+    pub pane_request: Option<u64>,
     /// The block shown alone (Focus In): its item's line (0-based) and that
     /// line's text when it was focused, to find it by if lines moved. Apply
     /// it when `focus_serial` grows.
@@ -762,6 +766,8 @@ fn window(w: &app::view::WindowView, agent_version: u64) -> WindowSnapshot {
         reading: w.reading,
         rename_requests: w.rename_requests,
         focus_requests: w.focus_requests,
+        pane_requests: w.pane_requests,
+        pane_request: w.pane_request.map(|p| p.0),
         focus_line: w.focus.as_ref().map(|f| f.line),
         focus_text: w.focus.as_ref().map(|f| f.text.clone()).unwrap_or_default(),
         focus_serial: w.focus_serial,

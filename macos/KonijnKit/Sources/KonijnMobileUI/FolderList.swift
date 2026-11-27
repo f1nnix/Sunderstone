@@ -208,6 +208,10 @@ struct FolderMenus {
 
     @ViewBuilder func noteMenu(_ path: String) -> some View {
         Button("Rename…", systemImage: "pencil") { store.renaming = .init(target: .file(path: path), name: Self.name(of: path)) }
+        Button("Add to Panes", systemImage: "rectangle.stack.badge.plus") {
+            store.flush()
+            store.send(.files(input: .addToPanes(path: path)))
+        }
         if let root = store.snapshot.vault?.root {
             ShareLink(item: URL(filePath: root).appending(path: path))
         }

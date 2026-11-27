@@ -210,6 +210,9 @@ pub struct WindowView {
     pub rename_requests: u64,
     /// Put the keyboard in the editor when this grows.
     pub focus_requests: u64,
+    /// Show `pane_request` in the inspector (chosen) when this grows.
+    pub pane_requests: u64,
+    pub pane_request: Option<PaneId>,
     /// The block shown alone, if any; `focus_serial` grows when the core
     /// sets it (the shell then shows that block, found by its line and text).
     pub focus: Option<crate::windows::FocusAnchor>,
@@ -550,6 +553,8 @@ fn window_views(model: &Model) -> Vec<WindowView> {
                 reading: w.reading,
                 rename_requests: w.rename_requests,
                 focus_requests: w.focus_requests,
+                pane_requests: w.pane_requests,
+                pane_request: w.pane_request,
                 focus: w.focus.clone(),
                 focus_serial: w.focus_serial,
                 panes,

@@ -39,6 +39,9 @@ pub enum FileInput {
     Trash { path: String },
     /// Reveal in Finder.
     Reveal { path: String },
+    /// Add to Panes: the note beside every note, in the active window's
+    /// inspector ([`panes::add_note`]).
+    AddToPanes { path: String },
 }
 
 #[derive(Debug, Default)]
@@ -134,6 +137,12 @@ pub fn input(model: &mut Model, input: FileInput, out: &mut Out) {
             if let Some(path) = rel(&path) {
                 let abs = vault.abs(&path);
                 out.platform(PlatformOp::Reveal(abs));
+            }
+        }
+        FileInput::AddToPanes { path } => {
+            if let Some(path) = rel(&path) {
+                let w = windows::ensure_window(model);
+                panes::add_note(model, w, &path, out);
             }
         }
     }
@@ -573,10 +582,13 @@ pub struct LinkReply {
     out: FsOutput,
 }
 
-/// Rewrites `[[old]]` to `[[new]]` in every note (non-UTF-8 notes skipped).
+/// Rewrites `[[old]]` to `[[new]]` in every note and every pane file
+/// (non-UTF-8 files skipped).
 fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
     let Some(vault) = model.vault.as_ref() else { return };
-    let queue = vault.index.notes.iter().map(|n| (n.path.clone(), false)).collect();
+    let notes = vault.index.notes.iter().map(|n| n.path.clone());
+    let panes = model.panes.pane_files().map(str::to_string);
+    let queue = notes.chain(panes).map(|p| (p, false)).collect();
     let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), old: old.into(), new: new.into(), queue, in_flight: 0 };
     model.files.links.push(job);
     pump_links(model, out);

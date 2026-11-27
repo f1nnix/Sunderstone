@@ -187,6 +187,10 @@ struct NotesView: View {
             .toolbarTitleMenu {
                 RenameButton()
                 Button("Find in Note", systemImage: "magnifyingglass") { editor.showFind() }
+                Button("Add to Panes", systemImage: "rectangle.stack.badge.plus") {
+                    store.flush()
+                    store.run("file.add-to-panes")
+                }
                 Button("Move to Trash", systemImage: "trash", role: .destructive) { store.run("file.move-to-trash") }
             }
             .toolbar {
