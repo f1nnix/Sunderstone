@@ -585,11 +585,16 @@ fn agent_runs_come_as_transient_panes() {
     assert_eq!((context.skills[0].name.as_str(), context.skills[0].description.as_str()), ("tidy", "Tidies the project."));
     assert_eq!(f.core.agent_context(999_999), None);
 
-    // Ask Agent… is the switcher, marked as the prompt.
+    // Ask Agent… is a draft run, chosen in the window's inspector; closed,
+    // it goes.
     f.send(Input::Command { id: "agent.ask".into() });
-    let s = f.wait("the prompt", |s| s.switcher.as_ref().is_some_and(|w| w.prompt));
-    assert_eq!(s.switcher.as_ref().map(|w| (w.kind, w.placeholder.as_str())), Some((SwitcherKind::Commands, "What should the agent do?")));
-    f.send(Input::Switcher { input: SwitcherInput::Close });
+    let s = f.wait("the draft", |s| s.run_count == 1 && window_of(s).pane_request.is_some());
+    let draft = f.core.agent_runs().remove(0);
+    assert_eq!((draft.state.clone(), draft.title.as_str(), draft.can_reply, draft.turns.len()), (crate::snapshot::AgentRunState::Draft, "Ask Agent", true, 0));
+    assert_eq!(window_of(&s).pane_request, Some(draft.pane));
+    assert!(s.switcher.is_none());
+    f.send(Input::Pane { pane: draft.pane, input: PaneInput::Close });
+    f.wait("no draft", |s| s.run_count == 0);
 
     // A run that finishes.
     let note = f.vault.join("Projects/Old.md");
@@ -615,6 +620,9 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Added fou
     assert_eq!(run.changed, ["Projects/Old.md"]);
     assert_eq!((run.steps[0].tool.as_deref(), run.steps[0].text.as_str()), (Some("Edit"), "Edit Projects/Old.md"));
     assert_eq!(run.result.as_deref(), Some("Added four."));
+    let turn = &run.turns[0];
+    assert_eq!((turn.activity.as_str(), turn.steps[0].kind, turn.steps[0].label.as_str()), ("Edited a file", crate::snapshot::AgentStepKind::Tool, "Edit"));
+    assert_eq!((turn.prompt.as_deref(), turn.result.as_deref()), (Some("Add four"), Some("Added four.")));
     let pane = f.core.panes().remove(0);
     assert_eq!((pane.id, pane.transient, pane.run, pane.running, pane.read_only), (run.pane, true, Some(run.id), false, true));
     assert_eq!(pane.icon.as_deref(), Some("sparkles"));

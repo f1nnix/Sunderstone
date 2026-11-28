@@ -15,9 +15,14 @@
 //! above it. The palette lists each available skill as "Skill: <name>"
 //! (category "Agents", command id `agent.skill:<name>`).
 //!
-//! Runs. `Event::Agent(AgentInput::Start)`, Ask Agent… (the `Prompt`
-//! switcher), a skill's palette entry or a `konijn://agent` link start one
-//! in a folder (the active note's unless given): the program and arguments
+//! Runs. `Event::Agent(AgentInput::Start)`, a skill's palette entry or a
+//! `konijn://agent` link start one in a folder (the active note's unless
+//! given). Ask Agent… (⌘J, or a folder's Ask Agent Here…) opens a draft
+//! instead: a run's pane with nothing asked yet, for the window's note and
+//! its folder (or the one given), chosen in the window's inspector, where
+//! the shell's composer takes the prompt (`AgentInput::Reply` starts it).
+//! There is one draft at a time: asking again points it at the note shown
+//! now. The program and arguments
 //! come from the `agent_command` setting (Claude Code by default; see
 //! [`DEFAULT_COMMAND`]) and run as `AgentOp::Start`; the lines it writes
 //! are read here ([`stream`]) into steps (what it said, the tools it
@@ -25,7 +30,10 @@
 //! and, loosely, what the watcher or an open note saw change while it ran)
 //! and its result. A run is a transient pane (no file): "Run: <skill or the
 //! prompt's first words>", its document composed from the prompt, the
-//! steps, the changed files as `[[links]]` and the result. Closing it
+//! steps, the result and the changed files as `[[links]]`; a reply adds a
+//! turn after the earlier ones ([`Turn`]). The Mac shows a run's turns
+//! itself (`RunView::turns`), the steps folded under a line that sums them
+//! up ([`activity`]). Closing it
 //! cancels it while it runs and dismisses it once it ended; the last
 //! [`KEEP`] runs are kept until dismissed (running ones always).
 
@@ -63,15 +71,24 @@ const STDERR_KEEP: usize = 20;
 const STEPS_SHOWN: usize = 40;
 /// The SF Symbol of runs' panes.
 pub const RUN_ICON: &str = "sparkles";
+/// A draft's title (nothing asked yet).
+pub const DRAFT_TITLE: &str = "Ask Agent";
+
+/// The permission modes a run may start in (Claude Code's
+/// `--permission-mode`; the `agent_permission_mode` setting, filled in as
+/// `{permission_mode}`), the default first.
+pub const PERMISSION_MODES: [&str; 5] = ["acceptEdits", "manual", "auto", "plan", "bypassPermissions"];
+pub const DEFAULT_PERMISSION_MODE: &str = PERMISSION_MODES[0];
 
 /// The default `agent_command`: Claude Code in print mode, streaming JSON,
-/// with Konijn's context appended to its system prompt, editing files
-/// without asking, with Konijn's MCP server (`konijn mcp`, see
-/// [`crate::bridge`]) and its permission prompt: whatever else would ask
-/// asks the user in Konijn (without the bridge, or a shell that can't ask,
-/// those two pairs are left out and the rest is turned down in this mode).
-/// `{prompt}`, `{system}`, `{cwd}` and `{mcp_config}` (also `{vault}`,
-/// `{note}`, `{skill}`) are filled in per run.
+/// with Konijn's context appended to its system prompt, in the permission
+/// mode the user chose (editing files without asking unless they chose
+/// otherwise), with Konijn's MCP server (`konijn mcp`, see
+/// [`crate::bridge`]) and its permission prompt: whatever would ask asks
+/// the user in Konijn (without the bridge, or a shell that can't ask,
+/// those two pairs are left out and the rest is turned down).
+/// `{prompt}`, `{system}`, `{cwd}`, `{permission_mode}` and `{mcp_config}`
+/// (also `{vault}`, `{note}`, `{skill}`) are filled in per run.
 pub const DEFAULT_COMMAND: [&str; 14] = [
     "claude",
     "-p",
@@ -82,7 +99,7 @@ pub const DEFAULT_COMMAND: [&str; 14] = [
     "--append-system-prompt",
     "{system}",
     "--permission-mode",
-    "acceptEdits",
+    "{permission_mode}",
     "--mcp-config",
     "{mcp_config}",
     "--permission-prompt-tool",
@@ -465,6 +482,8 @@ fn attribute(model: &mut Model, path: &str, runs: &[RunId], changed_ns: Option<i
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunState {
+    /// Nothing asked yet: the composer waits for the prompt.
+    Draft,
     /// Asked for; the program isn't running yet.
     Starting,
     Running,
@@ -479,6 +498,8 @@ pub enum RunState {
 pub enum Step {
     /// What it said.
     Text(String),
+    /// What it thought (when thinking is on).
+    Thinking(String),
     /// A tool it called (`name`), in a line: `Edit` / `daily/…/x.md`,
     /// `Bash:` / `git status`.
     Tool { id: Option<String>, name: String, label: String, detail: Option<String>, failed: bool },
@@ -489,8 +510,86 @@ impl Step {
     pub fn line(&self) -> String {
         match self {
             Step::Text(t) => stream::first_line(t, 200),
+            Step::Thinking(t) => format!("Thought: {}", stream::first_line(t, 200)),
             Step::Tool { label, detail, .. } => stream::Summary { label: label.clone(), detail: detail.clone() }.plain(),
         }
+    }
+}
+
+/// An earlier turn of a run (a reply started the next): what was asked
+/// and what came of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub prompt: Option<String>,
+    pub skill: Option<String>,
+    pub state: RunState,
+    pub steps: Vec<Step>,
+    pub changed: Vec<String>,
+    pub result: Option<Outcome>,
+}
+
+/// What kind of thing a tool call does, for [`activity`].
+fn tool_kind(name: &str) -> &'static str {
+    match name {
+        "Read" | "NotebookRead" => "read",
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
+        "Bash" | "BashOutput" | "KillShell" => "command",
+        "Grep" | "Glob" | "LS" => "search",
+        "WebFetch" => "fetch",
+        "WebSearch" => "web",
+        "Task" | "Agent" => "agent",
+        "TodoWrite" => "todo",
+        n if n.starts_with("mcp__konijn__") => "konijn",
+        _ => "tool",
+    }
+}
+
+/// A count in words: "a file", "2 files".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { one.to_string() } else { format!("{n} {many}") }
+}
+
+/// The steps summed up in a line, the kinds in the order they first came:
+/// "Thought, read 2 files, ran a command, edited a file"; what it said on
+/// the way only when it did nothing else ("Wrote 2 messages"; empty: no
+/// steps).
+pub fn activity(steps: &[Step]) -> String {
+    let mut kinds: Vec<(&'static str, usize)> = Vec::new();
+    for st in steps {
+        let kind = match st {
+            Step::Text(_) => "text",
+            Step::Thinking(_) => "thought",
+            Step::Tool { name, .. } => tool_kind(name),
+        };
+        match kinds.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    let only_text = kinds.iter().all(|(k, _)| *k == "text");
+    let parts: Vec<String> = kinds
+        .iter()
+        .filter(|(k, _)| only_text || *k != "text")
+        .map(|&(k, n)| match k {
+            "thought" => "thought".to_string(),
+            "text" => format!("wrote {}", counted(n, "a message", "messages")),
+            "read" => format!("read {}", counted(n, "a file", "files")),
+            "edit" => format!("edited {}", counted(n, "a file", "files")),
+            "command" => format!("ran {}", counted(n, "a command", "commands")),
+            "search" => format!("searched {}", if n == 1 { "once".to_string() } else { format!("{n} times") }),
+            "fetch" => format!("fetched {}", counted(n, "a page", "pages")),
+            "web" => format!("searched the web{}", if n == 1 { String::new() } else { format!(" {n} times") }),
+            "agent" => format!("ran {}", counted(n, "a subagent", "subagents")),
+            "todo" => "made a plan".to_string(),
+            "konijn" => format!("used Konijn{}", if n == 1 { String::new() } else { format!(" {n} times") }),
+            _ => format!("used {}", counted(n, "a tool", "tools")),
+        })
+        .collect();
+    let line = parts.join(", ");
+    let mut chars = line.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => line,
     }
 }
 
@@ -537,9 +636,9 @@ pub struct Run {
     /// Ended a moment ago: the watcher's news still counts as its own.
     settling: bool,
     pub collapsed: bool,
-    /// The documents of its earlier turns (a reply continues it), oldest
-    /// first: they come before the current one in its pane.
-    pub history: Vec<String>,
+    /// Its earlier turns (a reply continues it), oldest first: they come
+    /// before the current one in its pane.
+    pub history: Vec<Turn>,
     /// The pane's document, and its version (moves when the text does).
     pub text: Arc<String>,
     pub version: u64,
@@ -554,10 +653,28 @@ impl Run {
         matches!(self.state, RunState::Starting | RunState::Running)
     }
 
-    /// It ended and can be answered: the program said which session it was
-    /// (Claude Code's `stream-json` does), so a reply resumes it.
+    /// Nothing asked yet.
+    pub fn draft(&self) -> bool {
+        self.state == RunState::Draft
+    }
+
+    /// The composer sends: a draft's prompt, or a reply to a run that
+    /// ended whose program said which session it was (Claude Code's
+    /// `stream-json` does), so a reply resumes it.
     pub fn can_reply(&self) -> bool {
-        !self.running() && self.session.is_some()
+        self.draft() || (!self.running() && self.session.is_some())
+    }
+
+    /// The current turn, as an earlier one would be kept.
+    pub fn turn(&self) -> Turn {
+        Turn {
+            prompt: self.prompt.clone(),
+            skill: self.skill.clone().filter(|_| self.history.is_empty()),
+            state: self.state.clone(),
+            steps: self.steps.clone(),
+            changed: self.changed.clone(),
+            result: self.result.clone(),
+        }
     }
 
     /// Changes seen on disk now count as its own.
@@ -608,7 +725,8 @@ impl Run {
                 self.model = model.or(self.model.take());
             }
             StreamEvent::Text { text, nested: false } => self.steps.push(Step::Text(text.trim().to_string())),
-            StreamEvent::Text { nested: true, .. } => {}
+            StreamEvent::Thinking { text, nested: false } => self.steps.push(Step::Thinking(text.trim().to_string())),
+            StreamEvent::Text { nested: true, .. } | StreamEvent::Thinking { nested: true, .. } => {}
             StreamEvent::ToolUse { id, name, input, .. } => {
                 let summary = stream::summarize(&name, &input, &self.vault_root, &self.cwd);
                 if let Some(file) = stream::edited_file(&name, &input) {
@@ -719,6 +837,7 @@ fn title(skill: Option<&str>, prompt: Option<&str>) -> String {
 
 fn status(r: &Run) -> String {
     match &r.state {
+        RunState::Draft => "Not started".into(),
         RunState::Starting if r.cancelling => "Cancelling…".into(),
         RunState::Running if r.cancelling => "Cancelling…".into(),
         RunState::Running if r.asking.is_some() => format!("Waiting for you to allow {}", code(r.asking.as_deref().unwrap_or(""))),
@@ -731,23 +850,43 @@ fn status(r: &Run) -> String {
     }
 }
 
+/// A turn's steps as its pane shows them: not the last thing it said when
+/// that is its result (not twice).
+pub fn shown_steps(t: &Turn) -> Vec<&Step> {
+    let result = t.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
+    t.steps.iter().filter(|st| !matches!(st, Step::Text(x) if Some(x.trim()) == result)).collect()
+}
+
+/// How a turn that ended ended, in a line (an earlier turn's).
+fn ended(state: &RunState) -> String {
+    match state {
+        RunState::Done { ok: true } => "Done".into(),
+        RunState::Done { ok: false } => "Finished with an error".into(),
+        RunState::Failed { message } => format!("Failed: {message}"),
+        RunState::Cancelled => "Cancelled".into(),
+        RunState::Draft | RunState::Starting | RunState::Running => "Stopped".into(),
+    }
+}
+
 /// A run's pane document: its earlier turns, a rule after each, then the
 /// current one.
 pub fn compose(r: &Run, vault_name: &str) -> String {
+    let place = if r.folder.is_empty() { code(vault_name) } else { code(&r.folder) };
     let mut s = String::new();
     for turn in &r.history {
-        s.push_str(turn);
+        s.push_str(&compose_turn(turn, &place, &ended(&turn.state)));
         s.push_str("\n---\n\n");
     }
-    s.push_str(&compose_turn(r, vault_name));
+    s.push_str(&compose_turn(&r.turn(), &place, &status(r)));
     s
 }
 
-/// A turn of a run: what was asked, where and how it goes, the steps, the
-/// files it changed and its result (the skill only on the first).
-fn compose_turn(r: &Run, vault_name: &str) -> String {
+/// A turn of a run: what was asked, where and how it goes (`status`), the
+/// steps, its result and the files it changed (the skill only on the
+/// first).
+fn compose_turn(t: &Turn, place: &str, status: &str) -> String {
     let mut s = String::new();
-    if let Some(p) = r.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+    if let Some(p) = t.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         for line in p.lines() {
             s.push_str(if line.trim().is_empty() { ">" } else { "> " });
             s.push_str(line.trim_end());
@@ -756,17 +895,16 @@ fn compose_turn(r: &Run, vault_name: &str) -> String {
         s.push('\n');
     }
     let mut meta = Vec::new();
-    if let Some(k) = r.skill.as_ref().filter(|_| r.history.is_empty()) {
+    if let Some(k) = &t.skill {
         meta.push(format!("Skill {}", code(k)));
     }
-    meta.push(format!("in {}", if r.folder.is_empty() { code(vault_name) } else { code(&r.folder) }));
-    meta.push(status(r));
+    meta.push(format!("in {place}"));
+    meta.push(status.to_string());
     s.push_str(&meta.join(" · "));
     s.push('\n');
 
-    let result = r.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
-    // The result is the last thing it said: not twice.
-    let steps: Vec<&Step> = r.steps.iter().filter(|st| !matches!(st, Step::Text(t) if Some(t.trim()) == result)).collect();
+    let result = t.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
+    let steps = shown_steps(t);
     if !steps.is_empty() {
         s.push('\n');
         let skip = steps.len().saturating_sub(STEPS_SHOWN);
@@ -776,7 +914,11 @@ fn compose_turn(r: &Run, vault_name: &str) -> String {
         for st in &steps[skip..] {
             s.push_str("- ");
             match st {
-                Step::Text(t) => s.push_str(&stream::first_line(t, 200)),
+                Step::Text(x) => s.push_str(&stream::first_line(x, 200)),
+                Step::Thinking(x) => {
+                    s.push_str("Thought: ");
+                    s.push_str(&stream::first_line(x, 200));
+                }
                 Step::Tool { label, detail, failed, .. } => {
                     s.push_str(label);
                     if let Some(d) = detail {
@@ -791,35 +933,38 @@ fn compose_turn(r: &Run, vault_name: &str) -> String {
             s.push('\n');
         }
     }
-    if !r.changed.is_empty() {
+    if let Some(x) = result {
+        s.push('\n');
+        s.push_str(x);
+        s.push('\n');
+    }
+    if !t.changed.is_empty() {
         s.push_str("\n**Changed**\n");
-        for p in &r.changed {
+        for p in &t.changed {
             s.push_str("- ");
             s.push_str(&changed_link(p));
             s.push('\n');
         }
     }
-    if let Some(t) = result {
-        s.push_str("\n**Result**\n");
-        s.push_str(t);
-        s.push('\n');
-    }
-    let mut stats = Vec::new();
-    if let Some(o) = &r.result {
-        if let Some(ms) = o.duration_ms {
-            stats.push(format!("{:.1} s", ms as f64 / 1000.0));
-        }
-        if let Some(c) = o.cost_usd {
-            stats.push(format!("${c:.4}"));
-        }
-        if let Some(n) = o.turns {
-            stats.push(format!("{n} {}", if n == 1 { "turn" } else { "turns" }));
-        }
-    }
-    if !stats.is_empty() {
-        s.push_str(&format!("\n_{}_\n", stats.join(" · ")));
+    if let Some(line) = t.result.as_ref().map(stats).filter(|l| !l.is_empty()) {
+        s.push_str(&format!("\n_{line}_\n"));
     }
     s
+}
+
+/// How long a turn took and how many turns the agent took, in a line
+/// ("12.3 s · 6 turns"; empty: neither said). Not the cost: Claude Code
+/// says what the tokens would cost on the API, which isn't what a
+/// subscription pays.
+pub fn stats(o: &Outcome) -> String {
+    let mut parts = Vec::new();
+    if let Some(ms) = o.duration_ms {
+        parts.push(format!("{:.1} s", ms as f64 / 1000.0));
+    }
+    if let Some(n) = o.turns {
+        parts.push(format!("{n} {}", if n == 1 { "turn" } else { "turns" }));
+    }
+    parts.join(" · ")
 }
 
 // ----- starting, cancelling, dismissing ------------------------------------------------------
@@ -834,18 +979,24 @@ pub enum AgentInput {
     /// (no vault, nothing asked, no such folder) still makes a run, failed
     /// with the reason, instead of a beep or a notice.
     Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String>, request: Option<u64> },
+    /// Ask Agent…: the draft, for the active window's note, in `folder`
+    /// (vault-relative or absolute; `None`: the note's folder), chosen in
+    /// that window's inspector.
+    Draft { folder: Option<String> },
     /// Stop a run under way.
     Cancel(RunId),
     /// Drop a run and its pane (one under way is cancelled first).
     Dismiss(RunId),
-    /// Answer a run that ended: its agent's session goes on with `text`, in
-    /// the same pane ([`Run::can_reply`]).
+    /// The composer sends `text` ([`Run::can_reply`]): a draft starts with
+    /// it; a run that ended goes on with it, its agent's session resumed,
+    /// in the same pane.
     Reply { run: RunId, text: String },
 }
 
 pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
     match input {
         AgentInput::Start { folder, skill, prompt, note, request } => start_for(model, request, folder, skill, prompt, note, out),
+        AgentInput::Draft { folder } => draft(model, model.active, folder, out),
         AgentInput::Cancel(run) => cancel(model, run, out),
         AgentInput::Dismiss(run) => dismiss(model, run, out),
         AgentInput::Reply { run, text } => reply_to(model, run, &text, out),
@@ -1006,6 +1157,7 @@ fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &
         ("vault", root.as_str()),
         ("note", note_abs.as_deref().unwrap_or("")),
         ("skill", skill.as_deref().unwrap_or("")),
+        ("permission_mode", model.settings.agent_permission_mode.as_str()),
         ("mcp_config", mcp.as_ref().map_or("", |m| m.config.as_str())),
     ];
     let template = model.settings.agent_command();
@@ -1110,11 +1262,52 @@ pub fn new_skill(model: &mut Model, window: crate::ids::WindowId, folder: &str, 
     out.fs(FsOp::Put { path: abs, text }, move |o| Reply::Agents(AgentsReply::SkillMade { window, path, caret, out: o }));
 }
 
+/// Ask Agent…: the draft (there is one at a time) for window `window`'s
+/// note, in `folder` (`None`: the note's folder), chosen in its inspector.
+/// One that is there already now points at that note and folder.
+pub fn draft(model: &mut Model, window: Option<crate::ids::WindowId>, folder: Option<String>, out: &mut Out) {
+    if !model.shell.agents {
+        return notices::show(model, UNAVAILABLE, out);
+    }
+    let Some(vault) = model.vault.as_ref() else { return out.platform(PlatformOp::Beep) };
+    let root = vault.root.clone();
+    let note = window.and_then(|w| windows::note_path(model, w)).filter(|n| !n.is_empty());
+    let folder = match folder {
+        Some(f) => match vault.rel(f.trim()) {
+            Some(r) if r.is_empty() || vault.is_folder(&r) => r,
+            _ => return notices::show(model, &format!("There’s no folder “{}” in the vault", f.trim()), out),
+        },
+        None => note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(),
+    };
+    let cwd = paths::join(&root, &folder);
+    let name = vault_name(model);
+    let pane = match model.agents.runs.iter_mut().find(|r| r.draft()) {
+        Some(r) => {
+            (r.folder, r.cwd, r.note) = (folder, cwd, note);
+            r.refresh(&name);
+            r.pane
+        }
+        None => {
+            let mut run = new_run(model, None, None, None, note, folder, cwd, root);
+            run.state = RunState::Draft;
+            run.title = DRAFT_TITLE.to_string();
+            run.refresh(&name);
+            let pane = run.pane;
+            add(model, run);
+            pane
+        }
+    };
+    if let Some(w) = window {
+        panes::show(model, w, pane);
+    }
+}
+
 /// What a reply says when the run can't take one.
 pub const CANT_REPLY: &str = "This run can’t be continued: its agent didn’t say which session it was";
 
-/// The user answers run `id` (it ended): the same agent session goes on
-/// with `text`, in the same pane, after what the run said so far.
+/// The composer sends `text` to run `id`: a draft starts with it as its
+/// prompt; a run that ended goes on, the same agent session, in the same
+/// pane, after what the run said so far.
 pub fn reply_to(model: &mut Model, id: RunId, text: &str, out: &mut Out) {
     let text = text.trim();
     let name = vault_name(model);
@@ -1122,8 +1315,15 @@ pub fn reply_to(model: &mut Model, id: RunId, text: &str, out: &mut Out) {
     if text.is_empty() || r.running() {
         return out.platform(PlatformOp::Beep);
     }
+    if r.draft() {
+        r.prompt = Some(text.to_string());
+        r.title = title(None, Some(text));
+        r.state = RunState::Starting;
+        r.refresh(&name);
+        return launch(model, id, text, None, out);
+    }
     let Some(session) = r.session.clone() else { return notices::show(model, CANT_REPLY, out) };
-    let turn = compose_turn(r, &name);
+    let turn = r.turn();
     r.history.push(turn);
     r.request = None;
     r.prompt = Some(text.to_string());
@@ -1240,10 +1440,11 @@ fn add(model: &mut Model, run: Run) {
     trim(&mut model.agents.runs);
 }
 
-/// Finished runs past [`KEEP`] go, the oldest first.
+/// Finished runs past [`KEEP`] go, the oldest first (not the draft).
 fn trim(runs: &mut Vec<Run>) {
-    while runs.iter().filter(|r| !r.running()).count() > KEEP {
-        let Some(at) = runs.iter().rposition(|r| !r.running()) else { break };
+    let finished = |r: &Run| !r.running() && !r.draft();
+    while runs.iter().filter(|r| finished(r)).count() > KEEP {
+        let Some(at) = runs.iter().rposition(finished) else { break };
         runs.remove(at);
     }
 }

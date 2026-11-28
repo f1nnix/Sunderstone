@@ -224,10 +224,19 @@ struct AgentsPage: View {
                     Button("Reset to Default") { model.store.edit(.agentCommand(command: nil)) }
                         .disabled(!model.settings.agentCommandCustom)
                 }
+                Picker("Permissions", selection: Binding(
+                    get: { model.settings.agentPermissionMode },
+                    set: { model.store.edit(.agentPermissionMode(mode: $0)) }
+                )) {
+                    ForEach(agentPermissionModes(), id: \.self) { mode in
+                        Text(ComposerView.describe(mode).title).tag(mode)
+                    }
+                }
+                .help(ComposerView.describe(model.settings.agentPermissionMode).help)
             } header: {
                 Text("Agent")
             } footer: {
-                Text("The program Ask Agent… and the skills run, in the note’s folder, and its arguments; {prompt}, {system}, {cwd}, {vault}, {note}, {skill} and {mcp_config} are filled in for each run. Empty: Claude Code.")
+                Text("The program Ask Agent… and the skills run, in the note’s folder, and its arguments; {prompt}, {system}, {cwd}, {permission_mode}, {vault}, {note}, {skill} and {mcp_config} are filled in for each run. Empty: Claude Code. Runs start in the permission mode chosen here or under a run.")
             }
             Section {
                 LabeledContent("Helper") {

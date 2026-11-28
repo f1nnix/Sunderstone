@@ -6,8 +6,9 @@
 //! that aren't JSON objects):
 //! * `{"type":"system","subtype":"init","session_id":…,"model":…}`;
 //! * `{"type":"assistant","message":{"content":[…]},"parent_tool_use_id":…}`
-//!   with `text` blocks (what it says) and `tool_use` blocks (`id`, `name`,
-//!   `input`); a non-null `parent_tool_use_id` marks a subagent's message;
+//!   with `text` blocks (what it says), `thinking` blocks (what it thought,
+//!   when thinking is on) and `tool_use` blocks (`id`, `name`, `input`); a
+//!   non-null `parent_tool_use_id` marks a subagent's message;
 //! * `{"type":"user","message":{"content":[…]}}` with `tool_result` blocks
 //!   (`tool_use_id`, `is_error`);
 //! * `{"type":"result","subtype":…,"is_error":…,"result":…,"duration_ms":…,
@@ -22,6 +23,8 @@ pub enum StreamEvent {
     Init { session: Option<String>, model: Option<String> },
     /// Text the agent wrote (`nested`: a subagent's).
     Text { text: String, nested: bool },
+    /// What the agent thought before it went on (`nested`: a subagent's).
+    Thinking { text: String, nested: bool },
     /// The agent called a tool.
     ToolUse { id: Option<String>, name: String, input: Value, nested: bool },
     /// A tool call's answer: failed or not.
@@ -66,6 +69,10 @@ pub fn parse(line: &str) -> Vec<StreamEvent> {
                 "text" => {
                     let t = b.get("text").and_then(Value::as_str)?;
                     (!t.trim().is_empty()).then(|| StreamEvent::Text { text: t.to_string(), nested })
+                }
+                "thinking" => {
+                    let t = b.get("thinking").and_then(Value::as_str)?;
+                    (!t.trim().is_empty()).then(|| StreamEvent::Thinking { text: t.to_string(), nested })
                 }
                 "tool_use" => Some(StreamEvent::ToolUse {
                     id: text(b, "id"),
@@ -216,10 +223,11 @@ pub(crate) mod tests {
         assert_eq!(events[1], StreamEvent::Text { text: "I'll look at today's note first.".into(), nested: false });
         assert!(matches!(&events[2], StreamEvent::ToolUse { id: Some(id), name, nested: false, .. } if id == "toolu_01Read" && name == "Read"));
         assert_eq!(events[3], StreamEvent::ToolResult { id: Some("toolu_01Read".into()), is_error: false });
-        // A thinking block says nothing.
-        let StreamEvent::ToolUse { name, input, .. } = &events[4] else { panic!("{:?}", events[4]) };
+        // A thinking block is what it thought, before the call it made.
+        assert_eq!(events[4], StreamEvent::Thinking { text: "Tick it.".into(), nested: false });
+        let StreamEvent::ToolUse { name, input, .. } = &events[5] else { panic!("{:?}", events[5]) };
         assert_eq!((name.as_str(), edited_file(name, input).as_deref()), ("Edit", Some("/v/daily/2026-11-23/2026-11-23.md")));
-        assert_eq!(events[7], StreamEvent::ToolResult { id: Some("toolu_03Bash".into()), is_error: true });
+        assert_eq!(events[8], StreamEvent::ToolResult { id: Some("toolu_03Bash".into()), is_error: true });
         let StreamEvent::Result(outcome) = events.last().unwrap() else { panic!() };
         assert_eq!(
             *outcome,
@@ -233,7 +241,7 @@ pub(crate) mod tests {
                 session,
             }
         );
-        assert_eq!(events.len(), 12);
+        assert_eq!(events.len(), 13);
     }
 
     #[test]

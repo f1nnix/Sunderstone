@@ -457,5 +457,13 @@ pub fn bundled_helper() -> Option<String> {
     konijn_runtime::bridge::bundled_helper().map(|p| p.to_string_lossy().into_owned())
 }
 
+/// The permission modes agent runs may start in (Claude Code's
+/// `--permission-mode`; `SettingsEdit::AgentPermissionMode`), the default
+/// first.
+#[uniffi::export]
+pub fn agent_permission_modes() -> Vec<String> {
+    konijn_app::agents::PERMISSION_MODES.iter().map(|m| m.to_string()).collect()
+}
+
 #[cfg(test)]
 mod tests;

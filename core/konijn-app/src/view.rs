@@ -122,23 +122,62 @@ pub struct RunView {
     pub session: Option<String>,
     /// It ended and can be answered (`AgentInput::Reply`).
     pub can_reply: bool,
-    /// What it did, each in a line.
+    /// What it did, each in a line (the current turn).
     pub steps: Vec<StepView>,
-    /// Files it changed: vault-relative, absolute outside the vault.
+    /// Files it changed: vault-relative, absolute outside the vault (the
+    /// current turn).
     pub changed: Vec<String>,
     pub result: Option<String>,
     pub cost_usd: Option<f64>,
     pub duration_ms: Option<u64>,
     pub exit_code: Option<i32>,
+    /// It asks the user (an approval): what, in a line.
+    pub asking: Option<String>,
+    /// Its turns, oldest first, the current one last (a draft: none).
+    pub turns: Vec<TurnView>,
+}
+
+/// A turn of a run: what was asked, and what came of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnView {
+    pub prompt: Option<String>,
+    /// The skill (the first turn's).
+    pub skill: Option<String>,
+    pub state: RunState,
+    /// Its steps summed up in a line ("Read 2 files, ran a command").
+    pub activity: String,
+    /// What it did, as its pane shows it (not the result again).
+    pub steps: Vec<StepView>,
+    pub changed: Vec<String>,
+    /// Its final text (Markdown).
+    pub result: Option<String>,
+    /// How long it took, in how many turns of the agent ("12.3 s · 6 turns").
+    pub stats: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    /// What it said on the way.
+    Text,
+    /// What it thought.
+    Thinking,
+    /// A tool it called.
+    Tool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepView {
+    pub kind: StepKind,
     /// The tool it called (`Edit`, `Bash`, `mcp__x__y`), `None` for what
-    /// it said.
+    /// it said or thought.
     pub tool: Option<String>,
     /// The step in one line (`Edit daily/…/x.md`).
     pub text: String,
+    /// A tool call's label (`Edit`, `Bash:`); empty for what it said or thought.
+    pub label: String,
+    /// A tool call's subject (a path, a command), or the whole of what it
+    /// said or thought.
+    pub detail: Option<String>,
     pub failed: bool,
 }
 
@@ -468,24 +507,38 @@ fn run_view(r: &Run) -> RunView {
         cancelling: r.cancelling,
         session: r.session.clone(),
         can_reply: r.can_reply(),
-        steps: r
-            .steps
-            .iter()
-            .map(|s| StepView {
-                tool: match s {
-                    agents::Step::Tool { name, .. } => Some(name.clone()),
-                    agents::Step::Text(_) => None,
-                },
-                text: s.line(),
-                failed: matches!(s, agents::Step::Tool { failed: true, .. }),
-            })
-            .collect(),
+        steps: r.steps.iter().map(step_view).collect(),
         changed: r.changed.clone(),
         result: r.result.as_ref().and_then(|o| o.text.clone()),
         cost_usd: r.result.as_ref().and_then(|o| o.cost_usd),
         duration_ms: r.result.as_ref().and_then(|o| o.duration_ms),
         exit_code: r.exit_code,
+        asking: r.asking.clone(),
+        turns: if r.draft() { Vec::new() } else { r.history.iter().cloned().chain([r.turn()]).map(|t| turn_view(&t)).collect() },
     }
+}
+
+fn turn_view(t: &agents::Turn) -> TurnView {
+    let steps: Vec<agents::Step> = agents::shown_steps(t).into_iter().cloned().collect();
+    TurnView {
+        prompt: t.prompt.clone(),
+        skill: t.skill.clone(),
+        state: t.state.clone(),
+        activity: agents::activity(&steps),
+        steps: steps.iter().map(step_view).collect(),
+        changed: t.changed.clone(),
+        result: t.result.as_ref().and_then(|o| o.text.clone()).filter(|x| !x.trim().is_empty()),
+        stats: t.result.as_ref().map(agents::stats).unwrap_or_default(),
+    }
+}
+
+fn step_view(s: &agents::Step) -> StepView {
+    let (kind, tool, label, detail, failed) = match s {
+        agents::Step::Text(t) => (StepKind::Text, None, String::new(), Some(t.clone()), false),
+        agents::Step::Thinking(t) => (StepKind::Thinking, None, String::new(), Some(t.clone()), false),
+        agents::Step::Tool { name, label, detail, failed, .. } => (StepKind::Tool, Some(name.clone()), label.clone(), detail.clone(), *failed),
+    };
+    StepView { kind, tool, text: s.line(), label, detail, failed }
 }
 
 /// The address an agent run's pane has instead of a file.

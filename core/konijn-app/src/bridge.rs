@@ -689,6 +689,7 @@ pub(crate) fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
 
 pub(crate) fn run_json(r: &agents::Run) -> Value {
     let (state, message) = match &r.state {
+        RunState::Draft => ("draft", None),
         RunState::Starting => ("starting", None),
         RunState::Running => ("running", None),
         RunState::Done { ok: true } => ("done", None),

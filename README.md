@@ -115,14 +115,17 @@ note's context menu in the sidebar; on iPhone the note's title menu). It
 writes a pane that is the whole note, live, and shows it; Close Pane takes
 it away again (the note stays).
 
-To start an agent: **Ask Agent…** (⌘J) and type what it should do, or
+To start an agent: **Ask Agent…** (⌘J) and type what it should do in the
+box under the run it opens, or
 **Run Skill…** (or "Skill: <name>" in the palette), or a
 `konijn://agent?skill=…` link in a pane, or a folder's context menu in the
 sidebar (Ask Agent Here…, Run Skill ▸; the empty area's for the whole
 vault). It runs in the active note's folder, or the folder you chose
 (Claude Code by default, which must be installed), and shows as a tab of
-the inspector: its steps, the files it changed and its answer; once it
-ended, the field under it answers it and the same session goes on.
+the inspector: where it works and on which note, its steps folded under a
+line, its answer and the files it changed; once it ended, the box under
+it answers it and the same session goes on. That box also picks the
+permission mode runs start in (Accept Edits by default).
 **New Skill…** (Go menu, or a folder's menu) makes
 `<folder>/.claude/skills/<name>/SKILL.md` and opens it; a folder's skills
 are its own and those of the folders above it. When it wants to run a

@@ -1169,6 +1169,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Shipped.",
     let view = rt.view();
     let pane = view.panes.iter().find(|p| p.run == Some(run.id)).unwrap();
     let text = pane.text.as_ref().unwrap();
-    assert!(text.contains("- Edit `job/Spec.md`\n") && text.contains("- [[job/Spec]]\n") && text.contains("**Result**\nShipped.\n"), "{text}");
+    assert!(text.contains("- Edit `job/Spec.md`\n") && text.contains("- [[job/Spec]]\n") && text.contains("\nShipped.\n\n**Changed**\n"), "{text}");
     rt.shutdown();
 }

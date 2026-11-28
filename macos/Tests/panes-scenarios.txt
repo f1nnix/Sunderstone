@@ -2,7 +2,8 @@
 # which, live embeds both ways (a box ticked in a pane is ticked in its note
 # on disk; a note changed on disk changes the pane), typing, pin, move,
 # tabs, the pane menu, links, the inspector's toggle, agent runs' panes
-# (a konijn://agent link, Ask Agent…, Cancel, close, replies), skills from
+# (a konijn://agent link, Ask Agent…'s draft and its composer, the steps
+# folded under a line, Cancel, close, replies, the permission mode), skills from
 # a folder's menu and Run Skill…, New Skill…; a folder's scripts
 # (Projects/.konijn/scripts) from its menu and the palette. Edits files behind
 # the app's back, so it runs on a copy of PanesVault (script/scenarios.sh):
@@ -143,29 +144,41 @@ panecontains:Run: picture-of-the-day|[[Agent]]
 diskexpect:Agent.md|Written by the agent.
 panemenuexpect:Run: picture-of-the-day|Close Pane
 
+name:a run shows where it works and on which note, its steps folded under a line, its answer, the files it changed
+runheaderexpect:Run: picture-of-the-day||Home
+runexpect:Run: picture-of-the-day|Edited a file|yes|-|Wrote Agent.md.|Agent
+runtoggle:Run: picture-of-the-day
+runexpect:Run: picture-of-the-day|Edited a file|no|-|Wrote Agent.md.|Agent
+runtoggle:Run: picture-of-the-day
+runexpect:Run: picture-of-the-day|Edited a file|yes
+
 name:a run that ended takes a reply: its session goes on in the same tab
 replyexpect:shown|enabled|Reply to the agent…
 panereply:echo once more
 panecontains:Run: picture-of-the-day|Wrote Agent.md.
 panecontains:Run: picture-of-the-day|\n---\n\n> echo once more\n
 panecontains:Run: picture-of-the-day|Echo: a reply to fake-scenario in
+runexpect:Run: picture-of-the-day|-||-|Echo: a reply to fake-scenario in|-
 paneexpect:Run: picture-of-the-day,Picture of the day,News|Run: picture-of-the-day
 paneclose:Run: picture-of-the-day
 paneexpect:Picture of the day,News|Picture of the day|Picture of the day|shown|yes|no
 
-name:Ask Agent… is the switcher as a prompt; Return starts a run, which shows the inspector
+name:Ask Agent… opens a draft in the inspector, the keyboard in its composer; Return there starts the run
 inspector:toggle
 paneexpect:Picture of the day,News|||hidden|yes
 run:agent.ask
-switcherexpect:prompt||||yes
-keys:s l o w space t a s k
-switcherexpect:prompt|slow task||slow task|yes
-keys:enter
 switcherexpect:-||-||no
+paneexpect:Ask Agent,Picture of the day,News|Ask Agent||shown|yes|no
+replyexpect:shown|enabled|What should the agent do?|acceptEdits|focused
+runheaderexpect:Ask Agent|PanesVault|Home
+panerunning:Ask Agent|no
+keys:s l o w space t a s k
+keys:enter
 paneexpect:Run: slow task,Picture of the day,News|Run: slow task||shown|yes|no
 panerunning:Run: slow task|yes
 panecontains:Run: slow task|Thinking it over.
 replyexpect:shown|disabled|The agent is working…
+runexpect:Run: slow task|Wrote a message|yes|Thinking it over.|-|-
 
 name:while a run is under way and the inspector is hidden, its toggle has a dot
 inspector:toggle
@@ -180,6 +193,23 @@ panerunning:Run: slow task|no
 paneexpect:Run: slow task,Picture of the day,News|||shown|yes|no
 panecontains:Run: slow task|Cancelled
 paneclose:Run: slow task
+paneexpect:Picture of the day,News
+
+name:the composer's permission mode is the setting runs start in; Ask Agent… again keeps one draft; × closes it
+run:agent.ask
+replyexpect:shown|enabled|What should the agent do?|acceptEdits
+replymode:plan
+replyexpect:|||plan
+agentcommandexpect:||plan
+replymode:acceptEdits
+agentcommandexpect:||acceptEdits
+open:Projects/Plan.md
+run:agent.ask
+paneexpect:Ask Agent,Picture of the day,Project,News|Ask Agent
+runheaderexpect:Ask Agent|Projects|Plan
+paneclose:Ask Agent
+paneexpect:Picture of the day,Project,News
+open:Home.md
 paneexpect:Picture of the day,News
 
 name:a folder's menu asks an agent there, runs a skill there (its own and those above), and makes one

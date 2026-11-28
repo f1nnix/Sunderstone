@@ -65,6 +65,9 @@ pub struct Settings {
     /// per run; `None`: Claude Code ([`crate::agents::DEFAULT_COMMAND`]).
     /// In the file: a list of strings, or one string split at spaces.
     pub agent_command: Option<Vec<String>>,
+    /// The permission mode runs start in (`{permission_mode}`; one of
+    /// [`crate::agents::PERMISSION_MODES`]).
+    pub agent_permission_mode: String,
     /// Remote access: MCP over HTTP for agents elsewhere (`remote_mcp`).
     pub remote_mcp: RemoteMcp,
     /// Every other key of the file, kept as it was.
@@ -148,6 +151,7 @@ impl Default for Settings {
             daily_template: DAILY_TEMPLATE.into(),
             daily_saved: false,
             agent_command: None,
+            agent_permission_mode: crate::agents::DEFAULT_PERMISSION_MODE.into(),
             remote_mcp: RemoteMcp::default(),
             extra: Map::new(),
         }
@@ -225,6 +229,9 @@ impl Settings {
             }
             _ => None,
         };
+        if let Some(Value::String(mode)) = map.remove("agent_permission_mode") {
+            s.agent_permission_mode = permission_mode(&mode);
+        }
         if let Some(remote) = map.remove("remote_mcp") {
             s.remote_mcp = RemoteMcp::from_json(remote);
         }
@@ -255,6 +262,7 @@ impl Settings {
         if let Some(command) = &self.agent_command {
             fields.insert("agent_command".into(), Value::Array(command.iter().cloned().map(Value::String).collect()));
         }
+        fields.insert("agent_permission_mode".into(), self.agent_permission_mode.clone().into());
         fields.insert("remote_mcp".into(), self.remote_mcp.to_json());
         write(fields)
     }
@@ -484,6 +492,9 @@ pub enum SettingsEdit {
     DailyTemplate(String),
     /// The agent command template; `None`: back to Claude Code.
     AgentCommand(Option<Vec<String>>),
+    /// The permission mode runs start in (one that isn't known: the
+    /// default).
+    AgentPermissionMode(String),
     /// Remote access on or off.
     RemoteMcpEnabled(bool),
     /// Where it listens (trimmed; empty: [`REMOTE_MCP_ADDRESS`]).
@@ -513,12 +524,20 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
         SettingsEdit::AgentCommand(c) => next.agent_command = c.filter(|c| c.first().is_some_and(|p| !p.trim().is_empty())),
+        SettingsEdit::AgentPermissionMode(m) => next.agent_permission_mode = permission_mode(&m),
         SettingsEdit::RemoteMcpEnabled(on) => next.remote_mcp.enabled = on,
         SettingsEdit::RemoteMcpAddress(a) => next.remote_mcp.address = remote_address(&a),
         SettingsEdit::RemoteMcpPort(p) => next.remote_mcp.port = p,
         SettingsEdit::RemoteMcpNewToken => return crate::bridge::remote::new_token(model, out),
     }
     set(model, next, out);
+}
+
+/// `mode` if runs may start in it, else the default.
+fn permission_mode(mode: &str) -> String {
+    let mode = mode.trim();
+    let known = crate::agents::PERMISSION_MODES.iter().find(|m| **m == mode);
+    known.copied().unwrap_or(crate::agents::DEFAULT_PERMISSION_MODE).to_string()
 }
 
 /// Replaces the settings; writes them if they changed.

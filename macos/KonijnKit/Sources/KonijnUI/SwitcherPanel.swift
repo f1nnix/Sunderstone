@@ -8,9 +8,10 @@
 // Return (⌘↩: in a new tab), a click and Escape, and shows its rows. A
 // click outside closes it, as Spotlight's does.
 //
-// Ask Agent… (⌘J) is the same panel as a prompt (`SwitcherSnapshot.prompt`,
-// the palette's kind): sparkles instead of the magnifying glass, the core's
-// one row saying what Return starts and where.
+// New Skill… is the same panel as a prompt (`SwitcherSnapshot.prompt`, the
+// palette's kind): sparkles instead of the magnifying glass, the core's one
+// row saying what Return makes and where. (Ask Agent… is a draft run in the
+// inspector, its composer under it: PaneInspector, RunPane.)
 //
 // Search Notes (⌘O by name, ⇧⌘F in the text) has a row under the field, as
 // Finder's search does: Titles | Full Text (Tab), and All Notes | the
@@ -36,7 +37,7 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
     private let rule = NSBox()
     private(set) var rows: [SwitcherRow] = []
     private(set) var kind: SwitcherKind?
-    /// Ask Agent…: the query is a prompt.
+    /// New Skill…: the query is a name, not a search.
     private(set) var prompt = false
     private var searchImage: NSImage?
     private var listHeight: NSLayoutConstraint!

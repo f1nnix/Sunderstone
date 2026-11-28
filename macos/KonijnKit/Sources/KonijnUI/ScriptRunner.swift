@@ -652,7 +652,8 @@ enum ScriptRunner {
                     }
                 case _ where name.hasPrefix("settings") || name == "clipboardexpect" || name == "agentcommandexpect":
                     await settingsCommand(name, arg, store: store, pass: pass, fail: fail)
-                case _ where name.hasPrefix("pane") || name == "inspector":
+                case _ where name.hasPrefix("pane") || name == "inspector" || name.hasPrefix("reply")
+                    || ["runexpect", "runheaderexpect", "runtoggle"].contains(name):
                     await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
                 case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
                     || name.hasPrefix("attention"):
@@ -672,7 +673,7 @@ enum ScriptRunner {
     /// button pressed) · `settingstext:TEXT` (the page shows TEXT) ·
     /// `settingsdump` (its controls, for writing checks). And around it:
     /// `clipboardexpect:TEXT` (the clipboard's text; `{app}` is the running
-    /// app's bundle) · `agentcommandexpect:LINE|custom/default` (the core's
+    /// app's bundle) · `agentcommandexpect:LINE|custom/default|PERMISSION MODE` (the core's
     /// `agent_command`, its arguments joined by spaces).
     static func settingsCommand(_ name: String, _ arg: String, store: AppStore,
                                 pass: (String) -> Void, fail: (String) -> Void) async {
@@ -746,9 +747,12 @@ enum ScriptRunner {
             let got = NSPasteboard.general.string(forType: .string) ?? "-"
             if got == want { pass("clipboard") } else { fail("want clipboard \(want.debugDescription)\n  got  \(got.debugDescription)") }
         case "agentcommandexpect":
+            // LINE|custom/default|MODE: every part apart (the others take one split).
+            let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             var got: [String] = []
             let ok = await poll(2) {
-                got = [store.settings.agentCommand.joined(separator: " "), store.settings.agentCommandCustom ? "custom" : "default"]
+                got = [store.settings.agentCommand.joined(separator: " "), store.settings.agentCommandCustom ? "custom" : "default",
+                       store.settings.agentPermissionMode]
                 return matches(parts, got)
             }
             if ok { pass("agent command \(arg)") } else { fail("want agent command \(arg)\n  got  \(got.joined(separator: "|"))") }
@@ -826,34 +830,62 @@ enum ScriptRunner {
     /// · `panetab:TITLE` (a click on its tab) · `panemenu:TITLE|ITEM`
     /// · `panemenuexpect:TITLE|ITEMS` ("—" separators, `(off)` disabled) ·
     /// `panesource:TITLE|N` (a click on embed N's mark) · `paneundo:TITLE` ·
-    /// `paneclose:TITLE` / `panecancel:TITLE` (a run's pane: its × or
-    /// Cancel button) · `panerunning:TITLE|yes/no` · `inspector:toggle`
+    /// `paneclose:TITLE` / `panecancel:TITLE` (a run: its header's ×, or
+    /// the composer's Stop) · `panerunning:TITLE|yes/no` · `inspector:toggle`
     /// (the toolbar's inspector button) · `panereply:TEXT` (typed into the
-    /// chosen run's reply field, then Return) ·
-    /// `replyexpect:shown/hidden|enabled/disabled|PLACEHOLDER` (the reply
-    /// field; empty parts aren't checked). Clicking or typing in a pane
-    /// chooses its tab first, as a person would.
+    /// chosen run's composer, then Return: a draft's prompt or a reply) ·
+    /// `replyexpect:shown/hidden|enabled/disabled|PLACEHOLDER|MODE|focused/unfocused`
+    /// (the composer; MODE: the permission mode shown; whether the
+    /// keyboard is in it) · `replymode:MODE` (one
+    /// chosen in the composer) · `runheaderexpect:TITLE|FOLDER|NOTE` (`-`:
+    /// none) · `runexpect:TITLE|SUMMARY|FOLDED yes/no|LAST LINE|ANSWER|CHANGED`
+    /// (its last turn as drawn: the line over the steps, whether they're
+    /// folded, the last step under it (`-`: not shown), the answer's start
+    /// (`-`: none), the changed files' titles, comma-separated (`-`: none)) ·
+    /// `runtoggle:TITLE` (a click on its last turn's line). Empty parts
+    /// aren't checked. A run's text (`panecontains`) is the core's Markdown
+    /// of it. Clicking or typing in a pane chooses its tab first, as a
+    /// person would.
     static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
                             pass: (String) -> Void, fail: (String) -> Void) async {
         let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t") }
-        func section(_ title: String) async -> PaneSection? {
-            var s: PaneSection?
+        func section(_ title: String) async -> InspectorSection? {
+            var s: InspectorSection?
             _ = await poll(6) {
                 s = store.activeWindow?.inspector.section(titled: title)
-                return (s?.shownVersion ?? 0) != 0
+                if let p = s as? PaneSection { return p.shownVersion != 0 }
+                return (s as? RunSection)?.run != nil
             }
             if s == nil { print("NO PANE \(title)") }
             return s
         }
         /// The pane titled `title`, its tab chosen (to click or type in it).
-        func shownSection(_ title: String) async -> PaneSection? {
+        func shownSection(_ title: String) async -> InspectorSection? {
             guard let s = await section(title) else { return nil }
             if main.inspector.selectedID != s.paneID {
                 main.inspector.select(s.paneID, byUser: false)
                 try? await Task.sleep(for: .milliseconds(150))
             }
             return s
+        }
+        /// A pane with a document (not a run's).
+        func paneSection(_ title: String, shown: Bool = false) async -> PaneSection? {
+            let s = shown ? await shownSection(title) : await section(title)
+            guard let p = s as? PaneSection else {
+                if s != nil { fail("\(title) is a run, not a pane with a document") }
+                return nil
+            }
+            return p
+        }
+        /// A run's pane, its tab chosen.
+        func runSection(_ title: String) async -> RunSection? {
+            let s = await shownSection(title)
+            guard let r = s as? RunSection else {
+                if s != nil { fail("\(title) isn’t a run") }
+                return nil
+            }
+            return r
         }
         switch name {
         case "paneexpect":
@@ -868,12 +900,12 @@ enum ScriptRunner {
             let want = unescape(parts[1...].joined(separator: "|"))
             var got = ""
             let ok = await poll(4) {
-                got = s.editor.noteText
+                got = (s as? PaneSection)?.editor.noteText ?? store.core.paneDocument(pane: s.paneID)?.text ?? ""
                 return name == "panetext" ? got == want : got.contains(want)
             }
             if ok { pass("\(name) \(parts[0])") } else { fail("want \(name) \(want.debugDescription)\n  got  \(got.debugDescription)") }
         case "paneembeds":
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            guard parts.count >= 2, let s = await paneSection(parts[0]) else { return }
             var got = ""
             let ok = await poll(4) {
                 got = s.embeds.map { e in
@@ -888,7 +920,7 @@ enum ScriptRunner {
             }
             if ok { pass("embeds \(parts[0])") } else { fail("want embeds \(parts[1])\n  got  \(got)") }
         case "paneclickbox", "paneclicklink":
-            guard parts.count >= 2, let s = await shownSection(parts[0]) else { return }
+            guard parts.count >= 2, let s = await paneSection(parts[0], shown: true) else { return }
             let editor = s.editor, tv = editor.textView!
             let at = (editor.noteText as NSString).range(of: unescape(parts[1])).location
             guard at != NSNotFound else { return fail("no \(parts[1].debugDescription) in pane \(parts[0])") }
@@ -905,7 +937,7 @@ enum ScriptRunner {
             try? await Task.sleep(for: .milliseconds(200))
             await settle(store)
         case "panetype":
-            guard parts.count >= 3, let s = await shownSection(parts[0]) else { return }
+            guard parts.count >= 3, let s = await paneSection(parts[0], shown: true) else { return }
             let tv = s.editor.textView!
             let ns = s.editor.noteText as NSString
             var at = ns.length
@@ -929,37 +961,75 @@ enum ScriptRunner {
             b.performClick(nil)
             await settle(store)
         case "panereply":
-            let bar = main.inspector.replyBar
-            guard !bar.isHidden, bar.field.isEnabled else { return fail("no reply field for \(arg)") }
-            main.window?.makeFirstResponder(bar.field)
-            bar.field.stringValue = unescape(arg)
-            bar.send()
+            let composer = main.inspector.composer
+            guard !composer.isHidden, composer.state == .prompt || composer.state == .reply else { return fail("no composer to send \(arg)") }
+            main.window?.makeFirstResponder(composer.textView)
+            composer.textView.string = unescape(arg)
+            composer.textView.didChangeText()
+            composer.send()
             await settle(store)
         case "replyexpect":
-            let bar = main.inspector.replyBar
+            let composer = main.inspector.composer
             var got: [String] = []
             let ok = await poll(6) {
-                got = [bar.isHidden ? "hidden" : "shown", bar.field.isEnabled ? "enabled" : "disabled", bar.field.placeholderString ?? ""]
+                let enabled = composer.state == .prompt || composer.state == .reply
+                got = [composer.isHidden ? "hidden" : "shown", enabled ? "enabled" : "disabled", composer.placeholderText,
+                       composer.modeButton.selectedItem?.representedObject as? String ?? "-",
+                       main.window?.firstResponder === composer.textView ? "focused" : "unfocused"]
                 return zip(parts, got).allSatisfy { $0.isEmpty || $0 == $1 }
             }
             if ok { pass("reply \(arg)") } else { fail("want reply \(arg)\n  got  \(got.joined(separator: "|"))") }
+        case "replymode":
+            let b = main.inspector.composer.modeButton
+            guard let i = b.itemArray.firstIndex(where: { $0.representedObject as? String == arg }) else { return fail("no mode \(arg)") }
+            b.selectItem(at: i)
+            if let action = b.action { NSApp.sendAction(action, to: b.target, from: b) }
+            await settle(store)
         case "paneclose", "panecancel":
-            // The header's close (×) or Cancel button, clicked.
-            guard let s = await section(arg) else { return }
-            let b = name == "paneclose" ? s.header.closeButton : s.header.cancelButton
-            if b.isHidden { print("NO BUTTON \(name) \(arg)") } else { b.performClick(nil) }
+            // A run's: its header's × (stops it while it runs, else closes
+            // it), or the composer's Stop.
+            guard await runSection(arg) != nil else { return }
+            let b = name == "paneclose" ? main.inspector.runHeader.closeButton : main.inspector.composer.sendButton
+            if name == "panecancel", main.inspector.composer.state != .running { print("NO BUTTON \(name) \(arg)") } else { b.performClick(nil) }
             await settle(store)
         case "panerunning":
-            // TITLE|yes/no: a run's pane shows it runs (spinner, Cancel) or not.
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            // TITLE|yes/no: a run shows it runs (the header's spinner, Stop) or not.
+            guard parts.count >= 2, let s = await runSection(parts[0]) else { return }
             var got = ""
             let ok = await poll(6) {
-                let h = s.header
-                got = s.item.running && !h.spinner.isHidden && !h.cancelButton.isHidden ? "yes"
-                    : !s.item.running && h.spinner.isHidden && h.cancelButton.isHidden ? "no" : "between"
+                let spinning = !main.inspector.runHeader.spinner.isHidden, stop = main.inspector.composer.state == .running
+                got = s.item.running && spinning && stop ? "yes" : !s.item.running && !spinning && !stop ? "no" : "between"
                 return got == parts[1]
             }
             if ok { pass("running \(arg)") } else { fail("want running \(arg)\n  got  \(got)") }
+        case "runheaderexpect":
+            guard parts.count >= 3, await runSection(parts[0]) != nil else { return }
+            var got: [String] = []
+            let ok = await poll(4) {
+                let shown = main.inspector.runHeader.shown
+                got = [shown.folder, shown.note]
+                return zip(parts.dropFirst(), got).allSatisfy { $0.isEmpty || $0 == $1 }
+            }
+            if ok { pass("run header \(arg)") } else { fail("want run header \(arg)\n  got  \(got.joined(separator: "|"))") }
+        case "runexpect":
+            guard parts.count >= 2, let s = await runSection(parts[0]) else { return }
+            var got: [String] = []
+            let ok = await poll(6) {
+                guard let t = s.turnViews.last else { got = ["no turns"]; return false }
+                let a = t.activity
+                let answer = t.resultEditor.flatMap { $0.view.isHidden ? nil : $0.noteText } ?? "-"
+                got = [a.isHidden ? "-" : a.toggle.title, a.isUnfolded ? "no" : "yes",
+                       a.lastLine.isHidden ? "-" : a.lastLine.stringValue, answer,
+                       t.changed.isHidden ? "-" : t.changed.titles.joined(separator: ",")]
+                return zip(parts.dropFirst(), got).enumerated().allSatisfy { i, p in
+                    p.0.isEmpty || (i == 3 ? p.1.hasPrefix(p.0) : p.0 == p.1)
+                }
+            }
+            if ok { pass("run \(arg)") } else { fail("want run \(arg)\n  got  \(got.joined(separator: "|"))") }
+        case "runtoggle":
+            guard let s = await runSection(arg), let t = s.turnViews.last else { return }
+            t.activity.toggle.performClick()
+            try? await Task.sleep(for: .milliseconds(100))
         case "panemenu":
             guard parts.count >= 2, let s = await section(parts[0]) else { return }
             let menu = NSMenu()
@@ -981,7 +1051,7 @@ enum ScriptRunner {
             let got = menu.items.map { $0.isSeparatorItem ? "—" : $0.title + ($0.isEnabled ? "" : " (off)") }.joined(separator: ",")
             if got == parts[1] { pass("pane menu \(parts[0])") } else { fail("want pane menu \(parts[1])\n  got  \(got)") }
         case "panesource":
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            guard parts.count >= 2, let s = await paneSection(parts[0]) else { return }
             _ = await shownSection(parts[0])
             let marks = s.editor.textView.subviews.compactMap { $0 as? EmbedMarkView }.filter { !$0.isHidden }.sorted { $0.frame.minY < $1.frame.minY }
             guard let n = Int(parts[1]), marks.indices.contains(n) else { return fail("no mark \(parts[1]) in pane \(parts[0]) (\(marks.count))") }
@@ -997,7 +1067,7 @@ enum ScriptRunner {
             // capture: prints `SHOT NAME-window`, `SHOT NAME-menu` and
             // `MENUAT NAME DX DY`, the menu's place in the window's capture),
             // then closed.
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            guard parts.count >= 2, let s = await paneSection(parts[0]) else { return }
             let menu = NSMenu()
             s.fillMenu(menu)
             // From the run loop, not a main-queue block: the menu's
@@ -1033,7 +1103,7 @@ enum ScriptRunner {
             shownMenu = nil
             try? await Task.sleep(for: .milliseconds(300))
         case "paneundo":
-            guard let s = await section(arg) else { return }
+            guard let s = await paneSection(arg) else { return }
             s.editor.textView.undoManager?.undo()
         case "inspector":
             if arg == "toggle" {
@@ -1260,7 +1330,7 @@ enum ScriptRunner {
     static func paneState(_ store: AppStore) -> [String] {
         guard let w = store.activeWindow else { return [] }
         let sections = w.inspector.sections
-        func list(_ s: [PaneSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
+        func list(_ s: [InspectorSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
         return [list(sections), w.inspector.selected?.item.title ?? "-", list(sections.filter(\.item.pinned)),
                 w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no",
                 w.inspectorToggleBadged ? "yes" : "no"]

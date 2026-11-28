@@ -172,7 +172,8 @@ final class AppIntentHost: KonijnIntentHost {
     func agentRun(request: UInt64) -> KonijnAgentRun? {
         guard let r = AppStore.shared?.core.agentRun(request: request) else { return nil }
         let state: KonijnAgentRun.State = switch r.state {
-        case .starting: .starting
+        // (A Shortcuts action starts its run with a prompt: never a draft.)
+        case .draft, .starting: .starting
         case .running: .running
         case let .done(ok): .done(ok: ok)
         case let .failed(message): .failed(message)

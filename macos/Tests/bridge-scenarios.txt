@@ -28,7 +28,7 @@ approvalclick:Allow
 approvalexpect:-
 panerunning:Run: approve|no
 panecontains:Run: approve|- git push: allowed
-panecontains:Run: approve|**Result**\nPushed.
+panecontains:Run: approve|\n\nPushed.
 paneclose:Run: approve
 
 name:Deny answers no
@@ -37,7 +37,7 @@ approvalexpect:Allow the agent to run a command?|Bash: git push origin main
 approvalclick:Deny
 approvalexpect:-
 panecontains:Run: approve|- git push: denied (The user denied this in Konijn.)
-panecontains:Run: approve|**Result**\nNot pushed.
+panecontains:Run: approve|\n\nNot pushed.
 paneclose:Run: approve
 
 name:Return is Allow

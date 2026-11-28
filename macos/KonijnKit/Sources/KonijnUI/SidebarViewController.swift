@@ -302,7 +302,7 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         }
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem(folder.isEmpty ? "Ask Agent in Vault…" : "Ask Agent Here…", symbol: "sparkles") {
-            send(.switcher(input: .openAgent(panel: .ask, folder: folder)))
+            send(.agent(input: .draft(folder: folder)))
         })
         let skills = store.core.folderAgentContext(folder: folder)?.skills ?? []
         let sub = NSMenu()

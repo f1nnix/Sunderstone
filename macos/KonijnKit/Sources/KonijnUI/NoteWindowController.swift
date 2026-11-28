@@ -229,10 +229,17 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             seenPaneRequest = snapshot.paneRequests
             pendingPane = snapshot.paneRequest
         }
-        if let id = pendingPane, inspector.section(id) != nil {
+        if let id = pendingPane, let section = inspector.section(id) {
             pendingPane = nil
             if !store.inspectorShown { store.setInspectorShown(true, apply: false) }
             inspector.select(id, byUser: false)
+            // Ask Agent…: the keyboard in the draft's composer, once the
+            // inspector is out.
+            if (section as? RunSection)?.run?.state == .draft {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { self?.inspector.focusComposer() }
+                }
+            }
         }
         let want = hasPanes && store.inspectorShown
         inspectorWanted = want

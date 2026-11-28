@@ -38,6 +38,9 @@ public final class AppStore {
     /// The vault's panes (the inspectors'), in the core's order, and by id.
     private(set) var panes: [PaneItem] = []
     private(set) var panesByID: [UInt64: PaneItem] = [:]
+    /// The agent runs by id (`Core.agentRuns`, when `runsVersion` moves):
+    /// what a run's pane shows.
+    private(set) var runsByID: [UInt64: AgentRun] = [:]
     /// Agents' questions (`Snapshot.approval`): the sheet.
     private(set) lazy var approvals = ApprovalPresenter(store: self)
 
@@ -89,6 +92,7 @@ public final class AppStore {
         var sidebarFocus: UInt64 = 0
         var index: UInt64 = 0
         var panes: UInt64 = 0
+        var runs: UInt64 = 0
         var vaultRoot: String?
         var theme: String?
     }
@@ -215,6 +219,12 @@ public final class AppStore {
             panes = next.paneCount == 0 ? [] : core.panes()
             panesByID = Dictionary(panes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         }
+        var runsMoved = false
+        if initial || next.runsVersion != seen.runs {
+            seen.runs = next.runsVersion
+            runsByID = next.runCount == 0 ? [:] : Dictionary(core.agentRuns().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            runsMoved = !initial
+        }
         if initial {
             seen.runRequest = next.runRequest?.serial ?? 0
             seen.reveal = next.sidebar.reveal?.serial ?? 0
@@ -225,6 +235,9 @@ public final class AppStore {
         if !started || commandsMoved { rebuildMenusIfNeeded() }
         if commandsMoved { onCommandsChanged.forEach { $0() } }
         syncWindows(next, old: started ? old : nil)
+        // A run's pane shows the run as it is now, whether or not its
+        // window changed.
+        if runsMoved, started { for w in windows.values { w.applyPanes() } }
         started = true
         for w in windows.values {
             w.sidebar.update(treeMoved: treeMoved, rowsMoved: rowsMoved)

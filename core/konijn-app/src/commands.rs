@@ -516,7 +516,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             windows::select_number(model, n, out);
         }
         id if id.starts_with("daily.") || id == "list.copy-link" => daily::command(model, id),
-        "agent.ask" => switcher::toggle(model, switcher::SwitcherKind::Prompt),
+        "agent.ask" => agents::draft(model, window.or(model.active), None, out),
         "agent.run-skill" => switcher::toggle(model, switcher::SwitcherKind::Skills),
         "agent.new-skill" => switcher::toggle(model, switcher::SwitcherKind::NewSkill),
         _ => return false,

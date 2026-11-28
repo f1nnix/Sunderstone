@@ -91,10 +91,12 @@ impl Shell {
         self.agent_runs.iter().rev().find(|(r, _)| *r == run.id.0).map(|(_, req)| req.operation.clone()).expect("started")
     }
 
+    /// Ask Agent…, then the prompt sent from the draft's composer.
     fn ask(&mut self, prompt: &str) {
         self.cmd("agent.ask");
-        self.send(Event::Switcher(SwitcherInput::Query(prompt.into())));
-        self.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+        let draft = self.last_run();
+        assert_eq!(draft.state, RunState::Draft);
+        self.send(Event::Agent(AgentInput::Reply { run: draft.id, text: prompt.into() }));
     }
 }
 
@@ -223,26 +225,44 @@ fn the_palette_lists_the_skills_of_the_notes_folder() {
 }
 
 #[test]
-fn ask_agent_opens_a_prompt_that_starts_a_run() {
+fn ask_agent_opens_a_draft_whose_prompt_starts_the_run() {
     let mut shell = start_shell();
     shell.go("job/Spec.md");
     let ask = shell.command_view("agent.ask");
     assert_eq!((ask.category.as_str(), ask.shortcut.as_deref(), ask.menu.map(|m| m.menu)), ("Agents", Some("⌘J"), Some("Go")));
     assert!(shell.command_view("edit.jump-to-selection").keys.is_empty(), "⌘J moved to Ask Agent…");
 
+    // A draft in the inspector, chosen, for the note and its folder: no panel.
     shell.cmd("agent.ask");
-    let s = shell.view().switcher.unwrap();
-    assert_eq!((s.kind, s.placeholder, s.rows.len(), s.empty), (SwitcherKind::Prompt, "What should the agent do?", 0, Some("Describe the task, then press Return")));
-    // Return with nothing typed: it stays open.
-    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
-    assert!(shell.view().switcher.is_some());
-    shell.send(Event::Switcher(SwitcherInput::Query("Summarize the spec for the team".into())));
-    let row = shell.view().switcher.unwrap().rows[0].clone();
-    assert_eq!((row.title.as_str(), row.detail.as_deref()), ("Summarize the spec for the team", Some("job")));
-    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
     assert!(shell.view().switcher.is_none());
+    let draft = shell.last_run();
+    assert_eq!((draft.title.as_str(), draft.state.clone(), draft.can_reply), ("Ask Agent", RunState::Draft, true));
+    assert_eq!((draft.folder.as_str(), draft.note.as_deref(), draft.prompt.as_deref()), ("job", Some("job/Spec.md"), None));
+    assert!(draft.turns.is_empty());
+    let pane = shell.run_pane(&draft);
+    assert_eq!((pane.title.as_str(), pane.running), ("Ask Agent", false));
+    assert_eq!(shell.window().panes.first(), Some(&pane.id));
+    assert_eq!(shell.window().pane_request, Some(pane.id));
+    assert!(!shell.agent_runs.iter().any(|(r, _)| *r == draft.id.0), "nothing runs yet");
+    // Nothing typed: a beep, still a draft.
+    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "  ".into() }));
+    assert_eq!(shell.last_run().state, RunState::Draft);
 
+    // Asked again from another note: the same draft, pointed at it.
+    shell.go("Welcome.md");
+    let requests = shell.window().pane_requests;
+    shell.cmd("agent.ask");
+    assert_eq!(shell.runs().len(), 1, "one draft at a time");
+    let again = shell.last_run();
+    assert_eq!((again.id, again.folder.as_str(), again.note.as_deref()), (draft.id, "", Some("Welcome.md")));
+    assert_eq!(shell.window().pane_requests, requests + 1, "chosen again");
+    shell.go("job/Spec.md");
+    shell.cmd("agent.ask");
+
+    // The composer sends the prompt: the run starts in the draft's pane.
+    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "Summarize the spec for the team".into() }));
     let run = shell.last_run();
+    assert_eq!(run.id, draft.id);
     assert_eq!(run.title, "Run: Summarize the spec for the team");
     assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("job", "/v/job", Some("job/Spec.md")));
     assert_eq!(run.state, RunState::Starting);
@@ -262,6 +282,28 @@ fn ask_agent_opens_a_prompt_that_starts_a_run() {
     assert_eq!((pane.title.as_str(), pane.icon.as_deref(), pane.read_only, pane.running), (run.title.as_str(), Some("sparkles"), true, true));
     assert_eq!(shell.window().panes.first(), Some(&pane.id));
     assert_eq!(shell.run_text(), "> Summarize the spec for the team\n\nin `job` · Starting…\n");
+    assert_eq!(run.turns.len(), 1);
+    assert_eq!(run.turns[0].prompt.as_deref(), Some("Summarize the spec for the team"));
+}
+
+#[test]
+fn runs_start_in_the_permission_mode_chosen() {
+    let mut shell = start_shell();
+    shell.go("job/Spec.md");
+    assert_eq!(shell.view().settings.agent_permission_mode, "acceptEdits");
+    shell.send(Event::Settings(SettingsEdit::AgentPermissionMode("manual".into())));
+    shell.ask("Look around");
+    let AgentOp::Start { args, .. } = shell.start_op(&shell.last_run()) else { panic!() };
+    assert_eq!(args[7..], ["--permission-mode", "manual"]);
+    // One it doesn't know: the default.
+    shell.send(Event::Settings(SettingsEdit::AgentPermissionMode("yolo".into())));
+    assert_eq!(shell.view().settings.agent_permission_mode, "acceptEdits");
+    // A command of the user's own: as they wrote it.
+    shell.send(Event::Settings(SettingsEdit::AgentPermissionMode("plan".into())));
+    shell.send(Event::Settings(SettingsEdit::AgentCommand(Some(vec!["my-agent".into(), "--mode={permission_mode}".into(), "{prompt}".into()]))));
+    shell.ask("Plan it");
+    let AgentOp::Start { program, args, .. } = shell.start_op(&shell.last_run()) else { panic!() };
+    assert_eq!((program.as_str(), args), ("my-agent", vec!["--mode=plan".to_string(), "Plan it".into()]));
 }
 
 // ----- runs -----------------------------------------------------------------------------
@@ -292,26 +334,38 @@ fn a_run_shows_its_steps_changes_and_result() {
         [
             (None, "I'll look at today's note first.", false),
             (Some("Read"), "Read daily/…/2026-11-23.md", false),
+            (None, "Thought: Tick it.", false),
             (Some("Edit"), "Edit daily/…/2026-11-23.md", false),
             (Some("Bash"), "Bash: git status --short…", true),
             (Some("Write"), "Write .konijn/…/day.md", false),
             (None, "Ticked “call Bob” and made a day pane.", false),
         ]
     );
+    // Its result last, without a heading; the files it changed after it;
+    // no cost (a subscription doesn't pay what Claude Code says).
     assert_eq!(
         shell.run_text(),
         "> Tick Bob off\n\nin `job` · Done\n\n\
 - I'll look at today's note first.\n\
 - Read `daily/…/2026-11-23.md`\n\
+- Thought: Tick it.\n\
 - Edit `daily/…/2026-11-23.md`\n\
 - Bash: `git status --short…` — failed\n\
 - Write `.konijn/…/day.md`\n\
+\nTicked “call Bob” and made a day pane.\n\
 \n**Changed**\n\
 - [[daily/2026-11-23/2026-11-23]]\n\
 - `.konijn/panes/day.md`\n\
-\n**Result**\nTicked “call Bob” and made a day pane.\n\
-\n_12.3 s · $0.0421 · 6 turns_\n"
+\n_12.3 s · 6 turns_\n"
     );
+    // The Mac shows the turn itself: the steps summed up, the result
+    // apart from them.
+    let turn = &done.turns[0];
+    assert_eq!(turn.activity, "Read a file, thought, edited 2 files, ran a command");
+    assert_eq!(turn.steps.len(), 6, "not the result again");
+    assert_eq!((turn.steps[2].kind, turn.steps[2].detail.as_deref()), (crate::view::StepKind::Thinking, Some("Tick it.")));
+    assert_eq!((turn.steps[4].label.as_str(), turn.steps[4].detail.as_deref()), ("Bash:", Some("git status --short…")));
+    assert_eq!((turn.result.as_deref(), turn.stats.as_str()), (Some("Ticked “call Bob” and made a day pane."), "12.3 s · 6 turns"));
     let pane = shell.run_pane(&done);
     assert!(!pane.running);
     // Lines after the end change nothing.
@@ -587,8 +641,11 @@ fn a_reply_resumes_the_session_in_the_same_pane() {
     shell.agent_lines(&again, r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":1000,"num_turns":1,"result":"Ann is ticked off.","session_id":"0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10","total_cost_usd":0.01}"#);
     shell.agent(&again, AgentEvent::Exited { code: Some(0) });
     let text = shell.run_text();
-    assert!(text.starts_with(&first) && text.ends_with("in `job` · Done\n\n**Result**\nAnn is ticked off.\n\n_1.0 s · $0.0100 · 1 turn_\n"), "{text}");
+    assert!(text.starts_with(&first) && text.ends_with("in `job` · Done\n\nAnn is ticked off.\n\n_1.0 s · 1 turn_\n"), "{text}");
     assert_eq!(shell.last_run().title, "Run: Tick Bob off", "the title stays");
+    let turns = shell.last_run().turns;
+    assert_eq!(turns.iter().map(|t| t.prompt.as_deref()).collect::<Vec<_>>(), [Some("Tick Bob off"), Some("Now tick Ann off too")]);
+    assert_eq!((turns[0].state.clone(), turns[1].result.as_deref()), (RunState::Done { ok: true }, Some("Ann is ticked off.")));
 }
 
 #[test]
@@ -652,13 +709,16 @@ fn the_sidebar_opens_the_agents_panels_for_a_folder() {
     shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
     let run = shell.last_run();
     assert_eq!((run.skill.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("day-picture"), "daily", "/v/daily"));
-    // Ask Agent… for the vault itself.
-    shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Prompt, folder: String::new() }));
-    shell.send(Event::Switcher(SwitcherInput::Query("Tidy the vault".into())));
-    assert_eq!(shell.view().switcher.unwrap().rows[0].detail.as_deref(), Some("v"));
-    shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
+    // Ask Agent… for the vault itself: a draft there, about the note shown.
+    shell.send(Event::Agent(AgentInput::Draft { folder: Some(String::new()) }));
+    let draft = shell.last_run();
+    assert_eq!((draft.state.clone(), draft.folder.as_str(), draft.cwd.as_str(), draft.note.as_deref()), (RunState::Draft, "", "/v", Some("job/Spec.md")));
+    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "Tidy the vault".into() }));
     let run = shell.last_run();
     assert_eq!((run.prompt.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("Tidy the vault"), "", "/v"));
+    // A folder that isn't there: a notice, no draft.
+    shell.send(Event::Agent(AgentInput::Draft { folder: Some("nowhere".into()) }));
+    assert!(shell.runs().iter().all(|r| r.state != RunState::Draft));
     // A folder that isn't there.
     shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Skills, folder: "nowhere".into() }));
     assert!(shell.view().switcher.is_none());

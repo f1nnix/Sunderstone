@@ -170,10 +170,14 @@ pub enum AgentInput {
     Cancel { run: u64 },
     /// Drop run `run` and its pane (one under way is cancelled first).
     Dismiss { run: u64 },
-    /// Answer run `run`, which ended (`AgentRun.can_reply`,
-    /// `PaneItem.can_reply`): its agent's session goes on with `text` in the
-    /// same pane, after what it said so far.
+    /// The composer sends `text` to run `run` (`AgentRun.can_reply`,
+    /// `PaneItem.can_reply`): a draft starts with it; a run that ended goes
+    /// on, its agent's session resumed, in the same pane.
     Reply { run: u64, text: String },
+    /// Ask Agent…: the draft (one at a time) for the active window's note,
+    /// in `folder` (vault-relative or absolute; `None`: the note's folder),
+    /// chosen in that window's inspector (`WindowSnapshot.pane_request`).
+    Draft { folder: Option<String> },
 }
 
 impl From<AgentInput> for app::AgentInput {
@@ -184,6 +188,7 @@ impl From<AgentInput> for app::AgentInput {
             AgentInput::Cancel { run } => A::Cancel(app::RunId(run)),
             AgentInput::Dismiss { run } => A::Dismiss(app::RunId(run)),
             AgentInput::Reply { run, text } => A::Reply { run: app::RunId(run), text },
+            AgentInput::Draft { folder } => A::Draft { folder },
         }
     }
 }
@@ -613,17 +618,15 @@ impl From<app::SwitcherKind> for SwitcherKind {
             app::SwitcherKind::Days => SwitcherKind::Days,
             // A panel like the palette's; `SwitcherSnapshot.prompt` says
             // which (a kind of its own would break the shells' switches).
-            app::SwitcherKind::Prompt | app::SwitcherKind::Skills | app::SwitcherKind::NewSkill => SwitcherKind::Commands,
+            app::SwitcherKind::Skills | app::SwitcherKind::NewSkill => SwitcherKind::Commands,
         }
     }
 }
 
 /// The agents' panels (the palette's kind, `SwitcherSnapshot.prompt` for a
-/// typed answer).
+/// typed answer). Ask Agent… is no panel: `AgentInput::Draft`.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AgentPanel {
-    /// Ask Agent…: a prompt.
-    Ask,
     /// Run Skill…: the skills of the folder (its own and those above).
     RunSkill,
     /// New Skill…: a name.
@@ -663,7 +666,6 @@ impl From<SwitcherInput> for app::SwitcherInput {
             SwitcherInput::Open { kind } => S::Open(kind.into()),
             SwitcherInput::OpenAgent { panel, folder } => {
                 let kind = match panel {
-                    AgentPanel::Ask => app::SwitcherKind::Prompt,
                     AgentPanel::RunSkill => app::SwitcherKind::Skills,
                     AgentPanel::NewSkill => app::SwitcherKind::NewSkill,
                 };
@@ -714,6 +716,9 @@ pub enum SettingsEdit {
     /// The agent command: program and arguments with `{prompt}`,
     /// `{system}`, `{cwd}` placeholders; `None`: Claude Code's default.
     AgentCommand { command: Option<Vec<String>> },
+    /// The permission mode runs start in (one of `PERMISSION_MODES`; any
+    /// other: the default).
+    AgentPermissionMode { mode: String },
     /// Remote access (MCP over HTTP) on or off.
     RemoteMcpEnabled { on: bool },
     /// Where it listens: an IP address (empty: 127.0.0.1).
@@ -742,6 +747,7 @@ impl From<SettingsEdit> for app::SettingsEdit {
             SettingsEdit::DailyFormat { format } => S::DailyFormat(format),
             SettingsEdit::DailyTemplate { template } => S::DailyTemplate(template),
             SettingsEdit::AgentCommand { command } => S::AgentCommand(command),
+            SettingsEdit::AgentPermissionMode { mode } => S::AgentPermissionMode(mode),
             SettingsEdit::RemoteMcpEnabled { on } => S::RemoteMcpEnabled(on),
             SettingsEdit::RemoteMcpAddress { address } => S::RemoteMcpAddress(address),
             SettingsEdit::RemoteMcpPort { port } => S::RemoteMcpPort(port),

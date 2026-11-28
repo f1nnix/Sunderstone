@@ -18,12 +18,16 @@
 // found". Move Left / Move Right in its menu move a pane among the others
 // (`PaneInput.move`).
 //
-// Agent runs are transient panes, first and read-only: no pin or menu;
-// while one runs, a spinner and Cancel; its × stops it, or once it ended,
-// dismisses it. A run started from the window shows the inspector with its
-// tab chosen, and its document follows its end while it grows (unless
-// scrolled up). Under a run's pane, a field answers it once it ended
-// (`AgentInput.reply`): the agent's session goes on in the same tab.
+// Agent runs are transient panes, first (`RunSection`, RunPane.swift: the
+// Mac draws the core's run itself). Over a run, fixed, where it works and
+// the note it is about, a spinner while it runs and × (stops it while it
+// runs, else dismisses it); under it, fixed, the composer: a draft's prompt
+// (Ask Agent… opens one, chosen, the keyboard in it), a reply once it
+// ended (`AgentInput.reply`: the agent's session goes on in the same tab),
+// Stop while it runs, and the permission mode runs start in. A run started
+// from the window shows the inspector with its tab chosen, and it follows
+// its end while it grows (unless scrolled up). A run's tab drops "Run: "
+// from its title: its symbol says so.
 //
 // Editing (konijn-ffi `PaneInput`): a click on a checkbox goes at once as
 // exact edits of the shown version; typing is handed over as the whole
@@ -45,12 +49,17 @@ final class PaneInspectorViewController: NSViewController {
     let windowID: UInt64
     let scroll = NSScrollView()
     let tabBar = PaneTabBar()
-    let replyBar = ReplyBar()
+    /// A run's: where it runs and what it is about, over its turns.
+    let runHeader = RunHeaderView()
+    /// A run's: the prompt of a draft, a reply, or Stop while it runs.
+    let composer = ComposerView()
     private let stack = NSStackView()
+    private var scrollUnderTabs: NSLayoutConstraint!
+    private var scrollUnderRunHeader: NSLayoutConstraint!
     private var scrollToBottom: NSLayoutConstraint!
-    private var scrollToReply: NSLayoutConstraint!
+    private var scrollToComposer: NSLayoutConstraint!
     /// The sections, in order; only the chosen one shows.
-    private(set) var sections: [PaneSection] = []
+    private(set) var sections: [InspectorSection] = []
     /// The chosen tab's pane.
     private(set) var selectedID: UInt64?
     /// Where each tab was scrolled to, while it isn't shown.
@@ -85,7 +94,7 @@ final class PaneInspectorViewController: NSViewController {
         let clip = scroll.contentView
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(userScrolled(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
-        for v in [tabBar, scroll, replyBar] as [NSView] {
+        for v in [tabBar, runHeader, scroll, composer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -96,21 +105,32 @@ final class PaneInspectorViewController: NSViewController {
             s.fillMenu(menu)
             return menu
         }
-        replyBar.onSend = { [weak self] text in self?.reply(text) }
-        replyBar.isHidden = true
+        runHeader.onOpenNote = { [weak self] in self?.openRunNote() }
+        runHeader.onClose = { [weak self] in self?.closeRun() }
+        composer.onSend = { [weak self] text in self?.send(text) }
+        composer.onStop = { [weak self] in self?.stopRun() }
+        composer.onEscape = { [weak self] in self?.leaveComposer() }
+        composer.onMode = { [weak self] mode in self?.store.send(.settings(edit: .agentPermissionMode(mode: mode))) }
+        runHeader.isHidden = true
+        composer.isHidden = true
+        scrollUnderTabs = scroll.topAnchor.constraint(equalTo: tabBar.bottomAnchor)
+        scrollUnderRunHeader = scroll.topAnchor.constraint(equalTo: runHeader.bottomAnchor)
         scrollToBottom = scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
-        scrollToReply = scroll.bottomAnchor.constraint(equalTo: replyBar.topAnchor)
+        scrollToComposer = scroll.bottomAnchor.constraint(equalTo: composer.topAnchor)
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            runHeader.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            runHeader.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            runHeader.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollUnderTabs,
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scrollToBottom,
-            replyBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            replyBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            replyBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            composer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            composer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
@@ -128,9 +148,9 @@ final class PaneInspectorViewController: NSViewController {
         _ = view
         let shown = ids.filter { items[$0] != nil }
         let before = sections.map(\.paneID)
-        var byID: [UInt64: PaneSection] = [:]
+        var byID: [UInt64: InspectorSection] = [:]
         for s in sections { byID[s.paneID] = s }
-        var next: [PaneSection] = []
+        var next: [InspectorSection] = []
         for id in shown {
             let s = byID.removeValue(forKey: id) ?? makeSection(items[id]!)
             next.append(s)
@@ -158,19 +178,24 @@ final class PaneInspectorViewController: NSViewController {
         applied = true
     }
 
-    private func makeSection(_ item: PaneItem) -> PaneSection {
-        let s = PaneSection(store: store, window: windowID, item: item)
+    private func makeSection(_ item: PaneItem) -> InspectorSection {
+        let s: InspectorSection = item.transient
+            ? RunSection(store: store, window: windowID, item: item)
+            : PaneSection(store: store, window: windowID, item: item)
         s.inspector = self
         addChild(s)
         return s
     }
 
-    func section(_ id: UInt64) -> PaneSection? { sections.first { $0.paneID == id } }
+    func section(_ id: UInt64) -> InspectorSection? { sections.first { $0.paneID == id } }
 
     /// The section titled `title` (scripts).
-    func section(titled title: String) -> PaneSection? { sections.first { $0.item.title == title } }
+    func section(titled title: String) -> InspectorSection? { sections.first { $0.item.title == title } }
 
-    var selected: PaneSection? { selectedID.flatMap(section) }
+    var selected: InspectorSection? { selectedID.flatMap(section) }
+
+    /// The chosen tab's run, if it is one.
+    var selectedRun: RunSection? { selected as? RunSection }
 
     /// Tab `id` chosen (by a click: `byUser`); the one before keeps where
     /// it was scrolled to and hands its typing over.
@@ -178,7 +203,9 @@ final class PaneInspectorViewController: NSViewController {
         _ = view
         if let old = selected, old.paneID != id {
             old.flush()
-            if let r = view.window?.firstResponder as? NSView, r.isDescendant(of: old.view) { view.window?.makeFirstResponder(nil) }
+            if let r = view.window?.firstResponder as? NSView, r.isDescendant(of: old.view) || r.isDescendant(of: composer) {
+                view.window?.makeFirstResponder(nil)
+            }
             scrolledTo[old.paneID] = scroll.contentView.bounds.minY
         }
         let changed = id != selectedID
@@ -193,13 +220,21 @@ final class PaneInspectorViewController: NSViewController {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: scrolledTo[s.paneID] ?? 0))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
-        // A click: the keyboard to its text, or to the reply of a run that
-        // can be answered.
-        if byUser { view.window?.makeFirstResponder(s.item.canReply ? replyBar.field : s.editor.textView) }
+        // A click: the keyboard to its text, or to the composer of a run
+        // that takes one.
+        if byUser {
+            if s.item.canReply { focusComposer() } else if let k = s.keyView { view.window?.makeFirstResponder(k) }
+        }
+    }
+
+    /// The keyboard in the composer (a draft chosen, a reply to write).
+    func focusComposer() {
+        guard selectedRun != nil, !composer.isHidden else { return }
+        view.window?.makeFirstResponder(composer.textView)
     }
 
     /// Only the chosen tab's pane is in the inspector (the others wait out
-    /// of it); the tabs and the reply field as they are now.
+    /// of it); the tabs, and a run's header and composer, as they are now.
     private func showSelected() {
         let want = selected?.view
         if stack.arrangedSubviews.first !== want || stack.arrangedSubviews.count > 1 {
@@ -215,26 +250,79 @@ final class PaneInspectorViewController: NSViewController {
                 s.refreshHeight()
             }
         }
-        tabBar.show(sections.map { PaneTabBar.Tab(id: $0.paneID, title: $0.item.title, symbol: $0.item.icon, running: $0.item.running) }, selected: selectedID)
-        let run = selected?.item.transient == true ? selected?.item : nil
-        replyBar.isHidden = run == nil
-        scrollToBottom.isActive = run == nil
-        scrollToReply.isActive = run != nil
+        tabBar.show(sections.map { PaneTabBar.Tab(id: $0.paneID, title: Self.tabTitle($0.item), symbol: $0.item.icon, running: $0.item.running) }, selected: selectedID)
+        let run = selectedRun?.run
+        let isRun = selectedRun != nil
+        runHeader.isHidden = !isRun
+        composer.isHidden = !isRun
+        scrollUnderTabs.isActive = !isRun
+        scrollUnderRunHeader.isActive = isRun
+        scrollToBottom.isActive = !isRun
+        scrollToComposer.isActive = isRun
         if let run {
-            let placeholder = run.running ? "The agent is working…" : run.canReply ? "Reply to the agent…" : "This run can’t be continued"
-            replyBar.show(enabled: run.canReply, placeholder: placeholder)
+            runHeader.show(run, vault: store.snapshot.vault?.name ?? "")
         }
+        if isRun { updateComposer() }
     }
 
-    private func reply(_ text: String) {
-        guard let run = selected?.item, run.canReply, let id = run.run else { return NSSound.beep() }
+    /// A tab's title: a run's without "Run: " (its symbol says so).
+    static func tabTitle(_ item: PaneItem) -> String {
+        guard item.transient, item.title.hasPrefix("Run: ") else { return item.title }
+        return String(item.title.dropFirst(5))
+    }
+
+    /// The composer as the chosen run allows: a draft's prompt, a reply,
+    /// Stop while it runs; the permission mode runs start in.
+    private func updateComposer() {
+        guard let section = selectedRun else { return }
+        let run = section.run
+        let state: ComposerView.State
+        if run?.state == .draft {
+            state = .prompt
+        } else if section.item.running {
+            state = .running
+        } else if section.item.canReply {
+            state = .reply
+        } else {
+            state = .closed
+        }
+        let settings = store.settings
+        // A command of the user's own that doesn't ask for it sets its own.
+        let takesMode = !settings.agentCommandCustom || settings.agentCommand.contains { $0.contains("{permission_mode}") }
+        composer.show(state, mode: settings.agentPermissionMode, modeEnabled: takesMode)
+    }
+
+    private func send(_ text: String) {
+        guard let section = selectedRun, section.item.canReply, let id = section.item.run else { return NSSound.beep() }
         store.flushEditors()
         store.send(.agent(input: .reply(run: id, text: text)))
+        composer.clear()
         followsEnd = true
     }
 
+    private func stopRun() {
+        guard let section = selectedRun, section.item.running else { return }
+        store.send(.pane(pane: section.paneID, input: .cancel))
+    }
+
+    /// The run's × : stops it while it runs, else dismisses it.
+    private func closeRun() {
+        guard let section = selectedRun else { return }
+        store.send(.pane(pane: section.paneID, input: .close))
+    }
+
+    private func openRunNote() {
+        guard let note = selectedRun?.run?.note else { return }
+        selectedRun?.open(path: note)
+    }
+
+    /// Escape in the composer: the keyboard back to the note.
+    private func leaveComposer() {
+        (view.window?.windowController as? NoteWindowController)?.focusEditor()
+    }
+
     /// The chosen pane grew (its height settled): a run's follows its end.
-    func sectionResized(_ s: PaneSection) {
+    func sectionResized(_ s: InspectorSection) {
         guard s.paneID == selectedID, s.item.transient, followsEnd else { return }
         scrollToEnd()
     }
@@ -260,22 +348,24 @@ final class PaneInspectorViewController: NSViewController {
     }
 
     func settingsChanged(_ s: KonijnCore.Settings) {
-        for section in sections { section.editor.settings = s }
+        for section in sections { section.settingsChanged(s) }
+        if selectedRun != nil { updateComposer() }
     }
 
     func restyleAll() {
-        for s in sections { s.editor.restyleAll() }
+        for s in sections { s.restyleAll() }
     }
 
-    /// Whether `responder` is one of the panes' text views (or the reply).
+    /// Whether `responder` is one of the panes' text views (or the composer).
     func owns(_ responder: NSResponder?) -> Bool {
-        sections.contains { $0.editor.textView === responder }
-            || (responder as? NSView)?.isDescendant(of: replyBar) == true
+        sections.contains { $0.owns(responder) }
+            || (responder as? NSView)?.isDescendant(of: composer) == true
+            || (responder as? NSView)?.isDescendant(of: runHeader) == true
     }
 
     /// The pane shown before / after `id` in this window, among those that
     /// move (not runs' panes).
-    func neighbour(of id: UInt64, after: Bool) -> PaneSection? {
+    func neighbour(of id: UInt64, after: Bool) -> InspectorSection? {
         guard let i = sections.firstIndex(where: { $0.paneID == id }) else { return nil }
         let j = after ? i + 1 : i - 1
         guard sections.indices.contains(j), !sections[j].item.transient else { return nil }
@@ -451,107 +541,49 @@ final class TabButton: NSButton {
 
 // MARK: - Answering a run
 
-/// Under a run's pane: a field to answer it (Return sends, ⌥↩ a new line)
-/// once it ended, and its send button.
-@MainActor
-final class ReplyBar: NSView, NSTextFieldDelegate {
-    let field = NSTextField()
-    let sendButton = NSButton()
-    var onSend: ((String) -> Void)?
+// MARK: - A section
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        let separator = NSBox()
-        separator.boxType = .separator
-        field.isBordered = true
-        field.bezelStyle = .roundedBezel
-        field.usesSingleLineMode = false
-        field.cell?.wraps = true
-        field.cell?.isScrollable = false
-        field.lineBreakMode = .byWordWrapping
-        field.maximumNumberOfLines = 6
-        field.font = .systemFont(ofSize: NSFont.systemFontSize)
-        field.delegate = self
-        field.setAccessibilityLabel("Reply to the agent")
-        sendButton.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: "Send")
-        sendButton.isBordered = false
-        sendButton.bezelStyle = .accessoryBarAction
-        sendButton.imagePosition = .imageOnly
-        sendButton.symbolConfiguration = .init(pointSize: 18, weight: .regular)
-        sendButton.contentTintColor = .controlAccentColor
-        sendButton.toolTip = "Send (Return)"
-        sendButton.target = self
-        sendButton.action = #selector(send)
-        sendButton.setContentHuggingPriority(.required, for: .horizontal)
-        for v in [separator, field, sendButton] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            separator.topAnchor.constraint(equalTo: topAnchor),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            field.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 10),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PaneHeaderView.inset - 4),
-            field.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            sendButton.leadingAnchor.constraint(equalTo: field.trailingAnchor, constant: 6),
-            sendButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(PaneHeaderView.inset - 6)),
-            sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor),
-        ])
+/// What the inspector shows for one of its tabs: a pane's document
+/// (`PaneSection`) or an agent run (`RunSection`, RunPane.swift).
+@MainActor
+class InspectorSection: NSViewController {
+    unowned let store: AppStore
+    let windowID: UInt64
+    let paneID: UInt64
+    var item: PaneItem
+    weak var inspector: PaneInspectorViewController?
+    var widthConstraint: NSLayoutConstraint?
+
+    init(store: AppStore, window: UInt64, item: PaneItem) {
+        self.store = store
+        windowID = window
+        paneID = item.id
+        self.item = item
+        super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(enabled: Bool, placeholder: String) {
-        if field.placeholderString != placeholder { field.placeholderString = placeholder }
-        field.isEnabled = enabled
-        sendButton.isEnabled = enabled
-    }
-
-    override func layout() {
-        super.layout()
-        let w = field.frame.width - 8
-        if w > 0, abs(field.preferredMaxLayoutWidth - w) > 0.5 {
-            field.preferredMaxLayoutWidth = w
-            field.invalidateIntrinsicContentSize()
-        }
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        field.invalidateIntrinsicContentSize()
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if selector == #selector(NSResponder.insertNewline(_:)) {
-            if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
-                textView.insertNewlineIgnoringFieldEditor(nil)
-            } else {
-                send()
-            }
-            return true
-        }
-        return false
-    }
-
-    /// The field's text to the agent, and the field cleared.
-    @objc func send() {
-        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard field.isEnabled, !text.isEmpty else { return NSSound.beep() }
-        field.stringValue = ""
-        field.invalidateIntrinsicContentSize()
-        onSend?(text)
-    }
+    /// The core's pane, as it is now.
+    func apply(_ p: PaneItem) { item = p }
+    /// Hand the typing over, if any.
+    func flush() {}
+    /// Its tab's menu.
+    func fillMenu(_ menu: NSMenu) {}
+    /// Its height again (put back into the inspector).
+    func refreshHeight() {}
+    /// Where a click on its tab puts the keyboard (`nil`: the inspector decides).
+    var keyView: NSView? { nil }
+    func settingsChanged(_ s: KonijnCore.Settings) {}
+    func restyleAll() {}
+    /// Whether `responder` is its text.
+    func owns(_ responder: NSResponder?) -> Bool { false }
 }
 
 // MARK: - A pane
 
 @MainActor
-final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDelegate {
-    unowned let store: AppStore
-    let windowID: UInt64
-    let paneID: UInt64
-    private(set) var item: PaneItem
-    weak var inspector: PaneInspectorViewController?
+final class PaneSection: InspectorSection, EditorControllerDelegate, NSMenuDelegate {
     let editor = EditorController(embedded: true)
     let header = PaneHeaderView()
     private let separator = NSBox()
@@ -568,7 +600,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
     /// Set while the core's text goes in (embeds don't move with it).
     private var replacing = false
     private var heightScheduled = false
-    var widthConstraint: NSLayoutConstraint?
 
     struct Embed: Equatable {
         var range: NSRange
@@ -590,16 +621,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         }
     }
 
-    init(store: AppStore, window: UInt64, item: PaneItem) {
-        self.store = store
-        windowID = window
-        paneID = item.id
-        self.item = item
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
     override func loadView() {
         let root = NSView()
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -611,10 +632,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         header.paneID = paneID
         header.menuButton.target = self
         header.menuButton.action = #selector(showMenu(_:))
-        header.cancelButton.target = self
-        header.cancelButton.action = #selector(cancelRun)
-        header.closeButton.target = self
-        header.closeButton.action = #selector(closePane)
         let headerMenu = NSMenu()
         headerMenu.delegate = self
         header.menu = headerMenu
@@ -659,10 +676,10 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
     // MARK: - The core's pane
 
-    func apply(_ p: PaneItem) {
+    override func apply(_ p: PaneItem) {
         _ = view
         item = p
-        header.show(title: p.title, symbol: p.icon, pinned: p.pinned, run: p.transient ? p.running : nil)
+        header.show(title: p.title, symbol: p.icon, pinned: p.pinned)
         editor.textView.setAccessibilityLabel(p.title)
         editor.url = URL(filePath: p.absPath)
         editor.readOnly = p.readOnly
@@ -702,8 +719,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         editor.missingEmbeds = Set(embeds.filter(\.missing).map(\.link))
     }
 
-    /// Hand the typing over, if any.
-    func flush() {
+    override func flush() {
         guard shownVersion != 0, editor.isDirty else { return }
         store.send(.pane(pane: paneID, input: .textChanged(text: editor.noteText, seen: shownVersion)))
         editor.markSynced()
@@ -809,8 +825,15 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
     // MARK: - Size
 
-    /// Its height again (put back into the inspector).
-    func refreshHeight() { scheduleHeight() }
+    override func refreshHeight() { scheduleHeight() }
+
+    override var keyView: NSView? { editor.textView }
+
+    override func settingsChanged(_ s: KonijnCore.Settings) { editor.settings = s }
+
+    override func restyleAll() { editor.restyleAll() }
+
+    override func owns(_ responder: NSResponder?) -> Bool { editor.textView === responder }
 
     private func scheduleHeight() {
         guard !heightScheduled else { return }
@@ -862,7 +885,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
     }
 
     /// Pin, Open as Note, Move Left/Right, Close Pane.
-    func fillMenu(_ menu: NSMenu) {
+    override func fillMenu(_ menu: NSMenu) {
         func add(_ title: String, _ action: Selector, enabled: Bool = true) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: enabled ? action : nil, keyEquivalent: "")
             i.target = self
@@ -871,11 +894,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
             return i
         }
         menu.autoenablesItems = false
-        if item.transient {
-            // A run's pane: no file to pin, move or open.
-            _ = add(item.running ? "Cancel Run" : "Close Pane", item.running ? #selector(cancelRun) : #selector(closePane))
-            return
-        }
         _ = add(item.pinned ? "Unpin" : "Pin", #selector(togglePin))
         _ = add("Open as Note", #selector(openAsNote))
         menu.addItem(.separator())
@@ -907,16 +925,11 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
         store.send(.pane(pane: paneID, input: .move(target: next.paneID, after: true)))
     }
 
-    /// An unpinned pane's file to the Trash; a run's pane: the run
-    /// stopped while it runs, else the pane dismissed.
+    /// An unpinned pane's file to the Trash.
     @objc func closePane() {
         guard !item.pinned else { return NSSound.beep() }
         flush()
         store.send(.pane(pane: paneID, input: .close))
-    }
-
-    @objc func cancelRun() {
-        store.send(.pane(pane: paneID, input: .cancel))
     }
 
     // MARK: - EditorControllerDelegate
@@ -969,8 +982,7 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
 
 // MARK: - The header
 
-/// A pane's header: its symbol, title and pin, the menu; a run's spinner,
-/// Cancel and close buttons.
+/// A pane's header: its symbol, title and pin, the menu.
 @MainActor
 final class PaneHeaderView: NSView {
     static let inset: CGFloat = 16
@@ -978,10 +990,6 @@ final class PaneHeaderView: NSView {
     let title = NSTextField(labelWithString: "")
     let pin = NSImageView()
     let menuButton = NSButton()
-    /// A run's pane: under way, its Cancel button; its close button.
-    let spinner = NSProgressIndicator()
-    let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    let closeButton = NSButton()
     var paneID: UInt64 = 0
     private var shownSymbol: String?
 
@@ -1010,25 +1018,9 @@ final class PaneHeaderView: NSView {
         menuButton.contentTintColor = .secondaryLabelColor
         menuButton.toolTip = "Pane menu"
         menuButton.setContentHuggingPriority(.required, for: .horizontal)
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
-        spinner.setAccessibilityLabel("Running")
-        cancelButton.controlSize = .small
-        cancelButton.bezelStyle = .push
-        cancelButton.toolTip = "Stop the run"
-        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "Close")
-        closeButton.isBordered = false
-        closeButton.bezelStyle = .accessoryBarAction
-        closeButton.imagePosition = .imageOnly
-        closeButton.symbolConfiguration = .init(textStyle: .body, scale: .medium)
-        closeButton.contentTintColor = .secondaryLabelColor
-        closeButton.setContentHuggingPriority(.required, for: .horizontal)
-        for v in [spinner, cancelButton, closeButton] { v.isHidden = true }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [icon, spinner, title, pin, spacer, cancelButton, menuButton, closeButton])
+        let stack = NSStackView(views: [icon, title, pin, spacer, menuButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
@@ -1048,8 +1040,7 @@ final class PaneHeaderView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// `run`: a run's pane, and whether it runs.
-    func show(title t: String, symbol: String?, pinned: Bool, run: Bool?) {
+    func show(title t: String, symbol: String?, pinned: Bool) {
         if title.stringValue != t { title.stringValue = t }
         let name = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil ? $0 : nil } ?? "doc.text"
         if shownSymbol != name {
@@ -1057,22 +1048,7 @@ final class PaneHeaderView: NSView {
             icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
         }
         pin.isHidden = !pinned
-        menuButton.isHidden = run != nil
-        closeButton.isHidden = run == nil
-        let running = run == true
-        cancelButton.isHidden = !running
-        closeButton.toolTip = running ? "Stop the run" : "Close"
-        // Under way: the spinner in the symbol's place.
-        if running, spinner.isHidden {
-            icon.isHidden = true
-            spinner.isHidden = false
-            spinner.startAnimation(nil)
-        } else if !running, !spinner.isHidden {
-            spinner.stopAnimation(nil)
-            spinner.isHidden = true
-            icon.isHidden = false
-        }
-        title.setAccessibilityLabel(pinned ? "\(t), pinned" : running ? "\(t), running" : t)
+        title.setAccessibilityLabel(pinned ? "\(t), pinned" : t)
     }
 }
 
