@@ -66,6 +66,25 @@ pub enum Input {
     /// when it fails, is `Core::capture_result(request)`
     /// (`Snapshot.capture_version` moves when one comes).
     Capture { request: u64, action: CaptureAction },
+    /// The shell did what request `serial` asked (`Snapshot.run_request`,
+    /// `Snapshot.shell_request`), or couldn't: `error` says why. An
+    /// editor's request (`ShellRequest::Editor`) answers with the editor's
+    /// selection after it in `editor`; first the editor hands its text
+    /// over (`EditorInput::TextChanged`) if it changed, and its selection
+    /// (`EditorInput::Select`).
+    ShellAnswered { serial: u64, error: Option<String>, editor: Option<EditorState> },
+}
+
+/// An editor's selection, answering `ShellRequest::Editor`: the note it
+/// shows (`NoteSnapshot.id`), UTF-16 offsets of its text, the line
+/// (1-based) `start` is on, and the selected text.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct EditorState {
+    pub note: u64,
+    pub start: u32,
+    pub end: u32,
+    pub line: u32,
+    pub text: String,
 }
 
 /// What a Shortcuts action asks (`Input::Capture`). Files are absolute
@@ -192,6 +211,13 @@ impl From<Input> for app::Event {
             Input::Agent { input } => E::Agent(input.into()),
             Input::Approve { id, allow } => E::Approve { id: app::ApprovalId(id), allow },
             Input::Capture { request, action } => E::Capture { request, action: action.into() },
+            Input::ShellAnswered { serial, error, editor } => {
+                let result = match error {
+                    Some(why) => Err(why),
+                    None => Ok(editor.map(|e| app::EditorState { note: NoteId(e.note), start: e.start, end: e.end, line: e.line, text: e.text })),
+                };
+                E::ShellAnswered { serial, result }
+            }
         }
     }
 }

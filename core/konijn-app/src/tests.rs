@@ -61,6 +61,8 @@ struct Shell {
     /// Hold back writes of `mcp.json` (agent runs wait for them).
     hold_mcp: bool,
     held_store: Vec<Request<StoreOp>>,
+    /// A shell that does what the core asks of it ([`api::FakeShell`]).
+    fake: Option<api::FakeShell>,
 }
 
 fn store_key(f: StoreFile) -> &'static str {
@@ -118,6 +120,7 @@ impl Shell {
             bridge: Vec::new(),
             hold_mcp: false,
             held_store: Vec::new(),
+            fake: None,
         };
         for (path, text) in files {
             shell.put(&format!("{ROOT}/{path}"), text);
@@ -430,6 +433,7 @@ impl Shell {
             };
             queue.extend(more);
         }
+        self.answer_requests();
     }
 
     /// Time passes: sleeps that are due answer, in order.
@@ -1520,6 +1524,7 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
 }
 
 mod agents;
+mod api;
 mod attachments;
 mod bridge;
 mod capture;

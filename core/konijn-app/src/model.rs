@@ -170,6 +170,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Approve { id, allow } => bridge::answer(model, id, allow, out),
         Event::Capture { request, action } => daily::capture(model, request, action),
         Event::Bridge(event) => bridge::event(model, event, out),
+        Event::ShellAnswered { serial, result } => bridge::shell_answered(model, serial, result, out),
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     bridge::pump(model, out);
@@ -179,6 +180,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     crate::corpus::refresh(model, out);
     switcher::corpus_changed(model);
     panes::refresh(model, out);
+    bridge::settle(model, out);
     notes::cleanup(model);
     if model.quitting {
         finish_quit(model, out);

@@ -158,9 +158,9 @@ fn wrong_command_lines_say_why() {
     assert!(refused("").contains("which command"));
     assert!(refused("dance").contains("no command “dance”"));
     let u = parse(&words("pane dance")).unwrap_err();
-    assert!(u.message.contains("no command “pane dance” (pane: list, put, pin, unpin, close)"), "{}", u.message);
+    assert!(u.message.contains("no command “pane dance” (pane: list, put, add, pin, unpin, move, show, close)"), "{}", u.message);
     assert_eq!(u.group, Some("pane"));
-    assert!(refused("pane").contains("pane what? (list, put, pin, unpin, close)"));
+    assert!(refused("pane").contains("pane what? (list, put, add, pin, unpin, move, show, close)"));
     assert!(refused("note open").contains("<path> is missing"));
     assert!(refused("note open a.md --line x").contains("--line x: not a whole number"));
     assert!(refused("pane put x --body b --order first").contains("not a number"));

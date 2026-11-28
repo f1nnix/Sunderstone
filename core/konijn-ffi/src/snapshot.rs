@@ -71,6 +71,11 @@ pub struct Snapshot {
     /// shell sends back as `EditorInput::Run` with the editor's text and
     /// selection.
     pub run_request: Option<RunRequest>,
+    /// What the agents' bridge asks of the shell now (`StartOptions.
+    /// shell_requests`): do it once per serial, then answer with
+    /// `Input::ShellAnswered` and the serial.
+    #[uniffi(default = None)]
+    pub shell_request: Option<ShellRequestItem>,
     /// Saving before the app ends.
     pub quitting: bool,
     /// How many panes the vault has (`Core::panes`).
@@ -333,8 +338,63 @@ pub struct VaultSnapshot {
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct RunRequest {
     pub command: String,
-    /// Grows with every request (run it once per number).
+    /// Grows with every request (run it once per number); answer with
+    /// `Input::ShellAnswered` once it ran (`StartOptions.shell_requests`).
     pub serial: u64,
+}
+
+/// A request of the agents' bridge to the shell (`Snapshot.shell_request`).
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct ShellRequestItem {
+    /// Grows with every request (do it once per number).
+    pub serial: u64,
+    pub request: ShellRequest,
+}
+
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum ShellRequest {
+    /// Every editor (the panes' too) hands its unsent text over, then answer.
+    Flush,
+    /// Show or hide the inspector (as View ▸ Show Inspector: the vault's choice).
+    Inspector { shown: bool },
+    /// Window `window`'s editor does `op` and answers with its selection
+    /// after it (`Input::ShellAnswered.editor`), or why it couldn't.
+    Editor { window: u64, op: EditorOp },
+}
+
+/// What an editor is asked. Lines are 1-based; offsets are UTF-16 units.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum EditorOp {
+    /// Nothing: its selection.
+    Selection,
+    /// Select the line, without its line break.
+    SelectLine { line: u32 },
+    SelectRange { start: u32, end: u32 },
+    /// Select the next place `text` is after the caret (case aside), around
+    /// from the top; an error when it isn't there.
+    Find { text: String },
+    /// Replace the selection with `text`, the caret after it (one undo step).
+    Insert { text: String },
+    /// Focus the list item at the line as Focus In does; 0: focus out.
+    Focus { line: u32 },
+}
+
+fn shell_request(r: &app::ShellRequest) -> ShellRequest {
+    match r {
+        app::ShellRequest::Flush => ShellRequest::Flush,
+        app::ShellRequest::Inspector { shown } => ShellRequest::Inspector { shown: *shown },
+        app::ShellRequest::Editor { window, op } => ShellRequest::Editor {
+            window: window.0,
+            op: match op {
+                app::EditorOp::Selection => EditorOp::Selection,
+                app::EditorOp::SelectLine(line) => EditorOp::SelectLine { line: *line },
+                app::EditorOp::SelectRange { start, end } => EditorOp::SelectRange { start: *start, end: *end },
+                app::EditorOp::Find(text) => EditorOp::Find { text: text.clone() },
+                app::EditorOp::Insert(text) => EditorOp::Insert { text: text.clone() },
+                app::EditorOp::Focus(line) => EditorOp::Focus { line: *line },
+            },
+        },
+    }
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -715,6 +775,7 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         keys_version: t.keys.version(addr(&view.keys)),
         settings_version: t.settings.version(addr(&view.settings)),
         run_request: view.run_request.as_ref().map(|(c, n)| RunRequest { command: c.clone(), serial: *n }),
+        shell_request: view.shell_request.as_ref().map(|(r, n)| ShellRequestItem { serial: *n, request: shell_request(r) }),
         quitting: view.quitting,
         pane_count: u32_of(view.panes.len()),
         panes_version: t.panes.version(list_key(&view.panes)),
@@ -951,10 +1012,10 @@ pub(crate) fn notice(n: &app::notices::Notice) -> NoticeItem {
 
 pub(crate) fn command(c: &app::view::CommandView) -> CommandItem {
     CommandItem {
-        id: c.id.to_string(),
-        name: c.name.to_string(),
-        title: c.title.to_string(),
-        category: c.category.to_string(),
+        id: c.id.clone(),
+        name: c.name.clone(),
+        title: c.title.clone(),
+        category: c.category.clone(),
         menu: c.menu.map(|m| MenuPlace {
             menu: m.menu.to_string(),
             group: m.group.to_string(),

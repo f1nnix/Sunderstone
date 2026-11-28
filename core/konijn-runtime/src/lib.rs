@@ -252,6 +252,7 @@ impl<A: CoreApp> Runtime<A> {
                         mcp_config: config.support_dir.join(bridge::MCP_CONFIG).to_string_lossy().into_owned(),
                         helper: b.helper.as_ref().map(|h| h.to_string_lossy().into_owned()),
                         approvals: b.approvals,
+                        shell: b.shell,
                     });
                     Some(listener)
                 }

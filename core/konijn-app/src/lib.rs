@@ -67,7 +67,7 @@ use crux_core::{App, Command};
 
 pub use crate::agents::AgentInput;
 pub use crate::attachments::{Attached, Attachment};
-pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest};
+pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest, EditorOp, EditorState, ShellRequest};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::daily::{CaptureAction, CaptureResult};
@@ -160,6 +160,10 @@ pub enum Event {
     /// The agents' bridge: the socket is up, a request came, a connection
     /// closed ([`bridge`]).
     Bridge(BridgeEvent),
+    /// The shell did what request `serial` asked (a `ViewModel::run_request`
+    /// or `shell_request`), or couldn't (why): an editor's request answers
+    /// with its selection after it ([`bridge::EditorState`]).
+    ShellAnswered { serial: u64, result: Result<Option<bridge::EditorState>, String> },
     Shell(Box<model::Reply>),
 }
 

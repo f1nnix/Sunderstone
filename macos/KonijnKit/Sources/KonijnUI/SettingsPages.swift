@@ -383,7 +383,8 @@ final class KeyboardModel {
     }
 
     private func load() {
-        commands = store.commands
+        // The folders' skills have no shortcuts of their own.
+        commands = store.commands.filter { !$0.id.hasPrefix("agent.skill:") }
         bindings = Dictionary(grouping: store.keyTable, by: \.command)
     }
 

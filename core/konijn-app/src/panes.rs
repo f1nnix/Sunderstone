@@ -674,7 +674,7 @@ pub struct Pane {
 impl Pane {
     /// It is the whole note at `path`: one embed of the note without a
     /// part, alone in its body.
-    fn shows_whole(&self, path: &str) -> bool {
+    pub fn shows_whole(&self, path: &str) -> bool {
         let (Some(parsed), Some(doc)) = (&self.parsed, &self.doc) else { return false };
         let ([spec], [embed]) = (parsed.embeds.as_slice(), doc.embeds.as_slice()) else { return false };
         if embed.source.as_deref() != Some(path) || spec.link.contains('#') {
@@ -1430,7 +1430,7 @@ fn show_added(model: &mut Model) {
 }
 
 /// The shell is asked to show pane `id` in `window`'s inspector, chosen.
-fn show(model: &mut Model, window: WindowId, id: PaneId) {
+pub fn show(model: &mut Model, window: WindowId, id: PaneId) {
     if let Some(w) = windows::get_mut(model, window) {
         w.pane_request = Some(id);
         w.pane_requests += 1;

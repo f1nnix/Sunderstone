@@ -102,6 +102,14 @@ pub struct StartOptions {
     /// once (as before the bridge).
     #[uniffi(default = false)]
     pub approvals: bool,
+    /// The shell does what the agents' bridge asks of it and says so with
+    /// `Input::ShellAnswered`: it acknowledges every `Snapshot.run_request`
+    /// it ran (`app.run` waits for that), and does `Snapshot.shell_request`
+    /// (the editors' text handed over, an editor's selection read or
+    /// changed, the inspector shown). Without it `app.run` of the shell's
+    /// commands, `editor.*` and `inspector.*` fail at once.
+    #[uniffi(default = false)]
+    pub shell_requests: bool,
     /// Carries out the core's file operations (`None`: the local disk, as
     /// on the Mac). iOS: coordinated reads and writes in security-scoped
     /// folders, downloads of what is only in the cloud, the vault's
@@ -138,6 +146,7 @@ impl Default for StartOptions {
             bridge: true,
             helper: None,
             approvals: false,
+            shell_requests: false,
             file_system: None,
             watcher: None,
             agents: true,
@@ -156,6 +165,7 @@ impl std::fmt::Debug for StartOptions {
             .field("bridge", &self.bridge)
             .field("helper", &self.helper)
             .field("approvals", &self.approvals)
+            .field("shell_requests", &self.shell_requests)
             .field("file_system", &self.file_system.is_some())
             .field("watcher", &self.watcher.is_some())
             .field("agents", &self.agents)
@@ -225,7 +235,7 @@ impl Core {
             Some(path) => Some(PathBuf::from(path)),
             None => konijn_runtime::bridge::bundled_helper(),
         };
-        config.with_bridge(BridgeConfig { helper, approvals: options.approvals })
+        config.with_bridge(BridgeConfig { helper, approvals: options.approvals, shell: options.shell_requests })
     }
 }
 

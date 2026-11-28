@@ -120,6 +120,7 @@ public final class MobileStore {
         var notices: UInt64 = 0
         var switcherRows: UInt64 = 0
         var runRequest: UInt64 = 0
+        var shellRequest: UInt64 = 0
         var index: UInt64 = 0
         var panes: UInt64 = 0
         var vaultRoot: String?
@@ -444,7 +445,13 @@ public final class MobileStore {
         seen.noteID = window?.note?.id
         if let r = next.runRequest, r.serial != seen.runRequest {
             seen.runRequest = r.serial
-            runRequest(r.command)
+            let ran = runRequest(r.command)
+            send(.shellAnswered(serial: r.serial, error: ran ? nil : "Konijn couldn’t run it here", editor: nil))
+        }
+        // iOS has no agents' bridge: nothing asks this; said so if it did.
+        if let r = next.shellRequest, r.serial != seen.shellRequest {
+            seen.shellRequest = r.serial
+            send(.shellAnswered(serial: r.serial, error: "Konijn on iOS doesn’t do that", editor: nil))
         }
     }
 
@@ -466,14 +473,19 @@ public final class MobileStore {
 
     // MARK: - Commands the core asks the shell to run
 
-    private func runRequest(_ id: String) {
-        guard let c = commandsByID[id] else { return }
+    /// Runs a command the core asks for; whether it ran.
+    @discardableResult
+    private func runRequest(_ id: String) -> Bool {
+        guard let c = commandsByID[id] else { return false }
         if c.owner == .shell {
-            performShell(id)
-            return
+            return performShell(id)
         }
         // A core command on the editor's text and selection.
-        if !note.runInEditor(id) { host.beep() }
+        if !note.runInEditor(id) {
+            host.beep()
+            return false
+        }
+        return true
     }
 
     /// The core's commands the iPad's menu bar has (the editor's own are

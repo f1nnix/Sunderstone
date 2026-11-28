@@ -50,6 +50,7 @@ use std::sync::Arc;
 use konijn_markdown::LocalDate;
 
 use super::{Action, Config, Halt, Job, Step, What, ensure_day, folders, fs, index, open, shown};
+use crate::paths::{parent, stem};
 use crate::attachments;
 use crate::capabilities::*;
 use crate::dates::{self, Moment};
@@ -82,6 +83,13 @@ pub enum CaptureAction {
     OpenDailyNote { day: Option<String> },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     GetDailyNote { day: Option<String> },
+    /// The bridge's `note.append`: `text` (cleaned) added at the end of the
+    /// note at `path` (vault-relative), as `AddToToday` adds.
+    AppendToNote { path: String, text: String },
+    /// The bridge's `note.write` and `note.create`: the note at `path`
+    /// (vault-relative) gets `text` whole, made (its folders too) if it is
+    /// missing; with `new`, it must be missing.
+    WriteNote { path: String, text: String, new: bool },
 }
 
 /// A capture's answer.
@@ -101,6 +109,8 @@ pub struct CaptureResult {
     pub message: Option<String>,
     /// Get Daily Note: the note's text.
     pub text: Option<String>,
+    /// The note was made for it (`WriteNote`).
+    pub created: bool,
 }
 
 /// What a capture job knows (besides what every daily job does).
@@ -198,6 +208,7 @@ pub(super) fn result(job: Job) -> Option<CaptureResult> {
         paths: job.cap.copied,
         message: Some(job.cap.error.unwrap_or_else(|| "Konijn couldn’t do that.".into())),
         text: None,
+        created: false,
     })
 }
 
@@ -217,7 +228,8 @@ fn done(job: &mut Job, path: Option<String>, link: Option<String>) -> Step<()> {
 
 fn done_with(job: &mut Job, path: Option<String>, link: Option<String>, text: Option<String>) -> Step<()> {
     let Some(request) = job.capture() else { return Err(Halt::Done) };
-    job.cap.result = Some(CaptureResult { request, ok: true, path, link, paths: job.cap.copied.clone(), message: None, text });
+    let created = job.block.is_some();
+    job.cap.result = Some(CaptureResult { request, ok: true, path, link, paths: job.cap.copied.clone(), message: None, text, created });
     Ok(())
 }
 
@@ -286,7 +298,10 @@ fn files_of(action: &CaptureAction) -> Vec<String> {
     let files: &[String] = match action {
         CaptureAction::NewBlock { files, .. } | CaptureAction::AddToToday { files, .. } | CaptureAction::SaveToDayFolder { files } => files,
         CaptureAction::VoiceNote { audio, .. } => std::slice::from_ref(audio),
-        CaptureAction::OpenDailyNote { .. } | CaptureAction::GetDailyNote { .. } => &[],
+        CaptureAction::OpenDailyNote { .. }
+        | CaptureAction::GetDailyNote { .. }
+        | CaptureAction::AppendToNote { .. }
+        | CaptureAction::WriteNote { .. } => &[],
     };
     files.iter().filter(|f| !f.trim().is_empty()).cloned().collect()
 }
@@ -397,6 +412,20 @@ fn written(model: &mut Model, job: &mut Job, path: &str, change: &impl Fn(&str) 
     }
 }
 
+/// The note at `path` is there: open, scanned, or found on disk now.
+fn note_there(model: &mut Model, job: &mut Job, path: &str, out: &mut Out) -> Step<bool> {
+    let root = model.vault.as_ref().map(|v| v.root.clone()).ok_or(Halt::Done)?;
+    let open = model.notes.iter().any(|n| n.root == root && n.path == path && !n.discarded && !n.missing);
+    if open || index(model)?.has_file(path) || job.present.contains(path) {
+        return Ok(true);
+    }
+    if job.absent.contains(path) {
+        return Ok(false);
+    }
+    let probe = path.to_string();
+    fs(model, job, |v| FsOp::Stat { path: v.abs(&probe) }, What::Probe(probe.clone()), out).map(|_| false)
+}
+
 /// A capture's next steps, from the top, as far as what it knows goes.
 pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, action: &CaptureAction, out: &mut Out) -> Step<()> {
     let today = now.date;
@@ -467,6 +496,38 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             add(model, job, &path, |t| appended(t, &addition), false, out)?;
             let link = attachments::link_text(&*index(model)?, &path);
             done(job, Some(path), Some(link))
+        }
+        CaptureAction::AppendToNote { path, text } => {
+            let text = clean_text(text);
+            if text.is_empty() {
+                return Err(fail(job, "Nothing to add: the text is empty"));
+            }
+            if !note_there(model, job, path, out)? {
+                return Err(fail(job, &format!("There’s no note “{path}” in the vault")));
+            }
+            add(model, job, path, |t| appended(t, &text), false, out)?;
+            let link = attachments::link_text(&*index(model)?, path);
+            done(job, Some(path.clone()), Some(link))
+        }
+        CaptureAction::WriteNote { path, text, new } => {
+            if let Some(made) = job.block.clone() {
+                let link = attachments::link_text(&*index(model)?, &made);
+                return done(job, Some(made), Some(link));
+            }
+            if note_there(model, job, path, out)? {
+                if *new {
+                    return Err(fail(job, &format!("“{path}” exists already")));
+                }
+                add(model, job, path, |_| (text.clone(), utf16_len(text)), false, out)?;
+            } else {
+                folders(model, job, parent(path), out)?;
+                let (dir, base, text) = (parent(path).to_string(), stem(file_name(path)).to_string(), text.clone());
+                let ext = paths::extension(file_name(path)).to_string();
+                let op = |v: &vault::Vault| FsOp::Create { dir: v.abs(&dir), base, ext, text };
+                return fs(model, job, op, What::Block, out);
+            }
+            let link = attachments::link_text(&*index(model)?, path);
+            done(job, Some(path.clone()), Some(link))
         }
         CaptureAction::GetDailyNote { day } => {
             let day = day_named(job, day.as_deref(), today)?;

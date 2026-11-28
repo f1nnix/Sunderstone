@@ -69,7 +69,7 @@ fn daily_notes_registers_its_commands() {
     ];
     for (id, name, keys, menu, context) in expected {
         let c = shell.command_view(id);
-        let got = (c.name, c.category, c.keys.iter().map(String::as_str).collect::<Vec<_>>(), c.menu, c.context);
+        let got = (c.name.as_str(), c.category.as_str(), c.keys.iter().map(String::as_str).collect::<Vec<_>>(), c.menu, c.context);
         assert_eq!(got, (name, "Daily Notes", keys.to_vec(), menu, context), "{id}");
         assert_eq!(c.owner, commands::Owner::Core);
         assert!(c.palette && !c.checked);

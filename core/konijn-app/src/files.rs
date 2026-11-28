@@ -49,12 +49,43 @@ pub struct Files {
     queue: VecDeque<Job>,
     running: Option<Job>,
     links: Vec<LinkJob>,
+    /// How the jobs the bridge waits for ended ([`watch`]): `Err` with why.
+    outcomes: Vec<(JobId, Result<(), String>)>,
+    watched: Vec<JobId>,
 }
 
 impl Files {
     /// Nothing under way or waiting.
     pub fn idle(&self) -> bool {
         self.queue.is_empty() && self.running.is_none() && self.links.is_empty()
+    }
+
+    /// No link rewriting under way.
+    pub fn links_done(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    /// How job `id` ended, once it did ([`watch`] it first); taken.
+    pub fn take_outcome(&mut self, id: JobId) -> Option<Result<(), String>> {
+        let at = self.outcomes.iter().position(|(j, _)| *j == id)?;
+        self.watched.retain(|j| *j != id);
+        Some(self.outcomes.remove(at).1)
+    }
+
+    /// Job `id` went with the vault (another one opened).
+    pub fn knows(&self, id: JobId) -> bool {
+        self.running.as_ref().is_some_and(|j| j.id == id) || self.queue.iter().any(|j| j.id == id) || self.outcomes.iter().any(|(j, _)| *j == id)
+    }
+}
+
+/// Keep how job `id` ends ([`Files::take_outcome`]).
+pub fn watch(model: &mut Model, id: JobId) {
+    model.files.watched.push(id);
+}
+
+fn ended(model: &mut Model, id: JobId, outcome: Result<(), String>) {
+    if model.files.watched.contains(&id) {
+        model.files.outcomes.push((id, outcome));
     }
 }
 
@@ -148,9 +179,10 @@ pub fn input(model: &mut Model, input: FileInput, out: &mut Out) {
     }
 }
 
-fn push(model: &mut Model, kind: Kind, folders: VecDeque<String>, phase: Phase) {
+fn push(model: &mut Model, kind: Kind, folders: VecDeque<String>, phase: Phase) -> JobId {
     let id = model.ids.job();
     model.files.queue.push_back(Job { id, kind, folders, phase, after: Phase::Main, primed: false });
+    id
 }
 
 /// New Note: `Untitled.md` (or `Untitled 1.md`…), empty, opened with its
@@ -182,10 +214,19 @@ pub fn new_folder(model: &mut Model, folder: Option<String>) {
 
 /// Rename a note or folder to `name` (sanitized; a note keeps its extension).
 pub fn rename(model: &mut Model, path: &str, name: &str, out: &mut Out) {
-    let Some(vault) = model.vault.as_ref() else { return };
+    if let Err(Some(why)) = rename_job(model, path, name) {
+        notices::show(model, why, out);
+    }
+}
+
+/// A file job's queue slot and target: renaming `path` to `name` (its
+/// display name), links following. `Err(None)`: nothing to do (the same
+/// name, no name); `Err(Some(why))`: it can't be.
+pub fn rename_job(model: &mut Model, path: &str, name: &str) -> Result<(JobId, String), Option<&'static str>> {
+    let Some(vault) = model.vault.as_ref() else { return Err(None) };
     let name = sanitize(name);
     if name.is_empty() || path.is_empty() {
-        return;
+        return Err(None);
     }
     let folder = vault.is_folder(path);
     let file = file_name(path);
@@ -200,13 +241,14 @@ pub fn rename(model: &mut Model, path: &str, name: &str, out: &mut Out) {
         dir => format!("{dir}/{target_name}"),
     };
     if target == path {
-        return;
+        return Err(None);
     }
     // Another item of that name (not a case-only rename of this one).
     if (vault.exists(&target) || vault.is_folder(&target)) && target.to_lowercase() != path.to_lowercase() {
-        return notices::show(model, "A file with that name already exists", out);
+        return Err(Some("A file with that name already exists"));
     }
-    push(model, Kind::Rename { from: path.into(), to: target, folder, links: true }, VecDeque::new(), Phase::Main);
+    let id = push(model, Kind::Rename { from: path.into(), to: target.clone(), folder, links: true }, VecDeque::new(), Phase::Main);
+    Ok((id, target))
 }
 
 /// Move a note or folder to `to` (its folders are made); links follow a
@@ -231,11 +273,11 @@ pub fn move_item(model: &mut Model, from: &str, to: &str, update_links: bool, ou
 }
 
 /// Move a note or folder to the Trash (the vault's `.trash` where there is none).
-pub fn trash(model: &mut Model, path: &str) {
+pub fn trash(model: &mut Model, path: &str) -> Option<JobId> {
     if model.vault.is_none() || path.is_empty() {
-        return;
+        return None;
     }
-    push(model, Kind::Trash { path: path.into() }, VecDeque::new(), Phase::Main);
+    Some(push(model, Kind::Trash { path: path.into() }, VecDeque::new(), Phase::Main))
 }
 
 /// Open a wiki link or a Markdown link target: a note, an attachment in its
@@ -434,6 +476,7 @@ pub fn reply(model: &mut Model, reply: FilesReply, out: &mut Out) {
         (Phase::Folder { .. }, answer) => fail(model, answer, out),
         (Phase::Main, FsOutput::Renamed) | (Phase::VaultTrash { .. }, FsOutput::Renamed) => {
             let Some(job) = model.files.running.take() else { return };
+            ended(model, job.id, Ok(()));
             match job.kind {
                 Kind::Rename { from, to, folder, links } => renamed(model, &from, &to, folder, links, out),
                 Kind::Trash { path } => trashed(model, &path, out),
@@ -442,6 +485,7 @@ pub fn reply(model: &mut Model, reply: FilesReply, out: &mut Out) {
         }
         (Phase::Main, FsOutput::Trashed) => {
             let Some(job) = model.files.running.take() else { return };
+            ended(model, job.id, Ok(()));
             if let Kind::Trash { path } = job.kind {
                 trashed(model, &path, out);
             }
@@ -512,6 +556,7 @@ fn fail(model: &mut Model, answer: FsOutput, out: &mut Out) {
     if let Kind::Trash { path } = &job.kind {
         panes::trash_failed(model, path);
     }
+    ended(model, job.id, Err(if message.is_empty() { why } else { message.clone() }));
     if !message.is_empty() {
         notices::show(model, &message, out);
     }

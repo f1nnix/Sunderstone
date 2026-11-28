@@ -11,6 +11,10 @@
 #   slow     asks, and waits for the answer (to be cancelled)
 #   notify   posts a notification (`konijn app notify`)
 #   state    asks what the user sees (`konijn app state`) and says what is selected
+#   insert   types "brave " into the editor (`konijn editor insert`) and says where the caret went
+#   addpane  adds Other.md to the panes (`konijn pane add`)
+#   runcmd   runs a command of the window and one of the app (twice) and an unknown one (`konijn app run`)
+#   read     waits a moment (the user types), then reads the active note (`konijn note read --plain`)
 # Byte by byte (sed), whatever the user's locale.
 export LC_ALL=C
 konijn=$(plutil -extract mcpServers.konijn.command raw -o - "$3")
@@ -62,6 +66,32 @@ case "$1" in
     end=$(plutil -extract selection.end raw -o - "$out/state.json" 2>/dev/null || echo "-")
     note=$(plutil -extract note.path raw -o - "$out/state.json" 2>/dev/null || echo "-")
     result "In $note, selected [$text] ($start-$end)."
+    ;;
+  *insert*)
+    if "$konijn" editor insert "brave " > "$out/insert.json"; then
+      start=$(plutil -extract start raw -o - "$out/insert.json")
+      end=$(plutil -extract end raw -o - "$out/insert.json")
+      result "Inserted, the caret at $start-$end."
+    else
+      result "Not inserted: $(cat "$out/insert.json")"
+    fi
+    ;;
+  *addpane*)
+    "$konijn" pane add Other.md > "$out/pane.json"
+    result "Added $(plutil -extract path raw -o - "$out/pane.json" 2>/dev/null || cat "$out/pane.json")."
+    ;;
+  *runcmd*)
+    window=$("$konijn" app run window.bring-all-to-front | plutil -extract ran raw -o - - 2>/dev/null)
+    one=$("$konijn" app run view.sidebar | plutil -extract ran raw -o - - 2>/dev/null)
+    two=$("$konijn" app run view.sidebar | plutil -extract ran raw -o - - 2>/dev/null)
+    "$konijn" app run file.dance > "$out/unknown.json"
+    unknown=$(plutil -extract error.code raw -o - "$out/unknown.json" 2>/dev/null || echo "-")
+    result "window: $window; sidebar: $one, $two; unknown: $unknown."
+    ;;
+  *read*)
+    sleep 0.3
+    text=$("$konijn" note read --plain | tr '\n' '/')
+    result "Read: $text"
     ;;
   *)
     result "Nothing to do."

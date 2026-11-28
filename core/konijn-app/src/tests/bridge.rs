@@ -10,9 +10,9 @@ use super::*;
 use crate::bridge::{self, BridgeEvent, BridgeInfo, BridgeRequest};
 use crate::view::ApprovalView;
 
-const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+pub(super) const DAY: &str = "daily/2026-11-23/2026-11-23.md";
 
-fn bridge_vault() -> Vec<(&'static str, &'static str)> {
+pub(super) fn bridge_vault() -> Vec<(&'static str, &'static str)> {
     vec![
         ("Welcome.md", "Hello\n"),
         (DAY, "# 2026-11-23\n- [ ] call Bob\n- [ ] write 😀 more\n"),
@@ -22,24 +22,26 @@ fn bridge_vault() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-fn info(approvals: bool, helper: bool) -> BridgeInfo {
+pub(super) fn info(approvals: bool, helper: bool) -> BridgeInfo {
     BridgeInfo {
         socket: "/support/konijn.sock".into(),
         mcp_config: "/support/mcp.json".into(),
         helper: helper.then(|| "/Applications/Konijn.app/Contents/Helpers/konijn".into()),
         approvals,
+        shell: true,
     }
 }
 
-fn shell() -> Shell {
+pub(super) fn shell() -> Shell {
     let mut shell = Shell::new(&bridge_vault());
+    shell.fake = Some(super::api::FakeShell::default());
     shell.send(Event::Bridge(BridgeEvent::Ready(info(true, true))));
     shell
 }
 
 impl Shell {
     /// Sends a request on connection `conn`; its id.
-    fn request_on(&mut self, conn: u64, method: &str, params: Value) -> u64 {
+    pub(super) fn request_on(&mut self, conn: u64, method: &str, params: Value) -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.send(Event::Bridge(BridgeEvent::Request(BridgeRequest { conn, id, method: method.into(), params })));
@@ -47,17 +49,17 @@ impl Shell {
     }
 
     /// The answer to request `id`, if there is one.
-    fn answer(&self, id: u64) -> Option<Result<Value, BridgeError>> {
+    pub(super) fn answer(&self, id: u64) -> Option<Result<Value, BridgeError>> {
         self.bridge.iter().find(|(_, i, _)| *i == id).map(|(_, _, r)| r.clone().map(|t| serde_json::from_str(&t).unwrap()))
     }
 
     /// A request answered at once.
-    fn ask_core(&mut self, method: &str, params: Value) -> Result<Value, BridgeError> {
+    pub(super) fn ask_core(&mut self, method: &str, params: Value) -> Result<Value, BridgeError> {
         let id = self.request_on(1, method, params);
         self.answer(id).unwrap_or_else(|| panic!("{method} wasn't answered"))
     }
 
-    fn ok(&mut self, method: &str, params: Value) -> Value {
+    pub(super) fn ok(&mut self, method: &str, params: Value) -> Value {
         self.ask_core(method, params).unwrap_or_else(|e| panic!("{method}: {e:?}"))
     }
 
@@ -65,7 +67,7 @@ impl Shell {
         self.view().approvals.iter().cloned().collect()
     }
 
-    fn show_note(&mut self, path: &str) {
+    pub(super) fn show_note(&mut self, path: &str) {
         self.send(Event::Window(self.window().id, WindowInput::Open { path: path.into(), new_window: false }));
     }
 }
@@ -493,7 +495,7 @@ fn a_run_cancelled_before_it_started_never_starts() {
 }
 
 impl Shell {
-    fn agent_event(&mut self, run: &view::RunView, event: AgentEvent) {
+    pub(super) fn agent_event(&mut self, run: &view::RunView, event: AgentEvent) {
         let mut effects = Vec::new();
         if let Some((_, req)) = self.agent_runs.iter_mut().find(|(r, _)| *r == run.id.0) {
             effects = self.core.resolve(req, event).unwrap();
@@ -501,7 +503,7 @@ impl Shell {
         self.run(effects);
     }
 
-    fn agent_running(&mut self, run: &view::RunView) {
+    pub(super) fn agent_running(&mut self, run: &view::RunView) {
         self.agent_event(run, AgentEvent::Started { pid: 42 });
     }
 

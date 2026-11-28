@@ -211,7 +211,11 @@ impl Caller for AppCaller {
         {
             params.insert("vault".into(), json!(vault));
         }
-        self.request(spec.name, &Value::Object(params), client::TIMEOUT, cancel)
+        let timeout = match konijn_api::waits_for_s(spec, &params) {
+            Some(s) => Duration::from_secs(s + 60),
+            None => client::TIMEOUT,
+        };
+        self.request(spec.name, &Value::Object(params), timeout, cancel)
     }
 }
 

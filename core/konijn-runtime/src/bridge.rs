@@ -87,12 +87,16 @@ pub struct BridgeConfig {
     /// The shell shows approvals and answers them (`Event::Approve`);
     /// without it agents' permission prompts are denied at once.
     pub approvals: bool,
+    /// The shell does what the bridge asks of it (`ViewModel::run_request`,
+    /// `shell_request`) and answers (`Event::ShellAnswered`): `app.run` of
+    /// its commands, `editor.*`, the inspector. Without it those fail.
+    pub shell: bool,
 }
 
 impl BridgeConfig {
     /// The app's: the `konijn` program in its bundle, if it is there.
     pub fn app() -> BridgeConfig {
-        BridgeConfig { helper: bundled_helper(), approvals: false }
+        BridgeConfig { helper: bundled_helper(), approvals: false, shell: false }
     }
 }
 

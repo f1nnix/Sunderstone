@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use konijn_app::view::ViewModel;
-use konijn_app::{AgentInput, Event, FsOp, FsOutput};
+use konijn_app::{AgentInput, EditorState, Event, FsOp, FsOutput, ShellRequest};
 use konijn_runtime::{BridgeConfig, Config, FileSystem, LocalFs, Runtime, Ui};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -35,11 +35,42 @@ struct TestUi {
     answer: Mutex<Answer>,
     notified: Mutex<Vec<(Option<String>, String)>>,
     revealed: Mutex<Vec<String>>,
+    /// The shell's part: the run and shell requests done (their serials),
+    /// the commands run, what it was asked.
+    seen: Mutex<(u64, u64)>,
+    ran: Mutex<Vec<String>>,
+    asked: Mutex<Vec<ShellRequest>>,
+}
+
+impl TestUi {
+    /// Does what the core asks of the shell, as the Mac's does (a fake
+    /// editor that only tells its caret, at the start).
+    fn shell(&self, rt: &Runtime, v: &ViewModel) {
+        let mut seen = self.seen.lock();
+        if let Some((command, serial)) = v.run_request.clone().filter(|(_, n)| *n != seen.0) {
+            seen.0 = serial;
+            self.ran.lock().push(command);
+            rt.dispatch(Event::ShellAnswered { serial, result: Ok(None) });
+        }
+        if let Some((request, serial)) = v.shell_request.clone().filter(|(_, n)| *n != seen.1) {
+            seen.1 = serial;
+            self.asked.lock().push(request.clone());
+            let result = match request {
+                ShellRequest::Editor { window, .. } => {
+                    let note = v.windows.iter().find(|w| w.id == window).and_then(|w| w.note.clone());
+                    note.map(|n| Some(EditorState { note: n.id, start: 0, end: 0, line: 1, text: String::new() })).ok_or_else(|| "no note".to_string())
+                }
+                _ => Ok(None),
+            };
+            rt.dispatch(Event::ShellAnswered { serial, result });
+        }
+    }
 }
 
 impl Ui for TestUi {
     fn render(&self) {
         let Some(rt) = self.runtime.lock().clone() else { return };
+        self.shell(&rt, &rt.view());
         let answer = *self.answer.lock();
         if answer == Answer::Wait {
             return;
@@ -115,10 +146,18 @@ impl App {
         let mut settings = settings.unwrap_or_else(|| json!({}));
         settings["vault"] = json!(vault);
         std::fs::write(support.join("settings.json"), settings.to_string()).unwrap();
-        let ui = Arc::new(TestUi { runtime: Mutex::new(None), answer: Mutex::new(Answer::Allow), notified: Mutex::default(), revealed: Mutex::default() });
+        let ui = Arc::new(TestUi {
+            runtime: Mutex::new(None),
+            answer: Mutex::new(Answer::Allow),
+            notified: Mutex::default(),
+            revealed: Mutex::default(),
+            seen: Mutex::default(),
+            ran: Mutex::default(),
+            asked: Mutex::default(),
+        });
         let config = Config::at(&support)
             .with_file_system(Arc::new(NoTrash))
-            .with_bridge(BridgeConfig { helper: Some(PathBuf::from(BIN)), approvals: true });
+            .with_bridge(BridgeConfig { helper: Some(PathBuf::from(BIN)), approvals: true, shell: true });
         let runtime = Runtime::start(config, ui.clone());
         *ui.runtime.lock() = Some(runtime.clone());
         let socket = support.join("konijn.sock");
@@ -282,6 +321,53 @@ fn panes_go_through_the_app() {
 }
 
 #[test]
+fn notes_panes_and_commands_go_through_the_app() {
+    let app = App::start(None);
+    let (code, _) = app.konijn(&["note", "open", "Welcome"]);
+    assert_eq!(code, 0);
+    app.wait("the note", |_| app.active_note().as_deref() == Some("Welcome.md"));
+    // The active note's text, as the editor has it: the shell is asked first.
+    let out = app.command(&["note", "read", "--plain"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello\n");
+    assert!(app.ui.asked.lock().contains(&ShellRequest::Flush));
+    let (code, read) = app.konijn(&["note", "read", "./Spec.md"]);
+    assert_eq!((code, read["text"].clone(), read["unsaved"].clone()), (0, json!("Spec\nline two\nline three\n"), json!(false)));
+
+    // Written and appended to from the command line, and from standard input.
+    let (code, made) = app.konijn(&["note", "write", "Ideas/Plan", "--text", "Plan\n"]);
+    assert_eq!((code, made["created"].clone()), (0, json!(true)), "{made}");
+    assert_eq!(app.disk("Ideas/Plan.md"), "Plan\n");
+    let mut c = app.command(&["note", "append", "Ideas/Plan.md", "-"]);
+    c.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"- next\n").unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    assert_eq!(app.disk("Ideas/Plan.md"), "Plan\n\n- next\n");
+
+    // Add to Panes: answered once the window shows the pane.
+    let (code, added) = app.konijn(&["pane", "add", "Welcome.md"]);
+    assert_eq!((code, added["path"].clone()), (0, json!(".konijn/panes/Welcome.md")), "{added}");
+    assert_eq!(app.disk(".konijn/panes/Welcome.md"), "![[Welcome]]\n");
+    let v = app.runtime.view();
+    let w = v.windows.iter().find(|w| Some(w.id) == v.active_window).unwrap();
+    assert!(w.pane_request.is_some_and(|p| v.panes.iter().any(|x| x.id == p && x.path == ".konijn/panes/Welcome.md")));
+
+    // The commands; one of the window's own, run by the shell.
+    let (code, list) = app.konijn(&["app", "commands"]);
+    assert_eq!(code, 0);
+    assert!(list["commands"].as_array().unwrap().iter().any(|c| c["id"] == "file.new-note" && c["title"] == "File: New Note"), "{list}");
+    let (code, ran) = app.konijn(&["app", "run", "window.minimize"]);
+    assert_eq!((code, ran), (0, json!({ "command": "window.minimize", "ran": true })));
+    assert_eq!(*app.ui.ran.lock(), ["window.minimize"]);
+    let (code, unknown) = app.konijn(&["app", "run", "file.dance"]);
+    assert_eq!((code, unknown["error"]["code"].clone()), (1, json!(konijn_api::INVALID_PARAMS)));
+    // The editor, asked through the shell.
+    let (code, sel) = app.konijn(&["editor", "selection"]);
+    assert_eq!((code, sel["path"].clone(), sel["line"].clone()), (0, json!("Welcome.md"), json!(1)), "{sel}");
+}
+
+#[test]
 fn command_lines_that_arent_say_why() {
     let app = App::start(None);
     let out = app.command(&["pane", "dance"]).output().unwrap();
@@ -416,6 +502,13 @@ fn the_mcp_server_talks_to_the_app() {
 
     let state = text(&mcp.call(2, "app_state", json!({})));
     assert_eq!(state["vault"]["root"], json!(app.vault));
+    // The new operations are tools too.
+    let commands = text(&mcp.call(21, "app_commands", json!({})));
+    assert!(commands["commands"].as_array().unwrap().iter().any(|c| c["id"] == "daily.today"));
+    let read = text(&mcp.call(22, "note_read", json!({ "path": "job/Spec.md" })));
+    assert_eq!(read["text"], "Spec\nline two\nline three\n");
+    let added = text(&mcp.call(23, "pane_add", json!({ "note": "job/Spec.md" })));
+    assert_eq!(added["path"], ".konijn/panes/Spec.md");
     let put = text(&mcp.call(3, "pane_put", json!({ "name": "FromMcp", "body": "Hello" })));
     assert_eq!(put["created"], json!(true));
     app.wait("the pane", |v| v.panes.iter().any(|p| p.title == "FromMcp"));

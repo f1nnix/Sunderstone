@@ -227,7 +227,7 @@ fn ask_agent_opens_a_prompt_that_starts_a_run() {
     let mut shell = start_shell();
     shell.go("job/Spec.md");
     let ask = shell.command_view("agent.ask");
-    assert_eq!((ask.category, ask.shortcut.as_deref(), ask.menu.map(|m| m.menu)), ("Agents", Some("⌘J"), Some("Go")));
+    assert_eq!((ask.category.as_str(), ask.shortcut.as_deref(), ask.menu.map(|m| m.menu)), ("Agents", Some("⌘J"), Some("Go")));
     assert!(shell.command_view("edit.jump-to-selection").keys.is_empty(), "⌘J moved to Ask Agent…");
 
     shell.cmd("agent.ask");
@@ -610,7 +610,7 @@ fn run_skill_lists_the_folders_skills_and_runs_one_there() {
     let mut shell = start_shell();
     shell.go("job/deep/Inner.md");
     let rs = shell.command_view("agent.run-skill");
-    assert_eq!((rs.name, rs.category, rs.menu.map(|m| m.menu)), ("Run Skill…", "Agents", Some("Go")));
+    assert_eq!((rs.name.as_str(), rs.category.as_str(), rs.menu.map(|m| m.menu)), ("Run Skill…", "Agents", Some("Go")));
     shell.cmd("agent.run-skill");
     let s = shell.view().switcher.unwrap();
     assert_eq!((s.kind, s.placeholder), (SwitcherKind::Skills, "Run a skill…"));

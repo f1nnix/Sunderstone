@@ -1,8 +1,11 @@
 # Agents and the app's bridge: an agent's question (the approval sheet:
 # Allow, Deny, Return, Escape, questions asked at once, one nobody answers,
 # one whose run is cancelled, one in the background), an agent's
-# notification (recorded: scripted runs never post one), and the editor's
-# selection as agents see it (`konijn app state`). Runs use
+# notification (recorded: scripted runs never post one), the editor's
+# selection as agents see it (`konijn app state`), and what agents do
+# through the shell: typing into the editor (`konijn editor insert`),
+# Add to Panes (`konijn pane add`), commands (`konijn app run`), the
+# editor's unsaved text (`konijn note read --plain`). Runs use
 # Tests/Fixtures/fake-bridge-agent.sh (never the real `claude`), which talks
 # to the app through the bundle's Contents/Helpers/konijn and KONIJN_SOCKET:
 #   Konijn <copy of macos/Tests/BridgeVault> --open Home.md --size 1000x640 --script @Tests/bridge-scenarios.txt
@@ -132,6 +135,41 @@ wait:500
 agent:state
 panecontains:Run: state|In Other.md, selected [] (9-9).
 paneclose:Run: state
+
+name:an agent types into the editor at the caret (konijn editor insert), one step to undo
+open:Home.md
+caret:14
+wait:500
+agent:insert
+panecontains:Run: insert|Inserted, the caret at 20-20.
+notecontains:Hello brave world from the bridge.
+diskexpect:Home.md|# Home\n\nHello brave world
+undo
+notecontains:Hello world from the bridge.
+paneclose:Run: insert
+
+name:an agent adds a note to the panes (konijn pane add): the inspector shows it, chosen
+agent:addpane
+panecontains:Run: addpane|Added .konijn/panes/Other.md.
+diskexpect:.konijn/panes/Other.md|![[Other]]
+paneclose:Run: addpane
+paneexpect:Other|Other||shown
+paneclose:Other
+paneexpect:-
+
+name:an agent runs the window's commands and the app's (konijn app run); an unknown one is an error
+agent:runcmd
+panecontains:Run: runcmd|window: true; sidebar: true, true; unknown: -32602.
+paneclose:Run: runcmd
+
+name:an agent reads the note as its editor has it, typing not yet saved included (konijn note read --plain)
+open:Other.md
+caret:22
+wait:500
+agent:read
+type: Typed just now.
+panecontains:Run: read|Read: # Other//Another note. Typed just now./
+paneclose:Run: read
 
 # The app ends with a question on screen (AppKit won't while a sheet is up:
 # the sheet goes first); a run that hangs here is that failing.

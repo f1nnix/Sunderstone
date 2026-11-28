@@ -57,6 +57,10 @@ pub struct ViewModel {
     /// the shell sends back as `EditorInput::Run` with the editor's text and
     /// selection.
     pub run_request: Option<(String, u64)>,
+    /// What the agents' bridge asks of the shell now: (the request, its
+    /// number). Do it once per number, then answer `Event::ShellAnswered`
+    /// with the number ([`crate::bridge::ShellRequest`]).
+    pub shell_request: Option<(crate::bridge::ShellRequest, u64)>,
     /// Saving before the app ends.
     pub quitting: bool,
     /// The vault's panes, in the inspector's order (a window shows those
@@ -314,13 +318,16 @@ pub struct SwitcherView {
     pub in_folder: bool,
 }
 
+/// A command: one of the registry's, or a skill of the active note's
+/// folder (`agent.skill:<name>`, category "Skill", no menu, no shortcut),
+/// which the palette lists and the Run Command action runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandView {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     /// What its menu item says now ("Hide Sidebar").
-    pub title: &'static str,
-    pub category: &'static str,
+    pub title: String,
+    pub category: String,
     pub menu: Option<MenuPlace>,
     pub owner: Owner,
     pub palette: bool,
@@ -364,6 +371,8 @@ struct CommandsKey {
     forward: bool,
     reading: bool,
     sidebar: bool,
+    /// The skills of the active note's folder.
+    skills: Vec<String>,
 }
 
 fn keep<T: PartialEq>(slot: &mut Arc<T>, next: T) {
@@ -397,6 +406,7 @@ pub fn refresh(model: &mut Model) {
         forward: w.is_some_and(|w| windows::can_step(model, w, 1)),
         reading: commands::checked(model, "view.reading"),
         sidebar: model.state.sidebar_visible,
+        skills: skill_names(model),
     };
     if model.derived.commands_key.as_ref() != Some(&key) {
         model.derived.commands_key = Some(key);
@@ -586,16 +596,40 @@ fn note_view(n: &Note) -> NoteView {
     }
 }
 
-fn command_views(model: &Model) -> Vec<CommandView> {
+/// The skills the active note's folder has (none where agents don't run).
+fn skill_names(model: &Model) -> Vec<String> {
+    if model.vault.is_none() || !model.shell.agents {
+        return Vec::new();
+    }
+    agents::active_context(model).skills.into_iter().map(|k| k.name).collect()
+}
+
+/// Every command, then the active note's folder's skills.
+pub fn command_views(model: &Model) -> Vec<CommandView> {
+    let skills = skill_names(model).into_iter().map(|name| CommandView {
+        id: format!("{}{name}", agents::SKILL_COMMAND),
+        title: name.clone(),
+        name,
+        category: SKILL_CATEGORY.to_string(),
+        menu: None,
+        owner: Owner::Core,
+        palette: true,
+        context: None,
+        keys: Vec::new(),
+        shortcut: None,
+        enabled: true,
+        checked: false,
+        customized: false,
+    });
     commands::COMMANDS
         .iter()
         .map(|c: &CommandSpec| {
             let keys: Vec<String> = model.keys.hotkeys(c.id).into_iter().map(str::to_string).collect();
             CommandView {
-                id: c.id,
-                name: c.name,
-                title: commands::menu_title(model, c),
-                category: c.category,
+                id: c.id.to_string(),
+                name: c.name.to_string(),
+                title: commands::menu_title(model, c).to_string(),
+                category: c.category.to_string(),
                 menu: c.menu,
                 owner: c.owner,
                 palette: c.palette,
@@ -607,8 +641,13 @@ fn command_views(model: &Model) -> Vec<CommandView> {
                 customized: model.keys.is_customized(c.id),
             }
         })
+        .chain(skills)
         .collect()
 }
+
+/// The category skills' commands are listed under ("Skill: <name>", as
+/// the palette shows them).
+pub const SKILL_CATEGORY: &str = "Skill";
 
 pub fn view(model: &Model) -> ViewModel {
     ViewModel {
@@ -643,6 +682,7 @@ pub fn view(model: &Model) -> ViewModel {
         keys: model.keys.clone(),
         settings: model.settings.clone(),
         run_request: model.run_request.clone(),
+        shell_request: model.bridge.shell_requests.front().cloned(),
         quitting: model.quitting,
         panes: model.derived.panes.clone(),
         runs: model.derived.runs.clone(),

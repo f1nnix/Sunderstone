@@ -18,17 +18,33 @@
 //! absolute), each done by its handler in [`HANDLERS`]:
 //! * `app.state`: the open vault, the active window's note, the editor's
 //!   selection, the panes the window shows, the windows, the agent runs.
+//!   `app.commands`, `app.run` ([`app`]): the palette's commands; the
+//!   shell's run through `run_request`, answered once the shell says so.
 //! * `app.notify` (`text`, `title`): a system notification
 //!   (`PlatformOp::Notify`) and a notice.
 //! * `note.open` (`path`, `line`, `new_tab`), `sidebar.reveal` (`path`, `finder`).
+//! * `note.read`, `note.write`, `note.append`, `note.create`, `note.rename`,
+//!   `note.trash`, `note.search`, and `daily.path`, `daily.open`,
+//!   `daily.add` ([`notes`]): through the core's note text protocol (an
+//!   open note's editor gets edits; captures write closed ones), its file
+//!   jobs and its search.
+//! * `editor.*`, `inspector.*` ([`app`]): asked of the shell
+//!   ([`ShellRequest`], one at a time), which answers with
+//!   `Event::ShellAnswered`; `sidebar.show`, `sidebar.hide`, `window.*`,
+//!   `tab.*`.
 //! * `pane.list` (the vault's pane files, or `folder`'s), `pane.put`
 //!   (`name`, `body`, `title`, `pinned`, `order`, `icon`, `folder`: writes
 //!   `<folder>/.konijn/panes/<name>.md`), `pane.pin`, `pane.unpin` and
 //!   `pane.close` (`pane`: a name or a path, `folder`; a pinned pane isn't
-//!   closed, as in the window).
+//!   closed, as in the window), `pane.add` (Add to Panes), `pane.move`,
+//!   `pane.show`.
+//! * `agent.ask`, `agent.runs`, `agent.cancel` ([`runs`]).
 //! * `agent.approve` (`tool_name`, `input`, `tool_use_id`, `run`,
 //!   `timeout_ms`): Claude Code's permission prompt; answers
 //!   `{"behavior":"allow","updatedInput":…}` or `{"behavior":"deny","message":…}`.
+//!
+//! Calls that wait for something (the shell, a capture, a file job, a run)
+//! are [`waits`]'.
 //!
 //! And `ping` (the app and its version), which isn't an operation.
 //!
@@ -44,6 +60,13 @@
 //! ([`BridgeInfo`]), a run's start first writes `mcp.json` in the support
 //! folder ([`mcp_setup`]).
 
+mod app;
+mod notes;
+mod runs;
+mod waits;
+
+use std::collections::VecDeque;
+
 use crux_core::Command;
 use konijn_markdown::properties::set_property;
 use serde_json::{Value, json};
@@ -55,9 +78,22 @@ use crate::model::{Model, Reply};
 use crate::panes::{self, PaneInput};
 use crate::paths::{self, file_name, has_hidden_component, is_hidden, parent, stem};
 use crate::windows::{self, OpenHow};
-use crate::{Out, files, notes, notices, sidebar, view};
+use crate::daily::CaptureResult;
+use crate::{Out, files, notices, sidebar, view};
+
+pub use self::waits::{EDITOR_MS, EditorOp, EditorState, FLUSH_MS, PANE_MS, SHELL_RUN_MS, ShellRequest, settle, shell_answered};
 
 pub use konijn_api::{APPROVE_TIMEOUT_MS, FAILED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NO_VAULT, OTHER_VAULT, decision};
+
+/// The bit the bridge's own numbers have (its captures, its agent runs'
+/// starts), so they never meet the shell's (1, 2, 3…).
+pub const OWN: u64 = 1 << 62;
+
+/// A capture the bridge asked for (`note.write`, `daily.add`…): its answer
+/// goes to the bridge, not to the view.
+pub fn owns_capture(request: u64) -> bool {
+    request & OWN != 0
+}
 
 /// The core's version, as `ping` and `app.state` say.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -95,6 +131,12 @@ pub struct BridgeInfo {
     /// and answers them (`Event::Approve`). Without that, `agent.approve` denies
     /// at once and runs don't get the permission prompt tool.
     pub approvals: bool,
+    /// The shell does what the bridge asks of it and answers
+    /// (`Event::ShellAnswered`): its own commands (`run_request`, for
+    /// `app.run`) and [`ShellRequest`]s (`editor.*`, `note.read`'s editors'
+    /// text, the inspector). Without it those that need the shell fail at
+    /// once, and `note.read` reads the core's text.
+    pub shell: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +198,14 @@ pub struct Bridge {
     ops: Vec<PaneOp>,
     /// Requests that came while the vault was on its way, in order.
     waiting: Vec<BridgeRequest>,
+    /// Calls waiting for something before they are answered ([`waits`]).
+    pending: Vec<waits::Pending>,
+    /// What the shell is asked to do, in order: the first shows in the
+    /// view (`ViewModel::shell_request`) until it is answered.
+    pub shell_requests: VecDeque<(ShellRequest, u64)>,
+    /// The answers to the bridge's own captures ([`owns_capture`]), until
+    /// [`settle`] takes them.
+    pub captured: Vec<CaptureResult>,
 }
 
 #[derive(Debug)]
@@ -165,6 +215,12 @@ pub enum BridgeReply {
     Written { op: u64, out: FsOutput },
     /// An approval's time is up.
     Expired(ApprovalId),
+    /// A waiting call's time is up ([`waits`]).
+    Timeout(u64),
+    /// A note read for `note.read`.
+    NoteRead { pending: u64, out: FsOutput },
+    /// The clock, for `daily.path`.
+    Now { pending: u64, out: TimeOutput },
 }
 
 type Answer = Result<Value, BridgeError>;
@@ -189,6 +245,7 @@ pub fn event(model: &mut Model, event: BridgeEvent, out: &mut Out) {
         BridgeEvent::Request(r) => request(model, r, out),
         BridgeEvent::Closed(conn) => {
             model.bridge.waiting.retain(|r| r.conn != conn);
+            waits::closed(model, conn, out);
             let gone: Vec<Approval> = model.bridge.approvals.iter().filter(|a| a.conn == conn).cloned().collect();
             model.bridge.approvals.retain(|a| a.conn != conn);
             for a in gone {
@@ -219,14 +276,44 @@ impl Call {
 /// The handler of each operation of `konijn_api::OPS`, by its name.
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("app.state", app_state),
+    ("app.commands", app::commands),
+    ("app.run", app::run),
     ("app.notify", app_notify),
     ("note.open", note_open),
+    ("note.read", notes::read),
+    ("note.write", notes::write),
+    ("note.append", notes::append),
+    ("note.create", notes::create),
+    ("note.rename", notes::rename),
+    ("note.trash", notes::trash),
+    ("note.search", notes::search),
+    ("editor.selection", app::editor_selection),
+    ("editor.select", app::editor_select),
+    ("editor.insert", app::editor_insert),
+    ("editor.focus", app::editor_focus),
+    ("sidebar.show", app::sidebar_show),
+    ("sidebar.hide", app::sidebar_hide),
     ("sidebar.reveal", sidebar_reveal),
+    ("inspector.show", app::inspector_show),
+    ("inspector.hide", app::inspector_hide),
+    ("window.list", app::window_list),
+    ("window.focus", app::window_focus),
+    ("tab.new", app::tab_new),
+    ("tab.close", app::tab_close),
     ("pane.list", pane_list),
     ("pane.put", put),
+    ("pane.add", pane_add),
     ("pane.pin", pane_pin),
     ("pane.unpin", pane_unpin),
+    ("pane.move", pane_move),
+    ("pane.show", pane_show),
     ("pane.close", close),
+    ("daily.path", notes::daily_path),
+    ("daily.open", notes::daily_open),
+    ("daily.add", notes::daily_add),
+    ("agent.ask", runs::ask),
+    ("agent.runs", runs::list),
+    ("agent.cancel", runs::cancel),
     ("agent.approve", approve),
 ];
 
@@ -239,7 +326,7 @@ fn vault_coming(model: &mut Model) -> bool {
     if !model.ready || model.opening.is_some() || model.pending_vault.is_some() {
         return true;
     }
-    model.vault.is_some() && !model.panes.settled()
+    model.vault.is_some() && (!model.panes.settled() || crate::daily::reading_settings(model))
 }
 
 fn request(model: &mut Model, r: BridgeRequest, out: &mut Out) {
@@ -497,14 +584,14 @@ fn find_pane(model: &Model, params: &Value) -> Result<String, BridgeError> {
 
 fn state(model: &Model) -> Value {
     let vault = model.vault.as_ref();
-    let note = windows::active_window(model).and_then(|w| w.note).and_then(|n| notes::find(model, n));
+    let note = windows::active_window(model).and_then(|w| w.note).and_then(|n| crate::notes::find(model, n));
     let folder = note.map(|n| parent(&n.path).to_string());
     let panes: Vec<Value> = panes::visible(model, folder.as_deref()).into_iter().filter_map(|id| pane_json(model, id)).collect();
     let windows: Vec<Value> = model
         .windows
         .iter()
         .map(|w| {
-            let n = w.note.and_then(|n| notes::find(model, n));
+            let n = w.note.and_then(|n| crate::notes::find(model, n));
             json!({
                 "id": w.id.0,
                 "title": n.map(|n| paths::display_name(&n.path, false).to_string()).or_else(|| vault.map(|v| v.name.clone())),
@@ -535,7 +622,7 @@ fn state(model: &Model) -> Value {
 
 /// The active note's selection: UTF-16 offsets, its first line (1-based)
 /// and its text (capped).
-fn selection(n: &notes::Note) -> Option<Value> {
+fn selection(n: &crate::notes::Note) -> Option<Value> {
     let (anchor, head) = n.selection?;
     let units: Vec<u16> = n.text.encode_utf16().collect();
     let len = units.len();
@@ -554,7 +641,7 @@ fn selection(n: &notes::Note) -> Option<Value> {
     Some(json!({ "start": start, "end": end, "line": line, "text": text, "truncated": truncated }))
 }
 
-fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
+pub(crate) fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
     if let Some(r) = model.agents.by_pane(id) {
         return Some(json!({ "path": view::run_pane_path(r.id), "title": r.title, "run": r.id.0 }));
     }
@@ -572,7 +659,7 @@ fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
     }))
 }
 
-fn run_json(r: &agents::Run) -> Value {
+pub(crate) fn run_json(r: &agents::Run) -> Value {
     let (state, message) = match &r.state {
         RunState::Starting => ("starting", None),
         RunState::Running => ("running", None),
@@ -689,6 +776,17 @@ fn put(model: &mut Model, call: Call, out: &mut Out) {
     }
 }
 
+/// Pane file `rel` goes to the Trash: answered once it is there.
+fn trash_pane(model: &mut Model, call: &Call, rel: String, out: &mut Out) {
+    match files::trash(model, &rel) {
+        Some(job) => {
+            files::watch(model, job);
+            waits::wait(model, call, waits::Wait::Files { job, then: waits::Filed::Pane { rel } }, None, out);
+        }
+        None => call.answer(out, Err(error(NO_VAULT, "Konijn has no vault open"))),
+    }
+}
+
 /// A pinned pane isn't closed (the window's Close beeps).
 fn pinned_refusal(rel: &str) -> BridgeError {
     error(FAILED, format!("“{rel}” is pinned, so it isn’t closed: unpin it first"))
@@ -706,8 +804,7 @@ fn close(model: &mut Model, call: Call, out: &mut Out) {
         Some(p) if p.meta.pinned => reply(out, conn, id, Err(pinned_refusal(&rel))),
         Some(p) => {
             p.closing = true;
-            files::trash(model, &rel);
-            reply(out, conn, id, Ok(json!({ "path": rel, "abs_path": abs, "removed": true })));
+            trash_pane(model, &call, rel, out);
         }
         // Not found by a scan yet: there if it can be read.
         None => start_op(model, conn, id, rel, abs, OpKind::Close, Vec::new(), out),
@@ -736,6 +833,82 @@ fn pin(model: &mut Model, call: Call, pinned: bool, out: &mut Out) {
     }
 }
 
+/// `pane.add`: Add to Panes for any note; answered once the window shows its pane.
+fn pane_add(model: &mut Model, call: Call, out: &mut Out) {
+    let found = (|| {
+        let root = vault_root(model, &call.params)?;
+        let said = required(&call.params, "note")?;
+        let rel = windows::note_at(model, said).ok_or_else(|| error(FAILED, format!("There’s no note “{said}” in the vault")))?;
+        if model.vault.as_ref().is_none_or(|v| v.index.note(&rel).is_none()) {
+            return Err(error(FAILED, format!("“{rel}” isn’t a note of the vault (Konijn hasn’t found it yet, or it isn’t Markdown)")));
+        }
+        Ok::<_, BridgeError>((root, rel))
+    })();
+    let (_, rel) = match found {
+        Ok(f) => f,
+        Err(e) => return call.answer(out, Err(e)),
+    };
+    let w = windows::ensure_window(model);
+    panes::add_note(model, w, &rel, out);
+    waits::wait(model, &call, waits::Wait::PaneShown { window: w, note: rel }, Some(waits::PANE_MS), out);
+}
+
+/// The pane a request names, read and not closing: its id and path.
+fn loaded_pane(model: &Model, params: &Value) -> Result<(PaneId, String), BridgeError> {
+    vault_root(model, params)?;
+    let rel = find_pane(model, params)?;
+    match model.panes.list.iter().find(|p| p.path == rel && !p.closing) {
+        Some(p) if p.loaded => Ok((p.id, rel)),
+        _ => Err(error(FAILED, format!("There’s no pane “{rel}” (konijn pane list lists them)"))),
+    }
+}
+
+/// The file panes the active window's inspector shows, in order.
+fn shown_panes(model: &Model) -> Vec<PaneId> {
+    let folder = windows::active_path(model).map(|p| parent(&p).to_string());
+    panes::visible(model, folder.as_deref()).into_iter().filter(|id| model.agents.by_pane(*id).is_none()).collect()
+}
+
+fn pane_move(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = (|| {
+        let (id, rel) = loaded_pane(model, &call.params)?;
+        let right = match text(&call.params, "direction") {
+            Some("left") => false,
+            Some("right") => true,
+            _ => return Err(invalid("“direction” must be left or right")),
+        };
+        let shown = shown_panes(model);
+        let at = shown.iter().position(|p| *p == id).ok_or_else(|| error(FAILED, format!("The active window doesn’t show “{rel}”")))?;
+        let next = if right { shown.get(at + 1) } else { at.checked_sub(1).and_then(|i| shown.get(i)) };
+        let Some(&target) = next else {
+            let which = if right { "last" } else { "first" };
+            return Err(error(FAILED, format!("“{rel}” is the {which} pane already")));
+        };
+        let pinned = |p: PaneId| model.panes.get(p).is_some_and(|p| p.meta.pinned);
+        if !pinned(id) && !pinned(target) {
+            return Err(error(FAILED, format!("Unpinned panes come in the order they were made: pin “{rel}” to move it")));
+        }
+        panes::input(model, id, PaneInput::Move { target, after: right }, out);
+        let abs = model.vault.as_ref().map(|v| v.abs(&rel)).unwrap_or_default();
+        Ok(json!({ "path": rel, "abs_path": abs, "moved": if right { "right" } else { "left" } }))
+    })();
+    call.answer(out, answer);
+}
+
+fn pane_show(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = (|| {
+        let (id, rel) = loaded_pane(model, &call.params)?;
+        if !shown_panes(model).contains(&id) {
+            return Err(error(FAILED, format!("The active window doesn’t show “{rel}” (a folder’s panes show with a note of that folder)")));
+        }
+        let w = windows::ensure_window(model);
+        panes::show(model, w, id);
+        let abs = model.vault.as_ref().map(|v| v.abs(&rel)).unwrap_or_default();
+        Ok(json!({ "path": rel, "abs_path": abs, "window": w.0 }))
+    })();
+    call.answer(out, answer);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn start_op(model: &mut Model, conn: u64, request: u64, rel: String, abs: String, kind: OpKind, props: Vec<(String, String)>, out: &mut Out) {
     let generation = model.vault.as_ref().map_or(0, |v| v.generation);
@@ -758,8 +931,8 @@ fn read(model: &mut Model, op: u64, answer: FsOutput, out: &mut Out) {
         return match answer {
             FsOutput::Read(file) if panes::meta(&p.rel, &file.text).pinned => reply(out, p.conn, p.request, Err(pinned_refusal(&p.rel))),
             FsOutput::Read(_) => {
-                files::trash(model, &p.rel);
-                reply(out, p.conn, p.request, Ok(json!({ "path": p.rel, "abs_path": p.abs, "removed": true })))
+                let call = Call { conn: p.conn, id: p.request, params: Value::Null };
+                trash_pane(model, &call, p.rel, out)
             }
             _ => reply(out, p.conn, p.request, Err(error(FAILED, format!("There’s no pane “{}”", p.rel)))),
         };
@@ -879,10 +1052,10 @@ fn approve(model: &mut Model, call: Call, out: &mut Out) {
 
 /// The user answered approval `id` (`Event::Approve`).
 pub fn answer(model: &mut Model, id: ApprovalId, allow: bool, out: &mut Out) {
-    settle(model, id, allow, DENIED, out);
+    settle_approval(model, id, allow, DENIED, out);
 }
 
-fn settle(model: &mut Model, id: ApprovalId, allow: bool, message: &str, out: &mut Out) {
+fn settle_approval(model: &mut Model, id: ApprovalId, allow: bool, message: &str, out: &mut Out) {
     let Some(at) = model.bridge.approvals.iter().position(|a| a.id == id) else { return };
     let a = model.bridge.approvals.remove(at);
     reply(out, a.conn, a.request, Ok(decision(allow, &a.input, message)));
@@ -893,7 +1066,7 @@ fn settle(model: &mut Model, id: ApprovalId, allow: bool, message: &str, out: &m
 pub fn run_ended(model: &mut Model, run: RunId, out: &mut Out) {
     let ids: Vec<ApprovalId> = model.bridge.approvals.iter().filter(|a| a.run == Some(run)).map(|a| a.id).collect();
     for id in ids {
-        settle(model, id, false, "The run ended.", out);
+        settle_approval(model, id, false, "The run ended.", out);
     }
 }
 
@@ -926,7 +1099,10 @@ pub fn reply_in(model: &mut Model, reply: BridgeReply, out: &mut Out) {
     match reply {
         BridgeReply::Read { op, out: answer } => read(model, op, answer, out),
         BridgeReply::Written { op, out: answer } => written(model, op, answer, out),
-        BridgeReply::Expired(id) => settle(model, id, false, TIMED_OUT, out),
+        BridgeReply::Expired(id) => settle_approval(model, id, false, TIMED_OUT, out),
+        BridgeReply::Timeout(id) => waits::timed_out(model, id, out),
+        BridgeReply::NoteRead { pending, out: answer } => waits::note_read(model, pending, answer, out),
+        BridgeReply::Now { pending, out: now } => waits::clock(model, pending, now, out),
     }
 }
 

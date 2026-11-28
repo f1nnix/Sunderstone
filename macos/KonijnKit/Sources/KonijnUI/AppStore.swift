@@ -84,6 +84,7 @@ public final class AppStore {
         var notices: UInt64 = 0
         var switcherRows: UInt64 = 0
         var runRequest: UInt64 = 0
+        var shellRequest: UInt64 = 0
         var reveal: UInt64 = 0
         var sidebarFocus: UInt64 = 0
         var index: UInt64 = 0
@@ -109,10 +110,12 @@ public final class AppStore {
         // A scripted run starts from the defaults and saves nothing over the
         // user's settings; it opens only the vault it is given, and records
         // notifications instead of posting them. Agents' questions are asked
-        // here (`approvals`: the sheet).
+        // here (`approvals`: the sheet), and what the bridge asks of the
+        // shell is done here (`shellRequests`: commands run, the editor).
         SystemNotifications.shared.install(recording: launch.script != nil)
         let options = StartOptions(support: launch.script != nil ? .ephemeral : .standard,
-                                   vault: launch.vault, note: launch.vault == nil ? nil : launch.open, approvals: true)
+                                   vault: launch.vault, note: launch.vault == nil ? nil : launch.open, approvals: true,
+                                   shellRequests: true)
         core = Core.start(host: bridge, options: options)
         core.setNotifier(notifier: notifier)
         snapshot = core.snapshot()
@@ -239,7 +242,13 @@ public final class AppStore {
         applyNotices()
         if let r = next.runRequest, r.serial != seen.runRequest {
             seen.runRequest = r.serial
-            runRequest(r.command)
+            // The core (an agent's `konijn app run`) waits for the word.
+            let refusal = runRequest(r.command)
+            send(.shellAnswered(serial: r.serial, error: refusal, editor: nil))
+        }
+        if let r = next.shellRequest, r.serial != seen.shellRequest {
+            seen.shellRequest = r.serial
+            perform(r)
         }
         approvals.update(next.approval, count: next.approvalCount)
     }
@@ -548,22 +557,46 @@ public final class AppStore {
 
     // MARK: - Commands the core asks the shell to run
 
-    private func runRequest(_ id: String) {
-        guard let c = commandsByID[id] else { return }
+    /// Runs a command the core asks for: nil once it ran, else why not.
+    private func runRequest(_ id: String) -> String? {
+        guard let c = commandsByID[id] else { return "Konijn has no command “\(id)”" }
         if c.owner == .shell {
-            ShellActions.perform(id)
-            return
+            return ShellActions.perform(id) ? nil : "the window couldn’t do it now"
         }
         // A core command on the editor's text and selection (not a pane's:
         // the core runs those on notes).
         if let w = activeWindow, w.inspector.owns(w.window?.firstResponder) {
             NSSound.beep()
-            return
+            return "the keyboard is in a pane, not in the note’s editor"
         }
         guard let w = activeWindow, w.content.runInEditor(id) else {
             NSSound.beep()
-            return
+            return "there’s no note’s editor to run it in"
         }
+        return nil
+    }
+
+    /// What the agents' bridge asks of the shell (`Snapshot.shell_request`),
+    /// done once, then answered.
+    private func perform(_ r: ShellRequestItem) {
+        var refusal: String?
+        var state: EditorState?
+        switch r.request {
+        case .flush:
+            flushEditors()
+        case let .inspector(shown):
+            setInspectorShown(shown)
+        case let .editor(window, op):
+            if let w = windows[window] {
+                switch w.content.perform(op) {
+                case let .success(s): state = s
+                case let .failure(e): refusal = e.message
+                }
+            } else {
+                refusal = "Konijn has no window \(window)"
+            }
+        }
+        send(.shellAnswered(serial: r.serial, error: refusal, editor: state))
     }
 
     // MARK: - The inspector

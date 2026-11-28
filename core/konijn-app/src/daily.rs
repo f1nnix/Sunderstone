@@ -643,7 +643,10 @@ fn took(model: &mut Model, job: &mut Job, what: What, answer: Answer, out: &mut 
         (What::MakeFolder(p) | What::MakeNote(p), Answer::Fs(answer)) => {
             fail(model, job, &format!("Couldn’t create “{}”: {}", stem(file_name(&p)), why(answer)), out)
         }
-        (What::Block, Answer::Fs(answer)) => fail(model, job, &format!("Couldn’t create the block: {}", why(answer)), out),
+        (What::Block, Answer::Fs(answer)) => {
+            let what = if job.capture().is_some() { "the note" } else { "the block" };
+            fail(model, job, &format!("Couldn’t create {what}: {}", why(answer)), out)
+        }
         (What::Time(p), Answer::Fs(FsOutput::Stat(stamp))) => {
             job.times.insert(p, stamp.mtime_ns);
         }
@@ -720,11 +723,22 @@ pub fn pump(model: &mut Model, out: &mut Out) {
     }
 }
 
-/// A job is over: a capture's answer is kept for its request.
+/// A job is over: a capture's answer is kept for its request (the
+/// bridge's go to the bridge).
 fn finish(model: &mut Model, job: Job) {
     if let Some(result) = capture::result(job) {
-        capture::keep(model, result);
+        if crate::bridge::owns_capture(result.request) {
+            model.bridge.captured.push(result);
+        } else {
+            capture::keep(model, result);
+        }
     }
+}
+
+/// The vault's Daily Notes settings are still being read (the days' paths
+/// may change).
+pub fn reading_settings(model: &Model) -> bool {
+    model.daily.reading_plugin
 }
 
 fn fs(model: &Model, job: &mut Job, op: impl FnOnce(&vault::Vault) -> FsOp, what: What, out: &mut Out) -> Step<()> {

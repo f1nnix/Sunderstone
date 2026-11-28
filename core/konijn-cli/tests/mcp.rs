@@ -173,10 +173,11 @@ fn the_mcp_server_calls_through_the_socket() {
         ],
     );
     let names: Vec<&str> = answers[0]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        ["app_state", "app_notify", "note_open", "sidebar_reveal", "pane_list", "pane_put", "pane_pin", "pane_unpin", "pane_close", "agent_approve", "approve"]
-    );
+    // Every operation, in the registry's order, then the old name of agent_approve.
+    let mut expected: Vec<String> = konijn_api::OPS.iter().map(konijn_api::mcp::tool_name).collect();
+    expected.push("approve".into());
+    assert_eq!(names, expected);
+    assert!(names.starts_with(&["app_state", "app_commands", "app_run"]) && names.contains(&"editor_insert") && names.contains(&"pane_add"));
     assert_eq!(text(&answers[1]), json!({ "method": "app.state" }));
     assert_eq!(text(&answers[2]), json!({ "method": "pane.pin" }));
     assert_eq!(answers[3]["result"]["isError"], true);

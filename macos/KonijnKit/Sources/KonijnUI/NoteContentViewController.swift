@@ -175,6 +175,76 @@ public final class NoteContentViewController: NSViewController, EditorController
         return true
     }
 
+    // MARK: - The agents' bridge
+
+    /// Why an editor request couldn't be done.
+    struct EditorRefusal: Error {
+        let message: String
+    }
+
+    /// An editor request of the agents' bridge (`konijn editor …`): done
+    /// here, in the live editor (the core's copy of the selection lags),
+    /// then the text and the selection go to the core and the answer is
+    /// the selection after it.
+    func perform(_ op: EditorOp) -> Result<EditorState, EditorRefusal> {
+        _ = view
+        guard let id = noteID, let tv = editor.textView else { return .failure(EditorRefusal(message: "The window shows no note")) }
+        guard editor.mode == .editing else {
+            return .failure(EditorRefusal(message: "The note is in Reading view, which has no editor (View ▸ Reading View turns it off)"))
+        }
+        let text = editor.noteText
+        let length = (text as NSString).length
+        func select(_ r: NSRange) {
+            tv.setSelectedRange(r)
+            tv.scrollRangeToVisible(r)
+        }
+        switch op {
+        case .selection:
+            break
+        case let .selectLine(line):
+            guard let r = TextQueries.lineRange(text, line: Int(line)) else {
+                return .failure(EditorRefusal(message: "The note has \(TextQueries.lineCount(text)) lines, not \(line)"))
+            }
+            select(r)
+        case let .selectRange(start, end):
+            guard Int(end) <= length, start <= end else {
+                return .failure(EditorRefusal(message: "\(start):\(end) is past the note’s end (\(length) UTF-16 units)"))
+            }
+            select(NSRange(location: Int(start), length: Int(end - start)))
+        case let .find(needle):
+            guard let r = TextQueries.find(needle, in: text, from: NSMaxRange(tv.selectedRange())) else {
+                return .failure(EditorRefusal(message: "“\(needle)” isn’t in the note"))
+            }
+            select(r)
+        case let .insert(inserted):
+            guard !editor.readOnly else { return .failure(EditorRefusal(message: "The note is read-only")) }
+            let r = tv.selectedRange()
+            let caret = r.location + (inserted as NSString).length
+            guard editor.apply([TextEdit(r.location..<NSMaxRange(r), inserted)], selection: Selection(caret, caret), scroll: true) else {
+                return .failure(EditorRefusal(message: "The editor didn’t take the text"))
+            }
+            flush()
+        case let .focus(line) where line == 0:
+            editor.focus(line: nil)
+        case let .focus(line):
+            guard let r = TextQueries.lineRange(text, line: Int(line)) else {
+                return .failure(EditorRefusal(message: "The note has \(TextQueries.lineCount(text)) lines, not \(line)"))
+            }
+            let before = editor.focusAnchor?.line
+            tv.setSelectedRange(NSRange(location: r.location, length: 0))
+            editor.runViewCommand(.focusIn)
+            guard let after = editor.focusAnchor, after.line != before || after.line == Int(line) - 1 else {
+                return .failure(EditorRefusal(message: "Line \(line) isn’t in a list item"))
+            }
+        }
+        sendSelection()
+        let r = tv.selectedRange()
+        let now = editor.noteText as NSString
+        let selected = NSMaxRange(r) <= now.length ? now.substring(with: r) : ""
+        return .success(EditorState(note: id, start: UInt32(r.location), end: UInt32(NSMaxRange(r)),
+                                    line: UInt32(TextQueries.line(at: r.location, in: now as String)), text: selected))
+    }
+
     // MARK: - Banner and empty state
 
     private func showBanner(_ b: Banner?) {
