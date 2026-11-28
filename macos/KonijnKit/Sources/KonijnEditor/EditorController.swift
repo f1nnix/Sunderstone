@@ -979,7 +979,12 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         return a
     }
 
-    public func undoManager(for view: NSTextView) -> UndoManager? { nil }
+    /// This editor's own undo history, not the window's: ⌘Z in the note
+    /// doesn't undo a pane's edits, and a pane loading its text (a run's
+    /// pane as it reports) doesn't clear the note's history.
+    private let undoHistory = UndoManager()
+
+    public func undoManager(for view: NSTextView) -> UndoManager? { undoHistory }
 
     // MARK: - The text
 

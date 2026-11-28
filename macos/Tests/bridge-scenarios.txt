@@ -154,7 +154,7 @@ panecontains:Run: addpane|Added .konijn/panes/Other.md.
 diskexpect:.konijn/panes/Other.md|![[Other]]
 paneclose:Run: addpane
 paneexpect:Other|Other||shown
-paneclose:Other
+diskdelete:.konijn/panes/Other.md
 paneexpect:-
 
 name:an agent runs the window's commands and the app's (konijn app run); an unknown one is an error
