@@ -920,6 +920,11 @@ pub struct Panes {
     files: HashMap<String, File>,
     scanning: bool,
     scan_queued: bool,
+    /// A scan of this vault's panes came back.
+    scanned: bool,
+    /// The panes have been known since: scanned, and each one's file read
+    /// (or found gone). Bridge requests wait for it ([`Panes::settled`]).
+    settled: bool,
     /// Added to Panes, written, to show in the window once a scan finds it.
     to_show: Vec<(WindowId, String)>,
 }
@@ -946,6 +951,16 @@ impl Panes {
 
     fn get_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         self.list.iter_mut().find(|p| p.id == id)
+    }
+
+    /// The vault's panes are known: the first scan is in and each pane it
+    /// found is read (or gone). Stays so for this vault. Call after
+    /// [`refresh`], which marks the panes read.
+    pub fn settled(&mut self) -> bool {
+        if !self.settled && self.scanned {
+            self.settled = self.list.iter().all(|p| p.loaded || self.files.get(&p.path).is_some_and(|f| f.gone));
+        }
+        self.settled
     }
 }
 
@@ -1324,6 +1339,7 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
     }
     let queued = std::mem::take(&mut model.panes.scan_queued);
     model.panes.scanning = false;
+    model.panes.scanned = true;
     if let FsOutput::Panes(entries) = answer {
         // Skills are found by the same scan.
         agents::scanned(model, generation, &entries, out);

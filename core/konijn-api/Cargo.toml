@@ -1,0 +1,10 @@
+[package]
+name = "konijn-api"
+description = "Konijn's API registry: the operations agents and scripts ask the running app for, the `konijn` command line parsed from them, and the MCP protocol over them"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true

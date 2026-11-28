@@ -9,8 +9,8 @@
 #   twice    asks twice at once (a command, then a web page)
 #   timeout  asks, and gives up waiting after 1.5 s
 #   slow     asks, and waits for the answer (to be cancelled)
-#   notify   posts a notification
-#   state    asks what the user sees and says what is selected
+#   notify   posts a notification (`konijn app notify`)
+#   state    asks what the user sees (`konijn app state`) and says what is selected
 # Byte by byte (sed), whatever the user's locale.
 export LC_ALL=C
 konijn=$(plutil -extract mcpServers.konijn.command raw -o - "$3")
@@ -21,9 +21,9 @@ esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '; }
 say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$(esc "$1")"; }
 tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$1" "$2" "$3"; }
 result() { printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","duration_ms":10}\n' "$(esc "$1")"; }
-# ask TOOL INPUT: `allow`, or why it was denied.
+# ask TOOL INPUT: `allow`, or why it was denied (`konijn agent approve`).
 ask() {
-  answer=$("$konijn" approve "$1" "$2")
+  answer=$("$konijn" agent approve "$1" "$2")
   if [ "$(printf '%s' "$answer" | plutil -extract behavior raw -o - - 2>/dev/null)" = allow ]; then
     echo allow
   else
@@ -52,11 +52,11 @@ case "$1" in
     result "Asked twice."
     ;;
   *notify*)
-    "$konijn" notify "The week is summarized." --title Weekly > /dev/null
+    "$konijn" app notify "The week is summarized." --title Weekly > /dev/null
     result "Notified."
     ;;
   *state*)
-    "$konijn" state > "$out/state.json"
+    "$konijn" app state > "$out/state.json"
     text=$(plutil -extract selection.text raw -o - "$out/state.json" 2>/dev/null || echo "-")
     start=$(plutil -extract selection.start raw -o - "$out/state.json" 2>/dev/null || echo "-")
     end=$(plutil -extract selection.end raw -o - "$out/state.json" 2>/dev/null || echo "-")

@@ -69,6 +69,9 @@ public final class AppStore {
     public internal(set) var headless = false
     /// The timer that quits a Konijn nobody saw.
     var idleTimer: Timer?
+    /// The bridge's request count when the timer started: a `konijn`
+    /// command since keeps a Konijn nobody saw (BackgroundLaunch.swift).
+    var idleBridgeRequests: UInt64 = 0
     /// Windows made while headless: in no tab group, never shown.
     var unplaced: Set<UInt64> = []
 

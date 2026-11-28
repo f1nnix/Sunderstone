@@ -613,22 +613,31 @@ pub fn open(model: &mut Model, target: WindowId, path: &str, how: OpenHow, out: 
     out.fs(FsOp::Read { path: abs }, move |o| Reply::Opened { window: target, generation, out: o });
 }
 
-/// `konijn://open?path=…&line=…`: the note at `path` (vault-relative or
-/// absolute, `.md` optional, or a note's name as a link has it) in the
-/// active window, the caret at the start of `line` (1-based).
+/// The note `path` names (vault-relative): `path` is vault-relative or
+/// absolute, `.md` optional, or a note's name as a link has it. A note
+/// not scanned yet (an agent just wrote it) counts when its name is a
+/// note's: the read says. `None` for a folder or anything else; what
+/// opens notes from outside (`konijn://open`, `note.open`) asks this.
+pub fn note_at(model: &Model, path: &str) -> Option<String> {
+    let vault = model.vault.as_ref()?;
+    let rel = vault.rel(path.trim())?;
+    if rel.is_empty() || vault.is_folder(&rel) {
+        return None;
+    }
+    if vault.index.has_file(&rel) || model.panes.knows(&rel) {
+        return Some(rel);
+    }
+    if let Some(n) = vault.index.resolve_note(&rel) {
+        return Some(n.path.clone());
+    }
+    paths::is_note(paths::file_name(&rel)).then_some(rel)
+}
+
+/// `konijn://open?path=…&line=…`: the note at `path` ([`note_at`]; nothing
+/// for what isn't one) in the active window, the caret at the start of
+/// `line` (1-based).
 pub fn open_location(model: &mut Model, path: &str, line: Option<u32>, out: &mut Out) {
-    let Some(vault) = model.vault.as_ref() else { return };
-    let Some(rel) = vault.rel(path.trim()) else { return };
-    let rel = if vault.index.has_file(&rel) || model.panes.knows(&rel) {
-        rel
-    } else if let Some(n) = vault.index.resolve_note(&rel) {
-        n.path.clone()
-    } else if paths::is_note(paths::file_name(&rel)) {
-        // Not known yet: the read says.
-        rel
-    } else {
-        return;
-    };
+    let Some(rel) = note_at(model, path) else { return };
     let w = ensure_window(model);
     open(model, w, &rel, OpenHow { line, ..OpenHow::default() }, out);
 }

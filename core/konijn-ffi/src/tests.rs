@@ -691,7 +691,7 @@ fn agents_reach_the_core_through_the_bridge() {
     let note = note_of(&s).unwrap().id;
     f.send(Input::Editor { note, input: EditorInput::Select { anchor: 4, head: 7 } });
     let state = loop {
-        let state = call(&socket, "ui_state", serde_json::json!({}));
+        let state = call(&socket, "app.state", serde_json::json!({}));
         if !state["result"]["selection"].is_null() {
             break state;
         }
@@ -701,7 +701,7 @@ fn agents_reach_the_core_through_the_bridge() {
     assert_eq!(state["result"]["selection"]["text"], "two");
 
     // A notification goes to the notifier.
-    let answer = call(&socket, "ui_notify", serde_json::json!({ "text": "Done", "title": "Weekly" }));
+    let answer = call(&socket, "app.notify", serde_json::json!({ "text": "Done", "title": "Weekly" }));
     assert_eq!(answer["result"]["notified"], true);
     f.wait("the notification", |_| !notes.posted.lock().is_empty());
     assert_eq!(notes.posted.lock()[0], (Some("Weekly".into()), "Done".into()));
@@ -709,15 +709,24 @@ fn agents_reach_the_core_through_the_bridge() {
     // An approval shows in the snapshot until the user answers.
     let asking = std::thread::spawn({
         let socket = socket.clone();
-        move || call(&socket, "approve", serde_json::json!({ "tool_name": "Bash", "input": { "command": "make" } }))
+        move || call(&socket, "agent.approve", serde_json::json!({ "tool_name": "Bash", "input": { "command": "make" } }))
     });
     let s = f.wait("the question", |s| s.approval.is_some());
+    // The question's connection is open: a Konijn in the background stays.
+    let busy = f.core.bridge_activity();
+    assert!(busy.connections >= 1 && busy.requests >= 3, "{busy:?}");
     let a = s.approval.clone().unwrap();
     assert_eq!((a.tool.as_str(), a.summary.as_str(), a.details.as_str(), s.approval_count), ("Bash", "Bash: make", "make", 1));
     f.send(Input::Approve { id: a.id, allow: true });
     let answer = asking.join().unwrap();
     assert_eq!(answer["result"], serde_json::json!({ "behavior": "allow", "updatedInput": { "command": "make" } }));
     f.wait("no question", |s| s.approval.is_none() && s.approval_count == 0);
+    let deadline = Instant::now() + WAIT;
+    while f.core.bridge_activity().connections > 0 {
+        assert!(Instant::now() < deadline, "the connections close");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(f.core.bridge_activity().requests, busy.requests);
 
     // Shutdown removes the socket.
     f.core.shutdown();

@@ -15,6 +15,10 @@
 //! `"id":null`). A client may send many requests on one connection or one
 //! per connection; closing a connection drops the approvals it waits for.
 //!
+//! What the bridge is doing ([`BridgeActivity`]: connections open,
+//! requests so far) is there for a shell that quits when nothing happens
+//! (a Konijn started in the background) to see.
+//!
 //! Threads: `konijn-bridge` accepts; each connection has a
 //! `konijn-bridge-in` thread reading its requests (each becomes an
 //! `Event::Bridge` for the core, queued like any other) and a
@@ -29,7 +33,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -51,6 +55,28 @@ pub const MAX_LINE: usize = 32 << 20;
 /// 108 on Linux, with the final NUL).
 const MAX_SOCKET_PATH: usize = 103;
 const PARSE_ERROR: i64 = -32700;
+
+/// What the bridge is doing, counted as it happens.
+#[derive(Debug, Default)]
+pub struct BridgeActivity {
+    connections: AtomicU64,
+    requests: AtomicU64,
+}
+
+/// [`BridgeActivity`] at a moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BridgeStats {
+    /// Connections open now (a request under way has one).
+    pub connections: u64,
+    /// Requests read since the start.
+    pub requests: u64,
+}
+
+impl BridgeActivity {
+    pub fn stats(&self) -> BridgeStats {
+        BridgeStats { connections: self.connections.load(Ordering::SeqCst), requests: self.requests.load(Ordering::SeqCst) }
+    }
+}
 
 /// The bridge of a runtime (`Config::bridge`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -183,8 +209,9 @@ pub(crate) struct Listener {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Binds the socket at `path` and accepts on a thread of its own.
-pub(crate) fn listen<A: CoreApp>(path: PathBuf, inbox: Inbox<A>) -> io::Result<Listener> {
+/// Binds the socket at `path` and accepts on a thread of its own, counting
+/// in `activity`.
+pub(crate) fn listen<A: CoreApp>(path: PathBuf, inbox: Inbox<A>, activity: Arc<BridgeActivity>) -> io::Result<Listener> {
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_socket() => {
             if UnixStream::connect(&path).is_ok() {
@@ -203,12 +230,18 @@ pub(crate) fn listen<A: CoreApp>(path: PathBuf, inbox: Inbox<A>) -> io::Result<L
     let streams: Arc<Mutex<HashMap<u64, UnixStream>>> = Arc::default();
     let thread = {
         let (stop, streams) = (stop.clone(), streams.clone());
-        std::thread::Builder::new().name("konijn-bridge".into()).spawn(move || accept(&listener, &stop, &streams, &inbox))?
+        std::thread::Builder::new().name("konijn-bridge".into()).spawn(move || accept(&listener, &stop, &streams, &inbox, &activity))?
     };
     Ok(Listener { path, file, stop, streams, thread: Some(thread) })
 }
 
-fn accept<A: CoreApp>(listener: &UnixListener, stop: &AtomicBool, streams: &Arc<Mutex<HashMap<u64, UnixStream>>>, inbox: &Inbox<A>) {
+fn accept<A: CoreApp>(
+    listener: &UnixListener,
+    stop: &AtomicBool,
+    streams: &Arc<Mutex<HashMap<u64, UnixStream>>>,
+    inbox: &Inbox<A>,
+    activity: &Arc<BridgeActivity>,
+) {
     let mut next = 0u64;
     for stream in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
@@ -228,7 +261,7 @@ fn accept<A: CoreApp>(listener: &UnixListener, stop: &AtomicBool, streams: &Arc<
             continue;
         }
         next += 1;
-        if let Err(err) = serve(next, stream, inbox.clone(), streams.clone()) {
+        if let Err(err) = serve(next, stream, inbox.clone(), streams.clone(), activity.clone()) {
             log::warn!("the bridge couldn’t serve a connection: {err}");
         }
     }
@@ -236,7 +269,13 @@ fn accept<A: CoreApp>(listener: &UnixListener, stop: &AtomicBool, streams: &Arc<
 
 /// Reads connection `conn`'s requests and writes its answers, on threads
 /// of their own.
-fn serve<A: CoreApp>(conn: u64, stream: UnixStream, inbox: Inbox<A>, streams: Arc<Mutex<HashMap<u64, UnixStream>>>) -> io::Result<()> {
+fn serve<A: CoreApp>(
+    conn: u64,
+    stream: UnixStream,
+    inbox: Inbox<A>,
+    streams: Arc<Mutex<HashMap<u64, UnixStream>>>,
+    activity: Arc<BridgeActivity>,
+) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let reader = stream.try_clone()?;
     let (tx, rx) = mpsc::channel::<String>();
@@ -255,7 +294,9 @@ fn serve<A: CoreApp>(conn: u64, stream: UnixStream, inbox: Inbox<A>, streams: Ar
         rt.bridge_conns.insert(conn, answers);
     });
     std::thread::Builder::new().name("konijn-bridge-in".into()).spawn(move || {
-        read_requests(conn, reader, &tx, &inbox);
+        activity.connections.fetch_add(1, Ordering::SeqCst);
+        read_requests(conn, reader, &tx, &inbox, &activity);
+        activity.connections.fetch_sub(1, Ordering::SeqCst);
         inbox.task(move |rt| {
             rt.bridge_conns.remove(&conn);
         });
@@ -269,7 +310,7 @@ fn serve<A: CoreApp>(conn: u64, stream: UnixStream, inbox: Inbox<A>, streams: Ar
     Ok(())
 }
 
-fn read_requests<A: CoreApp>(conn: u64, reader: UnixStream, tx: &mpsc::Sender<String>, inbox: &Inbox<A>) {
+fn read_requests<A: CoreApp>(conn: u64, reader: UnixStream, tx: &mpsc::Sender<String>, inbox: &Inbox<A>, activity: &BridgeActivity) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -285,6 +326,7 @@ fn read_requests<A: CoreApp>(conn: u64, reader: UnixStream, tx: &mpsc::Sender<St
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
+        activity.requests.fetch_add(1, Ordering::SeqCst);
         match parse_request(&line) {
             Ok((id, method, params)) => match A::bridge_event(BridgeEvent::Request(BridgeRequest { conn, id, method, params })) {
                 Some(event) => {
@@ -354,7 +396,7 @@ mod tests {
 
     #[test]
     fn request_lines() {
-        assert_eq!(parse_request(br#"{"id":7,"method":"ui_state"}"#), Ok((7, "ui_state".into(), Value::Null)));
+        assert_eq!(parse_request(br#"{"id":7,"method":"app.state"}"#), Ok((7, "app.state".into(), Value::Null)));
         assert_eq!(parse_request(br#"{"id":1,"method":"m","params":{"a":1}}"#).unwrap().2, json!({ "a": 1 }));
         assert_eq!(parse_request(b"nope").unwrap_err().1, PARSE_ERROR);
         assert_eq!(parse_request(br#"{"method":"m"}"#).unwrap_err(), (None, INVALID_REQUEST, "a request needs a numeric \"id\"".into()));

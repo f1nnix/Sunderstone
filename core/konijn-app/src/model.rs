@@ -172,6 +172,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Bridge(event) => bridge::event(model, event, out),
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
+    bridge::pump(model, out);
     files::pump(model, out);
     attachments::pump(model, out);
     daily::pump(model, out);

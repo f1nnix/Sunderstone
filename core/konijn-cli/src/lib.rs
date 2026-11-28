@@ -1,23 +1,21 @@
 //! `konijn`: the command line of Konijn, and `konijn mcp`, the MCP server
 //! Claude Code (and other agents) start to reach the running app.
 //!
-//! Both do the same operations ([`tools`]): what the user is looking at
-//! (`ui_state`), opening and revealing notes, notifications, the agents'
-//! panes (`.konijn/panes/*.md`) and Claude Code's permission prompt
-//! (`approve`). They talk to the app's core over its local socket
-//! ([`client`]; the protocol is in `konijn_runtime::bridge`). Panes also
-//! work without the app: the files are written directly ([`files`]).
+//! Both are thin: the operations, the command line's words, the tools and
+//! the protocol are `konijn_api`'s; this crate does them through the app
+//! ([`call::AppCaller`]), over its local socket ([`client`]; the protocol
+//! is in `konijn_runtime::bridge`). When nothing listens there, the app is
+//! started in the background first ([`call::Launcher`]).
 //!
 //! Where things are ([`Env`]): the socket is `KONIJN_SOCKET` (agent runs
 //! started by Konijn get it), else the one in Konijn's support folder; the
-//! vault for writing panes without the app is `KONIJN_VAULT`, else the
-//! folder above the working directory that has `.obsidian` (else the
-//! topmost one with `.konijn`).
+//! vault the caller works in (requests about paths say it, so they don't
+//! land in another vault) is `KONIJN_VAULT`, else the folder above the
+//! working directory that has `.obsidian` (else the topmost one with
+//! `.konijn`).
 
+pub mod call;
 pub mod client;
-pub mod files;
-pub mod mcp;
-pub mod tools;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -30,8 +28,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Env {
     /// The app's socket.
     pub socket: PathBuf,
-    /// The vault to write panes in when the app can't (and to tell the app
-    /// which vault the caller works in).
+    /// `KONIJN_SOCKET` named the socket (an agent run of a Konijn): when
+    /// nothing listens there, no Konijn is started.
+    pub socket_given: bool,
+    /// `KONIJN_NO_LAUNCH`: never start Konijn.
+    pub no_launch: bool,
+    /// The vault the caller works in.
     pub vault: Option<PathBuf>,
     /// Relative paths starting with `./` or `../` are relative to this.
     pub cwd: PathBuf,
@@ -40,9 +42,6 @@ pub struct Env {
     /// How long an approval waits (`KONIJN_APPROVE_TIMEOUT_MS`; `None`:
     /// the app's ten minutes).
     pub approve_timeout_ms: Option<u64>,
-    /// Removed panes go to the Trash (as in the app); `false`: their files
-    /// are deleted (tests).
-    pub use_trash: bool,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -52,18 +51,24 @@ fn var(name: &str) -> Option<String> {
 impl Env {
     pub fn from_process() -> Env {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        let socket = var("KONIJN_SOCKET")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| konijn_runtime::bridge::socket_path(&konijn_runtime::support::standard_dir()));
+        let given = var("KONIJN_SOCKET").map(PathBuf::from);
+        let socket_given = given.is_some();
+        let socket = given.unwrap_or_else(|| konijn_runtime::bridge::socket_path(&konijn_runtime::support::standard_dir()));
         let vault = var("KONIJN_VAULT").map(|v| absolute(&cwd, &v)).or_else(|| find_vault(&cwd));
         Env {
             socket,
+            socket_given,
+            no_launch: var("KONIJN_NO_LAUNCH").is_some(),
             vault,
             cwd,
             run: var("KONIJN_RUN"),
             approve_timeout_ms: var("KONIJN_APPROVE_TIMEOUT_MS").and_then(|v| v.parse().ok()),
-            use_trash: true,
         }
+    }
+
+    /// Konijn may be started when nothing listens.
+    pub fn may_launch(&self) -> bool {
+        !self.socket_given && !self.no_launch
     }
 
     /// `path` as the app reads it: `./x` and `../x` from the working
@@ -132,5 +137,8 @@ mod tests {
         assert_eq!(env.resolve(".."), "/v");
         assert_eq!(env.resolve("job/Spec.md"), "job/Spec.md");
         assert_eq!(env.resolve(".konijn/panes/x.md"), ".konijn/panes/x.md");
+        assert!(env.may_launch());
+        assert!(!Env { socket_given: true, ..env.clone() }.may_launch());
+        assert!(!Env { no_launch: true, ..env }.may_launch());
     }
 }

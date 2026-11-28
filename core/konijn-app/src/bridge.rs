@@ -1,39 +1,43 @@
-//! The agents' bridge: what agents ask the running app through `konijn mcp`
-//! (an MCP server Claude Code starts) and the `konijn` command line, which
-//! reach the runtime over a local socket. Agents do the work in files;
-//! the bridge tells them what files can't: what the user is looking at,
-//! and lets them show things (a note, a pane, a notification) and ask the
-//! user before a tool runs.
+//! The agents' bridge: what agents and scripts ask the running app through
+//! `konijn mcp` (an MCP server Claude Code starts) and the `konijn` command
+//! line, which reach the runtime over a local socket. Agents do the work in
+//! files; the bridge tells them what files can't: what the user is looking
+//! at, and lets them show things (a note, a pane, a notification) and ask
+//! the user before a tool runs.
 //!
 //! Each request arrives as `Event::Bridge(BridgeEvent::Request)` with the
 //! connection and request ids; the answer goes back as
 //! `BridgeOp::Reply` (a notification), at once or, for writes and
 //! approvals, when they are done. Nothing here blocks: an approval waits
-//! for the user ([`Approval`], in the view) or its timeout.
+//! for the user ([`Approval`], in the view) or its timeout. Requests that
+//! come while the vault is on its way (the settings being read, a vault
+//! being scanned: a Konijn just started for them) wait for it ([`pump`]).
 //!
-//! Methods (the MCP tools have the same names; params are JSON objects,
-//! paths vault-relative or absolute):
-//! * `ui_state`: the open vault, the active window's note, the editor's
+//! The methods are the operations of `konijn_api::OPS` (their names, such
+//! as `pane.pin`; params are JSON objects, paths vault-relative or
+//! absolute), each done by its handler in [`HANDLERS`]:
+//! * `app.state`: the open vault, the active window's note, the editor's
 //!   selection, the panes the window shows, the windows, the agent runs.
-//! * `ui_open` (`path`, `line`, `new_tab`), `ui_reveal` (`path`, `finder`).
-//! * `ui_notify` (`text`, `title`): a system notification
+//! * `app.notify` (`text`, `title`): a system notification
 //!   (`PlatformOp::Notify`) and a notice.
-//! * `panes_list` (all the vault's pane files), `panes_put` (`name`,
-//!   `body`, `title`, `pinned`, `order`, `icon`, `folder`: writes
-//!   `<folder>/.konijn/panes/<name>.md`), `panes_remove` and `panes_pin`
-//!   (`pane`: a name or a path, `folder`, `pinned`).
-//! * `approve` (`tool_name`, `input`, `tool_use_id`, `run`): Claude Code's
-//!   permission prompt; answers `{"behavior":"allow","updatedInput":…}` or
-//!   `{"behavior":"deny","message":…}`.
-//! * `ping`: the app and its version.
+//! * `note.open` (`path`, `line`, `new_tab`), `sidebar.reveal` (`path`, `finder`).
+//! * `pane.list` (the vault's pane files, or `folder`'s), `pane.put`
+//!   (`name`, `body`, `title`, `pinned`, `order`, `icon`, `folder`: writes
+//!   `<folder>/.konijn/panes/<name>.md`), `pane.pin`, `pane.unpin` and
+//!   `pane.close` (`pane`: a name or a path, `folder`; a pinned pane isn't
+//!   closed, as in the window).
+//! * `agent.approve` (`tool_name`, `input`, `tool_use_id`, `run`,
+//!   `timeout_ms`): Claude Code's permission prompt; answers
+//!   `{"behavior":"allow","updatedInput":…}` or `{"behavior":"deny","message":…}`.
+//!
+//! And `ping` (the app and its version), which isn't an operation.
 //!
 //! A request may name the vault its caller works in (`vault`): when that
-//! isn't the open vault, file requests fail with [`OTHER_VAULT`] and the
-//! caller writes the files itself.
+//! isn't the open vault, requests about paths fail with [`OTHER_VAULT`].
 //!
-//! Errors use JSON-RPC codes: [`INVALID_PARAMS`], [`METHOD_NOT_FOUND`],
-//! [`FAILED`] (the request was fine, doing it wasn't), [`NO_VAULT`],
-//! [`OTHER_VAULT`].
+//! Errors use JSON-RPC codes (`konijn_api`): [`INVALID_PARAMS`],
+//! [`METHOD_NOT_FOUND`], [`FAILED`] (the request was fine, doing it
+//! wasn't), [`NO_VAULT`], [`OTHER_VAULT`].
 //!
 //! Agent runs ([`crate::agents`]) get the bridge through `--mcp-config`:
 //! once the runtime says where the socket and the `konijn` program are
@@ -53,28 +57,19 @@ use crate::paths::{self, file_name, has_hidden_component, is_hidden, parent, ste
 use crate::windows::{self, OpenHow};
 use crate::{Out, files, notes, notices, sidebar, view};
 
-/// The core's version, as `ping` and `ui_state` say.
+pub use konijn_api::{APPROVE_TIMEOUT_MS, FAILED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NO_VAULT, OTHER_VAULT, decision};
+
+/// The core's version, as `ping` and `app.state` say.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// How long an approval waits for the user before it is denied.
-pub const APPROVE_TIMEOUT_MS: u64 = 10 * 60 * 1000;
-/// The longest selection `ui_state` hands out, in characters.
+/// The longest selection `app.state` hands out, in characters.
 pub const SELECTION_CAP: usize = 4000;
 /// The longest details an approval shows, in characters.
 pub const DETAILS_CAP: usize = 4000;
 /// The MCP server's name in `mcp.json`: its tools are `mcp__konijn__…`.
 pub const SERVER: &str = "konijn";
-/// Claude Code's permission prompt tool (`--permission-prompt-tool`).
-pub const APPROVE_TOOL: &str = "mcp__konijn__approve";
-
-pub const INVALID_REQUEST: i64 = -32600;
-pub const METHOD_NOT_FOUND: i64 = -32601;
-pub const INVALID_PARAMS: i64 = -32602;
-/// The request was understood; doing it failed.
-pub const FAILED: i64 = -32000;
-/// No vault is open.
-pub const NO_VAULT: i64 = -32001;
-/// The caller works in another vault than the open one.
-pub const OTHER_VAULT: i64 = -32002;
+/// Claude Code's permission prompt tool (`--permission-prompt-tool`):
+/// `agent.approve`. Its old name, `mcp__konijn__approve`, still works.
+pub const APPROVE_TOOL: &str = "mcp__konijn__agent_approve";
 
 /// What the runtime tells the core about the bridge.
 #[derive(Debug)]
@@ -97,12 +92,12 @@ pub struct BridgeInfo {
     /// without it agents get no MCP server.
     pub helper: Option<String>,
     /// The shell shows approvals ([`crate::view::ViewModel::approvals`])
-    /// and answers them (`Event::Approve`). Without that, `approve` denies
+    /// and answers them (`Event::Approve`). Without that, `agent.approve` denies
     /// at once and runs don't get the permission prompt tool.
     pub approvals: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct BridgeRequest {
     pub conn: u64,
     pub id: u64,
@@ -130,12 +125,12 @@ pub struct Approval {
 
 #[derive(Debug)]
 enum OpKind {
-    /// `panes_put`: the body (`None`: keep the file's), properties to set.
+    /// `pane.put`: the body, properties to set.
     Put { body: String },
-    /// `panes_pin` on a pane the scan hasn't found yet.
+    /// `pane.pin` or `pane.unpin` on a pane the scan hasn't found yet.
     Pin(bool),
-    /// `panes_remove` on a pane the scan hasn't found yet.
-    Remove,
+    /// `pane.close` on a pane the scan hasn't found yet.
+    Close,
 }
 
 /// A pane file being written for a request.
@@ -159,6 +154,8 @@ pub struct Bridge {
     /// Waiting for the user, oldest first.
     pub approvals: Vec<Approval>,
     ops: Vec<PaneOp>,
+    /// Requests that came while the vault was on its way, in order.
+    waiting: Vec<BridgeRequest>,
 }
 
 #[derive(Debug)]
@@ -191,6 +188,7 @@ pub fn event(model: &mut Model, event: BridgeEvent, out: &mut Out) {
         BridgeEvent::Ready(info) => model.bridge.info = Some(info),
         BridgeEvent::Request(r) => request(model, r, out),
         BridgeEvent::Closed(conn) => {
+            model.bridge.waiting.retain(|r| r.conn != conn);
             let gone: Vec<Approval> = model.bridge.approvals.iter().filter(|a| a.conn == conn).cloned().collect();
             model.bridge.approvals.retain(|a| a.conn != conn);
             for a in gone {
@@ -200,23 +198,118 @@ pub fn event(model: &mut Model, event: BridgeEvent, out: &mut Out) {
     }
 }
 
+/// A request's handler: it answers (`reply`) at once or later.
+pub type Handler = fn(&mut Model, Call, &mut Out);
+
+/// A request being handled.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub conn: u64,
+    pub id: u64,
+    /// A JSON object.
+    pub params: Value,
+}
+
+impl Call {
+    fn answer(&self, out: &mut Out, answer: Answer) {
+        reply(out, self.conn, self.id, answer);
+    }
+}
+
+/// The handler of each operation of `konijn_api::OPS`, by its name.
+pub const HANDLERS: &[(&str, Handler)] = &[
+    ("app.state", app_state),
+    ("app.notify", app_notify),
+    ("note.open", note_open),
+    ("sidebar.reveal", sidebar_reveal),
+    ("pane.list", pane_list),
+    ("pane.put", put),
+    ("pane.pin", pane_pin),
+    ("pane.unpin", pane_unpin),
+    ("pane.close", close),
+    ("agent.approve", approve),
+];
+
+/// The vault is on its way: the settings are being read, a vault is being
+/// opened (scanned), or its panes are being looked for and read.
+fn vault_coming(model: &mut Model) -> bool {
+    if model.quitting {
+        return false;
+    }
+    if !model.ready || model.opening.is_some() || model.pending_vault.is_some() {
+        return true;
+    }
+    model.vault.is_some() && !model.panes.settled()
+}
+
 fn request(model: &mut Model, r: BridgeRequest, out: &mut Out) {
+    if r.method != "ping" && (!model.bridge.waiting.is_empty() || vault_coming(model)) {
+        model.bridge.waiting.push(r);
+        return;
+    }
+    handle(model, r, out);
+}
+
+/// The requests that waited for the vault, in order, once it is there (or
+/// it is clear there is none). After every event, before the work the
+/// requests may queue (`files::pump`).
+pub fn pump(model: &mut Model, out: &mut Out) {
+    if model.bridge.waiting.is_empty() {
+        return;
+    }
+    // Panes read just now count as read.
+    panes::refresh(model, out);
+    if vault_coming(model) {
+        return;
+    }
+    for r in std::mem::take(&mut model.bridge.waiting) {
+        handle(model, r, out);
+    }
+}
+
+fn handle(model: &mut Model, r: BridgeRequest, out: &mut Out) {
     let BridgeRequest { conn, id, method, params } = r;
     let params = if params.is_object() { params } else { json!({}) };
-    let answer = match method.as_str() {
-        "ping" => Ok(json!({ "app": "Konijn", "version": VERSION })),
-        "ui_state" => Ok(state(model)),
-        "ui_open" => open(model, &params, out),
-        "ui_reveal" => reveal(model, &params, out),
-        "ui_notify" => notify(model, &params, out),
-        "panes_list" => list(model, &params),
-        "panes_put" => return put(model, conn, id, &params, out),
-        "panes_remove" => return remove(model, conn, id, &params, out),
-        "panes_pin" => return pin(model, conn, id, &params, out),
-        "approve" => return approve(model, conn, id, params, out),
-        _ => Err(error(METHOD_NOT_FOUND, format!("Konijn has no method “{method}”"))),
-    };
-    reply(out, conn, id, answer);
+    let call = Call { conn, id, params };
+    if method == "ping" {
+        return call.answer(out, Ok(json!({ "app": "Konijn", "version": VERSION })));
+    }
+    match HANDLERS.iter().find(|(name, _)| *name == method) {
+        Some((_, handler)) => handler(model, call, out),
+        None => call.answer(out, Err(error(METHOD_NOT_FOUND, format!("Konijn has no method “{method}”")))),
+    }
+}
+
+fn app_state(model: &mut Model, call: Call, out: &mut Out) {
+    call.answer(out, Ok(state(model)));
+}
+
+fn app_notify(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = notify(model, &call.params, out);
+    call.answer(out, answer);
+}
+
+fn note_open(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = open(model, &call.params, out);
+    call.answer(out, answer);
+}
+
+fn sidebar_reveal(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = reveal(model, &call.params, out);
+    call.answer(out, answer);
+}
+
+fn pane_list(model: &mut Model, call: Call, out: &mut Out) {
+    let answer = list(model, &call.params);
+    call.answer(out, answer);
+}
+
+fn pane_pin(model: &mut Model, call: Call, out: &mut Out) {
+    pin(model, call, true, out);
+}
+
+fn pane_unpin(model: &mut Model, call: Call, out: &mut Out) {
+    pin(model, call, false, out);
 }
 
 // ----- params ------------------------------------------------------------------------
@@ -324,7 +417,7 @@ pub fn yaml_text(s: &str) -> String {
     }
 }
 
-/// The frontmatter properties a `panes_put` sets, from its params.
+/// The frontmatter properties a `pane.put` sets, from its params.
 pub fn pane_props(params: &Value) -> Result<Vec<(String, String)>, String> {
     let mut props = Vec::new();
     if let Some(title) = params.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
@@ -503,24 +596,6 @@ fn run_json(r: &agents::Run) -> Value {
     })
 }
 
-/// A note to open: vault-relative, absolute or a note's name as a link
-/// has it.
-fn note_rel(model: &Model, path: &str) -> Option<String> {
-    let vault = model.vault.as_ref()?;
-    let rel = vault.rel(path.trim())?;
-    if rel.is_empty() || vault.is_folder(&rel) {
-        return None;
-    }
-    if vault.index.has_file(&rel) || model.panes.knows(&rel) {
-        return Some(rel);
-    }
-    if let Some(n) = vault.index.resolve_note(&rel) {
-        return Some(n.path.clone());
-    }
-    // Not scanned yet (an agent just wrote it): the read says.
-    paths::is_note(file_name(&rel)).then_some(rel)
-}
-
 fn open(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
     let root = vault_root(model, params)?;
     let path = required(params, "path")?;
@@ -530,7 +605,7 @@ fn open(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
     };
     let line = line.map(|l| u32::try_from(l).unwrap_or(u32::MAX));
     let new_tab = flag(params, "new_tab")?.unwrap_or(false);
-    let rel = note_rel(model, path).ok_or_else(|| error(FAILED, format!("There’s no note “{path}” in the vault")))?;
+    let rel = windows::note_at(model, path).ok_or_else(|| error(FAILED, format!("There’s no note “{path}” in the vault")))?;
     let w = windows::ensure_window(model);
     windows::open(model, w, &rel, OpenHow { line, new_window: new_tab, ..OpenHow::default() }, out);
     Ok(json!({ "path": rel, "abs_path": paths::join(&root, &rel) }))
@@ -573,6 +648,10 @@ fn notify(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
 
 fn list(model: &Model, params: &Value) -> Answer {
     vault_root(model, params)?;
+    let only = match text(params, "folder") {
+        Some(f) => Some(folder_rel(model, Some(f))?),
+        None => None,
+    };
     let folder = windows::active_path(model).map(|p| parent(&p).to_string());
     let shown = panes::visible(model, folder.as_deref());
     let panes: Vec<Value> = model
@@ -580,6 +659,7 @@ fn list(model: &Model, params: &Value) -> Answer {
         .list
         .iter()
         .filter(|p| p.loaded && !p.closing)
+        .filter(|p| only.as_ref().is_none_or(|f| p.scope == *f))
         .filter_map(|p| {
             let mut v = pane_json(model, p.id)?;
             v["shown"] = json!(shown.contains(&p.id));
@@ -589,7 +669,8 @@ fn list(model: &Model, params: &Value) -> Answer {
     Ok(json!({ "panes": panes }))
 }
 
-fn put(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) {
+fn put(model: &mut Model, call: Call, out: &mut Out) {
+    let (conn, id, params) = (call.conn, call.id, &call.params);
     let prepared = (|| {
         let root = vault_root(model, params)?;
         let name = pane_name(required(params, "name")?).map_err(invalid)?;
@@ -608,7 +689,13 @@ fn put(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) {
     }
 }
 
-fn remove(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) {
+/// A pinned pane isn't closed (the window's Close beeps).
+fn pinned_refusal(rel: &str) -> BridgeError {
+    error(FAILED, format!("“{rel}” is pinned, so it isn’t closed: unpin it first"))
+}
+
+fn close(model: &mut Model, call: Call, out: &mut Out) {
+    let (conn, id, params) = (call.conn, call.id, &call.params);
     let found = (|| Ok::<_, BridgeError>((vault_root(model, params)?, find_pane(model, params)?)))();
     let (root, rel) = match found {
         Ok(found) => found,
@@ -616,24 +703,21 @@ fn remove(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) 
     };
     let abs = paths::join(&root, &rel);
     match model.panes.list.iter_mut().find(|p| p.path == rel && !p.closing) {
+        Some(p) if p.meta.pinned => reply(out, conn, id, Err(pinned_refusal(&rel))),
         Some(p) => {
             p.closing = true;
             files::trash(model, &rel);
             reply(out, conn, id, Ok(json!({ "path": rel, "abs_path": abs, "removed": true })));
         }
         // Not found by a scan yet: there if it can be read.
-        None => start_op(model, conn, id, rel, abs, OpKind::Remove, Vec::new(), out),
+        None => start_op(model, conn, id, rel, abs, OpKind::Close, Vec::new(), out),
     }
 }
 
-fn pin(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) {
-    let found = (|| {
-        let root = vault_root(model, params)?;
-        let rel = find_pane(model, params)?;
-        let pinned = flag(params, "pinned")?.unwrap_or(true);
-        Ok((root, rel, pinned))
-    })();
-    let (root, rel, pinned) = match found {
+fn pin(model: &mut Model, call: Call, pinned: bool, out: &mut Out) {
+    let (conn, id, params) = (call.conn, call.id, &call.params);
+    let found = (|| Ok::<_, BridgeError>((vault_root(model, params)?, find_pane(model, params)?)))();
+    let (root, rel) = match found {
         Ok(found) => found,
         Err(e) => return reply(out, conn, id, Err(e)),
     };
@@ -670,8 +754,9 @@ fn read(model: &mut Model, op: u64, answer: FsOutput, out: &mut Out) {
     if model.vault.as_ref().map(|v| v.generation) != Some(p.generation) {
         return reply(out, p.conn, p.request, Err(error(FAILED, "Konijn opened another vault meanwhile")));
     }
-    if matches!(p.kind, OpKind::Remove) {
+    if matches!(p.kind, OpKind::Close) {
         return match answer {
+            FsOutput::Read(file) if panes::meta(&p.rel, &file.text).pinned => reply(out, p.conn, p.request, Err(pinned_refusal(&p.rel))),
             FsOutput::Read(_) => {
                 files::trash(model, &p.rel);
                 reply(out, p.conn, p.request, Ok(json!({ "path": p.rel, "abs_path": p.abs, "removed": true })))
@@ -691,7 +776,7 @@ fn read(model: &mut Model, op: u64, answer: FsOutput, out: &mut Out) {
     p.existed = existing.is_some();
     let body = match &p.kind {
         OpKind::Put { body } => Some(body.as_str()),
-        OpKind::Pin(_) | OpKind::Remove => None,
+        OpKind::Pin(_) | OpKind::Close => None,
     };
     let Some(text) = compose_pane(existing.as_deref(), body, &p.props) else {
         return reply(out, p.conn, p.request, Err(error(FAILED, format!("There’s no pane “{}”", p.rel))));
@@ -709,7 +794,7 @@ fn done(p: &PaneOp, changed: bool) -> Value {
     match p.kind {
         OpKind::Put { .. } => json!({ "path": p.rel, "abs_path": p.abs, "created": !p.existed, "changed": changed }),
         OpKind::Pin(pinned) => json!({ "path": p.rel, "abs_path": p.abs, "pinned": pinned }),
-        OpKind::Remove => json!({ "path": p.rel, "abs_path": p.abs, "removed": true }),
+        OpKind::Close => json!({ "path": p.rel, "abs_path": p.abs, "removed": true }),
     }
 }
 
@@ -727,15 +812,6 @@ fn written(model: &mut Model, op: u64, answer: FsOutput, out: &mut Out) {
 }
 
 // ----- approvals ----------------------------------------------------------------------------
-
-/// What Claude Code reads from its permission prompt tool.
-pub fn decision(allow: bool, input: &Value, message: &str) -> Value {
-    if allow {
-        json!({ "behavior": "allow", "updatedInput": input })
-    } else {
-        json!({ "behavior": "deny", "message": message })
-    }
-}
 
 pub const DENIED: &str = "The user denied this in Konijn.";
 pub const TIMED_OUT: &str = "Nobody answered in Konijn in time, so it was denied.";
@@ -759,7 +835,8 @@ fn details(tool: &str, input: &Value) -> String {
     cap(&text, DETAILS_CAP)
 }
 
-fn approve(model: &mut Model, conn: u64, id: u64, params: Value, out: &mut Out) {
+fn approve(model: &mut Model, call: Call, out: &mut Out) {
+    let Call { conn, id, params } = call;
     let tool = match required(&params, "tool_name") {
         Ok(t) => t.to_string(),
         Err(e) => return reply(out, conn, id, Err(e)),
@@ -889,10 +966,11 @@ pub fn mcp_setup(model: &Model, root: &str) -> Option<McpSetup> {
     Some(McpSetup { config: info.mcp_config.clone(), json, approvals: info.approvals })
 }
 
-/// What a run's system prompt adds when it has Konijn's tools.
-pub const SYSTEM_HINT: &str = " You have Konijn's tools (the MCP server konijn): ui_state says what the user is looking at \
-(the open note, the selection, the panes), ui_open opens a note for them, panes_put writes a pane (panes_list, panes_pin, \
-panes_remove manage them) and ui_notify sends them a notification when something long is done.";
+/// What a run's system prompt adds when it has Konijn's tools: a line per
+/// tool (`konijn_api::system_hint`).
+pub fn system_hint() -> String {
+    konijn_api::system_hint()
+}
 
 #[cfg(test)]
 mod tests {

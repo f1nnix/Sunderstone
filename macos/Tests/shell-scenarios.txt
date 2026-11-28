@@ -270,7 +270,7 @@ windowsexpect:3|1|Latin
 name:Settings ▸ Agents shows the agent command, and edits it
 settings:Agents
 settingspage:Agents
-settingsfield:Command|claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__approve
+settingsfield:Command|claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__agent_approve
 settingsbutton:Reset to Default|disabled
 settingstext:/Contents/Helpers/konijn
 settingstype:Command|my-agent --task {prompt} "in {cwd}"
@@ -278,7 +278,7 @@ agentcommandexpect:my-agent --task {prompt} in {cwd}|custom
 settingsfield:Command|my-agent --task {prompt} "in {cwd}"
 settingsbutton:Reset to Default|enabled
 settingsclick:Reset to Default
-agentcommandexpect:claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__approve|default
+agentcommandexpect:claude -p {prompt} --output-format stream-json --verbose --append-system-prompt {system} --permission-mode acceptEdits --mcp-config {mcp_config} --permission-prompt-tool mcp__konijn__agent_approve|default
 settingsbutton:Reset to Default|disabled
 
 name:Settings ▸ Agents copies the setup of Konijn's tools for Claude Code

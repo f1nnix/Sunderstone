@@ -997,7 +997,7 @@ fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &
     let mcp = bridge::mcp_setup(model, &root);
     let mut system = system_prompt(&root, &cwd, note_abs.as_deref());
     if mcp.is_some() {
-        system.push_str(bridge::SYSTEM_HINT);
+        system.push_str(&bridge::system_hint());
     }
     let vars = [
         ("prompt", text),

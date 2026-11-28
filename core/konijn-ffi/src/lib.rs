@@ -70,6 +70,15 @@ pub enum SupportLocation {
     At { path: String },
 }
 
+/// What the agents' bridge is doing (`Core::bridge_activity`).
+#[derive(uniffi::Record, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BridgeActivity {
+    /// Connections open now: a `konijn` command or MCP call under way.
+    pub connections: u64,
+    /// Requests since the start; a change says one came.
+    pub requests: u64,
+}
+
 #[derive(uniffi::Record, Clone)]
 pub struct StartOptions {
     pub support: SupportLocation,
@@ -244,7 +253,7 @@ impl Core {
         Core::with_parts(runtime, pending, notifier)
     }
 
-    /// Where system notifications go from now on (an agent's `ui_notify`);
+    /// Where system notifications go from now on (an agent's `app.notify`);
     /// until it is set they show only as notices.
     pub fn set_notifier(&self, notifier: Arc<dyn Notifier>) {
         *self.notifier.lock() = Some(notifier);
@@ -392,6 +401,14 @@ impl Core {
         let rel = konijn_app::paths::to_rel(&vault.root, &folder).unwrap_or(folder);
         let rel = rel.trim_matches('/').to_string();
         Some(snapshot::agent_context(&konijn_app::agents::context(&view.index, &view.skills, &rel)))
+    }
+
+    /// What the agents' bridge is doing now (zeros without it). A Konijn
+    /// started in the background for a `konijn` command quits once idle:
+    /// not while a connection is open, nor soon after a request.
+    pub fn bridge_activity(&self) -> BridgeActivity {
+        let s = self.runtime.bridge_activity();
+        BridgeActivity { connections: s.connections, requests: s.requests }
     }
 
     /// Tells the core the app quits, waits for the last saves (up to ~20 s)

@@ -820,10 +820,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "konijn-api"
+version = "0.5.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "konijn-app"
 version = "0.5.0"
 dependencies = [
  "crux_core",
+ "konijn-api",
  "konijn-markdown",
  "serde",
  "serde_json",
@@ -833,6 +841,7 @@ dependencies = [
 name = "konijn-cli"
 version = "0.5.0"
 dependencies = [
+ "konijn-api",
  "konijn-app",
  "konijn-runtime",
  "parking_lot",

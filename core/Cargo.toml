@@ -3,6 +3,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "konijn-api",
     "konijn-markdown",
     "konijn-editor",
     "konijn-app",
@@ -18,6 +19,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+konijn-api = { path = "konijn-api" }
 konijn-markdown = { path = "konijn-markdown" }
 konijn-editor = { path = "konijn-editor" }
 konijn-app = { path = "konijn-app" }

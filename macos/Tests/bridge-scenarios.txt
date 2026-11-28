@@ -2,7 +2,7 @@
 # Allow, Deny, Return, Escape, questions asked at once, one nobody answers,
 # one whose run is cancelled, one in the background), an agent's
 # notification (recorded: scripted runs never post one), and the editor's
-# selection as agents see it (`konijn state`). Runs use
+# selection as agents see it (`konijn app state`). Runs use
 # Tests/Fixtures/fake-bridge-agent.sh (never the real `claude`), which talks
 # to the app through the bundle's Contents/Helpers/konijn and KONIJN_SOCKET:
 #   Konijn <copy of macos/Tests/BridgeVault> --open Home.md --size 1000x640 --script @Tests/bridge-scenarios.txt

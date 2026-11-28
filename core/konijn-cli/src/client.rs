@@ -1,5 +1,6 @@
 //! Requests to the running app over its socket: one connection per
-//! request, one JSON line each way (`konijn_runtime::bridge`).
+//! request, one JSON line each way (`konijn_runtime::bridge`); the method
+//! is an operation's name (`konijn_api::OPS`).
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -56,7 +57,7 @@ pub fn request(stream: &UnixStream, method: &str, params: &Value, timeout: Durat
     let answer: Value = serde_json::from_str(&answer).map_err(|e| CallError::Broken(format!("the answer isn’t JSON: {e}")))?;
     if let Some(e) = answer.get("error") {
         return Err(CallError::Remote {
-            code: e.get("code").and_then(Value::as_i64).unwrap_or(-32000),
+            code: e.get("code").and_then(Value::as_i64).unwrap_or(konijn_api::FAILED),
             message: e.get("message").and_then(Value::as_str).unwrap_or("it failed").to_string(),
         });
     }

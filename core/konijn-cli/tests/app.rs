@@ -1,8 +1,10 @@
 //! The bridge end to end: a real runtime and core on a temporary vault and
 //! support folder, with its socket, and the `konijn` program (as built)
-//! talking to it, as commands and as `konijn mcp`. A test `Ui` answers
-//! approvals as the test says. Nothing here runs `claude`: an agent run
-//! starts a fake one.
+//! talking to it, as commands and as `konijn mcp`; and, in process, a call
+//! that starts such a runtime when nothing listens (a stand-in for
+//! starting Konijn in the background). A test `Ui` answers approvals as the
+//! test says. Nothing here runs `claude` or the real app: an agent run
+//! starts a fake one, and the program is told never to start Konijn.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -75,7 +77,7 @@ impl FileSystem for NoTrash {
 }
 
 struct App {
-    _tmp: tempfile::TempDir,
+    _tmp: Option<tempfile::TempDir>,
     vault: PathBuf,
     support: PathBuf,
     socket: PathBuf,
@@ -96,6 +98,13 @@ impl App {
     fn start(settings: Option<Value>) -> App {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
+        let mut app = App::start_in(&root, settings);
+        app._tmp = Some(tmp);
+        app
+    }
+
+    /// The app on `root/Vault`, its support folder `root/support`.
+    fn start_in(root: &Path, settings: Option<Value>) -> App {
         let (vault, support) = (root.join("Vault"), root.join("support"));
         for (rel, text) in vault_files() {
             let p = vault.join(rel);
@@ -113,7 +122,7 @@ impl App {
         let runtime = Runtime::start(config, ui.clone());
         *ui.runtime.lock() = Some(runtime.clone());
         let socket = support.join("konijn.sock");
-        let app = App { _tmp: tmp, vault, support, socket, runtime, ui };
+        let app = App { _tmp: None, vault, support, socket, runtime, ui };
         app.wait("the vault, its note and its pane", |v| {
             v.vault.is_some() && v.windows.iter().any(|w| w.note.is_some()) && v.panes.iter().any(|p| p.title == "Day")
         });
@@ -141,6 +150,7 @@ impl App {
         let mut c = Command::new(BIN);
         c.args(args)
             .env("KONIJN_SOCKET", &self.socket)
+            .env("KONIJN_NO_LAUNCH", "1")
             .env("KONIJN_VAULT", &self.vault)
             .env_remove("KONIJN_RUN")
             .env_remove("KONIJN_APPROVE_TIMEOUT_MS")
@@ -182,7 +192,7 @@ fn run(mut c: Command) -> (i32, Value) {
 #[test]
 fn commands_ask_the_app_what_the_user_sees_and_show_things() {
     let app = App::start(None);
-    let (code, state) = app.konijn(&["state"]);
+    let (code, state) = app.konijn(&["app", "state"]);
     assert_eq!(code, 0);
     assert_eq!(state["vault"]["root"], json!(app.vault));
     assert!(state["note"]["path"].is_string(), "{state}");
@@ -190,25 +200,29 @@ fn commands_ask_the_app_what_the_user_sees_and_show_things() {
     assert_eq!(state["windows"].as_array().unwrap().len(), 1);
 
     // Open, at a line; `./` is the working folder (job).
-    let (code, opened) = app.konijn(&["open", "./Spec.md", "--line", "2"]);
+    let (code, opened) = app.konijn(&["note", "open", "./Spec.md", "--line", "2"]);
     assert_eq!((code, opened["path"].clone()), (0, json!("job/Spec.md")));
     app.wait("the note", |_| app.active_note().as_deref() == Some("job/Spec.md"));
-    let (code, missing) = app.konijn(&["open", "Nope.png"]);
+    let (code, missing) = app.konijn(&["note.open", "Nope.png"]);
     assert_eq!(code, 1);
     assert!(missing["error"]["message"].as_str().unwrap().contains("no note"), "{missing}");
+    assert_eq!(missing["error"]["code"], konijn_api::FAILED);
+    // Only the main field.
+    let out = app.command(&["app", "state", "--plain"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}\n", app.vault.join("job/Spec.md").display()));
 
     // Notify: the platform's notification and a notice.
-    let (code, _) = app.konijn(&["notify", "The week is summarized.", "--title", "Weekly"]);
+    let (code, _) = app.konijn(&["app", "notify", "The week is summarized.", "--title", "Weekly"]);
     assert_eq!(code, 0);
     app.wait("the notice", |v| v.notices.iter().any(|n| n.text == "Weekly: The week is summarized."));
     assert_eq!(app.ui.notified.lock()[0], (Some("Weekly".into()), "The week is summarized.".into()));
 
     // Reveal in the Finder.
-    let (code, shown) = app.konijn(&["reveal", "Welcome.md", "--finder"]);
+    let (code, shown) = app.konijn(&["sidebar", "reveal", "Welcome.md", "--finder"]);
     assert_eq!((code, shown["shown_in"].clone()), (0, json!("finder")));
     app.wait("the reveal", |_| !app.ui.revealed.lock().is_empty());
     assert_eq!(app.ui.revealed.lock()[0], app.vault.join("Welcome.md").to_str().unwrap());
-    let (code, shown) = app.konijn(&["reveal", "job/Spec.md"]);
+    let (code, shown) = app.konijn(&["sidebar", "reveal", "job/Spec.md"]);
     assert_eq!((code, shown["shown_in"].clone()), (0, json!("sidebar")));
     app.wait("the sidebar", |v| v.sidebar.reveal.as_ref().is_some_and(|(p, _)| p == "job/Spec.md"));
 }
@@ -216,14 +230,14 @@ fn commands_ask_the_app_what_the_user_sees_and_show_things() {
 #[test]
 fn panes_go_through_the_app() {
     let app = App::start(None);
-    let (code, put) = app.konijn(&["panes", "put", "Inbox", "--body", "- 3 new\n", "--title", "Inbox", "--icon", "tray", "--folder", "job"]);
+    let (code, put) = app.konijn(&["pane", "put", "Inbox", "--body", "- 3 new\n", "--title", "Inbox", "--icon", "tray", "--folder", "job"]);
     assert_eq!(code, 0, "{put}");
-    assert_eq!(put, json!({ "path": "job/.konijn/panes/Inbox.md", "abs_path": app.vault.join("job/.konijn/panes/Inbox.md"), "created": true, "changed": true, "via": "app" }));
+    assert_eq!(put, json!({ "path": "job/.konijn/panes/Inbox.md", "abs_path": app.vault.join("job/.konijn/panes/Inbox.md"), "created": true, "changed": true }));
     assert_eq!(app.disk("job/.konijn/panes/Inbox.md"), "---\ntitle: Inbox\nicon: tray\n---\n- 3 new\n");
     app.wait("the pane", |v| v.panes.iter().any(|p| p.title == "Inbox"));
 
     // From standard input.
-    let mut c = app.command(&["panes", "put", "Week", "--body", "-", "--pinned"]);
+    let mut c = app.command(&["pane", "put", "Week", "-", "--pinned"]);
     c.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = c.spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"# Week\n").unwrap();
@@ -232,48 +246,82 @@ fn panes_go_through_the_app() {
     assert_eq!(app.disk(".konijn/panes/Week.md"), "---\npinned: true\n---\n# Week\n");
     app.wait("the week", |v| v.panes.iter().any(|p| p.title == "Week" && p.pinned));
 
-    let (code, list) = app.konijn(&["panes", "list"]);
+    // From a file, relative to the working folder (job).
+    std::fs::write(app.vault.join("job/draft.md"), "Drafted\n").unwrap();
+    let out = app.command(&["pane", "put", "Draft", "--file", "draft.md", "--folder=.", "--plain"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}\n", app.vault.join("job/.konijn/panes/Draft.md").display()));
+    assert_eq!(app.disk("job/.konijn/panes/Draft.md"), "Drafted\n");
+    app.wait("the draft", |v| v.panes.iter().any(|p| p.title == "Draft"));
+
+    let (code, list) = app.konijn(&["pane", "list"]);
     assert_eq!(code, 0);
     let names: Vec<&str> = list["panes"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Week", "Inbox", "day"], "pinned first, then the newest: {list}");
-    assert_eq!(list["via"], "app");
+    assert_eq!(names, ["Week", "Draft", "Inbox", "day"], "pinned first, then the newest: {list}");
+    let (_, job) = app.konijn(&["pane", "list", "--folder", "."]);
+    assert_eq!(job["panes"].as_array().unwrap().len(), 2, "the job folder's: {job}");
 
-    let (code, _) = app.konijn(&["panes", "pin", "day"]);
+    let (code, _) = app.konijn(&["pane", "pin", "day"]);
     assert_eq!(code, 0);
     app.wait("pinned", |_| app.disk(".konijn/panes/day.md").contains("pinned: true"));
-    let (code, _) = app.konijn(&["panes", "unpin", app.vault.join(".konijn/panes/day.md").to_str().unwrap()]);
+    // Pinned: not closed.
+    let (code, refused) = app.konijn(&["pane", "close", "day"]);
+    assert_eq!((code, refused["error"]["code"].clone()), (1, json!(konijn_api::FAILED)), "{refused}");
+    assert!(app.vault.join(".konijn/panes/day.md").exists());
+    let (code, _) = app.konijn(&["pane", "unpin", app.vault.join(".konijn/panes/day.md").to_str().unwrap()]);
     assert_eq!(code, 0);
     app.wait("unpinned", |_| app.disk(".konijn/panes/day.md").contains("pinned: false"));
 
-    let (code, removed) = app.konijn(&["panes", "remove", "Inbox", "--folder", "job"]);
+    let (code, removed) = app.konijn(&["pane", "close", "Inbox", "--folder", "job"]);
     assert_eq!((code, removed["removed"].clone()), (0, json!(true)));
     app.wait("the pane gone", |v| !v.panes.iter().any(|p| p.title == "Inbox"));
     assert!(!app.vault.join("job/.konijn/panes/Inbox.md").exists());
-    let (code, err) = app.konijn(&["panes", "put", ".hidden", "--body", "x"]);
+    let (code, err) = app.konijn(&["pane", "put", ".hidden", "--body", "x"]);
     assert_eq!(code, 1);
     assert_eq!(err["error"]["code"], -32602);
 }
 
 #[test]
-fn without_the_app_panes_are_files_and_the_rest_fails() {
+fn command_lines_that_arent_say_why() {
+    let app = App::start(None);
+    let out = app.command(&["pane", "dance"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no command “pane dance”") && stderr.contains("konijn pane put <name>"), "{stderr}");
+    assert!(out.stdout.is_empty());
+    let out = app.command(&["pane", "put", "x", "--file", "missing.md"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing.md"));
+    let out = app.command(&["help"]).output().unwrap();
+    assert!(out.status.success());
+    for op in konijn_api::OPS {
+        assert!(String::from_utf8_lossy(&out.stdout).contains(&konijn_api::cli::synopsis(op)), "{}", op.name);
+    }
+}
+
+#[test]
+fn without_the_app_everything_fails_but_approvals_are_denied() {
     let tmp = tempfile::tempdir().unwrap();
     let vault = tmp.path().canonicalize().unwrap().join("Vault");
     std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
     let command = |args: &[&str]| {
         let mut c = Command::new(BIN);
         // No KONIJN_VAULT: the vault above the working folder.
-        c.args(args).env("KONIJN_SOCKET", tmp.path().join("none.sock")).env_remove("KONIJN_VAULT").current_dir(&vault);
+        c.args(args)
+            .env("KONIJN_SOCKET", tmp.path().join("none.sock"))
+            .env("KONIJN_NO_LAUNCH", "1")
+            .env_remove("KONIJN_VAULT")
+            .current_dir(&vault);
         c
     };
-    let (code, put) = run(command(&["panes", "put", "Today", "--body", "Hi"]));
-    assert_eq!((code, put["via"].clone(), put["path"].clone()), (0, json!("files"), json!(".konijn/panes/Today.md")));
-    assert_eq!(std::fs::read_to_string(vault.join(".konijn/panes/Today.md")).unwrap(), "Hi\n");
-    let (code, list) = run(command(&["panes", "list"]));
-    assert_eq!((code, list["panes"][0]["name"].clone()), (0, json!("Today")));
-    let (code, state) = run(command(&["state"]));
+    // No files written without the app any more.
+    let (code, put) = run(command(&["pane", "put", "Today", "--body", "Hi"]));
+    assert_eq!((code, put["error"]["code"].clone()), (1, json!(-32003)), "{put}");
+    assert!(!vault.join(".konijn").exists());
+    let (code, state) = run(command(&["app", "state"]));
     assert_eq!(code, 1);
     assert_eq!(state["error"]["code"], -32003);
-    let (code, decision) = run(command(&["approve", "Bash", r#"{"command":"ls"}"#]));
+    let (code, decision) = run(command(&["agent", "approve", "Bash", r#"{"command":"ls"}"#]));
     assert_eq!((code, decision["behavior"].clone()), (0, json!("deny")));
     let (code, version) = run(command(&["version"]));
     assert_eq!((code, version["konijn"].clone()), (0, json!(konijn_cli::VERSION)));
@@ -284,17 +332,17 @@ fn without_the_app_panes_are_files_and_the_rest_fails() {
 #[test]
 fn approvals_wait_for_the_user() {
     let app = App::start(None);
-    let (code, allowed) = app.konijn(&["approve", "Bash", r#"{"command":"git push","description":"Push"}"#, "--tool-use-id", "t1"]);
+    let (code, allowed) = app.konijn(&["agent", "approve", "Bash", r#"{"command":"git push","description":"Push"}"#, "--tool-use-id", "t1"]);
     assert_eq!(code, 0);
     assert_eq!(allowed, json!({ "behavior": "allow", "updatedInput": { "command": "git push", "description": "Push" } }));
 
     app.answer(Answer::Deny);
-    let (_, denied) = app.konijn(&["approve", "WebFetch", r#"{"url":"https://example.com"}"#]);
+    let (_, denied) = app.konijn(&["agent", "approve", "WebFetch", r#"{"url":"https://example.com"}"#]);
     assert_eq!(denied, json!({ "behavior": "deny", "message": konijn_app::bridge::DENIED }));
 
     // Nobody answers: denied when its time is up.
     app.answer(Answer::Wait);
-    let mut c = app.command(&["approve", "Bash", r#"{"command":"make"}"#]);
+    let mut c = app.command(&["agent", "approve", "Bash", r#"{"command":"make"}"#]);
     c.env("KONIJN_APPROVE_TIMEOUT_MS", "300");
     let started = Instant::now();
     let (_, timed_out) = run(c);
@@ -366,22 +414,30 @@ fn the_mcp_server_talks_to_the_app() {
     assert_eq!(mcp.answer(1)["result"]["protocolVersion"], "2025-06-18");
     mcp.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 
-    let state = text(&mcp.call(2, "ui_state", json!({})));
+    let state = text(&mcp.call(2, "app_state", json!({})));
     assert_eq!(state["vault"]["root"], json!(app.vault));
-    let put = text(&mcp.call(3, "panes_put", json!({ "name": "FromMcp", "body": "Hello" })));
-    assert_eq!((put["via"].clone(), put["created"].clone()), (json!("app"), json!(true)));
+    let put = text(&mcp.call(3, "pane_put", json!({ "name": "FromMcp", "body": "Hello" })));
+    assert_eq!(put["created"], json!(true));
     app.wait("the pane", |v| v.panes.iter().any(|p| p.title == "FromMcp"));
+    // An error keeps its code.
+    let missing = mcp.call(31, "note_open", json!({ "path": "Nope.png" }));
+    assert_eq!(missing["result"]["isError"], true);
+    let error: Value = serde_json::from_str(missing["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(error["error"]["code"], konijn_api::FAILED);
 
-    // The permission prompt: compact JSON text, as Claude Code reads it.
-    let answer = mcp.call(4, "approve", json!({ "tool_name": "Bash", "input": { "command": "ls" }, "tool_use_id": "t" }));
+    // The permission prompt: compact JSON text, as Claude Code reads it;
+    // under its old name too.
+    let answer = mcp.call(4, "agent_approve", json!({ "tool_name": "Bash", "input": { "command": "ls" }, "tool_use_id": "t" }));
     assert_eq!(answer["result"]["content"][0]["text"], r#"{"behavior":"allow","updatedInput":{"command":"ls"}}"#);
+    let answer = mcp.call(41, "approve", json!({ "tool_name": "Bash", "input": { "command": "pwd" } }));
+    assert_eq!(answer["result"]["content"][0]["text"], r#"{"behavior":"allow","updatedInput":{"command":"pwd"}}"#);
 
     // A question nobody answers yet, while other calls go on; cancelled,
     // it leaves the app and gets no answer.
     app.answer(Answer::Wait);
-    mcp.send(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "approve", "arguments": { "tool_name": "Bash", "input": { "command": "make" } } } }));
+    mcp.send(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "agent_approve", "arguments": { "tool_name": "Bash", "input": { "command": "make" } } } }));
     app.wait("the question", |v| v.approvals.len() == 1);
-    assert_eq!(mcp.call(6, "ui_state", json!({}))["result"]["isError"], false, "not held up");
+    assert_eq!(mcp.call(6, "app_state", json!({}))["result"]["isError"], false, "not held up");
     mcp.send(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 5, "reason": "user" } }));
     app.wait("the question gone", |v| v.approvals.is_empty());
     mcp.send(json!({ "jsonrpc": "2.0", "id": 7, "method": "ping" }));
@@ -389,7 +445,7 @@ fn the_mcp_server_talks_to_the_app() {
     assert!(mcp.seen.iter().all(|a| a["id"] != 5), "a cancelled call gets no answer");
 
     // Its input ends: a question still waiting goes, and it exits.
-    mcp.send(json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "approve", "arguments": { "tool_name": "Bash", "input": {} } } }));
+    mcp.send(json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "agent_approve", "arguments": { "tool_name": "Bash", "input": {} } } }));
     app.wait("another question", |v| v.approvals.len() == 1);
     let Mcp { mut child, stdin, .. } = mcp;
     drop(stdin);
@@ -408,7 +464,7 @@ fn fake_agent(dir: &Path) -> PathBuf {
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let body = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/args.txt'\nenv | grep '^KONIJN_' | sort > '{out}/env.txt'\n'{BIN}' panes put FromAgent --body 'Hello from the agent' > '{out}/put.json'\necho '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}}'\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/args.txt'\nenv | grep '^KONIJN_' | sort > '{out}/env.txt'\n'{BIN}' pane put FromAgent --body 'Hello from the agent' > '{out}/put.json'\necho '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}}'\n",
         out = out.display()
     );
     std::fs::write(&script, body).unwrap();
@@ -423,7 +479,7 @@ fn agent_runs_reach_the_app_through_their_mcp_config() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().canonicalize().unwrap();
     let script = fake_agent(&dir);
-    let command = json!([script, "-p", "{prompt}", "--mcp-config", "{mcp_config}", "--permission-prompt-tool", "mcp__konijn__approve"]);
+    let command = json!([script, "-p", "{prompt}", "--mcp-config", "{mcp_config}", "--permission-prompt-tool", "mcp__konijn__agent_approve"]);
     let app = App::start(Some(json!({ "agent_command": command })));
     app.runtime.dispatch(Event::Agent(AgentInput::Start { folder: Some("job".into()), skill: None, prompt: Some("Make a pane".into()), note: None, request: None }));
     app.wait("the run", |v| v.runs.first().is_some_and(|r| !matches!(r.state, konijn_app::agents::RunState::Starting | konijn_app::agents::RunState::Running)));
@@ -433,7 +489,7 @@ fn agent_runs_reach_the_app_through_their_mcp_config() {
     let config = app.support.join("mcp.json");
     let args = std::fs::read_to_string(dir.join("out/args.txt")).unwrap();
     let args: Vec<&str> = args.lines().collect();
-    assert_eq!(args, ["-p", "Make a pane", "--mcp-config", config.to_str().unwrap(), "--permission-prompt-tool", "mcp__konijn__approve"]);
+    assert_eq!(args, ["-p", "Make a pane", "--mcp-config", config.to_str().unwrap(), "--permission-prompt-tool", "mcp__konijn__agent_approve"]);
     let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
     assert_eq!(
         mcp,
@@ -444,9 +500,48 @@ fn agent_runs_reach_the_app_through_their_mcp_config() {
     assert!(env.contains(&format!("KONIJN_RUN={}", run.id.0)), "{env}");
     // What the agent did through the bridge.
     let put: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("out/put.json")).unwrap()).unwrap();
-    assert_eq!(put["via"], "app");
+    assert_eq!(put["created"], true, "{put}");
     assert_eq!(app.disk(".konijn/panes/FromAgent.md"), "Hello from the agent\n");
     app.wait("its pane", |v| v.panes.iter().any(|p| p.title == "FromAgent"));
+}
+
+// ----- starting the app ---------------------------------------------------------------------
+
+/// Starts an [`App`] in `root` when asked, as `open` starts Konijn.
+struct StartApp {
+    root: PathBuf,
+    app: Mutex<Option<App>>,
+}
+
+impl konijn_cli::call::Launcher for StartApp {
+    fn launch(&self) -> Result<(), String> {
+        *self.app.lock() = Some(App::start_in(&self.root, None));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_call_starts_the_app_when_it_isnt_running() {
+    use konijn_api::mcp::{Cancel, Caller};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let launcher = Arc::new(StartApp { root: root.clone(), app: Mutex::new(None) });
+    let env = konijn_cli::Env {
+        socket: root.join("support/konijn.sock"),
+        vault: Some(root.join("Vault")),
+        cwd: root.join("Vault/job"),
+        ..konijn_cli::Env::default()
+    };
+    assert!(env.may_launch());
+    let caller = konijn_cli::call::AppCaller::new(env, launcher.clone());
+    // It answers once the vault and its panes are in.
+    let list = caller.call("pane.list", json!({}), &Cancel::new()).unwrap();
+    assert_eq!(list["panes"][0]["title"], "Day", "{list}");
+    let app = launcher.app.lock().take().expect("started");
+    let put = caller.call("pane.put", json!({ "name": "Started", "body": "Hi", "folder": "." }), &Cancel::new()).unwrap();
+    assert_eq!(put["path"], "job/.konijn/panes/Started.md");
+    assert!(launcher.app.lock().is_none(), "not started twice");
+    drop(app);
 }
 
 #[test]

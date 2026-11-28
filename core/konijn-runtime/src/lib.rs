@@ -67,7 +67,7 @@ use konijn_app::{
 };
 use parking_lot::Mutex;
 
-pub use crate::bridge::BridgeConfig;
+pub use crate::bridge::{BridgeConfig, BridgeStats};
 pub use crate::disk::{FileSystem, LocalFs};
 pub use crate::watch::{WatchSink, Watcher};
 pub use crate::support::{adopt_legacy_folder, ephemeral_dir, legacy_dirs, standard_dir};
@@ -90,7 +90,7 @@ pub trait Ui: Send + Sync + 'static {
     /// [`Runtime::shutdown`] (which sends `Quitting` once more).
     fn quit(&self);
     /// A system notification from Konijn (`PlatformOp::Notify`: an agent's
-    /// `ui_notify`). Shells that can't show one leave it (the core shows a
+    /// `app.notify`). Shells that can't show one leave it (the core shows a
     /// notice too).
     fn notify(&self, title: Option<&str>, body: &str) {
         let _ = (title, body);
@@ -221,6 +221,7 @@ struct Inner<A: CoreApp> {
     thread: Mutex<Option<JoinHandle<()>>>,
     thread_id: Option<ThreadId>,
     stopped: AtomicBool,
+    bridge: Arc<bridge::BridgeActivity>,
 }
 
 impl Runtime<Konijn> {
@@ -241,9 +242,10 @@ impl<A: CoreApp> Runtime<A> {
             log::error!("cannot create {}: {err}", config.support_dir.display());
         }
         let mut ready = None;
+        let bridge_activity = Arc::new(bridge::BridgeActivity::default());
         let listener = config.bridge.as_ref().and_then(|b| {
             let path = bridge::socket_path(&config.support_dir);
-            match bridge::listen(path.clone(), inbox.clone()) {
+            match bridge::listen(path.clone(), inbox.clone(), bridge_activity.clone()) {
                 Ok(listener) => {
                     ready = Some(BridgeInfo {
                         socket: path.to_string_lossy().into_owned(),
@@ -302,6 +304,7 @@ impl<A: CoreApp> Runtime<A> {
                 thread: Mutex::new(thread),
                 thread_id,
                 stopped: AtomicBool::new(false),
+                bridge: bridge_activity,
             }),
         };
         runtime.dispatch(A::start_event(seed(), local_now()));
@@ -319,6 +322,13 @@ impl<A: CoreApp> Runtime<A> {
     /// What the shells draw now.
     pub fn view(&self) -> A::ViewModel {
         self.inner.core.view()
+    }
+
+    /// What the agents' bridge is doing now: connections open, requests so
+    /// far (zeros without a bridge). A shell that quits when idle waits
+    /// while a connection is open or requests keep coming.
+    pub fn bridge_activity(&self) -> BridgeStats {
+        self.inner.bridge.stats()
     }
 
     /// Waits until nothing is going on: no message queued, no file or

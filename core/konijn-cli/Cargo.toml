@@ -14,10 +14,11 @@ name = "konijn"
 path = "src/main.rs"
 
 [dependencies]
-konijn-app.workspace = true
+konijn-api.workspace = true
 konijn-runtime.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+konijn-app.workspace = true
 tempfile.workspace = true
 parking_lot.workspace = true
