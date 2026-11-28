@@ -39,6 +39,8 @@
 //!   closed, as in the window), `pane.add` (Add to Panes), `pane.move`,
 //!   `pane.show`.
 //! * `agent.ask`, `agent.runs`, `agent.cancel` ([`runs`]).
+//! * `script.list`, `script.run`, `script.cancel` ([`scripts`]): the
+//!   folders' scripts (`crate::scripts`); the Mac only.
 //! * `agent.approve` (`tool_name`, `input`, `tool_use_id`, `run`,
 //!   `timeout_ms`): Claude Code's permission prompt; answers
 //!   `{"behavior":"allow","updatedInput":…}` or `{"behavior":"deny","message":…}`.
@@ -63,6 +65,7 @@
 mod app;
 mod notes;
 mod runs;
+mod scripts;
 mod waits;
 
 use std::collections::VecDeque;
@@ -315,6 +318,9 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("agent.runs", runs::list),
     ("agent.cancel", runs::cancel),
     ("agent.approve", approve),
+    ("script.list", scripts::list),
+    ("script.run", scripts::run),
+    ("script.cancel", scripts::cancel),
 ];
 
 /// The vault is on its way: the settings are being read, a vault is being
@@ -326,7 +332,7 @@ fn vault_coming(model: &mut Model) -> bool {
     if !model.ready || model.opening.is_some() || model.pending_vault.is_some() {
         return true;
     }
-    model.vault.is_some() && (!model.panes.settled() || crate::daily::reading_settings(model))
+    model.vault.is_some() && (!model.panes.settled() || !crate::scripts::settled(model) || crate::daily::reading_settings(model))
 }
 
 fn request(model: &mut Model, r: BridgeRequest, out: &mut Out) {
@@ -1122,6 +1128,11 @@ pub struct McpSetup {
 /// The socket agents reach the app through, once it listens.
 pub fn socket(model: &Model) -> Option<String> {
     model.bridge.info.as_ref().map(|i| i.socket.clone())
+}
+
+/// The `konijn` program, once the runtime said where it is.
+pub fn helper(model: &Model) -> Option<String> {
+    model.bridge.info.as_ref().and_then(|i| i.helper.clone())
 }
 
 /// `mcp.json` for runs in the vault at `root`, if the bridge is there and

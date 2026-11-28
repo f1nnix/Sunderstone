@@ -378,4 +378,44 @@ can't ask.",
         plain: Some("behavior"),
         ..OP
     },
+    OpSpec {
+        name: "script.list",
+        summary: "Lists the scripts a folder can run (its .konijn/scripts and those of the folders above it, the nearest of a name winning), as its Run Script menu does",
+        details: "Each with its name (the file's name without the extension), path, absolute path, the folder that has it, its \
+description (a \"# description: …\" comment in its first lines) and whether it is running for the folder.",
+        params: &[ParamSpec::opt(
+            "folder",
+            Path,
+            "The folder (vault-relative or absolute; ./ and ../ from the working folder); default: the active note's.",
+        )],
+        read_only: true,
+        ..OP
+    },
+    OpSpec {
+        name: "script.run",
+        summary: "Runs a folder's script, as its Run Script menu does: in that folder, with the interpreter its #! line names (else /bin/sh); with wait, answers when it ends",
+        details: "It gets KONIJN_VAULT, KONIJN_FOLDER, KONIJN_NOTE (the active note), KONIJN_SOCKET, and konijn first on its PATH. \
+Nothing shows while it runs; when it fails the user sees a notice with its last line of standard error. A script already \
+running for the folder isn't started again (an error). With wait, answers its exit_code and the last 64 KiB of its stdout \
+and stderr; a wait longer than timeout is an error (it goes on: script.cancel stops it).",
+        params: &[
+            ParamSpec::arg("name", Str, "The script's name (its file's name without the extension; script.list lists them)."),
+            ParamSpec::opt("folder", Path, "The folder it runs for and in (vault-relative or absolute; ./ and ../ from the working folder); default: the active note's."),
+            ParamSpec::opt("wait", Bool, "Answer when it ends, with its exit code and output."),
+            ParamSpec::opt("timeout", Int, "With wait: give up waiting after this many seconds (default 600, at most 3600)."),
+        ],
+        remote: false,
+        waits: true,
+        plain: Some("stdout"),
+        ..OP
+    },
+    OpSpec {
+        name: "script.cancel",
+        summary: "Stops a folder's script under way (SIGTERM to its processes, SIGKILL 3 s later)",
+        params: &[
+            ParamSpec::arg("name", Str, "The script's name."),
+            ParamSpec::opt("folder", Path, "The folder it runs for (vault-relative or absolute; ./ and ../ from the working folder); default: the active note's."),
+        ],
+        ..OP
+    },
 ];

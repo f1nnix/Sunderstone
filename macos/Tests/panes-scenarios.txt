@@ -3,7 +3,8 @@
 # on disk; a note changed on disk changes the pane), typing, pin, move,
 # tabs, the pane menu, links, the inspector's toggle, agent runs' panes
 # (a konijn://agent link, Ask Agent…, Cancel, close, replies), skills from
-# a folder's menu and Run Skill…, New Skill…. Edits files behind
+# a folder's menu and Run Skill…, New Skill…; a folder's scripts
+# (Projects/.konijn/scripts) from its menu and the palette. Edits files behind
 # the app's back, so it runs on a copy of PanesVault (script/scenarios.sh):
 #   Konijn <copy of macos/Tests/PanesVault> --open Home.md --size 1100x640 --script @Tests/panes-scenarios.txt
 # paneexpect: TITLES (the tabs)|CHOSEN (the chosen tab)|PINNED|INSPECTOR (shown/hidden)|TOGGLE (yes/no)|DOT (yes/no: a run under way) — "-" for none, empty parts not checked
@@ -182,7 +183,7 @@ paneclose:Run: slow task
 paneexpect:Picture of the day,News
 
 name:a folder's menu asks an agent there, runs a skill there (its own and those above), and makes one
-sbmenuexpect:Projects|New Note,New Folder,Search in Folder…,—,Ask Agent Here…,Run Skill,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
+sbmenuexpect:Projects|New Note,New Folder,Search in Folder…,—,Ask Agent Here…,Run Skill,Run Script,New Skill…,—,Rename,Reveal in Finder,—,Move to Trash
 sbmenuexpect:Projects › Run Skill|picture-of-the-day,Edit “picture-of-the-day”,—,Choose a Skill…
 sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…
 sbmenu:Projects|Run Skill › picture-of-the-day
@@ -212,6 +213,26 @@ open:Home.md
 run:agent.run-skill
 switcherexpect:commands||0|picture-of-the-day,New Skill…|yes
 keys:escape
+
+name:a folder's menu runs its scripts there; one that works says nothing of its own, one that fails says why
+sbmenuexpect:Projects › Run Script|broken,Reveal “broken” in Finder,hello,Reveal “hello” in Finder
+sbmenuexpect:-|New Note,New Folder,—,Ask Agent in Vault…,Run Skill,New Skill…
+sbmenu:Projects|Run Script › hello
+diskexpect:Projects/hello.txt|Hello from Projects\n
+noticeexpect:Hello from a script
+notifyexpect:-|-|Hello from a script|yes
+sbmenu:Projects|Run Script › broken
+noticeexpect:“broken” failed: Something went wrong
+
+name:the palette runs the scripts of the note's folder
+diskdelete:Projects/hello.txt
+open:Projects/Plan.md
+run:file.command-palette
+keys:h e l l o
+switcherexpect:commands|hello|0|Script: hello|yes
+keys:enter
+diskexpect:Projects/hello.txt|Hello from Projects\n
+open:Home.md
 
 name:with no panes there is no inspector and no toggle
 diskdelete:.konijn/panes/news.md

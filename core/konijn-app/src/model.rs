@@ -16,6 +16,7 @@ use crate::keys::KeyTable;
 use crate::notes::{self, Note, NoteReply};
 use crate::notices::{self, Notice};
 use crate::panes::{self, Panes, PanesReply};
+use crate::scripts::{self, Scripts, ScriptsReply};
 use crate::settings::{self, AppState, Settings, Store};
 use crate::sidebar::{self, Sidebar};
 use crate::switcher::{self, Switcher};
@@ -106,6 +107,8 @@ pub struct Model {
     pub panes: Panes,
     /// Agents: the vault's skills, and the runs.
     pub agents: Agents,
+    /// The folders' scripts, and their runs.
+    pub scripts: Scripts,
     /// The agents' bridge: approvals waiting for the user, pane writes.
     pub bridge: Bridge,
     /// The app is about to quit: saving what is pending.
@@ -138,6 +141,7 @@ pub enum Reply {
     Panes(PanesReply),
     Corpus(crate::corpus::ReadReply),
     Agents(AgentsReply),
+    Scripts(ScriptsReply),
     Bridge(BridgeReply),
     NoticeExpired(NoticeId),
     /// A request whose answer changes nothing.
@@ -165,6 +169,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Keys(edit) => commands::edit_keys(model, edit, out),
         Event::Pane(id, input) => panes::input(model, id, input, out),
         Event::Agent(input) => agents::input(model, input, out),
+        Event::Script(input) => scripts::input(model, input, out),
         Event::OpenUrl(url) => open_url(model, &url, out),
         Event::DismissNotice(id) => notices::expired(model, id),
         Event::Approve { id, allow } => bridge::answer(model, id, allow, out),
@@ -214,6 +219,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Corpus(reply) => crate::corpus::reply(model, reply, out),
         Reply::Panes(reply) => panes::reply(model, reply, out),
         Reply::Agents(reply) => agents::reply(model, reply, out),
+        Reply::Scripts(reply) => scripts::reply(model, reply, out),
         Reply::Bridge(reply) => bridge::reply_in(model, reply, out),
         Reply::NoticeExpired(id) => notices::expired(model, id),
         Reply::Nothing => {}

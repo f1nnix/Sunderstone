@@ -27,6 +27,8 @@
 //!   search ([`search`]);
 //! * [`agents`]: agents in folders: the rules and skills of a folder, and
 //!   runs (Claude Code by default) shown as transient panes;
+//! * [`scripts`]: folders' scripts (`.konijn/scripts`), run from a
+//!   folder's menu, the palette or `konijn script run` (the Mac only);
 //! * [`bridge`]: what agents ask the running app (`konijn mcp`, the
 //!   `konijn` command line): the user's context, panes, notifications and
 //!   approvals of their tool calls.
@@ -52,6 +54,7 @@ pub mod notes;
 pub mod notices;
 pub mod panes;
 pub mod paths;
+pub mod scripts;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
@@ -76,6 +79,7 @@ pub use crate::ids::*;
 pub use crate::model::{Model, ShellInfo};
 pub use crate::notes::{BannerAction, EditorInput};
 pub use crate::panes::PaneInput;
+pub use crate::scripts::ScriptInput;
 pub use crate::settings::SettingsEdit;
 pub use crate::sidebar::SidebarInput;
 pub use crate::switcher::{SwitcherInput, SwitcherKind};
@@ -144,6 +148,8 @@ pub enum Event {
     Pane(PaneId, PaneInput),
     /// Agent runs: start, cancel, dismiss.
     Agent(AgentInput),
+    /// A folder's script: run it, stop it ([`scripts`]).
+    Script(ScriptInput),
     /// A `konijn://` link opened the app.
     OpenUrl(String),
     /// A notice's close button.
@@ -232,12 +238,21 @@ impl Out {
     /// Starts agent run `run` (`AgentOp::Start`); what it does comes back
     /// tagged with `run`.
     pub fn agent_start(&mut self, run: RunId, op: AgentOp) {
-        self.push(Command::stream_from_shell(op).then_send(move |event| {
-            Event::Shell(Box::new(model::Reply::Agents(agents::AgentsReply::Run { run, event })))
-        }));
+        self.process(op, move |event| model::Reply::Agents(agents::AgentsReply::Run { run, event }));
     }
 
-    /// Stops agent run `run` (a notification: its stream says when it ended).
+    /// Starts script run `run` (`AgentOp::Start`, as an agent's).
+    pub fn script_start(&mut self, run: RunId, op: AgentOp) {
+        self.process(op, move |event| model::Reply::Scripts(scripts::ScriptsReply::Run { run, event }));
+    }
+
+    /// A child process; what it does comes back as `reply(event)`.
+    fn process(&mut self, op: AgentOp, reply: impl Fn(AgentEvent) -> model::Reply + Send + Sync + 'static) {
+        self.push(Command::stream_from_shell(op).then_send(move |event| Event::Shell(Box::new(reply(event)))));
+    }
+
+    /// Stops agent or script run `run` (a notification: its stream says
+    /// when it ended).
     pub fn agent_cancel(&mut self, run: RunId) {
         self.push(Command::notify_shell(AgentOp::Cancel { run: run.0 }).into());
     }

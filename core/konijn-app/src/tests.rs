@@ -207,7 +207,9 @@ impl Shell {
                     .files
                     .keys()
                     .filter_map(|p| p.strip_prefix(&prefix))
-                    .filter(|rel| crate::panes::scope_of(rel).is_some() || crate::agents::skill_of(rel).is_some())
+                    .filter(|rel| {
+                        crate::panes::scope_of(rel).is_some() || crate::agents::skill_of(rel).is_some() || crate::scripts::script_of(rel).is_some()
+                    })
                     .map(|rel| PaneEntry { rel: rel.to_string(), stamp: self.stamp(&format!("{prefix}{rel}")).unwrap() })
                     .collect();
                 FsOutput::Panes(entries)
@@ -1532,4 +1534,5 @@ mod daily;
 mod editing;
 mod outline;
 mod panes;
+mod scripts;
 mod shell;

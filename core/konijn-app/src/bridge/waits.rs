@@ -1,6 +1,7 @@
 //! Calls answered later, once something happened: the shell said it ran a
 //! command or did what the bridge asked of it ([`ShellRequest`]), a capture
-//! of the bridge's own ended, a file job ended, an agent run ended, a pane
+//! of the bridge's own ended, a file job ended, an agent run or a script
+//! ended, a pane
 //! shows, a file was read, the clock told the day. Each call waiting is a
 //! [`Pending`]; most also have a timeout ([`BridgeReply::Timeout`]). After
 //! every update [`settle`] answers those whose news came; the shell's
@@ -112,6 +113,8 @@ pub(super) enum Wait {
     Links { from: String, to: String },
     /// Agent run `run` ends (`timeout_s`: what the caller was promised).
     RunEnds { run: RunId, timeout_s: u64 },
+    /// Script run `run` ends.
+    ScriptEnds { run: RunId, timeout_s: u64 },
     /// The vault's pane that shows the whole note `note`, chosen in
     /// window `window`'s inspector.
     PaneShown { window: WindowId, note: String },
@@ -395,6 +398,11 @@ fn check(model: &mut Model, i: usize) -> Option<Answer> {
             Some(r) if r.running() => None,
             Some(r) => Some(Ok(super::runs::ended_json(r))),
         },
+        Wait::ScriptEnds { run, .. } => match model.scripts.run(*run) {
+            None => Some(Err(error(FAILED, "Konijn opened another vault before the script ended"))),
+            Some(r) if r.running() => None,
+            Some(r) => Some(super::scripts::ended_json(model, r)),
+        },
         Wait::PaneShown { window, note } => {
             let pane = model.panes.list.iter().find(|p| p.scope.is_empty() && !p.closing && p.loaded && p.shows_whole(note))?;
             let shown = model.windows.iter().find(|w| w.id == *window).is_none_or(|w| w.pane_request == Some(pane.id));
@@ -456,6 +464,14 @@ pub(super) fn timed_out(model: &mut Model, id: u64, out: &mut Out) {
                 run.0, run.0
             ),
         )),
+        Wait::ScriptEnds { run, timeout_s } => {
+            let (name, folder) = model.scripts.run(*run).map(|r| (r.name.clone(), r.folder.clone())).unwrap_or_default();
+            let place = if folder.is_empty() { String::new() } else { format!(" --folder '{folder}'") };
+            Err(error(
+                FAILED,
+                format!("“{name}” is still running after {timeout_s} s (it goes on: konijn script cancel {name}{place} stops it)"),
+            ))
+        }
         Wait::PaneShown { note, .. } => Err(error(FAILED, format!("The pane of “{note}” didn’t show within {} s", PANE_MS / 1000))),
         Wait::Capture { .. } | Wait::Files { .. } | Wait::Links { .. } | Wait::Read { .. } | Wait::Clock { .. } => return,
     };

@@ -58,8 +58,8 @@ pub struct FileAccess {
 pub enum FileOperationKind {
     /// Lists every visible file and folder under the vault folder.
     Scan,
-    /// Lists the panes (the `.md` files of `.konijn/panes` folders) and the
-    /// agent skills under it.
+    /// Lists the panes (the `.md` files of `.konijn/panes` folders), the
+    /// agent skills and the folders' scripts (`.konijn/scripts`) under it.
     ScanPanes,
     /// Reads a note.
     Read,

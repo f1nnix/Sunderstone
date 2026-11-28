@@ -294,6 +294,24 @@ pub struct AgentSkill {
     pub path: String,
 }
 
+/// A folder's script (`.konijn/scripts/<name>[.<ext>]`, `Core::folder_scripts`);
+/// run it with `ScriptInput::Run`.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct FolderScript {
+    /// Its file's name without the extension.
+    pub name: String,
+    /// Its `description:` comment (empty without one): the menu item's tooltip.
+    pub description: String,
+    /// The folder that has it (`""`: the vault).
+    pub folder: String,
+    /// Its file, vault-relative.
+    pub path: String,
+}
+
+pub fn folder_script(s: &konijn_app::scripts::Script) -> FolderScript {
+    FolderScript { name: s.name.clone(), description: s.description.clone(), folder: s.folder.clone(), path: s.path.clone() }
+}
+
 /// A pane's document (`Core::pane_document`): its text after the
 /// frontmatter, with each embed line (`![[note#^id]]`, `![[note#Heading]]`,
 /// `![[note]]`) replaced by what it embeds, read live from the note.

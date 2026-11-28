@@ -89,7 +89,9 @@ pub enum FsOp {
     /// symlinked folders not followed, symlinked files followed), with
     /// their stamps. Also every agent skill of those folders: the
     /// `.claude/skills/<name>/SKILL.md` files (`<name>` not starting with
-    /// "."; a symlinked skill folder is followed). Answers `Panes`.
+    /// "."; a symlinked skill folder is followed); and their scripts: the
+    /// files of `.konijn/scripts` (names not starting with ".", symlinked
+    /// files followed, folders skipped). Answers `Panes`.
     ScanPanes { root: String },
     /// Writes `text` to `path` as `Write` without `expect` does (a new
     /// file, or over what is there), first making the folders above it
@@ -132,9 +134,10 @@ pub struct ScanEntry {
     pub birth_ns: Option<i128>,
 }
 
-/// A pane or skill file found by `ScanPanes`. `rel` is relative to the
-/// scanned root, with `/` (`.konijn/panes/Today.md`,
-/// `job/.konijn/panes/x.md`, `job/.claude/skills/review/SKILL.md`).
+/// A pane, skill or script file found by `ScanPanes`. `rel` is relative to
+/// the scanned root, with `/` (`.konijn/panes/Today.md`,
+/// `job/.konijn/panes/x.md`, `job/.claude/skills/review/SKILL.md`,
+/// `job/.konijn/scripts/hello.sh`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaneEntry {
     pub rel: String,
@@ -158,8 +161,8 @@ impl Operation for FsOp {
 // ----- watching ---------------------------------------------------------------
 
 /// Watching the vault folder: its visible files and folders, the
-/// `.konijn/panes` folders in it (the folders themselves and the visible
-/// files in them) and the agent skills (`.claude`, `.claude/skills`, the
+/// `.konijn/panes` and `.konijn/scripts` folders in it (the folders
+/// themselves and the visible files in them) and the agent skills (`.claude`, `.claude/skills`, the
 /// visible skill folders in that and their `SKILL.md`); nothing else under
 /// a hidden name. `Start` is a stream
 /// (`Command::stream_from_shell`) that ends when the core sends `Stop` with
@@ -281,21 +284,33 @@ impl Operation for PlatformOp {
 
 // ----- agents --------------------------------------------------------------------
 
-/// Running an agent (Claude Code, or another program the settings name) as
-/// a child process. `Start` is a stream (`Command::stream_from_shell`): it
-/// answers `Started`, then the lines the program writes as they come, then
-/// `Exited` (or only `Failed` if it couldn't start), and ends there.
-/// `Cancel` is a notification (`Command::notify_shell`).
+/// Running a child process: an agent (Claude Code, or another program the
+/// settings name) or a folder's script ([`crate::scripts`]). `Start` is a
+/// stream (`Command::stream_from_shell`): it answers `Started`, then the
+/// lines the program writes as they come, then `Exited` (or only `Failed`
+/// if it couldn't start), and ends there. `Cancel` is a notification
+/// (`Command::notify_shell`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentOp {
     /// Runs `program` with `args` in the folder `cwd` (absolute), in a
     /// process group of its own, standard input closed, with `env` added
     /// to the app's environment. A bare `program` name (no `/`) is looked
-    /// up on the user's login shell `PATH` (apps started from the Finder
-    /// don't get it), then in the usual install folders; the program gets
-    /// that `PATH` too. Never blocks the runtime: the program runs and is
-    /// read on threads of its own. `run` tags the run for `Cancel`.
-    Start { run: u64, cwd: String, program: String, args: Vec<String>, env: Vec<(String, String)> },
+    /// up in `path_first`, then on the user's login shell `PATH` (apps
+    /// started from the Finder don't get it), then in the usual install
+    /// folders; the program gets that `PATH` too, `path_first` at its
+    /// start (a script finds the `konijn` helper there). Never blocks the
+    /// runtime: the program runs and is read on threads of its own. `run`
+    /// tags the run for `Cancel` (agents' and scripts' runs share the
+    /// core's numbers).
+    Start {
+        run: u64,
+        cwd: String,
+        program: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        #[serde(default)]
+        path_first: Vec<String>,
+    },
     /// Ends run `run`: SIGTERM to its process group, SIGKILL three seconds
     /// later if it is still there. Its stream ends with `Exited` as usual.
     Cancel { run: u64 },

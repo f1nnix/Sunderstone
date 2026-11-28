@@ -291,8 +291,8 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
     }
 
     /// Ask Agent Here…, Run Skill ▸ (the skills an agent in `folder` gets:
-    /// its own and those above it; ⌥ edits one) and New Skill…, for
-    /// `folder` (`""`: the vault).
+    /// its own and those above it; ⌥ edits one), Run Script ▸ (when it has
+    /// scripts) and New Skill…, for `folder` (`""`: the vault).
     func addAgentItems(_ menu: NSMenu, folder: String) {
         guard store.commandsByID["agent.ask"]?.enabled == true else { return }
         let send = { [weak self] (input: Input) in
@@ -328,9 +328,33 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         runSkill.image = NSImage(systemSymbolName: "play.circle", accessibilityDescription: nil)
         runSkill.submenu = sub
         menu.addItem(runSkill)
+        addScriptItems(menu, folder: folder, send: send)
         menu.addItem(ActionMenuItem("New Skill…", symbol: "plus.circle") {
             send(.switcher(input: .openAgent(panel: .newSkill, folder: folder)))
         })
+    }
+
+    /// Run Script ▸: the scripts `folder` can run (its `.konijn/scripts`
+    /// and those above it; the description as the tooltip; ⌥ reveals the
+    /// file in the Finder), only when there are some. They run for
+    /// `folder`, in it.
+    func addScriptItems(_ menu: NSMenu, folder: String, send: @escaping (Input) -> Void) {
+        let scripts = store.core.folderScripts(folder: folder)
+        guard !scripts.isEmpty else { return }
+        let sub = NSMenu()
+        for s in scripts {
+            let run = ActionMenuItem(s.name) { send(.script(input: .run(name: s.name, folder: folder))) }
+            run.toolTip = s.description.isEmpty ? nil : s.description
+            sub.addItem(run)
+            let reveal = ActionMenuItem("Reveal “\(s.name)” in Finder") { send(.files(input: .reveal(path: s.path))) }
+            reveal.isAlternate = true
+            reveal.keyEquivalentModifierMask = .option
+            sub.addItem(reveal)
+        }
+        let runScript = NSMenuItem(title: "Run Script", action: nil, keyEquivalent: "")
+        runScript.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        runScript.submenu = sub
+        menu.addItem(runScript)
     }
 
     // MARK: - Inline rename

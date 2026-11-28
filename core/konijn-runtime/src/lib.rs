@@ -17,8 +17,8 @@
 //! * `konijn-store`: reads and writes the support folder's files in order.
 //! * `konijn-timer`: `TimeOp::Sleep`.
 //! * `konijn-watch`: gathers a vault watcher's events into batches.
-//! * `konijn-agent` (one per agent run) and `konijn-agent-out` (its
-//!   output's readers).
+//! * `konijn-agent` (one per agent run or folder script) and
+//!   `konijn-agent-out` (its output's readers).
 //! * `konijn-bridge` (with [`Config::bridge`]): the agents' socket, with a
 //!   `konijn-bridge-in` and a `konijn-bridge-out` thread per connection.
 //!
@@ -26,7 +26,8 @@
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
 //!   same path run one after another in the order they were asked for.
 //! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, the
-//!   `.konijn/panes` folders' files and the agent skills), or the shell's
+//!   `.konijn/panes` and `.konijn/scripts` folders' files and the agent
+//!   skills), or the shell's
 //!   own ([`Config::watcher`]: iOS); batches resolve the stream until
 //!   `Stop` with its generation, a newer `Start`, or the core dropping the
 //!   stream.
@@ -34,7 +35,8 @@
 //!   writes nothing.
 //! * `TimeOp::Now` at once (the user's time zone), `Sleep` on the timer.
 //! * `PlatformOp` and `Render`: the shell's [`Ui`], on the runtime thread.
-//! * `AgentOp::Start`: a child process on threads of its own ([`agent`]);
+//! * `AgentOp::Start`: a child process (an agent, a folder's script) on
+//!   threads of its own ([`agent`]);
 //!   its events resolve the stream until it exited. `Cancel`: SIGTERM to
 //!   its process group, SIGKILL three seconds later. Runs don't count as
 //!   activity for `settle` (like idle watchers); their events do.
@@ -806,6 +808,7 @@ impl<A: CoreApp> Rt<A> {
                 program,
                 args,
                 env,
+                path_first,
             } => {
                 if self.draining.is_some() {
                     self.resolve(&mut handle, AgentEvent::Failed("the app is quitting".into()));
@@ -817,6 +820,7 @@ impl<A: CoreApp> Rt<A> {
                     program,
                     args,
                     env,
+                    path_first,
                 };
                 if !agent::start(run, spec, proc.clone(), self.inbox.clone()) {
                     self.resolve(&mut handle, AgentEvent::Failed("couldn’t start a thread for it".into()));

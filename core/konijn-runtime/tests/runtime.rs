@@ -891,6 +891,7 @@ fn start_agent(f: &Fixture, label: &'static str, run: u64, program: String, args
             program,
             args: args.iter().map(|a| a.to_string()).collect(),
             env: vec![("KONIJN_TEST".into(), "yes".into())],
+            path_first: Vec::new(),
         },
     )]);
 }
@@ -934,6 +935,39 @@ exit 3
         ]
     );
     assert!(events.contains(&AgentEvent::Stderr("a warning".into())));
+}
+
+#[test]
+fn a_runs_own_folders_come_first_on_its_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::start();
+    // A helper only its first folder has, found by its bare name.
+    let helpers = f.tmp.path().join("Helpers");
+    std::fs::create_dir_all(&helpers).unwrap();
+    let tool = helpers.join("konijn-test-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho \"tool says $1\"\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A script without the execute bit, run by its interpreter.
+    let file = f.tmp.path().join("plain.sh");
+    std::fs::write(&file, "echo \"path=$PATH\"\nkonijn-test-tool hi\n").unwrap();
+    f.run(vec![Step::Agent(
+        "run",
+        AgentOp::Start {
+            run: 3,
+            cwd: f.s(""),
+            program: "/bin/sh".into(),
+            args: vec![file.to_str().unwrap().to_string()],
+            env: Vec::new(),
+            path_first: vec![helpers.to_str().unwrap().to_string()],
+        },
+    )]);
+    let view = f.wait("its end", |v| ended(v, "run"));
+    let events = agent_events(&view, "run");
+    assert_eq!(events.last(), Some(&AgentEvent::Exited { code: Some(0) }), "{events:?}");
+    let path = events.iter().find_map(|e| if let AgentEvent::Line(l) = e { l.strip_prefix("path=") } else { None }).unwrap();
+    assert!(path.starts_with(&format!("{}:", helpers.display())), "{path}");
+    assert!(path.split(':').skip(1).any(|d| d == "/bin" || d == "/usr/bin"), "the login shell's after it: {path}");
+    assert!(events.contains(&AgentEvent::Line("tool says hi".into())), "{events:?}");
 }
 
 #[test]
@@ -992,6 +1026,83 @@ fn shutdown_stops_the_agents() {
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     std::thread::sleep(Duration::from_millis(3500));
     assert!(!marker.exists(), "the agent didn't outlive the app");
+}
+
+/// The Konijn core runs a folder's script: found up the folder chain, run
+/// by `/bin/sh` (no shebang, no execute bit) in the folder it was run for,
+/// with Konijn's environment and the `konijn` helper (a stand-in here)
+/// first on its `PATH`; one that fails says so in a notice.
+#[test]
+fn the_konijn_core_runs_a_folders_script() {
+    use konijn_runtime::BridgeConfig;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let vault = base.join("vault");
+    std::fs::create_dir_all(vault.join("job/.konijn/scripts")).unwrap();
+    std::fs::create_dir_all(vault.join(".konijn/scripts")).unwrap();
+    std::fs::write(vault.join("job/Spec.md"), "Spec\n").unwrap();
+    let out = base.join("out.txt");
+    let script = format!(
+        "# description: Writes what it gets\n{{\n  echo \"pwd=$(pwd -P)\"\n  echo \"folder=$KONIJN_FOLDER\"\n  echo \"vault=$KONIJN_VAULT\"\n  echo \"socket=$KONIJN_SOCKET\"\n  echo \"note=$KONIJN_NOTE\"\n  echo \"path=$PATH\"\n  konijn app notify \"Hello from a script\"\n}} > '{}'\n",
+        out.display()
+    );
+    std::fs::write(vault.join(".konijn/scripts/hello.sh"), script).unwrap();
+    std::fs::write(vault.join("job/.konijn/scripts/broken"), "#!/bin/sh\necho 'half way'\necho 'it broke' >&2\nexit 4\n").unwrap();
+    // The helper: says what it was asked.
+    let helpers = base.join("Konijn.app/Contents/Helpers");
+    std::fs::create_dir_all(&helpers).unwrap();
+    let asked = base.join("asked.txt");
+    let helper = helpers.join("konijn");
+    std::fs::write(&helper, format!("#!/bin/sh\necho \"$@\" > '{}'\n", asked.display())).unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let support = base.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+    std::fs::write(support.join("settings.json"), format!(r#"{{"vault": "{}"}}"#, vault.display())).unwrap();
+    let config = Config::at(&support).with_bridge(BridgeConfig { helper: Some(helper.clone()), approvals: false, shell: false });
+    let rt = Runtime::start(config, Arc::new(Recorder::default()));
+    let deadline = Instant::now() + WAIT;
+    while rt.view().vault.is_none() || konijn_app::scripts::available(&rt.view().scripts, "job").len() < 2 {
+        assert!(Instant::now() < deadline, "the scripts weren't found: {:?}", rt.view().scripts);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let found = konijn_app::scripts::available(&rt.view().scripts, "job");
+    assert_eq!(
+        found.iter().map(|s| (s.name.as_str(), s.description.as_str())).collect::<Vec<_>>(),
+        [("broken", ""), ("hello", "Writes what it gets")]
+    );
+    let note = rt.view().windows.iter().find_map(|w| w.note.as_ref().map(|n| vault.join(&n.path))).expect("a note open");
+
+    rt.dispatch(konijn_app::Event::Script(konijn_app::ScriptInput::Run { name: "hello".into(), folder: Some("job".into()) }));
+    while !asked.exists() {
+        assert!(Instant::now() < deadline, "the script didn't run");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let said = std::fs::read_to_string(&out).unwrap();
+    let get = |key: &str| said.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).unwrap_or_else(|| panic!("{key} in {said}")).to_string();
+    let job = vault.join("job");
+    assert_eq!(get("pwd"), job.display().to_string(), "the folder it was run for");
+    assert_eq!(get("folder"), job.display().to_string());
+    assert_eq!(get("vault"), vault.display().to_string());
+    assert_eq!(get("socket"), support.join("konijn.sock").display().to_string());
+    assert_eq!(get("note"), note.display().to_string());
+    assert!(get("path").starts_with(&format!("{}:", helpers.display())), "{}", get("path"));
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "app notify Hello from a script\n", "konijn on its PATH");
+    assert!(rt.settle(WAIT));
+    assert!(rt.view().notices.is_empty(), "it went well: {:?}", rt.view().notices);
+
+    // One that fails: a notice with its last line of standard error.
+    rt.dispatch(konijn_app::Event::Script(konijn_app::ScriptInput::Run { name: "broken".into(), folder: Some("job".into()) }));
+    loop {
+        assert!(rt.settle(WAIT));
+        if rt.view().notices.iter().any(|n| n.text == "“broken” failed: it broke") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no notice: {:?}", rt.view().notices);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    rt.shutdown();
 }
 
 /// The Konijn core with a fake Claude Code: a run started in a folder

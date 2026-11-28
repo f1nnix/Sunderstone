@@ -246,8 +246,9 @@ fn ask_agent_opens_a_prompt_that_starts_a_run() {
     assert_eq!(run.title, "Run: Summarize the spec for the team");
     assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("job", "/v/job", Some("job/Spec.md")));
     assert_eq!(run.state, RunState::Starting);
-    let AgentOp::Start { run: id, cwd, program, args, env } = shell.start_op(&run) else { panic!() };
+    let AgentOp::Start { run: id, cwd, program, args, env, path_first } = shell.start_op(&run) else { panic!() };
     assert_eq!((id, cwd.as_str(), program.as_str()), (run.id.0, "/v/job", "claude"));
+    assert!(path_first.is_empty(), "an agent's PATH is the login shell's");
     assert_eq!(args[..2], ["-p".to_string(), "Summarize the spec for the team".to_string()]);
     assert_eq!(args[2..5], ["--output-format", "stream-json", "--verbose"]);
     assert_eq!(args[5], "--append-system-prompt");

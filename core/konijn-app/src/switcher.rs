@@ -12,7 +12,8 @@
 //! * Ask Agent… (Prompt): free text; one row says what Return does (the
 //!   query, in the folder the run starts in); Return starts a run with it
 //!   in the active note's folder. The palette lists the skills of that
-//!   folder too, as "Skill: <name>" ([`crate::agents`]).
+//!   folder too, as "Skill: <name>" ([`crate::agents`]), and its scripts,
+//!   as "Script: <name>" ([`crate::scripts`]), where they run.
 //! * Run Skill… (Skills): the skills an agent in the folder gets (its own
 //!   and those above it), filtered by name and description; Return runs
 //!   one there, ⌘↩ opens its `SKILL.md`. The last row makes a new skill:
@@ -31,7 +32,7 @@ use crate::index::fuzzy_score;
 use crate::keys;
 use crate::model::Model;
 use crate::windows::OpenHow;
-use crate::{Out, agents, daily, files, search, windows};
+use crate::{Out, agents, daily, files, notices, scripts, search, windows};
 
 /// How many notes Search Notes lists.
 pub const NOTE_LIMIT: usize = 30;
@@ -327,9 +328,16 @@ pub fn refresh(model: &mut Model) {
                 Command(&'static CommandSpec),
                 /// Ranked by its own name, shown as "Skill: <name>".
                 Skill { id: String, name: String, title: String, folder: String },
+                /// Ranked by its own name, shown as "Script: <name>".
+                Script { id: String, name: String, title: String, folder: String },
             }
+            let here = agents::folder_of(model, s.window);
             let skills = match model.vault.as_ref().filter(|_| model.shell.agents) {
-                Some(v) => agents::context(&v.index, &model.agents.skills, &agents::folder_of(model, s.window)).skills,
+                Some(v) => agents::context(&v.index, &model.agents.skills, &here).skills,
+                None => Vec::new(),
+            };
+            let scripts = match model.vault.as_ref().filter(|_| model.shell.agents) {
+                Some(_) => scripts::available(&model.scripts.list, &here),
                 None => Vec::new(),
             };
             let items: Vec<Item> = commands::palette_commands(model, s.origin)
@@ -341,10 +349,16 @@ pub fn refresh(model: &mut Model) {
                     name: k.name,
                     folder: k.folder,
                 }))
+                .chain(scripts.into_iter().map(|k| Item::Script {
+                    id: format!("{}{}", scripts::SCRIPT_COMMAND, k.name),
+                    title: format!("{}: {}", scripts::SCRIPT_CATEGORY, k.name),
+                    name: k.name,
+                    folder: k.folder,
+                }))
                 .collect();
             let id = |i: &Item| match i {
                 Item::Command(c) => c.id.to_string(),
-                Item::Skill { id, .. } => id.clone(),
+                Item::Skill { id, .. } | Item::Script { id, .. } => id.clone(),
             };
             let ranked = commands::rank(
                 items,
@@ -352,15 +366,16 @@ pub fn refresh(model: &mut Model) {
                 &model.recent,
                 |i| match i {
                     Item::Command(c) => c.id,
-                    Item::Skill { id, .. } => id,
+                    Item::Skill { id, .. } | Item::Script { id, .. } => id,
                 },
                 |i| match i {
                     Item::Command(c) => c.name,
-                    Item::Skill { name, .. } => name,
+                    Item::Skill { name, .. } | Item::Script { name, .. } => name,
                 },
                 |i| match i {
                     Item::Command(c) => c.title(),
                     Item::Skill { title, .. } => format!("{}: {title}", commands::AGENTS),
+                    Item::Script { title, .. } => format!("{}: {title}", scripts::SCRIPTS),
                 },
             );
             let rows = ranked
@@ -369,16 +384,17 @@ pub fn refresh(model: &mut Model) {
                     id: id(&i),
                     title: match &i {
                         Item::Command(c) => c.name.to_string(),
-                        Item::Skill { title, .. } => title.clone(),
+                        Item::Skill { title, .. } | Item::Script { title, .. } => title.clone(),
                     },
                     subtitle: Some(match &i {
                         Item::Command(c) => c.category.to_string(),
                         Item::Skill { .. } => commands::AGENTS.to_string(),
+                        Item::Script { .. } => scripts::SCRIPTS.to_string(),
                     }),
                     detail: match &i {
                         Item::Command(c) => model.keys.hotkeys(c.id).first().map(|k| keys::display(k)),
-                        // A folder's skill says which folder.
-                        Item::Skill { folder, .. } => Some(folder.clone()).filter(|f| !f.is_empty()),
+                        // A folder's skill or script says which folder.
+                        Item::Skill { folder, .. } | Item::Script { folder, .. } => Some(folder.clone()).filter(|f| !f.is_empty()),
                     },
                     ..SwitcherRow::default()
                 })
@@ -568,6 +584,17 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
         (SwitcherKind::Commands, Some(row)) if agents::skill_command(&row.id).is_some() => {
             model.focus = s.origin;
             commands::run(model, &row.id, Source::Palette, out);
+        }
+        (SwitcherKind::Commands, Some(row)) if scripts::script_command(&row.id).is_some() => {
+            // For the folder of the note the palette opened over.
+            model.focus = s.origin;
+            commands::note_recent(model, &row.id);
+            let name = scripts::script_command(&row.id).unwrap_or_default().to_string();
+            let folder = agents::folder_of(model, Some(window));
+            let note = windows::note_path(model, window);
+            if let Err(why) = scripts::start(model, &name, Some(&folder), note, out) {
+                notices::show(model, &why.message(), out);
+            }
         }
         (SwitcherKind::Commands, Some(row)) => {
             // Focus goes back where it was; then the command runs there.

@@ -49,6 +49,21 @@ fn names_are_unique_and_well_formed() {
 }
 
 #[test]
+fn runs_waited_for_get_their_time() {
+    let params = |v: Value| v.as_object().unwrap().clone();
+    for name in ["agent.ask", "script.run"] {
+        let op = find(name).unwrap();
+        assert_eq!(waits_for_s(op, &params(json!({ "wait": true }))), Some(ASK_WAIT_S), "{name}");
+        assert_eq!(waits_for_s(op, &params(json!({ "wait": true, "timeout": 5 }))), Some(5), "{name}");
+        assert_eq!(waits_for_s(op, &params(json!({ "wait": true, "timeout": 99999 }))), Some(ASK_WAIT_MAX_S), "{name}");
+        assert_eq!(waits_for_s(op, &params(json!({}))), None, "{name}");
+        assert!(!op.remote, "{name} is a local agent's or script's");
+    }
+    assert_eq!(waits_for_s(find("app.state").unwrap(), &params(json!({ "wait": true }))), None);
+    assert!(find("script.list").unwrap().read_only && find("script.list").unwrap().remote);
+}
+
+#[test]
 fn parameters_are_checked_by_their_kinds() {
     let put = find("pane.put").unwrap();
     let ok = check(put, json!({ "name": "Today", "body": "x", "pinned": true, "order": 2.5, "folder": null })).unwrap();

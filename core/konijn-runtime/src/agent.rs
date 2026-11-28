@@ -1,5 +1,5 @@
-//! Agent runs (`AgentOp`): child processes started in a vault folder, read
-//! line by line, stopped on request.
+//! Agent runs and folder scripts (`AgentOp`): child processes started in a
+//! vault folder, read line by line, stopped on request.
 //!
 //! Each run has a `konijn-agent` thread of its own, which finds the program,
 //! starts it (in a process group of its own, standard input closed) and
@@ -15,11 +15,13 @@
 //! yet reaped, so never to a stranger that took over its id. Shutdown
 //! terminates every run, and kills what is left at the very end.
 //!
-//! A bare program name is looked up on the user's login shell `PATH`
-//! (asked once per launch: `$SHELL -lc`, else `/bin/zsh`), then on the
-//! app's own `PATH` and the usual install folders (`/opt/homebrew/bin`,
-//! `/usr/local/bin`, `~/.local/bin`, `~/.claude/local`). Apps started from
-//! the Finder don't get the shell's `PATH`, so the program gets that one too.
+//! A bare program name is looked up in the run's own first folders
+//! (`path_first`: a script's `konijn` helper), then on the user's login
+//! shell `PATH` (asked once per launch: `$SHELL -lc`, else `/bin/zsh`),
+//! then on the app's own `PATH` and the usual install folders
+//! (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`,
+//! `~/.claude/local`). Apps started from the Finder don't get the shell's
+//! `PATH`, so the program gets that one too, after its first folders.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -88,6 +90,8 @@ pub(crate) struct Spec {
     pub program: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Folders put before the `PATH` it gets.
+    pub path_first: Vec<String>,
 }
 
 /// Starts run `run` on a thread of its own; its events go to
@@ -105,7 +109,7 @@ fn send<A: CoreApp>(inbox: &Inbox<A>, run: u64, event: AgentEvent) {
 }
 
 fn execute<A: CoreApp>(run: u64, spec: Spec, proc: &Proc, inbox: &Inbox<A>) {
-    let (program, path) = match resolve(&spec.program) {
+    let (program, path) = match resolve(&spec.program, &spec.path_first) {
         Ok(found) => found,
         Err(message) => return send(inbox, run, AgentEvent::Failed(message)),
     };
@@ -210,13 +214,18 @@ fn read_lines<A: CoreApp>(
 
 // ----- finding the program -----------------------------------------------------------------
 
-/// The program to run, and the `PATH` to give it (`None`: the app's own).
-fn resolve(program: &str) -> Result<(PathBuf, Option<String>), String> {
+/// The program to run, and the `PATH` to give it (`None`: the app's own):
+/// `first`, then the login shell's.
+fn resolve(program: &str, first: &[String]) -> Result<(PathBuf, Option<String>), String> {
     let program = program.trim();
     let shell_path = login_path();
-    let path = child_path(shell_path.as_deref(), std::env::var("PATH").ok().as_deref(), &fallbacks());
+    let path = with_first(first, child_path(shell_path.as_deref(), std::env::var("PATH").ok().as_deref(), &fallbacks()));
     if program.contains('/') {
         return Ok((PathBuf::from(program), path));
+    }
+    // A run's own folders aren't remembered: another run may have others.
+    if let Some(p) = find_program(program, &first.join(":"), &[]) {
+        return Ok((p, path));
     }
     static FOUND: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
     let found = FOUND.get_or_init(Mutex::default);
@@ -232,6 +241,22 @@ fn resolve(program: &str) -> Result<(PathBuf, Option<String>), String> {
             "couldn’t find “{program}”: install it, or set agent_command in Konijn’s settings.json to its full path"
         )),
     }
+}
+
+/// `path` with the folders `first` before it (once each: a folder of
+/// `first` that `path` has too goes from there).
+pub fn with_first(first: &[String], path: Option<String>) -> Option<String> {
+    let first: Vec<&str> = first.iter().map(String::as_str).filter(|d| !d.is_empty()).collect();
+    if first.is_empty() {
+        return path;
+    }
+    let mut dirs: Vec<&str> = Vec::new();
+    for d in first.iter().copied().chain(path.as_deref().unwrap_or("").split(':')) {
+        if !d.is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    Some(dirs.join(":"))
 }
 
 /// The usual folders programs are installed in that a GUI app's `PATH`
@@ -362,6 +387,12 @@ mod tests {
         assert_eq!(joined, Some(format!("/usr/bin:/bin:{}", c.display())));
         assert_eq!(child_path(None, Some("/usr/bin"), &[]), Some("/usr/bin".into()));
         assert_eq!(child_path(None, None, &[]), None);
+        // A run's own folders come first, once.
+        let first = ["/app/Helpers".to_string(), "/usr/bin".to_string()];
+        assert_eq!(with_first(&first, Some("/usr/bin:/bin".into())), Some("/app/Helpers:/usr/bin:/bin".into()));
+        assert_eq!(with_first(&first[..1], None), Some("/app/Helpers".into()));
+        assert_eq!(with_first(&[], Some("/bin".into())), Some("/bin".into()));
+        assert_eq!(with_first(&[], None), None);
     }
 
     #[test]

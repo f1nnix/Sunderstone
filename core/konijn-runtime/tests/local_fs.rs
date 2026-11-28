@@ -150,6 +150,27 @@ fn skills_are_found_with_the_panes() {
 }
 
 #[test]
+fn folder_scripts_are_found_with_the_panes() {
+    let d = Dir::new();
+    d.write(".konijn/scripts/hello.sh", "#!/bin/sh\necho hi\n");
+    d.write(".konijn/scripts/noext", "echo");
+    d.write(".konijn/scripts/.hello.sh.swp", "");
+    d.write(".konijn/scripts/lib/util.sh", "");
+    d.write("job/.konijn/scripts/build.py", "print()");
+    d.write(".hidden/.konijn/scripts/no.sh", "");
+    // A script linked from elsewhere is followed.
+    let outside = d._tmp.path().join("shared.sh");
+    fs::write(&outside, "echo shared").unwrap();
+    symlink(&outside, d.path("job/.konijn/scripts/shared.sh")).unwrap();
+    let FsOutput::Panes(mut entries) = run(FsOp::ScanPanes { root: d.s("") }) else { panic!() };
+    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let rels: Vec<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
+    assert_eq!(rels, [".konijn/scripts/hello.sh", ".konijn/scripts/noext", "job/.konijn/scripts/build.py", "job/.konijn/scripts/shared.sh"]);
+    assert_eq!(entries[0].stamp, stat(&d.s(".konijn/scripts/hello.sh")));
+    assert_eq!(entries[3].stamp.len, 11, "the link's target");
+}
+
+#[test]
 fn scan_follows_symlinked_files_but_not_folders() {
     let d = Dir::new();
     let outside = d._tmp.path().join("outside");

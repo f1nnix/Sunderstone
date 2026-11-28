@@ -284,6 +284,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     start_watching(model, out);
     start_polling(model, out);
     agents::reset(model, out);
+    crate::scripts::reset(model, out);
     panes::reset(model, out);
     crate::corpus::rescan(model, out);
 
@@ -409,12 +410,14 @@ fn watched(model: &mut Model, generation: u64, event: WatchEvent, out: &mut Out)
                     (vault.index.has_file(p) && model.notes.iter().any(|n| n.root == root && n.path == *p))
                         || panes::is_pane_path(p)
                         || agents::is_skill_path(p)
+                        || crate::scripts::is_script_path(p)
                         || (vault.index.has_file(p) && model.panes.knows(p))
                 });
             notes::check_paths(model, &changed, out);
             panes::watched(model, &changed, out);
             crate::corpus::watched(model, &changed, out);
             agents::watched(model, &changed, out);
+            crate::scripts::watched(model, &changed, out);
             if structure && !only_open_notes {
                 rescan(model, out);
             }

@@ -281,16 +281,17 @@ fn kind_words(kind: Kind) -> &'static str {
 
 // ----- waiting -----------------------------------------------------------------------------
 
-/// How long `agent.ask --wait` waits for its run by default, and at most (seconds).
+/// How long `agent.ask --wait` (and `script.run --wait`) waits for its run
+/// by default, and at most (seconds).
 pub const ASK_WAIT_S: u64 = 600;
 pub const ASK_WAIT_MAX_S: u64 = 3600;
 
 /// How long the app may take to answer `op` with `params` beyond an
-/// ordinary request, in seconds: `agent.ask` with `wait` waits for its
-/// run (`timeout`, else [`ASK_WAIT_S`]). A caller waits that long and a
-/// minute more.
+/// ordinary request, in seconds: `agent.ask` and `script.run` with `wait`
+/// wait for their run (`timeout`, else [`ASK_WAIT_S`]). A caller waits
+/// that long and a minute more.
 pub fn waits_for_s(op: &OpSpec, params: &Map<String, Value>) -> Option<u64> {
-    if op.name != "agent.ask" || params.get("wait").and_then(Value::as_bool) != Some(true) {
+    if !matches!(op.name, "agent.ask" | "script.run") || params.get("wait").and_then(Value::as_bool) != Some(true) {
         return None;
     }
     Some(params.get("timeout").and_then(Value::as_u64).unwrap_or(ASK_WAIT_S).min(ASK_WAIT_MAX_S))

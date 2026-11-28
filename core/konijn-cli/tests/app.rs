@@ -598,6 +598,34 @@ fn agent_runs_reach_the_app_through_their_mcp_config() {
     app.wait("its pane", |v| v.panes.iter().any(|p| p.title == "FromAgent"));
 }
 
+// ----- folders' scripts ----------------------------------------------------------------------
+
+#[test]
+fn a_folders_script_runs_from_the_command_line_and_reaches_the_app() {
+    let app = App::start(None);
+    let scripts = app.vault.join("job/.konijn/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    // No execute bit, as iCloud leaves it; `konijn` is the app's (first on its PATH).
+    let body = "#!/bin/sh\n# description: Says hello\necho \"in $(basename \"$PWD\")\"\nkonijn app notify \"Hello from $(basename \"$KONIJN_FOLDER\")\" > /dev/null\necho done >&2\n";
+    std::fs::write(scripts.join("hello.sh"), body).unwrap();
+    app.wait("the script", |v| !v.scripts.is_empty());
+    let (code, list) = app.konijn(&["script", "list", "--folder", "."]);
+    assert_eq!(code, 0, "{list}");
+    assert_eq!((list["folder"].clone(), list["scripts"][0]["name"].clone()), (json!("job"), json!("hello")));
+    assert_eq!(list["scripts"][0]["description"], "Says hello");
+
+    let (code, ran) = app.konijn(&["script", "run", "hello", "--folder", ".", "--wait"]);
+    assert_eq!(code, 0, "{ran}");
+    assert_eq!((ran["exit_code"].clone(), ran["stdout"].clone(), ran["stderr"].clone()), (json!(0), json!("in job\n"), json!("done\n")));
+    app.wait("its notice", |v| v.notices.iter().any(|n| n.text == "Hello from job"));
+    let out = app.command(&["script", "run", "hello", "--folder", ".", "--wait", "--plain"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "in job\n", "its output");
+    // What isn't there says so.
+    let (code, missing) = app.konijn(&["script", "run", "nope"]);
+    assert_eq!(code, 1);
+    assert!(missing["error"]["message"].as_str().unwrap().contains("has no script “nope”"), "{missing}");
+}
+
 // ----- starting the app ---------------------------------------------------------------------
 
 /// Starts an [`App`] in `root` when asked, as `open` starts Konijn.

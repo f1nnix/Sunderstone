@@ -944,6 +944,11 @@ impl Panes {
         self.list.iter().find(|p| p.id == id)
     }
 
+    /// A scan of this vault's panes (and skills, and scripts) came back.
+    pub fn scanned(&self) -> bool {
+        self.scanned
+    }
+
     /// The pane files (vault-relative), as the last scan found them.
     pub fn pane_files(&self) -> impl Iterator<Item = &str> {
         self.list.iter().map(|p| p.path.as_str())
@@ -1341,8 +1346,9 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
     model.panes.scanning = false;
     model.panes.scanned = true;
     if let FsOutput::Panes(entries) = answer {
-        // Skills are found by the same scan.
+        // Skills and scripts are found by the same scan.
         agents::scanned(model, generation, &entries, out);
+        crate::scripts::scanned(model, generation, &entries, out);
         let mut found: Vec<(String, String, Stamp)> =
             entries.into_iter().filter_map(|e| scope_of(&e.rel).map(|s| (e.rel.clone(), s.to_string(), e.stamp))).collect();
         found.sort_by(|a, b| a.0.cmp(&b.0));

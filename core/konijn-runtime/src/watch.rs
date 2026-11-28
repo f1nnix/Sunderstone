@@ -72,7 +72,7 @@ impl WatchSink {
     /// Files or folders changed: absolute paths under the root (the
     /// root's own, or its real path's). `structure`: something may have
     /// been created, removed, renamed or moved. Hidden paths are dropped
-    /// (but panes and skills), as the `notify` watcher drops them; a batch
+    /// (but panes, scripts and skills), as the `notify` watcher drops them; a batch
     /// of only those is no news.
     pub fn changed(&self, structure: bool, paths: &[String]) {
         let kind = if structure { Kind::Structure } else { Kind::Content };
@@ -226,8 +226,9 @@ pub(crate) fn classify(event: &notify::Event) -> Kind {
 
 /// Inside a hidden folder or a hidden file (`.git`, `.obsidian`, `.trash`,
 /// the runtime's own temporary files, `node_modules`): not shown, and noisy.
-/// Except panes: a `.konijn` folder of a visible folder, its `panes`
-/// folder and the visible files in that (agents write panes there); and
+/// Except panes and scripts: a `.konijn` folder of a visible folder, its
+/// `panes` and `scripts` folders and the visible files in those (agents
+/// write panes there; the folder's scripts are listed in its menu); and
 /// skills: a `.claude` folder of a visible folder, its `skills` folder, the
 /// visible folders in that and their `SKILL.md`.
 pub(crate) fn is_hidden_rel(rel: &Path) -> bool {
@@ -243,8 +244,8 @@ pub(crate) fn is_hidden_rel(rel: &Path) -> bool {
     let pane = rest.first() == Some(&Some(".konijn"))
         && match rest.len() {
             1 => true,
-            2 => rest[1] == Some("panes"),
-            3 => rest[1] == Some("panes") && rest[2].is_some_and(|n| !is_hidden(n)),
+            2 => matches!(rest[1], Some("panes" | "scripts")),
+            3 => matches!(rest[1], Some("panes" | "scripts")) && rest[2].is_some_and(|n| !is_hidden(n)),
             _ => false,
         };
     let skill = rest.first() == Some(&Some(".claude"))
@@ -412,6 +413,23 @@ mod tests {
             Some(WatchEvent::Changed {
                 structure: true,
                 paths: vec!["/var/v/.konijn/panes/Today.md".into(), "/var/v/job/.konijn".into(), "/var/v/job/.konijn/panes/run.md".into()]
+            })
+        );
+    }
+
+    #[test]
+    fn folder_scripts_are_reported() {
+        let mut batch = Batch::default();
+        let create = EventKind::Create(CreateKind::File);
+        assert!(batch.add(&paths(), event(create, "/var/v/.konijn/scripts/hello.sh")));
+        assert!(batch.add(&paths(), event(create, "/var/v/job/.konijn/scripts")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.konijn/scripts/.hello.sh.swp")));
+        assert!(!batch.add(&paths(), event(create, "/var/v/.konijn/scripts/lib/util.sh")));
+        assert_eq!(
+            batch.finish(),
+            Some(WatchEvent::Changed {
+                structure: true,
+                paths: vec!["/var/v/.konijn/scripts/hello.sh".into(), "/var/v/job/.konijn/scripts".into()]
             })
         );
     }

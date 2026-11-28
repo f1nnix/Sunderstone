@@ -254,10 +254,10 @@ final class SwitcherPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource
         field.needsDisplay = true
     }
 
-    /// What is chosen goes to an agent, or opens a note: the editors'
-    /// text goes over first.
+    /// What is chosen goes to an agent or a script, or opens a note: the
+    /// editors' text goes over first.
     private func flushIfNeeded(_ row: Int?) {
-        let agent = row.flatMap { rows.indices.contains($0) ? rows[$0].id.hasPrefix("agent.") : nil } ?? false
+        let agent = row.flatMap { rows.indices.contains($0) ? rows[$0].id.hasPrefix("agent.") || rows[$0].id.hasPrefix("script.") : nil } ?? false
         if kind == .notes || kind == .days || prompt || agent { store.flushEditors() }
     }
 
@@ -436,7 +436,7 @@ final class SwitcherCell: NSTableCellView {
     static let categorySymbols: [String: String] = [
         "App": "app", "File": "doc", "Edit": "pencil", "Format": "textformat", "Table": "tablecells",
         "View": "eye", "Go": "arrow.forward.circle", "Window": "macwindow", "Help": "questionmark.circle",
-        "Daily Notes": "calendar", "Agents": "sparkles",
+        "Daily Notes": "calendar", "Agents": "sparkles", "Scripts": "terminal",
     ]
 
     func show(_ r: SwitcherRow, kind: SwitcherKind, prompt: Bool) {

@@ -56,6 +56,8 @@ pub enum Input {
     DismissNotice { id: u64 },
     /// Agent runs (`Core::agent_runs`).
     Agent { input: AgentInput },
+    /// A folder's script (`Core::folder_scripts`): the Mac only.
+    Script { input: ScriptInput },
     /// The user answered `Snapshot.approval` (an agent asked to run a
     /// tool): Allow (`allow`) or Deny.
     Approve { id: u64, allow: bool },
@@ -186,6 +188,29 @@ impl From<AgentInput> for app::AgentInput {
     }
 }
 
+/// A folder's script, from the folder's menu (Run Script ▸). The palette's
+/// "Script: <name>" rows run themselves.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum ScriptInput {
+    /// Run script `name` for `folder` (vault-relative or absolute; `""`:
+    /// the vault; `None`: the active note's folder): the nearest script of
+    /// that name of the folder and those above it, in the folder. Nothing
+    /// shows while it runs; one that fails, or a folder that has no such
+    /// script, or one already running there, says so in a notice.
+    Run { name: String, folder: Option<String> },
+    /// Stop it, if it runs for that folder (SIGTERM, then SIGKILL after 3 s).
+    Cancel { name: String, folder: Option<String> },
+}
+
+impl From<ScriptInput> for app::ScriptInput {
+    fn from(i: ScriptInput) -> Self {
+        match i {
+            ScriptInput::Run { name, folder } => app::ScriptInput::Run { name, folder },
+            ScriptInput::Cancel { name, folder } => app::ScriptInput::Cancel { name, folder },
+        }
+    }
+}
+
 impl From<Input> for app::Event {
     fn from(input: Input) -> app::Event {
         use app::Event as E;
@@ -209,6 +234,7 @@ impl From<Input> for app::Event {
             Input::OpenUrl { url } => E::OpenUrl(url),
             Input::DismissNotice { id } => E::DismissNotice(NoticeId(id)),
             Input::Agent { input } => E::Agent(input.into()),
+            Input::Script { input } => E::Script(input.into()),
             Input::Approve { id, allow } => E::Approve { id: app::ApprovalId(id), allow },
             Input::Capture { request, action } => E::Capture { request, action: action.into() },
             Input::ShellAnswered { serial, error, editor } => {

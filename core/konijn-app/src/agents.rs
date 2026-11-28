@@ -1033,7 +1033,7 @@ fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &
     if let Some(socket) = bridge::socket(model) {
         env.push(("KONIJN_SOCKET".into(), socket));
     }
-    let op = AgentOp::Start { run: id.0, cwd, program, args, env };
+    let op = AgentOp::Start { run: id.0, cwd, program, args, env, path_first: Vec::new() };
     match mcp {
         // How it reaches Konijn goes on disk first.
         Some(m) => {

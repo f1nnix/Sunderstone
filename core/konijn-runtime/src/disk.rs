@@ -551,14 +551,17 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
 pub const PANES_DIR: &str = ".konijn/panes";
 /// Where a folder keeps its agent skills (`<name>/SKILL.md`).
 pub const SKILLS_DIR: &str = ".claude/skills";
+/// Where a folder keeps its scripts (`<name>[.<ext>]`).
+pub const SCRIPTS_DIR: &str = ".konijn/scripts";
 
 /// Every pane file under `root`: the visible `.md` files of the
 /// `.konijn/panes` folder of `root` and of every folder [`scan`] visits
 /// (hidden folders and `node_modules` skipped, symlinked folders not
 /// followed), with their stamps (symlinked files followed). And every skill
 /// of those folders: `.claude/skills/<name>/SKILL.md`, the name visible (a
-/// symlinked skill folder is followed). Only an unreadable root is an
-/// error.
+/// symlinked skill folder is followed); and every script: the visible files
+/// of `.konijn/scripts` (symlinked files followed). Only an unreadable root
+/// is an error.
 pub fn scan_panes(root: &Path) -> io::Result<Vec<PaneEntry>> {
     check_absolute(root)?;
     let names = read_names(root)?;
@@ -580,6 +583,23 @@ fn panes_in(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<PaneEn
                 let rel = format!("{SKILLS_DIR}/{name}/SKILL.md");
                 out.push(PaneEntry {
                     rel: if prefix.is_empty() { rel } else { format!("{prefix}/{rel}") },
+                    stamp: stamp(&meta),
+                });
+            }
+        }
+    }
+    let scripts = dir.join(SCRIPTS_DIR);
+    if let Ok(files) = read_names(&scripts) {
+        for name in files {
+            let Some(name) = name.to_str() else { continue };
+            if is_hidden(name) {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(scripts.join(name)) else { continue };
+            if meta.is_file() {
+                let rel = if prefix.is_empty() { format!("{SCRIPTS_DIR}/{name}") } else { format!("{prefix}/{SCRIPTS_DIR}/{name}") };
+                out.push(PaneEntry {
+                    rel,
                     stamp: stamp(&meta),
                 });
             }

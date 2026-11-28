@@ -70,6 +70,9 @@ pub struct ViewModel {
     pub runs: Arc<Vec<RunView>>,
     /// Every skill of the vault (`agents::context` picks a folder's).
     pub skills: Arc<Vec<crate::agents::Skill>>,
+    /// Every script of the vault (`scripts::available` picks a folder's);
+    /// none where scripts don't run.
+    pub scripts: Arc<Vec<crate::scripts::Script>>,
     /// Agents' questions waiting for the user, oldest first: show the
     /// first (Allow / Deny), answer with `Event::Approve`.
     pub approvals: Arc<Vec<ApprovalView>>,
@@ -687,6 +690,7 @@ pub fn view(model: &Model) -> ViewModel {
         panes: model.derived.panes.clone(),
         runs: model.derived.runs.clone(),
         skills: model.agents.skills.clone(),
+        scripts: if model.shell.agents { model.scripts.list.clone() } else { Arc::default() },
         approvals: model.derived.approvals.clone(),
         captures: model.daily.captures.clone(),
     }

@@ -53,7 +53,7 @@ use crate::host::{Host, HostUi, Notifier};
 use crate::input::{Focus, Input};
 use crate::keys::KeyBindingItem;
 use crate::snapshot::{
-    AgentContext, AgentRun, CaptureResult, CommandItem, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow,
+    AgentContext, AgentRun, CaptureResult, CommandItem, FolderScript, NoteEdit, NoticeItem, PaneDocument, PaneItem, SettingsSnapshot, SidebarRow,
     Snapshot, SwitcherRow, Trackers, TreeNode,
 };
 
@@ -411,6 +411,19 @@ impl Core {
         let rel = konijn_app::paths::to_rel(&vault.root, &folder).unwrap_or(folder);
         let rel = rel.trim_matches('/').to_string();
         Some(snapshot::agent_context(&konijn_app::agents::context(&view.index, &view.skills, &rel)))
+    }
+
+    /// The scripts `folder` can run (vault-relative or absolute; `""`: the
+    /// vault): its `.konijn/scripts` and those of the folders above it, by
+    /// name, a folder's hiding one of the same name above it (the sidebar's
+    /// Run Script ▸). None without a vault, and where scripts don't run
+    /// (iOS).
+    pub fn folder_scripts(&self, folder: String) -> Vec<FolderScript> {
+        let view = self.view();
+        let Some(vault) = view.vault.as_ref() else { return Vec::new() };
+        let rel = konijn_app::paths::to_rel(&vault.root, &folder).unwrap_or(folder);
+        let rel = rel.trim_matches('/').to_string();
+        konijn_app::scripts::available(&view.scripts, &rel).iter().map(snapshot::folder_script).collect()
     }
 
     /// What the agents' bridge is doing now (zeros without it). A Konijn
