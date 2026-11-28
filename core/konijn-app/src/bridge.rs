@@ -25,11 +25,6 @@
 //! * `approve` (`tool_name`, `input`, `tool_use_id`, `run`): Claude Code's
 //!   permission prompt; answers `{"behavior":"allow","updatedInput":…}` or
 //!   `{"behavior":"deny","message":…}`.
-//! * `daily_path` (`day`: `YYYY-MM-DD`, today without one): where that
-//!   day's page is (vault-relative and absolute), as the settings say.
-//! * `blocks_add` (`text`, `title`, `day`, `under_last`): a block added to
-//!   a day's page (as Add to Daily Note does; an open editor gets it as an
-//!   edit); answers once it is saved, with the page's path.
 //! * `ping`: the app and its version.
 //!
 //! A request may name the vault its caller works in (`vault`): when that
@@ -164,12 +159,7 @@ pub struct Bridge {
     /// Waiting for the user, oldest first.
     pub approvals: Vec<Approval>,
     ops: Vec<PaneOp>,
-    /// `blocks_add` requests waiting for their capture: (conn, request, capture).
-    captures: Vec<(u64, u64, u64)>,
 }
-
-/// Capture numbers of `blocks_add` (apart from the shells').
-const CAPTURE_BASE: u64 = 1 << 48;
 
 #[derive(Debug)]
 pub enum BridgeReply {
@@ -224,97 +214,9 @@ fn request(model: &mut Model, r: BridgeRequest, out: &mut Out) {
         "panes_remove" => return remove(model, conn, id, &params, out),
         "panes_pin" => return pin(model, conn, id, &params, out),
         "approve" => return approve(model, conn, id, params, out),
-        "daily_path" => daily_path(model, &params),
-        "blocks_add" => return blocks_add(model, conn, id, &params, out),
         _ => Err(error(METHOD_NOT_FOUND, format!("Konijn has no method “{method}”"))),
     };
     reply(out, conn, id, answer);
-}
-
-// ----- blocks ------------------------------------------------------------------------
-
-/// The day a request names (`day`), else today.
-fn day_of(model: &Model, params: &Value) -> Result<konijn_markdown::LocalDate, BridgeError> {
-    match text(params, "day") {
-        Some(d) => crate::dates::day_from_str(d).ok_or_else(|| invalid(format!("“{d}” isn’t a day (YYYY-MM-DD)"))),
-        None => {
-            let now = model.now.ok_or_else(|| error(FAILED, "Konijn doesn’t know the date yet"))?;
-            konijn_markdown::LocalDate::new(now.year, u32::from(now.month), u32::from(now.day)).ok_or_else(|| error(FAILED, "no date"))
-        }
-    }
-}
-
-fn daily_path(model: &Model, params: &Value) -> Answer {
-    vault_root(model, params)?;
-    let day = day_of(model, params)?;
-    let cfg = crate::daily::Config::new(&model.settings);
-    let path = cfg.path_for(day);
-    let abs = model.vault.as_ref().map(|v| v.abs(&path)).unwrap_or_default();
-    let exists = model.vault.as_ref().is_some_and(|v| v.index.has_file(&path));
-    Ok(json!({ "day": day.to_string(), "path": path, "abs_path": abs, "exists": exists }))
-}
-
-fn blocks_add(model: &mut Model, conn: u64, id: u64, params: &Value, out: &mut Out) {
-    if let Err(e) = vault_root(model, params) {
-        return reply(out, conn, id, Err(e));
-    }
-    let day = match day_of(model, params) {
-        Ok(d) => d,
-        Err(e) => return reply(out, conn, id, Err(e)),
-    };
-    let under_last = match flag(params, "under_last") {
-        Ok(f) => f.unwrap_or(false),
-        Err(e) => return reply(out, conn, id, Err(e)),
-    };
-    let body = text(params, "text").unwrap_or("").to_string();
-    let title = text(params, "title").map(str::to_string);
-    if body.is_empty() && title.is_none() {
-        return reply(out, conn, id, Err(invalid("“text” is missing")));
-    }
-    // A title makes the block's line (its text under it).
-    let text = match &title {
-        Some(t) => format!("{t}\n\n{}", konijn_markdown::outline::as_items(&body, 1).join("\n")),
-        None => body,
-    };
-    let request = CAPTURE_BASE + model.ids.serial();
-    let target = if under_last && title.is_none() { crate::daily::CaptureTarget::LastBlock } else { crate::daily::CaptureTarget::NewBlock };
-    model.bridge.captures.push((conn, id, request));
-    crate::daily::capture(model, request, crate::daily::CaptureAction::AddToToday { text: Some(text), files: Vec::new(), target, day: Some(day.to_string()) });
-}
-
-/// `blocks_add` requests whose capture is over: answered.
-pub fn pump(model: &mut Model, out: &mut Out) {
-    if model.bridge.captures.is_empty() {
-        return;
-    }
-    let done: Vec<(u64, u64, crate::daily::CaptureResult)> = model
-        .bridge
-        .captures
-        .iter()
-        .filter_map(|(conn, id, request)| model.daily.captures.iter().find(|r| r.request == *request).map(|r| (*conn, *id, r.clone())))
-        .collect();
-    for (conn, id, r) in done {
-        model.bridge.captures.retain(|c| !(c.0 == conn && c.1 == id));
-        let answer = if r.ok { Ok(json!({ "added": true, "path": r.path, "link": r.link })) } else { Err(error(FAILED, r.message.unwrap_or_else(|| "Konijn couldn’t add the block".into()))) };
-        reply(out, conn, id, answer);
-    }
-}
-
-/// The block at the caret of the active note: its line (1-based), its
-/// text, and the blocks it is under (outermost first).
-fn caret_block(n: &notes::Note) -> Option<Value> {
-    let (_, head) = n.selection?;
-    let doc = konijn_markdown::parse(&n.text);
-    let units: Vec<u16> = n.text.encode_utf16().collect();
-    let o = konijn_markdown::outline::Outline::new(&doc, &units);
-    let at = (head as usize).min(units.len());
-    let line = doc.lines.iter().position(|l| l.range.end >= at)?;
-    let i = o.at_or_above(line)?;
-    let content = |l: usize| String::from_utf16_lossy(&units[doc.lines[l].content.clone()]).trim().to_string();
-    let it = &o.items[i];
-    let above: Vec<String> = o.ancestors(i).into_iter().map(|j| content(o.items[j].line)).collect();
-    let block: Vec<String> = (it.line..it.end).map(|l| String::from_utf16_lossy(&units[doc.lines[l].range.clone()])).collect();
-    Some(json!({ "line": it.line + 1, "text": content(it.line), "under": above, "block": block.join("\n") }))
 }
 
 // ----- params ------------------------------------------------------------------------
@@ -504,7 +406,7 @@ fn state(model: &Model) -> Value {
     let vault = model.vault.as_ref();
     let note = windows::active_window(model).and_then(|w| w.note).and_then(|n| notes::find(model, n));
     let folder = note.map(|n| parent(&n.path).to_string());
-    let panes: Vec<Value> = panes::visible(model, model.active, folder.as_deref()).into_iter().filter_map(|id| pane_json(model, id)).collect();
+    let panes: Vec<Value> = panes::visible(model, folder.as_deref()).into_iter().filter_map(|id| pane_json(model, id)).collect();
     let windows: Vec<Value> = model
         .windows
         .iter()
@@ -530,7 +432,6 @@ fn state(model: &Model) -> Value {
             "unsaved": n.dirty(),
         })),
         "selection": note.and_then(selection),
-        "block": note.and_then(caret_block),
         "focus": windows::active_window(model).and_then(|w| w.focus.as_ref()).map(|f| json!({ "line": f.line + 1, "text": f.text })),
         "panes": panes,
         "windows": windows,
@@ -673,7 +574,7 @@ fn notify(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
 fn list(model: &Model, params: &Value) -> Answer {
     vault_root(model, params)?;
     let folder = windows::active_path(model).map(|p| parent(&p).to_string());
-    let shown = panes::visible(model, model.active, folder.as_deref());
+    let shown = panes::visible(model, folder.as_deref());
     let panes: Vec<Value> = model
         .panes
         .list

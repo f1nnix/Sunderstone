@@ -12,7 +12,7 @@ windowsvisible:0
 name:an action in the background writes without showing anything
 intent:AddToToday text=from the background
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n- from the background\n
+diskcontains:daily/{today}/{today}.md|\n\nfrom the background\n
 headlessexpect:yes
 windowsvisible:0
 
@@ -20,8 +20,8 @@ name:… also into a note open in a hidden tab, through its editor
 open:daily/{today}/{today}.md
 intent:AddToToday text=while hidden
 intentexpect:[[{today}]]
-notecontains:\n- while hidden\n
-diskcontains:daily/{today}/{today}.md|\n- while hidden\n
+notecontains:\n\nwhile hidden\n
+diskcontains:daily/{today}/{today}.md|\n\nwhile hidden\n
 windowsvisible:0
 
 name:an agent asked in the background answers, and nothing shows

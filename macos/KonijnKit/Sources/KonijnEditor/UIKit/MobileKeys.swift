@@ -94,8 +94,8 @@ extension MobileEditorController {
             return true
         }
         guard textView.isEditable else { return false }
-        if id == "outline.move-up" || id == "outline.move-down" {
-            moveBlock(id == "outline.move-up" ? -1 : 1)
+        if id == "list.move-up" || id == "list.move-down" {
+            moveBlock(id == "list.move-up" ? -1 : 1)
             return true
         }
         if id == "text.outdent" { return perform(model.shiftTab(options: options)) }

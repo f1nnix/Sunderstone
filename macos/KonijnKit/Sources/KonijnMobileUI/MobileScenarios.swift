@@ -319,8 +319,8 @@ final class AppChecks {
 
         // A Shortcuts action (Add to Today), through the core's capture.
         if let host = KonijnIntents.host {
-            let answer = await host.capture(.addToToday(text: "From Shortcuts", files: [], target: .dayNote, day: nil))
-            let wrote = await until { disk(answer.path ?? day).contains("- From Shortcuts") }
+            let answer = await host.capture(.addToToday(text: "From Shortcuts", files: [], day: nil))
+            let wrote = await until { disk(answer.path ?? day).contains("From Shortcuts\n") }
             check("a Shortcuts capture writes into today", answer.ok && answer.path == day && wrote, "\(answer), \(disk(day).debugDescription)")
         } else {
             check("a Shortcuts capture writes into today", false, "no intent host")

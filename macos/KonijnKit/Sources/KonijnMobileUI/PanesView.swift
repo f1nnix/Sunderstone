@@ -302,7 +302,7 @@ struct PaneSectionView: View {
     @Bindable var section: PaneSection
 
     static func symbol(_ p: PaneItem) -> String {
-        p.icon ?? (p.transient ? "sparkles" : p.references ? "link" : "doc.text")
+        p.icon ?? (p.transient ? "sparkles" : "doc.text")
     }
 
     var body: some View {
@@ -320,16 +320,14 @@ struct PaneSectionView: View {
                         .accessibilityLabel("Pinned")
                 }
                 Spacer(minLength: 4)
-                if !p.references {
-                    Menu {
-                        PaneMenu(section: section)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .frame(width: 32, height: 32)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel("\(p.title) actions")
+                Menu {
+                    PaneMenu(section: section)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
                 }
+                .accessibilityLabel("\(p.title) actions")
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16)
@@ -357,7 +355,7 @@ struct PaneMenu: View {
             Button("Close Pane", systemImage: "xmark") {
                 store.send(.pane(pane: p.id, input: .close))
             }
-        } else if !p.references {
+        } else {
             Button(p.pinned ? "Unpin" : "Pin", systemImage: p.pinned ? "pin.slash" : "pin") {
                 store.send(.pane(pane: p.id, input: .pin(pinned: !p.pinned)))
             }

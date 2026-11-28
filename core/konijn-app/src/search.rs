@@ -15,9 +15,9 @@
 //!   name, on one line, on more lines, first.
 //! * A folder limits either to the notes under it.
 //!
-//! The text is the core's ([`Corpus`]), from the reads the references make
-//! ([`crate::refs`]): every note once the vault is scanned, notes open in
-//! windows as they are edited.
+//! The text is the core's ([`Corpus`]), read by [`crate::corpus`]: every
+//! note once the vault is scanned, notes open in windows as they are
+//! edited.
 
 use std::collections::HashMap;
 use std::sync::Arc;

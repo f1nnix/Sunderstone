@@ -288,9 +288,6 @@ impl TextModel {
     /// Type `typed` (a key press or IME commit) over the selection, with
     /// auto-pairing for single characters.
     pub fn type_text(&self, typed: &str, options: &EditOptions) -> EditPlan {
-        if let Some(plan) = self.outline_type(typed, options) {
-            return plan;
-        }
         let sel = self.sel().range();
         // Only single ASCII characters (or what Swift holds equal to one)
         // pair, so a single scalar is all that needs looking at.
@@ -363,9 +360,6 @@ impl TextModel {
         }
         let li = self.line_of(head);
         let l = self.line(li);
-        if let Some(plan) = self.outline_backspace(options) {
-            return plan;
-        }
         if let (LineKind::ListItem, Some(list)) = (&l.kind, &l.list)
             && head == list.prefix.end
         {
@@ -483,16 +477,11 @@ impl TextModel {
         if let Some(plan) = self.newline_at_item_end(options) {
             return plan;
         }
-        if let Some(plan) = self.outline_newline(options) {
-            return plan;
-        }
         if let (LineKind::ListItem, Some(list)) = (&l.kind, &l.list)
             && head >= list.prefix.end
         {
             let blank = is_blank(self.units(list.prefix.end..l.range.end));
-            // An outline note has no lines outside blocks: an empty item at
-            // the top makes another.
-            if blank && sel.end >= l.range.end && !(options.outline && list.indent.is_empty()) {
+            if blank && sel.end >= l.range.end {
                 if !list.indent.is_empty() {
                     return self.outdent(li..li + 1, options);
                 }

@@ -61,7 +61,7 @@ final class NoteController: MobileEditorDelegate {
             seenVersion = note.version
             observedVersion = note.version
             editor.readOnly = note.readOnly
-            editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init), daily: note.daily)
+            editor.load(store.core.noteText(note: note.id) ?? "", url: url, caret: note.caret.map(Int.init))
             sendSelection()
             appliedFocus = 0
         } else {
@@ -82,7 +82,7 @@ final class NoteController: MobileEditorDelegate {
         observedVersion = note.version
         switch note.kind {
         case .load:
-            editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init), daily: note.daily)
+            editor.load(store.core.noteText(note: note.id) ?? "", url: URL(filePath: note.absPath), caret: note.caret.map(Int.init))
             seenVersion = note.version
             sendSelection()
         case .edit:

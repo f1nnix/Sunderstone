@@ -284,7 +284,7 @@ pub fn show(model: &mut Model, kind: SwitcherKind, items: Vec<SwitcherRow>, sele
 /// the notes are being read, every 64 notes).
 pub fn corpus_changed(model: &mut Model) {
     let version = model.corpus.version;
-    let complete = model.refs.complete();
+    let complete = model.reader.complete();
     let Some(s) = model.switcher.as_ref() else { return };
     let behind = version.saturating_sub(s.corpus_seen);
     if s.kind == SwitcherKind::Notes && s.full_text && behind > 0 && (complete || behind >= 64) {
@@ -313,7 +313,7 @@ pub fn refresh(model: &mut Model) {
                 None
             } else if vault.index.notes.is_empty() {
                 Some("No Notes")
-            } else if s.full_text && typed && !model.refs.complete() {
+            } else if s.full_text && typed && !model.reader.complete() {
                 Some("Still reading the notes…")
             } else if s.full_text && typed {
                 Some("No Matches")

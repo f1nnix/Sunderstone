@@ -106,8 +106,8 @@ const fn in_editor(mut c: CommandSpec) -> CommandSpec {
 const DAILY: &str = "Daily Notes";
 /// Ask Agent… and the skills.
 pub const AGENTS: &str = "Agents";
-/// Blocks: folding, focus, moving.
-const OUTLINE: &str = "Outline";
+/// List items: folding, focus, stepping.
+const LIST: &str = "List";
 
 const fn quiet(mut c: CommandSpec) -> CommandSpec {
     c.palette = false;
@@ -163,13 +163,13 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.stop-speaking", "Stop Speaking", "Edit", &[], None, sub("Edit", "find", "Speech")),
     shell("edit.move-line-up", "Move Line Up", "Edit", &["alt-up"], ED, m("Edit", "lines")),
     shell("edit.move-line-down", "Move Line Down", "Edit", &["alt-down"], ED, m("Edit", "lines")),
-    shell("outline.move-up", "Move Block Up", "Edit", &["alt-cmd-up"], ED, m("Edit", "lines")),
-    shell("outline.move-down", "Move Block Down", "Edit", &["alt-cmd-down"], ED, m("Edit", "lines")),
+    shell("list.move-up", "Move Item Up", "Edit", &["alt-cmd-up"], ED, m("Edit", "lines")),
+    shell("list.move-down", "Move Item Down", "Edit", &["alt-cmd-down"], ED, m("Edit", "lines")),
     shell("edit.duplicate-line", "Duplicate Line", "Edit", &["cmd-shift-d"], ED, m("Edit", "lines")),
     shell("edit.delete-line", "Delete Line", "Edit", &["cmd-shift-k"], ED, m("Edit", "lines")),
     // AppKit adds Emoji & Symbols to the Edit menu itself.
     shell("edit.emoji", "Emoji & Symbols", "Edit", &["ctrl-cmd-space"], ED, None),
-    in_editor(core("outline.copy-link", "Copy Block Link", "Edit", &["alt-cmd-c"], m("Edit", "daily"))),
+    in_editor(core("list.copy-link", "Copy Block Link", "Edit", &["alt-cmd-c"], m("Edit", "daily"))),
     in_editor(core("daily.extract-block", "Extract to Page", DAILY, &["alt-cmd-x"], m("Edit", "daily"))),
     shell("format.bold", "Bold", "Format", &["cmd-b"], ED, m("Format", "inline")),
     shell("format.italic", "Italic", "Format", &["cmd-i"], ED, m("Format", "inline")),
@@ -180,7 +180,6 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("format.toggle-task", "Toggle Checklist", "Format", &["cmd-l", "cmd-enter"], ED, m("Format", "blocks")),
     shell("format.list", "Bulleted List", "Format", &[], ED, m("Format", "blocks")),
     shell("format.insert-table", "Insert Table", "Format", &[], ED, m("Format", "blocks")),
-    shell("outline.convert", "Convert to Outline", "Format", &[], ED, m("Format", "blocks")),
     shell("format.body", "Body Text", "Format", &[], ED, m("Format", "headings")),
     shell("format.heading-1", "Heading 1", "Format", &["cmd-1"], ED, m("Format", "headings")),
     shell("format.heading-2", "Heading 2", "Format", &["cmd-2"], ED, m("Format", "headings")),
@@ -196,12 +195,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("table.delete-column", "Delete Column", "Table", &[], ED, None),
     core("view.sidebar", "Toggle Sidebar", "View", &["cmd-\\", "ctrl-cmd-s"], m("View", "panels")),
     core("view.reading", "Reading View", "View", &["cmd-shift-e"], m("View", "panels")),
-    shell("outline.fold", "Fold", OUTLINE, &["ctrl-cmd-left"], ED, m("View", "outline")),
-    shell("outline.unfold", "Unfold", OUTLINE, &["ctrl-cmd-right"], ED, m("View", "outline")),
-    shell("outline.fold-all", "Fold All", OUTLINE, &[], ED, m("View", "outline")),
-    shell("outline.unfold-all", "Unfold All", OUTLINE, &[], ED, m("View", "outline")),
-    shell("outline.focus", "Focus In", OUTLINE, &["ctrl-cmd-down"], ED, m("View", "outline")),
-    shell("outline.unfocus", "Focus Out", OUTLINE, &["ctrl-cmd-up"], ED, m("View", "outline")),
+    shell("list.fold", "Fold", LIST, &["ctrl-cmd-left"], ED, m("View", "list")),
+    shell("list.unfold", "Unfold", LIST, &["ctrl-cmd-right"], ED, m("View", "list")),
+    shell("list.fold-all", "Fold All", LIST, &[], ED, m("View", "list")),
+    shell("list.unfold-all", "Unfold All", LIST, &[], ED, m("View", "list")),
+    shell("list.focus", "Focus In", LIST, &["ctrl-cmd-down"], ED, m("View", "list")),
+    shell("list.unfocus", "Focus Out", LIST, &["ctrl-cmd-up"], ED, m("View", "list")),
     core("view.actual-size", "Actual Size", "View", &["cmd-0"], m("View", "zoom")),
     core("view.zoom-in", "Zoom In", "View", &["cmd-+", "cmd-="], m("View", "zoom")),
     core("view.zoom-out", "Zoom Out", "View", &["cmd--"], m("View", "zoom")),
@@ -214,8 +213,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("daily.next", "Next Daily Note", DAILY, &["alt-cmd-right"], m("Go", "daily")),
     core("daily.pick", "Daily Note…", DAILY, &[], m("Go", "daily")),
     core("daily.resume-block", "Resume Last Block", DAILY, &["cmd-shift-j"], m("Go", "blocks")),
-    shell("outline.previous-block", "Previous Block", OUTLINE, &[], ED, m("Go", "blocks")),
-    shell("outline.next-block", "Next Block", OUTLINE, &[], ED, m("Go", "blocks")),
+    shell("list.previous-item", "Previous Item", LIST, &[], ED, m("Go", "blocks")),
+    shell("list.next-item", "Next Item", LIST, &[], ED, m("Go", "blocks")),
     core("agent.ask", "Ask Agent…", AGENTS, &["cmd-j"], m("Go", "agents")),
     core("agent.run-skill", "Run Skill…", AGENTS, &[], m("Go", "agents")),
     core("agent.new-skill", "New Skill…", AGENTS, &[], m("Go", "agents")),
@@ -386,7 +385,6 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.find-in-notes" | "file.new-tab" => vault,
         "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
         "agent.ask" | "agent.run-skill" | "agent.new-skill" => vault && model.shell.agents,
-        "daily.previous-block" | "daily.next-block" => note,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
             Some("Editor") => note && focus.area == FocusArea::Editor,
@@ -517,7 +515,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             let n = id["window.tab-".len()..].parse().unwrap_or(0);
             windows::select_number(model, n, out);
         }
-        id if id.starts_with("daily.") || id == "outline.copy-link" => daily::command(model, id),
+        id if id.starts_with("daily.") || id == "list.copy-link" => daily::command(model, id),
         "agent.ask" => switcher::toggle(model, switcher::SwitcherKind::Prompt),
         "agent.run-skill" => switcher::toggle(model, switcher::SwitcherKind::Skills),
         "agent.new-skill" => switcher::toggle(model, switcher::SwitcherKind::NewSkill),

@@ -220,7 +220,7 @@ blocks:-
 run:daily.new-block
 blocks:-
 type:typed at once
-notecontains:- typed at once
+notecontains:typed at once
 
 name:a dropped picture is saved in the vault and linked where it was dropped
 open:Alpha.md

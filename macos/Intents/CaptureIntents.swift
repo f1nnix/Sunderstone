@@ -1,8 +1,8 @@
 // The actions that write into the vault (the core's captures, see
 // core/README.md "Shortcuts (App Intents)"): New Block for Today, Add to
 // Daily Note, Save to Day Folder, Add Voice Note (the Mac's: it transcribes
-// there); Get Daily Note; and Resume Last Block. Blocks are items of the
-// day's page (an outline). Both apps have them. They need no window (only
+// there); Get Daily Note; and Resume Last Block. What they add goes at the
+// end of the day's page, as it is. Both apps have them. They need no window (only
 // an open vault, which a capture at launch waits for), so they run in the
 // background, except New Block with Open and Resume Last Block, which show
 // Konijn.
@@ -21,20 +21,20 @@ import UniformTypeIdentifiers
 struct NewBlockIntent: AppIntent {
     static let title: LocalizedStringResource = "New Block for Today"
     static let description = IntentDescription(
-        "Adds a block at the end of today’s page: the title as its first line and the text under it (without a title, the text’s first paragraph is the block), and the files, copied into today’s folder, as its links. Gives the page’s link. With Open, Konijn shows it, ready for typing.")
+        "Adds to the end of today’s page, as they are: the title on its own line, the text, and the links of the files, copied into today’s folder. Gives the page’s link. With Open, Konijn shows it, ready for typing.")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
-    @Parameter(title: "Text", description: "The block’s text.", inputOptions: String.IntentInputOptions(keyboardType: .default, multiline: true),
+    @Parameter(title: "Text", description: "What to add.", inputOptions: String.IntentInputOptions(keyboardType: .default, multiline: true),
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var text: String?
 
-    @Parameter(title: "Title", description: "The block’s first line, with the text under it.")
+    @Parameter(title: "Title", description: "A line before the text.")
     var title: String?
 
-    @Parameter(title: "Files", description: "Files copied into today’s folder and linked from the block.")
+    @Parameter(title: "Files", description: "Files copied into today’s folder and linked after the text.")
     var files: [IntentFile]?
 
-    @Parameter(title: "Open", description: "Show today’s page in Konijn, ready for typing in the block.", default: false)
+    @Parameter(title: "Open", description: "Show today’s page in Konijn, ready for typing.", default: false)
     var open: Bool
 
     static var parameterSummary: some ParameterSummary {
@@ -63,29 +63,10 @@ struct NewBlockIntent: AppIntent {
 
 // MARK: - Add to Daily Note
 
-/// Where Add to Daily Note adds.
-enum CaptureTargetOption: String, AppEnum {
-    case newBlock
-    case lastBlock
-
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Place"
-    static let caseDisplayRepresentations: [CaptureTargetOption: DisplayRepresentation] = [
-        .newBlock: DisplayRepresentation(title: "New Block", subtitle: "A block of its own at the end of the page"),
-        .lastBlock: DisplayRepresentation(title: "Under the Last Block", subtitle: "Under the page’s last block (a new one if there is none)"),
-    ]
-
-    var target: KonijnCaptureTarget {
-        switch self {
-        case .newBlock: .newBlock
-        case .lastBlock: .lastBlock
-        }
-    }
-}
-
 struct AddToTodayIntent: AppIntent {
     static let title: LocalizedStringResource = "Add to Daily Note"
     static let description = IntentDescription(
-        "Adds text and files to a day’s page in Konijn (today’s unless you pick a day), without showing it: as a new block, or under the page’s last block. Gives the page’s link.")
+        "Adds text and files to the end of a day’s page in Konijn (today’s unless you pick a day), as they are, without showing it. Gives the page’s link.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Text", description: "What to add.", inputOptions: String.IntentInputOptions(keyboardType: .default, multiline: true),
@@ -95,14 +76,11 @@ struct AddToTodayIntent: AppIntent {
     @Parameter(title: "Files", description: "Files copied into the day’s folder and linked where the text goes.")
     var files: [IntentFile]?
 
-    @Parameter(title: "As", description: "Where it goes.", default: .newBlock)
-    var target: CaptureTargetOption
-
     @Parameter(title: "Day", description: "The day whose page it goes to; today when empty.", kind: .date)
     var day: Date?
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Add \(\.$text) to the daily note as \(\.$target)") {
+        Summary("Add \(\.$text) to the daily note") {
             \.$day
             \.$files
         }
@@ -117,12 +95,11 @@ struct AddToTodayIntent: AppIntent {
             guard !KonijnIntents.isScripted else { throw KonijnIntentError("Give text or files to add.") }
             text = try await $text.requestValue("What should go into today?")
         }
-        let target = target.target
         let day = day.map(dayString)
         let link = try await KonijnIntents.performing("AddToToday", foreground: false) { host in
             let staged = try StagedFiles(files)
             defer { staged.cleanUp() }
-            let answer = await host.capture(.addToToday(text: text, files: staged.paths, target: target, day: day))
+            let answer = await host.capture(.addToToday(text: text, files: staged.paths, day: day))
             return try answer.link(or: "Konijn couldn’t add to the daily note.")
         }
         return .result(value: link)
@@ -134,7 +111,7 @@ struct AddToTodayIntent: AppIntent {
 struct GetDailyNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Daily Note"
     static let description = IntentDescription(
-        "Gives the text of a day’s page in Konijn (today’s unless you pick a day): its blocks, as Markdown. The day must have a note.")
+        "Gives the text of a day’s page in Konijn (today’s unless you pick a day), as Markdown. The day must have a note.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Day", description: "The day whose page to read; today when empty.", kind: .date)
@@ -192,17 +169,17 @@ struct SaveToDayFolderIntent: AppIntent {
 struct AddVoiceNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Voice Note"
     static let description = IntentDescription(
-        "Saves a recording into today’s folder and adds a block to today’s page with it and, if asked, its transcript under it (made on this Mac). Gives the page’s link.")
+        "Saves a recording into today’s folder and adds its link to the end of today’s page and, if asked, its transcript after it (made on this Mac). Gives the page’s link.")
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "Audio", description: "The recording (Record Audio’s, say).", supportedContentTypes: [.audio],
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var audio: IntentFile
 
-    @Parameter(title: "Transcribe", description: "Put the transcript under the recording (on-device speech recognition).", default: true)
+    @Parameter(title: "Transcribe", description: "Put the transcript after the recording (on-device speech recognition).", default: true)
     var transcribe: Bool
 
-    @Parameter(title: "Title", description: "The block’s first line, with the recording under it.")
+    @Parameter(title: "Title", description: "A line before the recording.")
     var title: String?
 
     static var parameterSummary: some ParameterSummary {
@@ -247,7 +224,7 @@ struct AddVoiceNoteIntent: AppIntent {
 struct ResumeLastBlockIntent: AppIntent {
     static let title: LocalizedStringResource = "Resume Last Block"
     static let description = IntentDescription(
-        "Opens today’s page in Konijn, the caret at the end of its last block (in a new block if it has none).")
+        "Opens today’s page in Konijn, the caret at the end of its text.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @MainActor

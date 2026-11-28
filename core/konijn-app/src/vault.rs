@@ -285,7 +285,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     start_polling(model, out);
     agents::reset(model, out);
     panes::reset(model, out);
-    crate::refs::rescan(model, out);
+    crate::corpus::rescan(model, out);
 
     let Some(vault) = model.vault.as_ref() else { return };
     model.recent_notes = Arc::new(model.state.recent_notes(&root).iter().filter_map(|p| vault.rel(p)).collect());
@@ -360,7 +360,7 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
             }
             notes::resolve_missing(model, out);
             panes::rescan(model, out);
-            crate::refs::rescan(model, out);
+            crate::corpus::rescan(model, out);
         }
         FsOutput::NotFound => {
             // The root went missing: an empty tree, no watcher, and the
@@ -413,7 +413,7 @@ fn watched(model: &mut Model, generation: u64, event: WatchEvent, out: &mut Out)
                 });
             notes::check_paths(model, &changed, out);
             panes::watched(model, &changed, out);
-            crate::refs::watched(model, &changed, out);
+            crate::corpus::watched(model, &changed, out);
             agents::watched(model, &changed, out);
             if structure && !only_open_notes {
                 rescan(model, out);

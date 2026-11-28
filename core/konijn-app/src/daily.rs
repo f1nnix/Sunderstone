@@ -1,14 +1,13 @@
-//! Daily notes and blocks (spec-app.md §8): what the Daily Notes plugin of
-//! earlier versions did, built into the core, with its commands, links and
+//! Daily notes (spec-app.md §8): what the Daily Notes plugin of earlier
+//! versions did, built into the core, with its commands, links and
 //! settings.
 //!
-//! A note for every day, made from a template: the day's page, an outline
-//! ([`konijn_markdown::outline`]) whose top-level items are the day's
-//! blocks, in the order they were written. The note name is a date pattern
-//! (`dates`) and may contain folders: by default every day has a folder,
-//! `daily/2026-11-13/`, with the day's page of the same name in it
-//! (`2026-11-13.md`) and the pages made from its blocks (Extract to Page)
-//! next to it. With a plain pattern such as `YYYY-MM-DD`, daily notes are
+//! A note for every day, made from a template: the day's page, where what
+//! is written down goes at its end, in order. The note name is a date
+//! pattern (`dates`) and may contain folders: by default every day has a
+//! folder, `daily/2026-11-13/`, with the day's page of the same name in it
+//! (`2026-11-13.md`) and the pages extracted from it (Extract to Page) next
+//! to it. With a plain pattern such as `YYYY-MM-DD`, daily notes are
 //! single files (`daily/2026-11-13.md`).
 //!
 //! | id | | keys |
@@ -16,8 +15,8 @@
 //! | `daily.today` | Go ▸ Today’s Note: made from the template if missing | ⇧⌘↩ |
 //! | `daily.previous`, `daily.next` | Go ▸ the nearest day with notes before / after the open note's (or today) | ⌥⌘←, ⌥⌘→ |
 //! | `daily.pick` | Go ▸ Daily Note…: the days, newest first | |
-//! | `daily.new-block` | File ▸ New Block: a new item at the end of today's page, the caret in it | ⇧⌘M |
-//! | `daily.resume-block` | Go ▸ Resume Last Block: today's page, the caret at the end of its last block | ⇧⌘J |
+//! | `daily.new-block` | File ▸ New Block: today's page, the caret on a fresh line at its end (after a blank line) | ⇧⌘M |
+//! | `daily.resume-block` | Go ▸ Resume Last Block: today's page, the caret at the end of its text | ⇧⌘J |
 //! | `daily.extract-block` | Edit ▸ Extract to Page: the selection, or the caret's block with what is under it, into a new page next to the note, a link in its place | ⌥⌘X |
 //! | `daily.schedule-today`, `daily.push-day` | Format ▸ ⏳ on the caret's line | |
 //!
@@ -37,20 +36,15 @@
 //! then runs again from the top, skipping what it knows.
 //!
 //! Capture ([`capture`]): what the app's Shortcuts actions write into the
-//! vault (a new block, text or files added to a day, files saved in the
-//! day's folder, a voice note), Open Daily Note and Get Daily Note, as jobs
+//! vault (text or files added to a day, files saved in the day's folder, a
+//! voice note), Open Daily Note and Get Daily Note, as jobs
 //! of their own, each answered with a [`CaptureResult`] for its request.
 //!
-//! File times: a day's blocks are in the order they were made (the scan's
-//! creation times, `ScanEntry::birth_ns`), then by name (numbers by value:
-//! `Untitled`, `Untitled 1`, `Untitled 2`…), as the plugin had them; where
-//! the platform keeps no creation times, by name alone, which is the order
-//! New Block makes them in. "Changed last" is the modification time
-//! (`Stamp::mtime_ns`, by `FsOp::Stat`).
+//! File times: "changed last" is the modification time (`Stamp::mtime_ns`,
+//! by `FsOp::Stat`).
 
 pub mod capture;
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -70,12 +64,10 @@ use crate::switcher::{self, SwitcherKind, SwitcherRow};
 use crate::windows::{self, OpenHow};
 use crate::{Out, attachments, notes, notices, vault};
 
-pub use self::capture::{CaptureAction, CaptureResult, CaptureTarget};
+pub use self::capture::{CaptureAction, CaptureResult};
 
 /// The picker's titles.
 pub const PICK_TITLE: &str = "dddd, D MMMM YYYY";
-/// What a new block starts as.
-pub const NEW_ITEM: &str = "- ";
 /// The Daily Notes plugin's settings in a vault, under the app's names, newest first.
 pub const PLUGIN_SETTINGS: [&str; 3] =
     [".konijn/plugins/daily-notes/settings.json", ".larch/plugins/daily-notes/settings.json", ".safire/plugins/daily-notes/settings.json"];
@@ -91,13 +83,6 @@ pub struct Config {
     pub format: String,
     /// Vault-relative; `""`: none.
     pub template: String,
-}
-
-/// The note is a day's page (not a page in a day's folder).
-pub fn is_day_page(model: &Model, path: &str) -> bool {
-    let cfg = Config::new(&model.settings);
-    let year = model.now.map_or(2026, |n| n.year);
-    cfg.day_of(path, year).is_some_and(|d| cfg.path_for(d) == path)
 }
 
 impl Config {
@@ -171,62 +156,6 @@ pub fn days(cfg: &Config, index: &VaultIndex, this_year: i32) -> Vec<Day> {
         d.others.sort();
     }
     out
-}
-
-/// The day's blocks: the notes in its folder other than its daily note, in
-/// the order they were made (the plugin's `created`), then by name (numbers
-/// by value). A note without a creation time (one the core made since the
-/// last scan, or a platform that keeps none) comes after those with one.
-pub fn blocks(cfg: &Config, index: &VaultIndex, day: LocalDate) -> Vec<String> {
-    let Some(folder) = cfg.day_folder(day) else { return Vec::new() };
-    let note = cfg.path_for(day);
-    let mut out: Vec<(Option<i128>, &str)> =
-        index.notes.iter().filter(|n| parent(&n.path) == folder && n.path != note).map(|n| (n.birth_ns, n.path.as_str())).collect();
-    out.sort_by(|(x, a), (y, b)| {
-        x.is_none()
-            .cmp(&y.is_none())
-            .then_with(|| x.cmp(y))
-            .then_with(|| natural(stem(file_name(a)), stem(file_name(b))))
-            .then_with(|| a.cmp(b))
-    });
-    out.into_iter().map(|(_, p)| p.to_string()).collect()
-}
-
-/// Names compared the way people count: runs of digits by their value, the
-/// rest ignoring case.
-pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    let digits = |it: &mut std::iter::Peekable<std::str::Chars>| {
-        let mut s = String::new();
-        while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
-            s.push(c);
-            it.next();
-        }
-        s
-    };
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let (n, m) = (digits(&mut x), digits(&mut y));
-                let (n0, m0) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                let o = n0.len().cmp(&m0.len()).then_with(|| n0.cmp(m0)).then_with(|| n.len().cmp(&m.len()));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
 }
 
 /// A new daily note's text: the template with `{{date:FORMAT}}` (the day),
@@ -518,7 +447,7 @@ pub fn command(model: &mut Model, id: &str) {
         "daily.new-block" => push(model, Action::NewBlock { synced: None }),
         "daily.resume-block" => push(model, Action::ResumeBlock { synced: None }),
         // They need the editor's selection: the shell sends them with it.
-        "daily.extract-block" | "daily.schedule-today" | "daily.push-day" | "outline.copy-link" => {
+        "daily.extract-block" | "daily.schedule-today" | "daily.push-day" | "list.copy-link" => {
             let n = model.ids.serial();
             model.run_request = Some((id.to_string(), n));
         }
@@ -586,7 +515,7 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
             commands::note_recent(model, command);
             push(model, Action::NewBlock { synced: Some(note) });
         }
-        "outline.copy-link" => {
+        "list.copy-link" => {
             commands::note_recent(model, command);
             crate::blocks::copy_link(model, note, &base, &path, h, out);
         }
@@ -1023,8 +952,9 @@ fn open_day(model: &mut Model, job: &mut Job, cfg: &Config, day: LocalDate, now:
 }
 
 /// New Block (`new`) and Resume Last Block: today's page in editing, the
-/// caret in a new item at its end, or at the end of its last block (in a
-/// new item when it has none).
+/// caret on a fresh line at its end, after a blank line (nothing else is
+/// added), or at the end of its text (as New Block when it has none, or
+/// only its frontmatter).
 fn today_page(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: Option<NoteId>, new: bool, out: &mut Out) -> Step<()> {
     let path = ensure_day(model, job, cfg, now.date, now, out)?;
     open(model, job, &path, None, true, out);
@@ -1041,9 +971,9 @@ fn today_page(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synce
     }
     let Some(text) = notes::find(model, note).map(|n| n.text.clone()) else { return Ok(()) };
     let kept = text.trim_end();
-    let has_block = !kept.is_empty() && !kept.rsplit('\n').next().is_some_and(|l| l.trim() == "-" || is_fence(l, kept));
-    if new || !has_block {
-        let (edited, caret) = outline::append(&text, &[NEW_ITEM.to_string()]);
+    let has_text = !kept.is_empty() && !kept.rsplit('\n').next().is_some_and(|l| is_fence(l, kept));
+    if new || !has_text {
+        let (edited, caret) = capture::appended(&text, "");
         notes::edit(model, note, edited, Some(caret as u32), out);
     } else {
         notes::edit(model, note, (*text).clone(), Some(utf16_len(kept) as u32), out);
@@ -1259,51 +1189,6 @@ mod tests {
         assert_eq!(describe(&d[0]), "");
         assert_eq!(describe(&d[1]), "2 notes");
         assert_eq!(describe(&d[2]), "1 note");
-    }
-
-    #[test]
-    fn blocks_are_in_the_order_they_were_made_then_by_name() {
-        let c = Config::new(&Settings::default());
-        let made = |rel: &str, birth: Option<i128>| ScanEntry {
-            rel: rel.into(),
-            folder: false,
-            id: FileId { dev: 1, ino: rel.len() as u64 },
-            birth_ns: birth,
-        };
-        let index = VaultIndex::build(&[
-            made("daily/2026-11-13/2026-11-13.md", Some(1)),
-            made("daily/2026-11-13/Untitled.md", Some(30)),
-            made("daily/2026-11-13/Untitled 1.md", Some(20)),
-            made("daily/2026-11-13/b.md", Some(20)),
-            made("daily/2026-11-13/Untitled 2.md", None),
-            made("daily/2026-11-13/a.md", None),
-            made("daily/2026-11-13/older.md", Some(-5)),
-        ]);
-        let b = blocks(&c, &index, day("2026-11-13"));
-        let names: Vec<&str> = b.iter().map(|p| file_name(p)).collect();
-        // Made first, first; the same moment by name; not known yet: last.
-        assert_eq!(names, ["older.md", "b.md", "Untitled 1.md", "Untitled.md", "a.md", "Untitled 2.md"]);
-    }
-
-    #[test]
-    fn blocks_without_creation_times_are_in_name_order_numbers_by_value() {
-        let c = Config::new(&Settings::default());
-        let index = VaultIndex::build(&entries(&[
-            "daily/2026-11-13/Untitled 10.md",
-            "daily/2026-11-13/Untitled 2.md",
-            "daily/2026-11-13/2026-11-13.md",
-            "daily/2026-11-13/untitled 1.md",
-            "daily/2026-11-13/Untitled.md",
-            "daily/2026-11-13/a call.md",
-            "daily/2026-11-13/sub/deeper.md",
-            "daily/2026-11-13/image.png",
-        ]));
-        let b = blocks(&c, &index, day("2026-11-13"));
-        let names: Vec<&str> = b.iter().map(|p| file_name(p)).collect();
-        assert_eq!(names, ["a call.md", "Untitled.md", "untitled 1.md", "Untitled 2.md", "Untitled 10.md"]);
-        assert!(blocks(&cfg("daily", "YYYY-MM-DD", ""), &index, day("2026-11-13")).is_empty());
-        assert_eq!(natural("x 007", "x 7"), Ordering::Greater, "same value: the shorter first");
-        assert_eq!(natural("Ä", "ä"), Ordering::Equal);
     }
 
     #[test]

@@ -34,10 +34,6 @@ enum ScriptedIntents {
             let i = AddToTodayIntent()
             i.text = p["text"]
             i.files = try p["files"].map(files)
-            if let t = p["target"] {
-                guard let target = CaptureTargetOption(rawValue: t) else { throw KonijnIntentError("no target \(t)") }
-                i.target = target
-            }
             i.day = try p["day"].map(date)
             return KonijnScriptedIntent(value: try await i.perform().value)
         case "GetDailyNote":

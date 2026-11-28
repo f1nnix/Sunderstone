@@ -1,9 +1,8 @@
 #if os(macOS)
 // The window's inspector (its right sidebar): the panes agents write into
-// `.konijn/panes` folders (konijn-app panes.rs), the window's agent runs
-// and its References, one tab each, in the core's order
-// (`WindowSnapshot.panes`: the runs, the vault's panes and the folders'
-// the window's note is in, References last). The split view's inspector
+// `.konijn/panes` folders (konijn-app panes.rs) and the window's agent
+// runs, one tab each, in the core's order (`WindowSnapshot.panes`: the
+// runs, the vault's panes and the folders' the window's note is in). The split view's inspector
 // item holds it; the window shows it, and its toolbar toggle, only while it
 // has panes.
 //
@@ -275,11 +274,11 @@ final class PaneInspectorViewController: NSViewController {
     }
 
     /// The pane shown before / after `id` in this window, among those that
-    /// move (not runs' panes nor References).
+    /// move (not runs' panes).
     func neighbour(of id: UInt64, after: Bool) -> PaneSection? {
         guard let i = sections.firstIndex(where: { $0.paneID == id }) else { return nil }
         let j = after ? i + 1 : i - 1
-        guard sections.indices.contains(j), !sections[j].item.transient, !sections[j].item.references else { return nil }
+        guard sections.indices.contains(j), !sections[j].item.transient else { return nil }
         return sections[j]
     }
 }
@@ -872,11 +871,6 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
             return i
         }
         menu.autoenablesItems = false
-        if item.references {
-            // The notes that link here: no file to pin, move, open or close.
-            _ = add("Notes That Link Here", #selector(togglePin), enabled: false)
-            return
-        }
         if item.transient {
             // A run's pane: no file to pin, move or open.
             _ = add(item.running ? "Cancel Run" : "Close Pane", item.running ? #selector(cancelRun) : #selector(closePane))

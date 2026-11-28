@@ -1,5 +1,5 @@
 //! Captures (the Shortcuts actions) end to end against the in-memory shell:
-//! blocks go into the day's page, no window opens and nothing shows unless
+//! text goes at the end of the day's page as it is, no window opens and nothing shows unless
 //! asked, every request is answered, notes open in an editor get the change
 //! as an edit. The clock says 2026-11-23.
 
@@ -51,14 +51,14 @@ fn new_block(text: Option<&str>, files: &[&str], title: Option<&str>, open: bool
     }
 }
 
-fn add(text: Option<&str>, files: &[&str], target: CaptureTarget) -> CaptureAction {
-    CaptureAction::AddToToday { text: text.map(str::to_string), files: files.iter().map(|f| f.to_string()).collect(), target, day: None }
+fn add(text: Option<&str>, files: &[&str]) -> CaptureAction {
+    CaptureAction::AddToToday { text: text.map(str::to_string), files: files.iter().map(|f| f.to_string()).collect(), day: None }
 }
 
 // ----- New Block --------------------------------------------------------------------------
 
 #[test]
-fn new_block_adds_a_block_to_todays_page_and_shows_nothing() {
+fn new_block_adds_to_todays_page_and_shows_nothing() {
     let mut shell = Shell::new(&capture_vault());
     shell.outside("/in/photo.jpg", "JPG");
     let (windows, active) = (shell.view().windows.len(), shell.note_path());
@@ -70,8 +70,9 @@ fn new_block_adds_a_block_to_todays_page_and_shows_nothing() {
     assert_eq!(r.link.as_deref(), Some(format!("[[{T}]]").as_str()));
     assert_eq!(r.paths, [format!("daily/{T}/photo.jpg")]);
     assert_eq!(r.message, None);
-    // Made from the template first; the title is the item, the text under it.
-    assert_eq!(shell.disk(DAY), format!("# {T}\n- Call: Anna\n\t- Hello\n\t  world\n\t- next\n\t- ![[photo.jpg]]\n"));
+    // Made from the template first; the title on its own line, the text as
+    // it is, the file's link after it.
+    assert_eq!(shell.disk(DAY), format!("# {T}\n\nCall: Anna\nHello\n  world  \n\nnext\n![[photo.jpg]]\n"));
     assert_eq!(shell.disk(&format!("daily/{T}/photo.jpg")), "JPG");
     // Nothing visible: no window, no notice, the same note, no beep.
     assert_eq!((shell.view().windows.len(), shell.note_path()), (windows, active));
@@ -79,10 +80,10 @@ fn new_block_adds_a_block_to_todays_page_and_shows_nothing() {
     assert!(shell.notices().is_empty());
     assert!(shell.platform.is_empty(), "{:?}", shell.platform);
 
-    // Without a title the text's first paragraph is the item; blocks go in
-    // the order they come.
+    // Without a title, the text alone; additions go in the order they come,
+    // a blank line between them.
     shell.capture(2, new_block(Some("first line\nsecond\n\n- a\n- b"), &[], None, false));
-    assert!(shell.disk(DAY).ends_with("\t- ![[photo.jpg]]\n- first line\n  second\n\t- a\n\t- b\n"), "{}", shell.disk(DAY));
+    assert!(shell.disk(DAY).ends_with("![[photo.jpg]]\n\nfirst line\nsecond\n\n- a\n- b\n"), "{}", shell.disk(DAY));
     // Nothing to add without opening.
     shell.capture(3, new_block(Some("   "), &[], Some(" "), false));
     assert_eq!(shell.capture_failed(3), "Nothing to add: no text and no files");
@@ -96,7 +97,7 @@ fn new_block_adds_a_block_to_todays_page_and_shows_nothing() {
     assert!(names.iter().all(|n| n.starts_with("photo-") && n.ends_with(".jpg")), "{names:?}");
     assert_ne!(names[0], names[1]);
     assert_eq!(shell.disk(&r.paths[0]), "OTHER");
-    assert!(shell.disk(DAY).ends_with(&format!("- two\n\t- ![[{}]]\n\t- ![[{}]]\n", names[0], names[1])));
+    assert!(shell.disk(DAY).ends_with(&format!("\n\ntwo\n![[{}]]\n![[{}]]\n", names[0], names[1])));
     assert!(shell.view().windows.iter().all(|w| w.note.as_ref().is_none_or(|n| n.path == "Welcome.md")));
 }
 
@@ -110,7 +111,7 @@ fn a_block_that_cant_be_filled_isnt_added() {
     shell.folders.insert("/in/folder".into());
     shell.capture(3, new_block(Some("x"), &["/in/folder"], None, false));
     assert!(shell.capture_failed(3).starts_with("Couldn’t copy “folder”: "));
-    assert_eq!(shell.disk(DAY), format!("# {T}\n"), "no block without its files");
+    assert_eq!(shell.disk(DAY), format!("# {T}\n"), "nothing added without its files");
     assert!(shell.notices().is_empty(), "the answer says it, not a notice");
 }
 
@@ -122,37 +123,37 @@ fn new_block_opens_when_asked_and_answers_once_it_shows() {
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some(DAY));
     assert_eq!(shell.note_path().as_deref(), Some(DAY));
-    // In editing, the caret at the end of the block's line.
+    // In editing, the caret at the end of what was added.
     assert!(!shell.window().reading);
-    assert_eq!(*shell.note().text, format!("# {T}\n- An idea\n"));
-    assert_eq!(shell.note().caret, Some(paths::utf16_len(&format!("# {T}\n- An idea")) as u32));
-    // Nothing: an empty block to type in.
+    assert_eq!(*shell.note().text, format!("# {T}\n\nAn idea\n"));
+    assert_eq!(shell.note().caret, Some(paths::utf16_len(&format!("# {T}\n\nAn idea")) as u32));
+    // Nothing: a fresh line to type on, after a blank one.
     shell.capture(2, new_block(None, &[], None, true));
     shell.capture_ok(2);
-    assert_eq!(*shell.note().text, format!("# {T}\n- An idea\n- \n"));
-    assert_eq!(shell.note().caret, Some(paths::utf16_len(&format!("# {T}\n- An idea\n- ")) as u32));
-    // Again: the empty block left takes the next one.
+    assert_eq!(*shell.note().text, format!("# {T}\n\nAn idea\n\n"));
+    assert_eq!(shell.note().caret, Some(paths::utf16_len(&format!("# {T}\n\nAn idea\n\n")) as u32));
+    // Again: the blank lines left take the next one.
     shell.capture(3, new_block(Some("Then this"), &[], None, true));
     shell.capture_ok(3);
-    assert_eq!(*shell.note().text, format!("# {T}\n- An idea\n- Then this\n"));
+    assert_eq!(*shell.note().text, format!("# {T}\n\nAn idea\n\nThen this\n"));
 }
 
 // ----- one file a day -----------------------------------------------------------------------
 
 #[test]
-fn one_file_a_day_has_blocks_too() {
+fn one_file_a_day_is_added_to_too() {
     let settings = r#"{"vault": "/v", "daily_format": "YYYY-MM-DD", "daily_folder": "journal"}"#;
     let mut shell = Shell::with(&capture_vault(), &[("settings.json", settings)]);
     shell.outside("/in/scan.pdf", "PDF");
     // Files go where attachments of the day's note go (next to it).
-    shell.capture(1, add(Some("Bought milk"), &["/in/scan.pdf"], CaptureTarget::DayNote));
+    shell.capture(1, add(Some("Bought milk"), &["/in/scan.pdf"]));
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some("journal/2026-11-23.md"));
     assert_eq!(r.link.as_deref(), Some("[[2026-11-23]]"));
     assert_eq!(r.paths, ["journal/scan.pdf"]);
-    assert_eq!(shell.disk("journal/2026-11-23.md"), format!("# {T}\n- Bought milk\n\t- ![[scan.pdf]]\n"));
+    assert_eq!(shell.disk("journal/2026-11-23.md"), format!("# {T}\n\nBought milk\n![[scan.pdf]]\n"));
     shell.capture(2, new_block(Some("x"), &[], None, false));
-    assert!(shell.disk("journal/2026-11-23.md").ends_with("- x\n"));
+    assert!(shell.disk("journal/2026-11-23.md").ends_with("![[scan.pdf]]\n\nx\n"));
     // Save to Day Folder: the attachments' folder of the day note.
     shell.send(Event::Settings(SettingsEdit::AttachmentLocation("folder".into())));
     shell.capture(6, CaptureAction::SaveToDayFolder { files: vec!["/in/scan.pdf".into()] });
@@ -165,39 +166,39 @@ fn one_file_a_day_has_blocks_too() {
 // ----- Add to Today ----------------------------------------------------------------------------
 
 #[test]
-fn add_to_today_adds_a_block_or_goes_under_the_last_one() {
+fn add_to_today_adds_the_text_at_the_pages_end() {
     let mut shell = Shell::new(&capture_vault());
-    // No blocks yet: under the last block is a new one.
-    shell.capture(1, add(Some("first"), &[], CaptureTarget::LastBlock));
+    shell.capture(1, add(Some("first"), &[]));
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some(DAY));
-    assert_eq!(shell.disk(DAY), format!("# {T}\n- first\n"));
-    // Under the last top-level block, after what is under it already.
+    assert_eq!(r.link.as_deref(), Some(format!("[[{T}]]").as_str()));
+    assert_eq!(shell.disk(DAY), format!("# {T}\n\nfirst\n"));
+    // The blank lines at the page's end go; one comes before the text.
     shell.put(&format!("{ROOT}/{DAY}"), "- one\n- two\n\t- sub\n\n\n");
-    shell.capture(2, add(Some("second\n\nthird"), &[], CaptureTarget::LastBlock));
-    assert_eq!(shell.capture_ok(2).link.as_deref(), Some(format!("[[{T}]]").as_str()));
-    assert_eq!(shell.disk(DAY), "- one\n- two\n\t- sub\n\t- second\n\t- third\n\n\n");
+    shell.capture(2, add(Some("second\n\nthird"), &[]));
+    shell.capture_ok(2);
+    assert_eq!(shell.disk(DAY), "- one\n- two\n\t- sub\n\nsecond\n\nthird\n");
 
-    // A new block, with a file: into the day's folder.
+    // With a file: into the day's folder, its link after the text.
     shell.outside("/in/receipt.png", "PNG");
-    shell.capture(4, add(Some("paid"), &["/in/receipt.png"], CaptureTarget::DayNote));
+    shell.capture(4, add(Some("paid"), &["/in/receipt.png"]));
     let r = shell.capture_ok(4);
     assert_eq!(r.path.as_deref(), Some(DAY));
     assert_eq!(r.paths, [format!("daily/{T}/receipt.png")]);
-    assert!(shell.disk(DAY).ends_with("\t- third\n- paid\n\t- ![[receipt.png]]\n"), "{}", shell.disk(DAY));
+    assert!(shell.disk(DAY).ends_with("\nthird\n\npaid\n![[receipt.png]]\n"), "{}", shell.disk(DAY));
     // Files alone.
-    shell.capture(5, add(None, &["/in/receipt.png"], CaptureTarget::NewBlock));
+    shell.capture(5, add(None, &["/in/receipt.png"]));
     let name = paths::file_name(&shell.capture_ok(5).paths[0]).to_string();
-    assert!(shell.disk(DAY).ends_with(&format!("\t- ![[receipt.png]]\n- ![[{name}]]\n")), "{}", shell.disk(DAY));
+    assert!(shell.disk(DAY).ends_with(&format!("![[receipt.png]]\n\n![[{name}]]\n")), "{}", shell.disk(DAY));
 
     // Another day's page.
-    let action = CaptureAction::AddToToday { text: Some("planned".into()), files: vec![], target: CaptureTarget::NewBlock, day: Some("2026-11-30".into()) };
+    let action = CaptureAction::AddToToday { text: Some("planned".into()), files: vec![], day: Some("2026-11-30".into()) };
     shell.capture(6, action);
     assert_eq!(shell.capture_ok(6).path.as_deref(), Some("daily/2026-11-30/2026-11-30.md"));
-    assert_eq!(shell.disk("daily/2026-11-30/2026-11-30.md"), "# 2026-11-30\n- planned\n");
+    assert_eq!(shell.disk("daily/2026-11-30/2026-11-30.md"), "# 2026-11-30\n\nplanned\n");
 
     // Nothing to add.
-    shell.capture(7, add(Some(" \n "), &[" "], CaptureTarget::DayNote));
+    shell.capture(7, add(Some(" \n "), &[" "]));
     assert_eq!(shell.capture_failed(7), "Nothing to add: no text and no files");
     // Nothing showed all along.
     assert_eq!(shell.note_path().as_deref(), Some("Welcome.md"));
@@ -211,12 +212,12 @@ fn add_to_today_writes_only_over_what_it_read() {
     shell.watch(true, &[DAY]);
     // Someone writes the note between the capture's read and its write.
     shell.hold = |op| matches!(op, FsOp::Write { path, .. } if path.ends_with("2026-11-23.md"));
-    shell.capture(1, add(Some("captured"), &[], CaptureTarget::DayNote));
+    shell.capture(1, add(Some("captured"), &[]));
     assert_eq!(shell.captured(1), None, "not written yet");
     shell.put(&format!("{ROOT}/{DAY}"), "# Today\n- line one\n- line two by an agent\n");
     shell.release();
     shell.capture_ok(1);
-    assert_eq!(shell.disk(DAY), "# Today\n- line one\n- line two by an agent\n- captured\n", "both kept");
+    assert_eq!(shell.disk(DAY), "# Today\n- line one\n- line two by an agent\n\ncaptured\n", "both kept");
     let writes: Vec<&FsOp> = shell.ops.iter().filter(|o| matches!(o, FsOp::Write { .. })).collect();
     assert!(writes.iter().all(|w| matches!(w, FsOp::Write { expect: Some(_), .. })), "compare-and-swap writes only");
     assert_eq!(writes.len(), 2, "read again and written again");
@@ -224,7 +225,7 @@ fn add_to_today_writes_only_over_what_it_read() {
     if let Some(f) = shell.files.get_mut(&format!("{ROOT}/{DAY}")) {
         f.lossy = true;
     }
-    shell.capture(2, add(Some("more"), &[], CaptureTarget::DayNote));
+    shell.capture(2, add(Some("more"), &[]));
     assert_eq!(shell.capture_failed(2), "The note isn’t UTF-8 text: Konijn doesn’t write to it");
 }
 
@@ -236,28 +237,28 @@ fn a_note_open_in_an_editor_gets_the_addition_as_an_edit() {
     let before = shell.note();
     // The save of the change is slow: the answer waits for it.
     shell.hold = |op| matches!(op, FsOp::Write { .. });
-    shell.capture(1, add(Some("from my phone"), &[], CaptureTarget::DayNote));
+    shell.capture(1, add(Some("from my phone"), &[]));
     let note = shell.note();
     assert_eq!(note.kind, ContentKind::Edit);
     assert_eq!(note.edits_from, before.version);
-    assert_eq!(merge::apply_edits(&before.text, &note.edits), format!("# {T}\n- from my phone\n"));
+    assert_eq!(merge::apply_edits(&before.text, &note.edits), format!("# {T}\n\nfrom my phone\n"));
     assert_eq!(note.caret, None, "the caret stays where the user has it");
     assert_eq!(shell.captured(1), None, "not saved yet");
     shell.release();
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some(DAY));
-    assert_eq!(shell.disk(DAY), format!("# {T}\n- from my phone\n"));
+    assert_eq!(shell.disk(DAY), format!("# {T}\n\nfrom my phone\n"));
     assert!(!shell.ops.iter().any(|o| matches!(o, FsOp::Write { expect: None, .. })));
 
     // The user typed meanwhile and hadn't handed the text over: their text
     // and the capture both stay.
     let seen = shell.note().version;
-    shell.capture(2, add(Some("second"), &[], CaptureTarget::DayNote));
+    shell.capture(2, add(Some("second"), &[]));
     let id = shell.note().id;
-    shell.send(Event::Editor(id, EditorInput::TextChanged { text: format!("# {T} typed\n- from my phone\n"), seen }));
+    shell.send(Event::Editor(id, EditorInput::TextChanged { text: format!("# {T} typed\n\nfrom my phone\n"), seen }));
     shell.capture_ok(2);
-    assert_eq!(*shell.note().text, format!("# {T} typed\n- from my phone\n- second\n"));
-    assert_eq!(shell.disk(DAY), format!("# {T} typed\n- from my phone\n- second\n"));
+    assert_eq!(*shell.note().text, format!("# {T} typed\n\nfrom my phone\n\nsecond\n"));
+    assert_eq!(shell.disk(DAY), format!("# {T} typed\n\nfrom my phone\n\nsecond\n"));
 }
 
 // ----- Save to Day Folder, Add Voice Note, Open and Get Daily Note -----------------------------
@@ -275,8 +276,8 @@ fn save_to_day_folder_and_voice_notes() {
     shell.capture(2, CaptureAction::SaveToDayFolder { files: vec![] });
     assert_eq!(shell.capture_failed(2), "No files to save");
 
-    // A voice note: the audio in the day's folder, a block with it and the
-    // transcript under it.
+    // A voice note: the audio in the day's folder; the title, its link and
+    // the transcript at the page's end.
     shell.outside("/tmp/Recording.m4a", "AUDIO");
     let voice = CaptureAction::VoiceNote {
         audio: "/tmp/Recording.m4a".into(),
@@ -287,14 +288,14 @@ fn save_to_day_folder_and_voice_notes() {
     let r = shell.capture_ok(3);
     assert_eq!(r.path.as_deref(), Some(DAY));
     assert_eq!(r.paths, [format!("daily/{T}/Recording.m4a")]);
-    assert_eq!(shell.disk(DAY), format!("# {T}\n- Voice 14:32\n\t- ![[Recording.m4a]]\n\t- Remember to call Bob.\n"));
+    assert_eq!(shell.disk(DAY), format!("# {T}\n\nVoice 14:32\n![[Recording.m4a]]\nRemember to call Bob.\n"));
     assert_eq!(shell.disk(&format!("daily/{T}/Recording.m4a")), "AUDIO");
     // Without a transcript or a title.
     shell.capture(4, CaptureAction::VoiceNote { audio: "/tmp/Recording.m4a".into(), transcript: None, title: None });
     let r = shell.capture_ok(4);
     let name = paths::file_name(&r.paths[0]).to_string();
     assert_ne!(name, "Recording.m4a");
-    assert!(shell.disk(DAY).ends_with(&format!("\n- ![[{name}]]\n")));
+    assert!(shell.disk(DAY).ends_with(&format!("Bob.\n\n![[{name}]]\n")));
     shell.capture(5, CaptureAction::VoiceNote { audio: " ".into(), transcript: Some("x".into()), title: None });
     assert_eq!(shell.capture_failed(5), "No audio file to add");
     assert_eq!(shell.note_path().as_deref(), Some("Welcome.md"));
@@ -356,11 +357,11 @@ fn without_a_vault_captures_fail_and_a_vault_on_its_way_is_waited_for() {
 
     // Sent at launch, before the settings are read: done once the vault is open.
     let mut shell = Shell::bare(&capture_vault(), &[("settings.json", r#"{"vault": "/v"}"#)]);
-    shell.capture(7, add(Some("at launch"), &[], CaptureTarget::DayNote));
+    shell.capture(7, add(Some("at launch"), &[]));
     assert_eq!(shell.captured(7), None);
     shell.send(Event::Start { seed: 3, now: time(0) });
     assert_eq!(shell.capture_ok(7).path.as_deref(), Some(DAY));
-    assert_eq!(shell.disk(DAY), format!("# {T}\n- at launch\n"));
+    assert_eq!(shell.disk(DAY), format!("# {T}\n\nat launch\n"));
 
     // A vault that doesn't open: the waiting captures fail.
     let mut shell = Shell::bare(&capture_vault(), &[("settings.json", r#"{"vault": "/gone"}"#)]);
@@ -374,11 +375,11 @@ fn captures_need_no_note_open() {
     // A vault with no notes: the window shows nothing, there is no editor.
     let mut shell = Shell::new(&[("img.png", "PNG")]);
     assert!(shell.window().note.is_none());
-    shell.capture(1, add(Some("first words"), &[], CaptureTarget::DayNote));
+    shell.capture(1, add(Some("first words"), &[]));
     assert_eq!(shell.capture_ok(1).path.as_deref(), Some(DAY));
-    assert_eq!(shell.disk(DAY), "- first words\n", "no template: an empty note, then the block");
-    shell.capture(2, new_block(Some("a block"), &[], None, false));
-    assert_eq!(shell.disk(DAY), "- first words\n- a block\n");
+    assert_eq!(shell.disk(DAY), "first words\n", "no template: an empty note, then the text");
+    shell.capture(2, new_block(Some("more words"), &[], None, false));
+    assert_eq!(shell.disk(DAY), "first words\n\nmore words\n");
     assert!(shell.window().note.is_none(), "still nothing open");
     assert_eq!(shell.view().windows.len(), 1);
 }
@@ -419,7 +420,7 @@ fn another_vault_fails_the_capture_under_way_and_runs_the_next() {
     shell.outside("/in/a.pdf", "A");
     shell.hold = |op| matches!(op, FsOp::CopyIn { .. });
     shell.capture(1, new_block(Some("x"), &["/in/a.pdf"], None, false));
-    shell.capture(2, add(Some("in the new vault"), &[], CaptureTarget::DayNote));
+    shell.capture(2, add(Some("in the new vault"), &[]));
     shell.hold = never;
     shell.folders.insert("/w".into());
     shell.put("/w/a.md", "a\n");

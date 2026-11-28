@@ -94,13 +94,8 @@ final class AppIntentHost: KonijnIntentHost {
         case let .newBlock(text, files, title, open):
             if open { bringForward(store) }
             action = .newBlock(text: text, files: files, title: title, open: open)
-        case let .addToToday(text, files, target, day):
-            let t: CaptureTarget = switch target {
-            case .newBlock: .newBlock
-            case .lastBlock: .lastBlock
-            case .dayNote: .dayNote
-            }
-            action = .addToToday(text: text, files: files, target: t, day: day)
+        case let .addToToday(text, files, day):
+            action = .addToToday(text: text, files: files, day: day)
         case let .saveToDayFolder(files):
             action = .saveToDayFolder(files: files)
         case let .voiceNote(audio, transcript, title):

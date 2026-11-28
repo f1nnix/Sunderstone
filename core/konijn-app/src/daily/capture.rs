@@ -10,10 +10,10 @@
 //!
 //! | action | does | answers |
 //! |---|---|---|
-//! | `NewBlock { text, files, title, open }` | a new block at the end of today's page ([`outline::block`]): `title` as its item and the text's paragraphs and lists under it, else the text's first paragraph as the item; the files (copied into the day's folder, or where today's attachments go) as items under it; with `open`, the page opens in the active window (in editing, the caret at the end of the block's line; an empty block when there is nothing), and the answer comes once it shows | the page, its `[[link]]`, the files |
-//! | `AddToToday { text, files, target, day }` | the text and the files' links (as above) added to `day`'s page (`YYYY-MM-DD`; today without one): as a new block (`NewBlock`, `DayNote`) or under the page's last block (`LastBlock`; a new block when it has none) | the page, its link, the files |
+//! | `NewBlock { text, files, title, open }` | added at the end of today's page ([`appended`]): `title` on its own line, the text as it is, then the files' links (the files copied into the day's folder, or where today's attachments go), one a line; with `open`, the page opens in the active window (in editing, the caret at the end of what was added; on a fresh line when there is nothing), and the answer comes once it shows | the page, its `[[link]]`, the files |
+//! | `AddToToday { text, files, day }` | the text and the files' links (as above) added at the end of `day`'s page (`YYYY-MM-DD`; today without one) | the page, its link, the files |
 //! | `SaveToDayFolder { files }` | the files copied into today's folder | `paths`; `link`: their links, one per line |
-//! | `VoiceNote { audio, transcript, title }` | the audio copied in, then a new block: `title` with the audio's `![[link]]` under it (without a title, the link is the item), the transcript under it | the page, its link, the audio |
+//! | `VoiceNote { audio, transcript, title }` | the audio copied in, then added at the end of today's page: `title` on its own line, the audio's `![[link]]`, the transcript | the page, its link, the audio |
 //! | `OpenDailyNote { day }` | the day's note (`YYYY-MM-DD`; today without one), made from the template if missing, opened; the answer comes once it shows | the note, its link |
 //! | `GetDailyNote { day }` | nothing: the day's note's text (the editor's, if it is open) | the note, its link, `text` |
 //!
@@ -32,7 +32,9 @@
 //!   gets it as an `Edit`, and the answer comes once it is saved; otherwise
 //!   the file is read and written only if unchanged since
 //!   (compare-and-swap), read again and added to on a change, a few times.
-//!   An empty item left at the page's end takes the new block.
+//! * What is added goes at the end of the page as a paragraph of its own:
+//!   the blank lines at the page's end go, one blank line comes before it
+//!   (none on an empty page). No list markers are added.
 //! * Text: line breaks made `\n`, blank lines and spaces at its ends
 //!   dropped. Paths in answers are vault-relative; links are the shortest
 //!   that find the file.
@@ -45,9 +47,9 @@
 
 use std::sync::Arc;
 
-use konijn_markdown::{LocalDate, outline};
+use konijn_markdown::LocalDate;
 
-use super::{Action, Config, Halt, Job, NEW_ITEM, Step, What, ensure_day, folders, fs, index, open, shown};
+use super::{Action, Config, Halt, Job, Step, What, ensure_day, folders, fs, index, open, shown};
 use crate::attachments;
 use crate::capabilities::*;
 use crate::dates::{self, Moment};
@@ -55,7 +57,7 @@ use crate::ids::NoteId;
 use crate::index::attachments_dir;
 use crate::model::Model;
 use crate::notes::{self, Issue};
-use crate::paths::{self, file_name, has_hidden_component};
+use crate::paths::{self, file_name, has_hidden_component, utf16_len};
 use crate::{Out, vault};
 
 /// How many answers the view keeps.
@@ -73,24 +75,13 @@ const NAME_MAX: usize = 100;
 pub enum CaptureAction {
     NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
     /// `day`: `YYYY-MM-DD`; `None`: today.
-    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget, day: Option<String> },
+    AddToToday { text: Option<String>, files: Vec<String>, day: Option<String> },
     SaveToDayFolder { files: Vec<String> },
     VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     OpenDailyNote { day: Option<String> },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     GetDailyNote { day: Option<String> },
-}
-
-/// Where Add to Today puts what it adds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CaptureTarget {
-    /// A new block at the end of the page.
-    NewBlock,
-    /// Under the page's last block (a new block if it has none).
-    LastBlock,
-    /// The page: a new block, as `NewBlock`.
-    DayNote,
 }
 
 /// A capture's answer.
@@ -158,9 +149,29 @@ pub fn clean_text(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// The parts that aren't empty, a blank line between them.
-pub fn compose(parts: &[&str]) -> String {
-    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
+/// The parts that aren't empty, one line after another.
+pub fn lines(parts: &[&str]) -> String {
+    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n")
+}
+
+/// `text` with `addition` at its end, a paragraph of its own: the blank
+/// lines and spaces at the end of `text` go, a blank line comes before the
+/// addition (none when `text` is empty), and a line break after it (none
+/// after an empty addition: the end is a fresh line to type on). And the
+/// UTF-16 offset of the addition's end (where the caret goes).
+pub fn appended(text: &str, addition: &str) -> (String, usize) {
+    let kept = text.trim_end();
+    let mut out = String::with_capacity(kept.len() + addition.len() + 3);
+    out.push_str(kept);
+    if !kept.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.push_str(addition);
+    let caret = utf16_len(&out);
+    if !addition.is_empty() {
+        out.push('\n');
+    }
+    (out, caret)
 }
 
 // ----- answers ---------------------------------------------------------------------
@@ -292,19 +303,17 @@ fn files_folder(model: &Model, cfg: &Config, day: LocalDate) -> String {
     }
 }
 
+/// A title on one line: its runs of spaces and line breaks made one space.
+fn one_line(title: Option<&str>) -> String {
+    title.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The day a capture names (`YYYY-MM-DD`), else today.
 fn day_named(job: &mut Job, day: Option<&str>, today: LocalDate) -> Step<LocalDate> {
     match day.map(str::trim).filter(|d| !d.is_empty()) {
         None => Ok(today),
         Some(d) => dates::day_from_str(d).ok_or_else(|| fail(job, &format!("“{d}” isn’t a day (YYYY-MM-DD)"))),
     }
-}
-
-/// Files' links as items: under the block's item, or as items of their own.
-fn with_links(mut lines: Vec<String>, links: &[String]) -> Vec<String> {
-    let under = if lines.is_empty() { "" } else { "\t" };
-    lines.extend(links.iter().map(|l| format!("{under}- {l}")));
-    lines
 }
 
 /// The files copied into `dir` (made as needed), one at a time; their links.
@@ -414,14 +423,12 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let dir = files_folder(model, cfg, today);
             let links = copy_all(model, job, &files, &dir, out)?;
             let text = clean_text(text.as_deref().unwrap_or(""));
-            let mut lines = with_links(outline::block(title.as_deref(), &text), &links);
-            if lines.is_empty() {
-                if !open_it {
-                    return Err(fail(job, "Nothing to add: no text and no files"));
-                }
-                lines.push(NEW_ITEM.to_string());
+            let title = one_line(title.as_deref());
+            let addition = lines(&[&title, &text, &links.join("\n")]);
+            if addition.is_empty() && !open_it {
+                return Err(fail(job, "Nothing to add: no text and no files"));
             }
-            add(model, job, &path, |t| outline::append(t, &lines), *open_it, out)?;
+            add(model, job, &path, |t| appended(t, &addition), *open_it, out)?;
             let link = attachments::link_text(&*index(model)?, &path);
             done(job, Some(path), Some(link))
         }
@@ -432,12 +439,9 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let path = ensure_day(model, job, cfg, today, now, out)?;
             let dir = files_folder(model, cfg, today);
             let links = copy_all(model, job, &files, &dir, out)?;
-            let mut lines = match title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-                Some(t) => with_links(outline::block(Some(t), ""), &links),
-                None => with_links(Vec::new(), &links),
-            };
-            lines.extend(outline::as_items(&clean_text(transcript.as_deref().unwrap_or("")), 1));
-            add(model, job, &path, |t| outline::append(t, &lines), false, out)?;
+            let transcript = clean_text(transcript.as_deref().unwrap_or(""));
+            let addition = lines(&[&one_line(title.as_deref()), &links.join("\n"), &transcript]);
+            add(model, job, &path, |t| appended(t, &addition), false, out)?;
             let link = attachments::link_text(&*index(model)?, &path);
             done(job, Some(path), Some(link))
         }
@@ -450,7 +454,7 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let links = copy_all(model, job, &files, &dir, out)?;
             done(job, None, Some(links.join("\n")))
         }
-        CaptureAction::AddToToday { text, target, day, .. } => {
+        CaptureAction::AddToToday { text, day, .. } => {
             let text = clean_text(text.as_deref().unwrap_or(""));
             if text.is_empty() && files.is_empty() {
                 return Err(fail(job, "Nothing to add: no text and no files"));
@@ -459,14 +463,8 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let path = ensure_day(model, job, cfg, day, now, out)?;
             let dir = files_folder(model, cfg, day);
             let links = copy_all(model, job, &files, &dir, out)?;
-            let block = with_links(outline::block(None, &text), &links);
-            if *target == CaptureTarget::LastBlock {
-                let mut under = outline::as_items(&text, 1);
-                under.extend(links.iter().map(|l| format!("\t- {l}")));
-                add(model, job, &path, |t| outline::append_under_last(t, &under).unwrap_or_else(|| outline::append(t, &block)), false, out)?;
-            } else {
-                add(model, job, &path, |t| outline::append(t, &block), false, out)?;
-            }
+            let addition = lines(&[&text, &links.join("\n")]);
+            add(model, job, &path, |t| appended(t, &addition), false, out)?;
             let link = attachments::link_text(&*index(model)?, &path);
             done(job, Some(path), Some(link))
         }
@@ -514,8 +512,21 @@ mod tests {
         assert_eq!(clean_text("\r\n\n  indented\r\nnext  \n\n"), "  indented\nnext");
         assert_eq!(clean_text(" \n\t\n"), "");
         assert_eq!(clean_text("one\rtwo"), "one\ntwo");
-        assert_eq!(compose(&["text", "", "![[a.png]]"]), "text\n\n![[a.png]]");
-        assert_eq!(compose(&["", ""]), "");
+        assert_eq!(lines(&["text", "", "![[a.png]]"]), "text\n![[a.png]]");
+        assert_eq!(lines(&["", ""]), "");
+        assert_eq!(one_line(Some("  Call \n Anna ")), "Call Anna");
+    }
+
+    #[test]
+    fn additions_are_paragraphs_at_the_end() {
+        assert_eq!(appended("", "new"), ("new\n".into(), 3), "an empty page: no blank line");
+        assert_eq!(appended(" \n\n", "new"), ("new\n".into(), 3));
+        assert_eq!(appended("# Day\n- a\n\n\n", "new\nmore"), ("# Day\n- a\n\nnew\nmore\n".into(), 19));
+        assert_eq!(appended("# Day", "x"), ("# Day\n\nx\n".into(), 8));
+        // Nothing added: a fresh line after a blank one, the caret on it.
+        assert_eq!(appended("# Day\n", ""), ("# Day\n\n".into(), 7));
+        assert_eq!(appended("# Day\n\n", ""), ("# Day\n\n".into(), 7), "again: the same");
+        assert_eq!(appended("", ""), (String::new(), 0));
     }
 
 }

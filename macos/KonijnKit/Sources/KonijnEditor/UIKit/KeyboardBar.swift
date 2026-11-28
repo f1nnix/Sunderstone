@@ -44,8 +44,8 @@ extension MobileEditorController {
                                    }]))
         undo.accessibilityLabel = "Undo"
         undoItem = undo
-        let outline = UIBarButtonItem(title: "Outline", image: UIImage(systemName: "list.bullet.indent"), menu: outlineMenu())
-        outline.accessibilityLabel = "Outline"
+        let outline = UIBarButtonItem(title: "List", image: UIImage(systemName: "list.bullet.indent"), menu: outlineMenu())
+        outline.accessibilityLabel = "List"
         return [
             [
                 button("Checklist", "checklist") { [weak self] in self?.run("format.toggle-task") },

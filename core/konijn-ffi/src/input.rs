@@ -72,35 +72,33 @@ pub enum Input {
 /// paths outside or inside the vault; they are copied into today's folder
 /// (with one file a day: where Settings ▸ Attachments puts a file pasted
 /// into today's note), keeping their names unless another file of the
-/// vault has one (then `name-k3x9qa.ext`). Blocks need a folder for each
-/// day (the note name `YYYY-MM-DD/YYYY-MM-DD`); without one, the actions
-/// that make or pick a block fail saying so. Every action makes today's
+/// vault has one (then `name-k3x9qa.ext`). Every action makes today's
 /// note from the template if it is missing. Text: `\n` line breaks, blank
 /// lines at its ends dropped.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
-    /// A new block at the end of today's page: `title` as its item with
-    /// the text's paragraphs and lists under it (without a title the text's
-    /// first paragraph is the item), the files' links (`![[photo.jpg]]`,
-    /// copied into today's folder) as items under it. `open`: the page
-    /// opens in the active window, in editing, the caret at the end of the
-    /// block's line (an empty block when there is nothing), and the answer
-    /// comes once it shows; otherwise nothing shows. Answers the page and
-    /// its link.
+    /// Added at the end of today's page, a paragraph of its own (a blank
+    /// line before it): `title` on its own line, the text as it is, then
+    /// the files' links (`![[photo.jpg]]`, copied into today's folder), one
+    /// a line. `open`: the page opens in the active window, in editing, the
+    /// caret at the end of what was added (on a fresh line when there is
+    /// nothing), and the answer comes once it shows; otherwise nothing
+    /// shows. Answers the page and its link.
     NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
-    /// Text and/or files (their links) added to `day`'s page (`YYYY-MM-DD`;
-    /// `None`: today) as `target` says. A note open in an editor gets it
+    /// Text and/or files (their links, after the text) added at the end of
+    /// `day`'s page (`YYYY-MM-DD`; `None`: today), a paragraph of its own
+    /// (a blank line before it), as it is. A note open in an editor gets it
     /// as an `Edit` (the answer comes once it is saved); otherwise the file
     /// is written only if unchanged since it was read (read again on a
     /// change). Answers the page and its link.
-    AddToToday { text: Option<String>, files: Vec<String>, target: CaptureTarget, day: Option<String> },
+    AddToToday { text: Option<String>, files: Vec<String>, day: Option<String> },
     /// The files copied into today's folder. Answers their paths (and, in
     /// `link`, their links, one per line).
     SaveToDayFolder { files: Vec<String> },
-    /// The audio copied into today's folder, then a new block: `title`
-    /// with `![[audio.m4a]]` under it (without a title the link is the
-    /// block), the transcript's paragraphs under it. Answers the page, its
-    /// link, and the audio's path.
+    /// The audio copied into today's folder, then added at the end of
+    /// today's page as `NewBlock` adds: `title` on its own line,
+    /// `![[audio.m4a]]`, the transcript. Answers the page, its link, and
+    /// the audio's path.
     VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
     /// The note of `day` (`YYYY-MM-DD`; `None`: today), made from the
     /// template if missing, opened in the active window; the answer comes
@@ -111,33 +109,12 @@ pub enum CaptureAction {
     GetDailyNote { day: Option<String> },
 }
 
-/// Where Add to Today puts what it adds.
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CaptureTarget {
-    /// A new block at the end of the page.
-    NewBlock,
-    /// Under the page's last block; a new block if it has none.
-    LastBlock,
-    /// The page: a new block, as `NewBlock`.
-    DayNote,
-}
-
-impl From<CaptureTarget> for app::CaptureTarget {
-    fn from(t: CaptureTarget) -> Self {
-        match t {
-            CaptureTarget::NewBlock => app::CaptureTarget::NewBlock,
-            CaptureTarget::LastBlock => app::CaptureTarget::LastBlock,
-            CaptureTarget::DayNote => app::CaptureTarget::DayNote,
-        }
-    }
-}
-
 impl From<CaptureAction> for app::CaptureAction {
     fn from(a: CaptureAction) -> Self {
         use app::CaptureAction as C;
         match a {
             CaptureAction::NewBlock { text, files, title, open } => C::NewBlock { text, files, title, open },
-            CaptureAction::AddToToday { text, files, target, day } => C::AddToToday { text, files, target: target.into(), day },
+            CaptureAction::AddToToday { text, files, day } => C::AddToToday { text, files, day },
             CaptureAction::SaveToDayFolder { files } => C::SaveToDayFolder { files },
             CaptureAction::VoiceNote { audio, transcript, title } => C::VoiceNote { audio, transcript, title },
             CaptureAction::OpenDailyNote { day } => C::OpenDailyNote { day },

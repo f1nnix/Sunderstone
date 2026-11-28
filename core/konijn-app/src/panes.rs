@@ -58,13 +58,6 @@
 //! Agent runs are panes too, transient ones without a file
 //! ([`crate::agents`]): they come first, in every window; input for them
 //! goes to [`agents::pane_input`].
-//!
-//! References. A window whose note other notes link to (or, for a daily
-//! note, whose day tasks carry: [`crate::refs`]) has a pane of its own
-//! without a file, last: References, the linking notes' blocks as live
-//! embeds (`![[path#L12]]`: the block at line 12, its item with what is
-//! under it, else its paragraph), under each note's link. Its embeds edit
-//! those notes; its own lines can't be edited, pinned or closed.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -86,10 +79,6 @@ use crate::{Out, agents, files, notices, settings};
 
 /// The folder of panes, in the vault or in any folder of it.
 pub const DIR: &str = ".konijn/panes";
-/// The References pane's path (no file has it).
-pub const REFERENCES: &str = "konijn://references";
-/// Blocks a References pane shows at most.
-const REFERENCES_MAX: usize = 60;
 /// Documents kept per pane for edits made on an older one.
 const HISTORY: usize = 16;
 
@@ -217,10 +206,6 @@ pub fn embed_range(text: &str, fragment: Option<&str>) -> Option<Range<usize>> {
 fn range_in(doc: &Document, units: &[u16], fragment: Option<&str>) -> Option<Range<usize>> {
     match fragment.map(str::trim).filter(|f| !f.is_empty()) {
         None => Some(body(doc)),
-        Some(f) if f.len() > 1 && f.starts_with('L') && f[1..].bytes().all(|b| b.is_ascii_digit()) => {
-            let line = f[1..].parse::<usize>().ok()?.checked_sub(1)?;
-            block_at(doc, units, line)
-        }
         Some(f) => match f.strip_prefix('^') {
             Some(id) => block(doc, units, id),
             // `#Outer#Inner`: the last heading names the section.
@@ -256,21 +241,6 @@ fn section(doc: &Document, units: &[u16], name: &str) -> Option<Range<usize>> {
         end -= 1;
     }
     Some(doc.lines[i].range.start..doc.lines[end - 1].range.end)
-}
-
-/// The block at `line` (0-based): its item with what is under it, else
-/// its paragraph, else the line.
-fn block_at(doc: &Document, units: &[u16], line: usize) -> Option<Range<usize>> {
-    if line >= doc.lines.len() || is_blank(&doc.lines[line]) {
-        return None;
-    }
-    let o = md::outline::Outline::new(doc, units);
-    if let Some(i) = o.owner(line) {
-        let it = &o.items[i];
-        return Some(doc.lines[it.line].range.start..doc.lines[it.end - 1].range.end);
-    }
-    let lines = crate::blocks::own_lines(doc, &o, line)?;
-    Some(doc.lines[lines.start].range.start..doc.lines[lines.end - 1].range.end)
 }
 
 fn block(doc: &Document, units: &[u16], id: &str) -> Option<Range<usize>> {
@@ -699,9 +669,6 @@ pub struct Pane {
     resolved: Vec<Resolved>,
     /// The latest documents, the current one last.
     history: VecDeque<Arc<Doc>>,
-    /// A References pane: its window, and its text (it has no file).
-    pub window: Option<WindowId>,
-    references: Option<Arc<String>>,
 }
 
 impl Pane {
@@ -734,8 +701,6 @@ impl Pane {
             parsed: None,
             resolved: Vec::new(),
             history: VecDeque::new(),
-            window: None,
-            references: None,
         }
     }
 
@@ -955,9 +920,6 @@ pub struct Panes {
     files: HashMap<String, File>,
     scanning: bool,
     scan_queued: bool,
-    /// Per window: the note and the references' version its References
-    /// pane was made for, and whether it has one.
-    made_for: HashMap<WindowId, (String, u64, bool)>,
     /// Added to Panes, written, to show in the window once a scan finds it.
     to_show: Vec<(WindowId, String)>,
 }
@@ -979,7 +941,7 @@ impl Panes {
 
     /// The pane files (vault-relative), as the last scan found them.
     pub fn pane_files(&self) -> impl Iterator<Item = &str> {
-        self.list.iter().filter(|p| p.window.is_none()).map(|p| p.path.as_str())
+        self.list.iter().map(|p| p.path.as_str())
     }
 
     fn get_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
@@ -987,78 +949,18 @@ impl Panes {
     }
 }
 
-/// The panes window `window` shows: the agent runs', the vault's, those of
+/// The panes a window shows: the agent runs', the vault's, and those of
 /// the folders its note is in (`folder`: the note's folder, `None` without
-/// a note), and its References.
-pub fn visible(model: &Model, window: Option<WindowId>, folder: Option<&str>) -> Vec<PaneId> {
+/// a note).
+pub fn visible(model: &Model, folder: Option<&str>) -> Vec<PaneId> {
     let runs = model.agents.runs.iter().map(|r| r.pane);
     let files = model
         .panes
         .list
         .iter()
-        .filter(|p| p.window.is_none())
         .filter(|p| p.loaded && !p.closing && (p.scope.is_empty() || folder.is_some_and(|f| is_under(f, &p.scope))))
         .map(|p| p.id);
-    // Once its document is made (the shells take a pane with its text).
-    let references = model.panes.list.iter().filter(|p| p.window.is_some() && p.window == window && p.loaded && p.doc.is_some()).map(|p| p.id);
-    runs.chain(files).chain(references).collect()
-}
-
-/// The References panes: one per window whose note has references, made
-/// again when its note or the references change.
-fn sync_references(model: &mut Model) {
-    let Some(vault) = model.vault.as_ref() else { return };
-    let index = vault.index.clone();
-    let version = model.refs.version;
-    let shown: Vec<(WindowId, String)> =
-        model.windows.iter().filter_map(|w| w.note.and_then(|n| notes::find(model, n)).map(|n| (w.id, n.path.clone()))).collect();
-    let mut keep: HashSet<WindowId> = HashSet::new();
-    for (w, path) in shown {
-        let fresh = model.panes.made_for.get(&w).is_some_and(|(p, v, _)| *p == path && *v == version);
-        let had = model.panes.made_for.get(&w).is_some_and(|(_, _, had)| *had);
-        let exists = model.panes.list.iter().any(|p| p.window == Some(w));
-        if fresh && (exists || !had) {
-            if exists {
-                keep.insert(w);
-            }
-            continue;
-        }
-        let found = crate::refs::references(model, &path);
-        model.panes.made_for.insert(w, (path.clone(), version, !found.is_empty()));
-        if found.is_empty() {
-            continue;
-        }
-        keep.insert(w);
-        let mut text = String::new();
-        let mut blocks = 0;
-        for (src, lines) in &found {
-            if blocks >= REFERENCES_MAX {
-                break;
-            }
-            let title = crate::attachments::link_text(&index, src);
-            text.push_str(&format!("**{title}**\n"));
-            let target = src.strip_suffix(".md").unwrap_or(src);
-            for l in lines.iter().take(REFERENCES_MAX - blocks) {
-                text.push_str(&format!("![[{target}#L{}]]\n", l + 1));
-                blocks += 1;
-            }
-            text.push('\n');
-        }
-        let text = Arc::new(text);
-        match model.panes.list.iter_mut().find(|p| p.window == Some(w)) {
-            Some(p) => p.references = Some(text),
-            None => {
-                let id = model.ids.pane();
-                let mut p = Pane::new(id, REFERENCES.to_string(), String::new(), Stamp { id: FileId { dev: 0, ino: 0 }, len: 0, mtime_ns: 0, ctime_ns: 0 });
-                p.window = Some(w);
-                p.references = Some(text);
-                model.panes.list.push(p);
-            }
-        }
-    }
-    let windows: HashSet<WindowId> = model.windows.iter().map(|w| w.id).collect();
-    model.panes.made_for.retain(|w, _| windows.contains(w));
-    model.panes.list.retain(|p| p.window.is_none_or(|w| keep.contains(&w)));
+    runs.chain(files).collect()
 }
 
 // ----- input -------------------------------------------------------------------------------
@@ -1094,12 +996,6 @@ pub fn input(model: &mut Model, id: PaneId, input: PaneInput, out: &mut Out) {
     }
     if model.vault.is_none() || model.panes.get(id).is_none() {
         return;
-    }
-    // References have no file: only their embeds edit, and they fold.
-    if model.panes.get(id).is_some_and(|p| p.window.is_some())
-        && matches!(input, PaneInput::Pin(_) | PaneInput::Move { .. } | PaneInput::Close | PaneInput::Open { .. })
-    {
-        return out.platform(PlatformOp::Beep);
     }
     match input {
         PaneInput::Edit { seen, edits } => edit(model, id, seen, edits, out),
@@ -1157,10 +1053,6 @@ fn edit(model: &mut Model, id: PaneId, seen: u64, edits: Vec<TextEdit>, out: &mu
             return turn_down(model, id, None, out);
         };
         let (path, base, read_only) = match from {
-            From::Pane if pane_path == REFERENCES => {
-                out.platform(PlatformOp::Beep);
-                return turn_down(model, id, None, out);
-            }
             From::Pane => (pane_path.clone(), doc.pane_text.clone(), false),
             From::Embed(i) => match doc.sources.get(i).and_then(Option::as_ref) {
                 Some(s) => (s.path.clone(), s.text.clone(), s.read_only),
@@ -1439,8 +1331,7 @@ fn scanned(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) 
             entries.into_iter().filter_map(|e| scope_of(&e.rel).map(|s| (e.rel.clone(), s.to_string(), e.stamp))).collect();
         found.sort_by(|a, b| a.0.cmp(&b.0));
         found.dedup_by(|a, b| a.0 == b.0);
-        // References have no file: the scan doesn't find them.
-        model.panes.list.retain(|p| p.window.is_some() || found.iter().any(|f| f.0 == p.path));
+        model.panes.list.retain(|p| found.iter().any(|f| f.0 == p.path));
         for (path, scope, stamp) in found {
             match model.panes.list.iter_mut().find(|p| p.path == path) {
                 Some(p) => p.stamp = stamp,
@@ -1482,7 +1373,7 @@ pub fn add_note(model: &mut Model, window: WindowId, path: &str, out: &mut Out) 
     if vault.index.note(path).is_none() {
         return out.platform(PlatformOp::Beep);
     }
-    let has = model.panes.list.iter().find(|p| p.scope.is_empty() && p.window.is_none() && !p.closing && p.shows_whole(path));
+    let has = model.panes.list.iter().find(|p| p.scope.is_empty() && !p.closing && p.shows_whole(path));
     if let Some(id) = has.map(|p| p.id) {
         return show(model, window, id);
     }
@@ -1555,39 +1446,28 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
             }
         }
     }
-    sync_references(model);
     // The folders of the windows' notes: their panes are shown.
     let folders: Vec<String> =
         model.windows.iter().filter_map(|w| w.note.and_then(|n| notes::find(model, n))).map(|n| parent(&n.path).to_string()).collect();
-    let shown = |p: &Pane| p.window.is_some() || (p.loaded && !p.closing && (p.scope.is_empty() || folders.iter().any(|f| is_under(f, &p.scope))));
+    let shown = |p: &Pane| p.loaded && !p.closing && (p.scope.is_empty() || folders.iter().any(|f| is_under(f, &p.scope)));
 
     let mut used: HashSet<String> = HashSet::new();
     let mut needed: Vec<String> = Vec::new();
     let Model { notes, panes, .. } = model;
     let Panes { list, files, .. } = panes;
     for pane in list.iter_mut() {
-        let own = match &pane.references {
-            Some(t) => Some((t.clone(), false)),
-            None => {
-                used.insert(pane.path.clone());
-                current(notes, files, &root, &pane.path)
-            }
-        };
-        let Some((text, read_only)) = own else {
+        used.insert(pane.path.clone());
+        let Some((text, read_only)) = current(notes, files, &root, &pane.path) else {
             needed.push(pane.path.clone());
             continue;
         };
         if let Some(stamp) = files.get(&pane.path).and_then(|f| f.stamp) {
             pane.stamp = stamp;
         }
-
         pane.read_only = read_only;
         if pane.parsed.as_ref().is_none_or(|p| !Arc::ptr_eq(&p.text, &text)) {
             let parsed = parse_pane(&pane.path, text);
             pane.meta = parsed.meta.clone();
-            if pane.window.is_some() {
-                pane.meta = Meta { title: "References".into(), pinned: false, order: None, icon: Some("link".into()) };
-            }
             pane.loaded = true;
             pane.parsed = Some(parsed);
         }

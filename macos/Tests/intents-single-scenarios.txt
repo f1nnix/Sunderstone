@@ -1,6 +1,6 @@
 # Shortcuts actions with a note a day and no folders (Daily Notes' note
-# name YYYY-MM-DD in journal/, from the vault's plugin settings): blocks
-# are items of the day's note all the same; files go where its attachments
+# name YYYY-MM-DD in journal/, from the vault's plugin settings): the
+# day's note is added to all the same; files go where its attachments
 # go. As intents-scenarios.txt:
 #   Konijn <copy of macos/Tests/IntentsSingleVault> --open Home.md --size 1000x640 --script @Tests/intents-single-scenarios.txt
 
@@ -9,17 +9,17 @@ wait:300
 name:Add to Daily Note writes the day's note from the template, files next to it
 intent:AddToToday text=Bought milk|files=Tests/Fixtures/attachment.pdf
 intentexpect:[[{today}]]
-diskexpect:journal/{today}.md|# {today}\n- Bought milk\n\t- ![[attachment.pdf]]\n
+diskexpect:journal/{today}.md|# {today}\n\nBought milk\n![[attachment.pdf]]\n
 diskexists:journal/attachment.pdf|yes
 
-name:New Block for Today and Add Voice Note add blocks too
+name:New Block for Today and Add Voice Note add to it too
 intent:NewBlock text=x
 intentexpect:[[{today}]]
-intent:AddToToday text=y|target=lastBlock
+intent:AddToToday text=y
 intentexpect:[[{today}]]
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no
 intentexpect:[[{today}]]
-diskcontains:journal/{today}.md|\n- x\n\t- y\n- ![[voice.m4a]]\n
+diskcontains:journal/{today}.md|\n\nx\n\ny\n\n![[voice.m4a]]\n
 stagedexpect:0
 
 name:Save to Day Folder puts files where today's note's attachments go

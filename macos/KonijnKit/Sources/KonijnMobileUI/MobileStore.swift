@@ -609,13 +609,13 @@ public final class MobileStore {
         if chosenPane != next { chosenPane = next }
     }
 
-    /// The pane next to `id` among the ones that move (not runs, not
-    /// References): Move Left / Move Right.
+    /// The pane next to `id` among the ones that move (not runs): Move
+    /// Left / Move Right.
     func paneNeighbour(of id: UInt64, after: Bool) -> PaneItem? {
         let panes = windowPanes
         guard let i = panes.firstIndex(where: { $0.id == id }) else { return nil }
         let j = after ? i + 1 : i - 1
-        guard panes.indices.contains(j), !panes[j].transient, !panes[j].references else { return nil }
+        guard panes.indices.contains(j), !panes[j].transient else { return nil }
         return panes[j]
     }
 

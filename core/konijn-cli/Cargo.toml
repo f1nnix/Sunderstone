@@ -15,7 +15,6 @@ path = "src/main.rs"
 
 [dependencies]
 konijn-app.workspace = true
-konijn-markdown.workspace = true
 konijn-runtime.workspace = true
 serde_json.workspace = true
 

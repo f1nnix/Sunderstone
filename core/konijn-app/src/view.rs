@@ -257,8 +257,6 @@ pub struct NoteView {
     /// The latest answers to the editor's attach requests, oldest first:
     /// insert the text of a request the editor is waiting for.
     pub attached: Vec<Attached>,
-    /// A day's page: an outline note whatever it holds.
-    pub daily: bool,
 }
 
 impl PartialEq for NoteView {
@@ -532,8 +530,8 @@ fn window_views(model: &Model) -> Vec<WindowView> {
         .windows
         .iter()
         .map(|w| {
-            let note = w.note.and_then(|n| crate::notes::find(model, n)).map(|n| note_view(model, n));
-            let panes = panes::visible(model, Some(w.id), note.as_ref().map(|n| n.folder.as_str()));
+            let note = w.note.and_then(|n| crate::notes::find(model, n)).map(note_view);
+            let panes = panes::visible(model, note.as_ref().map(|n| n.folder.as_str()));
             let agent = match model.vault.as_ref() {
                 Some(v) => agents::context(&v.index, &model.agents.skills, note.as_ref().map_or("", |n| n.folder.as_str())),
                 None => AgentContext::default(),
@@ -564,9 +562,8 @@ fn window_views(model: &Model) -> Vec<WindowView> {
         .collect()
 }
 
-fn note_view(model: &Model, n: &Note) -> NoteView {
+fn note_view(n: &Note) -> NoteView {
     NoteView {
-        daily: crate::daily::is_day_page(model, &n.path),
         id: n.id,
         path: n.path.clone(),
         abs_path: n.abs(),

@@ -18,11 +18,13 @@
 //! * [`commands`] and [`keys`]: the registry, menus, shortcuts;
 //! * [`settings`]: settings.json, state.json, keymap.json;
 //! * [`urls`]: `konijn://` links;
-//! * [`daily`]: daily notes and blocks (the Daily Notes plugin, built in),
+//! * [`daily`]: daily notes (the Daily Notes plugin, built in),
 //!   with [`dates`] (moment-style date patterns), and captures
 //!   ([`daily::capture`]: the Shortcuts actions, with no window needed);
 //! * [`panes`]: agents' panes (`.konijn/panes/*.md`) with live embeds that
 //!   edit the notes they show;
+//! * [`corpus`]: every note's text, read in the background, for full-text
+//!   search ([`search`]);
 //! * [`agents`]: agents in folders: the rules and skills of a folder, and
 //!   runs (Claude Code by default) shown as transient panes;
 //! * [`bridge`]: what agents ask the running app (`konijn mcp`, the
@@ -37,6 +39,7 @@ pub mod blocks;
 pub mod bridge;
 pub mod capabilities;
 pub mod commands;
+pub mod corpus;
 pub mod daily;
 pub mod dates;
 pub mod files;
@@ -49,7 +52,6 @@ pub mod notes;
 pub mod notices;
 pub mod panes;
 pub mod paths;
-pub mod refs;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
@@ -68,7 +70,7 @@ pub use crate::attachments::{Attached, Attachment};
 pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
-pub use crate::daily::{CaptureAction, CaptureResult, CaptureTarget};
+pub use crate::daily::{CaptureAction, CaptureResult};
 pub use crate::files::FileInput;
 pub use crate::ids::*;
 pub use crate::model::{Model, ShellInfo};

@@ -834,7 +834,6 @@ name = "konijn-cli"
 version = "0.5.0"
 dependencies = [
  "konijn-app",
- "konijn-markdown",
  "konijn-runtime",
  "parking_lot",
  "serde_json",

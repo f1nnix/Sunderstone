@@ -36,10 +36,10 @@ public enum EditorCommands {
         EditorCommand("edit.move-line-down", "Move Line Down", "Edit", "moveLineDown:", ["alt-down"]) { m, _ in m.moveLineDown() },
         EditorCommand("edit.duplicate-line", "Duplicate Line", "Edit", "duplicateLine:", ["cmd-shift-d"]) { m, _ in m.duplicateLine() },
         EditorCommand("edit.delete-line", "Delete Line", "Edit", "deleteLine:", ["cmd-shift-k"]) { m, _ in m.deleteLine() },
-        EditorCommand("outline.move-up", "Move Block Up", "Edit", "moveBlockUp:", ["alt-cmd-up"]) { m, _ in m.moveBlockUp() },
-        EditorCommand("outline.move-down", "Move Block Down", "Edit", "moveBlockDown:", ["alt-cmd-down"]) { m, _ in m.moveBlockDown() },
-        EditorCommand("outline.previous-block", "Previous Block", "Outline", "selectPreviousBlock:") { m, _ in m.stepBlock(-1) },
-        EditorCommand("outline.next-block", "Next Block", "Outline", "selectNextBlock:") { m, _ in m.stepBlock(1) },
+        EditorCommand("list.move-up", "Move Item Up", "Edit", "moveBlockUp:", ["alt-cmd-up"]) { m, _ in m.moveBlockUp() },
+        EditorCommand("list.move-down", "Move Item Down", "Edit", "moveBlockDown:", ["alt-cmd-down"]) { m, _ in m.moveBlockDown() },
+        EditorCommand("list.previous-item", "Previous Item", "List", "selectPreviousBlock:") { m, _ in m.stepBlock(-1) },
+        EditorCommand("list.next-item", "Next Item", "List", "selectNextBlock:") { m, _ in m.stepBlock(1) },
     ]
 
     /// The Format menu.
@@ -53,7 +53,6 @@ public enum EditorCommands {
         EditorCommand("format.toggle-task", "Toggle Checklist", "Format", "toggleChecklist:", ["cmd-l", "cmd-enter"]) { m, o in m.toggleTask(options: o) },
         EditorCommand("format.list", "Bulleted List", "Format", "toggleBulletList:") { m, _ in m.toggleList() },
         EditorCommand("format.insert-table", "Insert Table", "Format", "insertMarkdownTable:") { m, _ in m.insertTable() },
-        EditorCommand("outline.convert", "Convert to Outline", "Format", "convertToOutline:") { m, _ in m.convertToOutline() },
         EditorCommand("format.body", "Body Text", "Format", "setBodyText:") { m, _ in m.setHeading(0) },
     ] + (1...6).map { n in
         EditorCommand("format.heading-\(n)", "Heading \(n)", "Format", "setHeading\(n):", ["cmd-\(n)"]) { m, _ in m.setHeading(n) }
@@ -73,12 +72,12 @@ public enum EditorCommands {
 
     /// Folding and focus: they change what shows, not the text.
     public static let view: [ViewCommand] = [
-        ViewCommand("outline.fold", "Fold", "foldBlock:", ["ctrl-cmd-left"], .fold),
-        ViewCommand("outline.unfold", "Unfold", "unfoldBlock:", ["ctrl-cmd-right"], .unfold),
-        ViewCommand("outline.fold-all", "Fold All", "foldAllBlocks:", [], .foldAll),
-        ViewCommand("outline.unfold-all", "Unfold All", "unfoldAllBlocks:", [], .unfoldAll),
-        ViewCommand("outline.focus", "Focus In", "focusInBlock:", ["ctrl-cmd-down"], .focusIn),
-        ViewCommand("outline.unfocus", "Focus Out", "focusOutBlock:", ["ctrl-cmd-up"], .focusOut),
+        ViewCommand("list.fold", "Fold", "foldBlock:", ["ctrl-cmd-left"], .fold),
+        ViewCommand("list.unfold", "Unfold", "unfoldBlock:", ["ctrl-cmd-right"], .unfold),
+        ViewCommand("list.fold-all", "Fold All", "foldAllBlocks:", [], .foldAll),
+        ViewCommand("list.unfold-all", "Unfold All", "unfoldAllBlocks:", [], .unfoldAll),
+        ViewCommand("list.focus", "Focus In", "focusInBlock:", ["ctrl-cmd-down"], .focusIn),
+        ViewCommand("list.unfocus", "Focus Out", "focusOutBlock:", ["ctrl-cmd-up"], .focusOut),
     ]
 
     public static func viewCommand(_ id: String) -> ViewCommand? { view.first { $0.id == id } }

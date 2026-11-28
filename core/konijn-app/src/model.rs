@@ -74,9 +74,9 @@ pub struct Model {
     pub opening: Option<Opening>,
     /// A vault asked for before the settings were read (the command line).
     pub pending_vault: Option<(String, Option<String>)>,
+    /// Reads the notes' text into `corpus` ([`crate::corpus`]).
+    pub reader: crate::corpus::Reader,
     /// In tab order.
-    /// Which notes link to which ([`crate::refs`]).
-    pub refs: crate::refs::Refs,
     pub windows: Vec<windows::Window>,
     /// The shell has said how its windows are grouped into native windows
     /// (`WindowsArranged`), so `Window::group` means something: Close
@@ -136,7 +136,7 @@ pub enum Reply {
     Attach(AttachReply),
     Daily(DailyReply),
     Panes(PanesReply),
-    Refs(crate::refs::RefsReply),
+    Corpus(crate::corpus::ReadReply),
     Agents(AgentsReply),
     Bridge(BridgeReply),
     NoticeExpired(NoticeId),
@@ -175,8 +175,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
     files::pump(model, out);
     attachments::pump(model, out);
     daily::pump(model, out);
-    bridge::pump(model, out);
-    crate::refs::refresh(model, out);
+    crate::corpus::refresh(model, out);
     switcher::corpus_changed(model);
     panes::refresh(model, out);
     notes::cleanup(model);
@@ -209,7 +208,7 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::Links(reply) => files::link_reply(model, reply, out),
         Reply::Attach(reply) => attachments::reply(model, reply, out),
         Reply::Daily(reply) => daily::reply(model, reply, out),
-        Reply::Refs(reply) => crate::refs::reply(model, reply, out),
+        Reply::Corpus(reply) => crate::corpus::reply(model, reply, out),
         Reply::Panes(reply) => panes::reply(model, reply, out),
         Reply::Agents(reply) => agents::reply(model, reply, out),
         Reply::Bridge(reply) => bridge::reply_in(model, reply, out),

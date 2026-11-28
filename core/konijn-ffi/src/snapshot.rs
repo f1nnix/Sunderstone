@@ -181,10 +181,6 @@ pub struct PaneItem {
     /// cancels the run while it runs (`running`) and dismisses the pane
     /// once it ended; `PaneInput::Cancel` only cancels.
     pub transient: bool,
-    /// The window's References pane (no file): the notes that link to its
-    /// note, their blocks as live embeds. Can't be pinned, moved, opened or
-    /// closed; only its embeds edit.
-    pub references: bool,
     /// Its run (`AgentRun.id`), for a transient pane.
     pub run: Option<u64>,
     /// Its run is under way: show a Cancel button.
@@ -417,8 +413,6 @@ pub struct NoteSnapshot {
     /// (a few, oldest first): insert the text of each request the editor
     /// is still waiting for, once.
     pub attached: Vec<AttachedLinks>,
-    /// A day's page: the editor keeps it an outline whatever it holds.
-    pub daily: bool,
 }
 
 /// The answer to `EditorInput::Attach`.
@@ -803,7 +797,6 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
         read_only: n.read_only,
         unsaved: n.unsaved,
         attached: n.attached.iter().map(|a| AttachedLinks { request: a.request, text: a.text.clone() }).collect(),
-        daily: n.daily,
     }
 }
 
@@ -822,7 +815,6 @@ pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
         version: p.version,
         ready: p.text.is_some(),
         transient: p.run.is_some(),
-        references: p.path == app::panes::REFERENCES,
         run: p.run.map(|r| r.0),
         running: p.running,
         can_reply: p.can_reply,

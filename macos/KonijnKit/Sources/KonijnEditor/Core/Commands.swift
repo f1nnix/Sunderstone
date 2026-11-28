@@ -156,7 +156,6 @@ extension TextModel {
     /// Type `typed` (a key press or IME commit) over the selection, with
     /// auto-pairing for single characters.
     public func type(_ typed: String, options: EditOptions) -> EditPlan {
-        if let plan = outlineType(typed, options: options) { return plan }
         let sel = selection.range
         if typed.count == 1, let c = typed.first, options.autoPair {
             let next = scalarAfter(sel.upperBound).map(Character.init)
@@ -198,7 +197,6 @@ extension TextModel {
         if head == 0 { return .none }
         let li = lineOf(head)
         let l = line(li)
-        if let plan = outlineBackspace(options: options) { return plan }
         if case .listItem = l.kind, let list = l.list, head == list.prefix.upperBound {
             if let task = list.task {
                 return delete(task.range.lowerBound..<list.prefix.upperBound)
@@ -284,12 +282,9 @@ extension TextModel {
             return tableNextRow(li, column: ci)
         }
         if let plan = newlineAtItemEnd(options: options) { return plan }
-        if let plan = outlineNewline(options: options) { return plan }
         if case .listItem = l.kind, let list = l.list, head >= list.prefix.upperBound {
             let content = slice(list.prefix.upperBound..<l.range.upperBound).trimmingCharacters(in: .whitespaces)
-            // An outline note has no lines outside blocks: an empty item at
-            // the top makes another.
-            if content.isEmpty && sel.upperBound >= l.range.upperBound && !(options.outline && list.indent.isEmpty) {
+            if content.isEmpty && sel.upperBound >= l.range.upperBound {
                 if !list.indent.isEmpty { return outdent(lines: li..<(li + 1), options: options) }
                 let start = list.marker.lowerBound
                 return .edit([TextEdit(start..<l.range.upperBound, "")], selection: .caret(start), kind: .other)

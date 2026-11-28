@@ -221,8 +221,25 @@ public enum Keymap {
 
     public static let fileName = "keymap.json"
 
-    /// The user's shortcuts: command id → keys (empty: none).
+    /// The user's shortcuts: command id → keys (empty: none). An id that
+    /// was renamed binds its new one (as the core reads it: konijn-app
+    /// keys.rs `RENAMED`), unless the file names the new one too.
     public static func loadUser() -> [String: [String]] {
-        SupportFolder.load([String: [String]].self, from: fileName) ?? [:]
+        let file = SupportFolder.load([String: [String]].self, from: fileName) ?? [:]
+        var out = file.filter { renamed[$0.key] == nil }
+        for (old, keys) in file {
+            if let new = renamed[old], out[new] == nil { out[new] = keys }
+        }
+        return out
     }
+
+    /// Renamed commands: old id → new.
+    public static let renamed: [String: String] = [
+        "outline.move-up": "list.move-up", "outline.move-down": "list.move-down",
+        "outline.fold": "list.fold", "outline.unfold": "list.unfold",
+        "outline.fold-all": "list.fold-all", "outline.unfold-all": "list.unfold-all",
+        "outline.focus": "list.focus", "outline.unfocus": "list.unfocus",
+        "outline.previous-block": "list.previous-item", "outline.next-block": "list.next-item",
+        "outline.copy-link": "list.copy-link",
+    ]
 }

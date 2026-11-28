@@ -291,9 +291,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     /// run of the app comes back as it was (its selection, or its selected
     /// blocks); one not shown yet opens in block mode, its first block
     /// selected and the view at the top (an empty one: the caret after the
-    /// front matter). `daily`: a day's page, an outline note whatever it
-    /// holds.
-    public func load(_ text: String, url: URL?, caret: Int? = nil, daily: Bool = false) {
+    /// front matter).
+    public func load(_ text: String, url: URL?, caret: Int? = nil) {
         saveTimer?.invalidate()
         saveTimer = nil
         leaveBlockMode(remember: false)
@@ -302,7 +301,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         let before = embedded ? nil : url.flatMap { Self.shown[Self.shownKey($0)] }
         self.url = url
         replaceAll(text, caret: caret)
-        session.outlineNote = daily || TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)).isOutlineShaped
         if let url, !embedded {
             let folds = FoldStore.folds(of: url, model: TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)))
             if !folds.isEmpty {
@@ -399,7 +397,6 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         folded.removeAll()
         if session.focusAnchor != nil { setFocus(nil, notify: true) }
         replaceAll(text, caret: selection.location)
-        session.outlineNote = TextModel(text: storage.string as NSString, doc: doc, selection: .caret(0)).isOutlineShaped
         syncedVersion = version - 1
         scheduleSave()
         textView.undoManager?.removeAllActions()
@@ -936,7 +933,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func textDidChange(_ notification: Notification) {
         if blockMode {
-            // An edit of the blocks (Tab, Move Block…): the blocks it left selected.
+            // An edit of the blocks (Tab, Move Item…): the blocks it left selected.
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.reselectBlocks() } }
         }
         if session.focusAnchor != nil, session.focusedItem == nil {
@@ -1073,7 +1070,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public var editOptions: EditOptions {
         EditOptions(autoPair: settings.autoPair, indentUnit: settings.indentUnit, editing: mode == .editing,
-                    folded: session.folded, focusRoot: session.focusAnchor, outline: session.outlineNote)
+                    folded: session.folded, focusRoot: session.focusAnchor)
     }
 
     public var isReading: Bool { mode == .reading }

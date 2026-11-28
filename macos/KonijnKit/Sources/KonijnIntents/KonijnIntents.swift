@@ -53,28 +53,18 @@ extension KonijnIntentHost {
 }
 
 /// What a Shortcuts action asks the core to write (or open, or read).
-/// Files are absolute paths, copied into the day's folder. Blocks are
-/// items of the day's page.
+/// Files are absolute paths, copied into the day's folder. What is added
+/// goes at the end of the day's page, as it is.
 public enum KonijnCapture: Sendable, Equatable {
     case newBlock(text: String?, files: [String], title: String?, open: Bool)
     /// `day`: `YYYY-MM-DD`, `nil` for today.
-    case addToToday(text: String?, files: [String], target: KonijnCaptureTarget, day: String?)
+    case addToToday(text: String?, files: [String], day: String?)
     case saveToDayFolder(files: [String])
     case voiceNote(audio: String, transcript: String?, title: String?)
     /// `day`: `YYYY-MM-DD`, `nil` for today.
     case openDailyNote(day: String?)
     /// The day's note's text (`day` as above), in the answer's `text`.
     case getDailyNote(day: String?)
-}
-
-/// Where Add to Daily Note puts what it adds.
-public enum KonijnCaptureTarget: Sendable, Equatable {
-    /// A new block at the end of the page.
-    case newBlock
-    /// Under the page's last block.
-    case lastBlock
-    /// The page (a new block).
-    case dayNote
 }
 
 /// The core's answer to a capture.

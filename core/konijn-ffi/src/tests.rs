@@ -545,15 +545,9 @@ fn panes_come_by_version_and_edit_the_notes_they_show() {
     // A note of the folder: its pane shows too.
     let window = window_of(&s2).id;
     f.send(Input::Window { window, input: WindowInput::Open { path: "Projects/Old.md".into(), new_window: false } });
-    // (Other.md links to Old: a References pane may come too, once the
-    // links are read.)
-    let files = |s: &Snapshot| -> Vec<u64> {
-        let virtual_panes: Vec<u64> = f.core.panes().iter().filter(|p| p.references).map(|p| p.id).collect();
-        window_of(s).panes.iter().copied().filter(|id| !virtual_panes.contains(id)).collect()
-    };
-    let s4 = f.wait("the folder's pane", |s| files(s).len() == 2);
+    let s4 = f.wait("the folder's pane", |s| window_of(s).panes.len() == 2);
     // `run` has an order now, `Today` none: `run` first.
-    assert_eq!(files(&s4), [panes[1].id, today.id]);
+    assert_eq!(window_of(&s4).panes, [panes[1].id, today.id]);
     assert_eq!(s4.agent_request, None, "superseded by runs");
 }
 
@@ -747,7 +741,7 @@ fn capture_answer(core: &Core, request: u64) -> crate::snapshot::CaptureResult {
 
 #[test]
 fn captures_answer_by_request_without_a_window() {
-    use crate::input::{CaptureAction, CaptureTarget};
+    use crate::input::CaptureAction;
     let f = Fixture::start(None);
     let s0 = f.core.snapshot();
     let photo = f.vault.parent().unwrap().join("photo.jpg");
@@ -769,7 +763,7 @@ fn captures_answer_by_request_without_a_window() {
     let name = Path::new(&day).file_name().unwrap().to_str().unwrap().to_string();
     assert!(day.starts_with("daily/") && path.ends_with(&format!("/{name}.md")), "{path}");
     assert_eq!((r.link.clone(), r.paths.clone()), (Some(format!("[[{name}]]")), vec![format!("{day}/photo.jpg")]));
-    assert_eq!(f.disk(&path), "- From: Shortcuts\n\t- Hello\n\t- ![[photo.jpg]]\n");
+    assert_eq!(f.disk(&path), "From: Shortcuts\nHello\n![[photo.jpg]]\n");
     assert_eq!(f.disk(&format!("{day}/photo.jpg")), "JPG");
     let s1 = f.core.snapshot();
     assert_ne!(s1.capture_version, s0.capture_version);
@@ -785,7 +779,7 @@ fn captures_answer_by_request_without_a_window() {
     let before = note_of(&s).unwrap().clone();
     f.send(Input::Capture {
         request: 3,
-        action: CaptureAction::AddToToday { text: Some("captured".into()), files: vec![], target: CaptureTarget::DayNote, day: None },
+        action: CaptureAction::AddToToday { text: Some("captured".into()), files: vec![], day: None },
     });
     let r = capture_answer(&f.core, 3);
     assert!(r.ok, "{r:?}");
@@ -793,7 +787,7 @@ fn captures_answer_by_request_without_a_window() {
     let n = note_of(&s).unwrap();
     assert_eq!(n.kind, ContentKind::Edit);
     let old = f.core.note_text(n.id).unwrap();
-    assert!(old.ends_with("\n- captured\n"), "{old:?}");
+    assert!(old.ends_with("\n\ncaptured\n"), "{old:?}");
     assert_eq!(f.disk(&note_path), old, "saved before the answer");
 
     // A failure answers too.

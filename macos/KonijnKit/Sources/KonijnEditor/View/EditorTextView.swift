@@ -34,7 +34,7 @@ public protocol EditorTextViewDelegate: AnyObject {
     var blockMode: Bool { get }
     func enterBlockMode()
     func blockKey(_ key: BlockKey)
-    /// A block moved (Move Block Up / Down): which old ranges move by how
+    /// A block moved (Move Item Up / Down): which old ranges move by how
     /// much, just before the edit goes in.
     func blocksMoving(_ moves: [(from: Range<Int>, by: Int)])
     /// Files or a picture pasted or dropped, to land at `range` once the
@@ -241,7 +241,7 @@ public final class EditorTextView: NSTextView {
         if let e = editor, e.blockMode { return e.blockKey(.edit) }
         guard editingAllowed else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true, NSApp.currentEvent?.type == .keyDown {
-            run { m, o in m.softNewline(options: o) }
+            run { m, _ in m.softNewline() }
             return
         }
         run { m, o in m.newline(options: o) }
@@ -249,7 +249,7 @@ public final class EditorTextView: NSTextView {
 
     public override func insertLineBreak(_ sender: Any?) {
         guard editingAllowed else { return }
-        run { m, o in m.softNewline(options: o) }
+        run { m, _ in m.softNewline() }
     }
 
     public override func insertTab(_ sender: Any?) {
@@ -787,13 +787,13 @@ public final class EditorTextView: NSTextView {
             if editor?.attach(urls.map(PastedItem.file), at: range, fallback: pb.string(forType: .string), cleanup: nil) == true { return }
         }
         guard let s = pb.string(forType: .string) else { return }
-        perform(m.paste(s, options: editor?.editOptions ?? EditOptions()))
+        perform(m.paste(s))
     }
 
     public override func pasteAsPlainText(_ sender: Any?) {
         guard editingAllowed, var m = model, let s = NSPasteboard.general.string(forType: .string) else { return }
         m.selection = currentSelection
-        perform(m.paste(s, plain: true, options: editor?.editOptions ?? EditOptions()))
+        perform(m.paste(s, plain: true))
     }
 
     public override func pasteAsRichText(_ sender: Any?) {
@@ -806,7 +806,7 @@ public final class EditorTextView: NSTextView {
         guard editingAllowed, var m = model else { return }
         let length = (string as NSString).length
         m.selection = Selection(min(range.location, length), min(NSMaxRange(range), length))
-        perform(m.paste(text, plain: plain, options: editor?.editOptions ?? EditOptions()))
+        perform(m.paste(text, plain: plain))
     }
 
     // MARK: - Drop

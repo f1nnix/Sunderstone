@@ -27,7 +27,7 @@ final class MobileTextView: UITextView {
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
         guard let editor, board.hasStrings, !board.hasImages, let text = board.string else { return super.paste(sender) }
-        editor.perform(editor.model.paste(text, options: editor.options))
+        editor.perform(editor.model.paste(text))
     }
 }
 #endif

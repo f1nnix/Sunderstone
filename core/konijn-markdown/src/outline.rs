@@ -7,9 +7,8 @@
 //! a line at the left edge that isn't an item does. Indentation is a tab per
 //! level as written; spaces work too (the parser's levels).
 //!
-//! [`Outline`] finds the blocks of a parsed note. [`as_items`], [`block`],
-//! [`append`] and [`append_under_last`] write text as blocks (captures,
-//! Extract to Page, agents), the format new blocks have:
+//! [`Outline`] finds the blocks of a parsed note. [`as_items`], [`block`]
+//! and [`append`] write text as blocks, the format new blocks have:
 //!
 //! ```text
 //! - Call with Anna #job
@@ -363,116 +362,6 @@ fn render(units: &[Unit<'_>], depth: usize) -> Vec<String> {
     out
 }
 
-/// A note made an outline (Convert to Outline): a heading becomes a block
-/// (`- ## Heading`) with what follows it, up to the next heading of its
-/// level or above, under it; a paragraph becomes a block (its other lines
-/// its continuation lines); lists keep their structure, a level in under
-/// their heading; code, tables, quotes and math become the content of the
-/// block before them; rules go. Frontmatter and blank lines stay. A note
-/// that is an outline already comes back as it is.
-pub fn convert(text: &str) -> String {
-    // An item whose text opens a fence (`- ```lang`) becomes an empty item
-    // with the code under it, where the parser finds where it ends.
-    let split = fences_under_items(text);
-    let text = split.as_deref().unwrap_or(text);
-    let doc = crate::parse(text);
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let outline = Outline::new(&doc, &units);
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    // Levels of the headings above, outermost first.
-    let mut headings: Vec<usize> = Vec::new();
-    // Where the last block's line is (its tabs), for content under it.
-    let mut last: Option<usize> = None;
-    let tabs = |n: usize| "\t".repeat(n);
-    let mut li = 0;
-    while li < doc.lines.len() {
-        let l = &doc.lines[li];
-        let line = lines.get(li).copied().unwrap_or("");
-        let base = headings.len();
-        match &l.kind {
-            LineKind::FrontmatterFence | LineKind::Frontmatter { .. } => out.push(line.to_string()),
-            _ if line.trim().is_empty() => out.push(String::new()),
-            _ if outline.owner(li).is_some() => {
-                // A list's line: in under the headings above it.
-                let item = outline.owner(li).map(|i| &outline.items[i]);
-                if item.is_some_and(|it| it.line == li) {
-                    last = Some(base + item.map_or(0, |it| it.level));
-                }
-                out.push(format!("{}{line}", tabs(base)));
-            }
-            LineKind::Heading { level, .. } if l.quote.is_none() => {
-                while headings.last().is_some_and(|&h| h >= *level) {
-                    headings.pop();
-                }
-                let depth = headings.len();
-                out.push(format!("{}- {}", tabs(depth), line.trim()));
-                last = Some(depth);
-                headings.push(*level);
-            }
-            LineKind::Hr => {}
-            _ if l.block.is_some() || l.quote.is_some() => {
-                // Under the block before it (an empty one when there is none).
-                let under = match last {
-                    Some(d) => d,
-                    None => {
-                        out.push(format!("{}-", tabs(base)));
-                        last = Some(base);
-                        base
-                    }
-                };
-                let block = l.block;
-                while li < doc.lines.len() && (doc.lines[li].block == block && block.is_some() || block.is_none() && doc.lines[li].quote.is_some() && outline.owner(li).is_none()) {
-                    let raw = lines.get(li).copied().unwrap_or("");
-                    out.push(if raw.trim().is_empty() { String::new() } else { format!("{}  {raw}", tabs(under)) });
-                    li += 1;
-                }
-                continue;
-            }
-            _ => {
-                // A paragraph: one block.
-                let mut para = vec![line.trim()];
-                let mut k = li + 1;
-                while k < doc.lines.len()
-                    && matches!(doc.lines[k].kind, LineKind::Paragraph | LineKind::Embed { .. })
-                    && doc.lines[k].block.is_none()
-                    && doc.lines[k].quote.is_none()
-                    && outline.owner(k).is_none()
-                {
-                    para.push(lines.get(k).copied().unwrap_or("").trim());
-                    k += 1;
-                }
-                out.extend(item(base, "-", para[0], &para[1..]));
-                last = Some(base);
-                li = k;
-                continue;
-            }
-        }
-        li += 1;
-    }
-    out.join("\n")
-}
-
-/// `text` with each `- ```lang` item split into `-` and `  ```lang` under
-/// it; `None` when there is none.
-fn fences_under_items(text: &str) -> Option<String> {
-    let mut changed = false;
-    let lines: Vec<String> = text
-        .split('\n')
-        .map(|line| {
-            if let Some((ws, marker, rest)) = list_line(line)
-                && (rest.starts_with("```") || rest.starts_with("~~~"))
-            {
-                changed = true;
-                format!("{ws}{marker}\n{ws}{}  {rest}", " ".repeat(marker.chars().count() - 1))
-            } else {
-                line.to_string()
-            }
-        })
-        .collect();
-    changed.then(|| lines.join("\n"))
-}
-
 /// `text` as outline items `depth` deep: a paragraph is one item (its other
 /// lines its continuation lines), a list keeps its nesting (and goes under a
 /// paragraph ending in “:” right above it), a heading becomes an item; blank
@@ -536,35 +425,6 @@ pub fn append(text: &str, lines: &[String]) -> (String, usize) {
         out.push('\n');
     }
     (out, caret)
-}
-
-/// `text` with `lines` under its last top-level item, after what is under
-/// it already; the caret offset as [`append`]. `None` without one.
-pub fn append_under_last(text: &str, lines: &[String]) -> Option<(String, usize)> {
-    let doc = crate::parse(text);
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let outline = Outline::new(&doc, &units);
-    let last = outline.items.iter().rev().find(|it| it.level == 0)?;
-    let end_line = last.end - 1;
-    let at = doc.lines[end_line].range.end;
-    let at_byte = byte_of(text, at);
-    let mut out = String::with_capacity(text.len() + 64);
-    out.push_str(&text[..at_byte]);
-    let mut caret = 0;
-    for (k, l) in lines.iter().enumerate() {
-        out.push('\n');
-        out.push_str(l);
-        if k == 0 {
-            caret = u16len(&out);
-        }
-    }
-    let rest = &text[at_byte..];
-    if rest.is_empty() {
-        out.push('\n');
-    } else {
-        out.push_str(rest);
-    }
-    Some((out, caret))
 }
 
 /// The byte offset of UTF-16 offset `at` in `text`.
@@ -637,23 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn convert_makes_a_note_an_outline() {
-        let text = "---\ntags: x\n---\n# Title\nIntro line\nmore\n\n## Part\n- a\n\t- b\n\nText\n```\ncode\n  in\n```\n---\n| x |\n|---|\n> said\n## Next\n### Sub\n- c\n";
-        let want = "---\ntags: x\n---\n- # Title\n\t- Intro line\n\t  more\n\n\t- ## Part\n\t\t- a\n\t\t\t- b\n\n\t\t- Text\n\t\t  ```\n\t\t  code\n\t\t    in\n\t\t  ```\n\t\t  | x |\n\t\t  |---|\n\t\t  > said\n\t- ## Next\n\t\t- ### Sub\n\t\t\t- c\n";
-        assert_eq!(convert(text), want);
-        // An outline already: as it is (and so is what convert makes).
-        assert_eq!(convert(want), want);
-        let outline = "- a\n\t- b\n  more\n- c\n  ```\n  x\n  ```\n";
-        assert_eq!(convert(outline), outline);
-        // Code first: under an empty block.
-        assert_eq!(convert("```\nx\n```"), "-\n  ```\n  x\n  ```");
-        // A fence on an item's line: the code under an empty item.
-        assert_eq!(convert("## H\n- ```tasks\n  x\n  ```\n## I\n"), "- ## H\n\t-\n\t  ```tasks\n\t  x\n\t  ```\n- ## I\n");
-        // Empty quote lines under an item stay.
-        assert_eq!(convert("- a\n\t  > b\n\t  >\n\t  > c"), "- a\n\t  > b\n\t  >\n\t  > c");
-    }
-
-    #[test]
     fn tables_code_and_quotes_under_an_item_are_its_content() {
         let t = "- a\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n\t- child\n- b\n  ```\n  code\n  ```\n  > quote\n- c\n";
         let doc = crate::parse(t);
@@ -692,10 +535,6 @@ mod tests {
         assert_eq!(append("", &lines), ("- new\n\t- child\n".into(), 5));
         assert_eq!(append("- a\n\n\n", &lines), ("- a\n- new\n\t- child\n".into(), 9));
         assert_eq!(append("---\nx: 1\n---\n", &lines).0, "---\nx: 1\n---\n- new\n\t- child\n");
-        let under = vec!["\t- more".to_string()];
-        assert_eq!(append_under_last("- a\n- b\n\t- c\n", &under), Some(("- a\n- b\n\t- c\n\t- more\n".into(), 20)));
-        assert_eq!(append_under_last("- a\n- b\ntext", &under), Some(("- a\n- b\n\t- more\ntext".into(), 15)));
-        assert_eq!(append_under_last("no items", &under), None);
         let new = vec!["- ".to_string()];
         assert_eq!(append("- a\n- \n", &new), ("- a\n- \n".into(), 6), "an empty item at the end is reused");
         assert_eq!(append("- a\n-", &lines).0, "- a\n- new\n\t- child\n");

@@ -129,7 +129,7 @@ extension MobileEditorController {
         }
     }
 
-    /// Move Block Up (-1) / Down (1), its folds going with it.
+    /// Move Item Up (-1) / Down (1), its folds going with it.
     public func moveBlock(_ d: Int) {
         guard textView.isEditable else { return }
         let (plan, moves) = model.moveBlock(d)
@@ -204,21 +204,15 @@ extension MobileEditorController {
         }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "Move Block Up", image: UIImage(systemName: "arrow.up")) { [weak self] _ in self?.moveBlock(-1) },
-                UIAction(title: "Move Block Down", image: UIImage(systemName: "arrow.down")) { [weak self] _ in self?.moveBlock(1) },
+                UIAction(title: "Move Item Up", image: UIImage(systemName: "arrow.up")) { [weak self] _ in self?.moveBlock(-1) },
+                UIAction(title: "Move Item Down", image: UIImage(systemName: "arrow.down")) { [weak self] _ in self?.moveBlock(1) },
             ]),
             UIMenu(options: .displayInline, children: [
-                view(.fold, "outline.fold", "chevron.right"), view(.unfold, "outline.unfold", "chevron.down"),
-                view(.foldAll, "outline.fold-all", "rectangle.compress.vertical"), view(.unfoldAll, "outline.unfold-all", "rectangle.expand.vertical"),
+                view(.fold, "list.fold", "chevron.right"), view(.unfold, "list.unfold", "chevron.down"),
+                view(.foldAll, "list.fold-all", "rectangle.compress.vertical"), view(.unfoldAll, "list.unfold-all", "rectangle.expand.vertical"),
             ]),
             UIMenu(options: .displayInline, children: [
-                view(.focusIn, "outline.focus", "scope"), view(.focusOut, "outline.unfocus", "arrow.up.left.and.arrow.down.right"),
-            ]),
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: "Convert to Outline", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in
-                    guard let self else { return }
-                    _ = self.perform(self.model.convertToOutline())
-                },
+                view(.focusIn, "list.focus", "scope"), view(.focusOut, "list.unfocus", "arrow.up.left.and.arrow.down.right"),
             ]),
         ])
     }

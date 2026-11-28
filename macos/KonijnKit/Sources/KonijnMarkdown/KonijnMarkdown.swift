@@ -45,21 +45,6 @@ public enum Markdown {
         return decode(parseMarkdownPackedUtf16(units: data)) { plainLines((string as String).utf16) }
     }
 
-    /// Pasted text as outline items `depth` tabs in, one line per string: a
-    /// paragraph is an item (its other lines its continuation lines), a
-    /// list keeps its nesting, a heading becomes an item, code, tables and
-    /// quotes go under the item before them; blank lines and rules go.
-    public static func outlineItems(_ text: String, depth: Int) -> [String] {
-        KonijnRust.outlineItems(text: text, depth: UInt32(clamping: max(0, depth)))
-    }
-
-    /// A note made an outline (Format ▸ Convert to Outline): headings
-    /// become blocks with what follows them under them, paragraphs blocks,
-    /// code, tables and quotes the content of the block before them.
-    public static func convertToOutline(_ text: String) -> String {
-        outlineConvert(text: text)
-    }
-
     private static func decode(_ packed: Data, fallback: () -> Document) -> Document {
         if let doc = PackedDocument.decode(packed) { return doc }
         // Only a Swift side out of step with the library gets here.

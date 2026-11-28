@@ -97,7 +97,7 @@ let opts = EditOptions(autoPair: true, indentUnit: "\t", editing: true, today: t
 }
 
 @Test func outlineBlocksMoveFoldAndFocus() {
-    // Move Block takes what is under a block along, among its siblings.
+    // Move Item takes what is under a block along, among its siblings.
     #expect(run("- a\n\t- a1\n- b|\n\t- b1\n- c", options: opts) { m, _ in m.moveBlockUp() } == "- b|\n\t- b1\n- a\n\t- a1\n- c")
     #expect(run("- a|\n\t- a1\n- b", options: opts) { m, _ in m.moveBlockDown() } == "- b\n- a|\n\t- a1")
     #expect(run("- a\n\t- x|\n- b", options: opts) { m, _ in m.moveBlockUp() } == "- a\n\t- x|\n- b")
@@ -109,7 +109,7 @@ let opts = EditOptions(autoPair: true, indentUnit: "\t", editing: true, today: t
     var focus = opts
     focus.focusRoot = 0
     #expect(run("- a|", options: focus) { $0.newline(options: $1) } == "- a\n\t- |")
-    // Previous / Next Block.
+    // Previous / Next Item.
     #expect(run("- a|\n\t- x\n- b", options: opts) { m, _ in m.stepBlock(1) } == "- a\n\t- x\n- |b")
     // What folds and focus hide.
     let m = TextModel("- a\n\t- x\n\t\t- y\n- b")
@@ -119,50 +119,6 @@ let opts = EditOptions(autoPair: true, indentUnit: "\t", editing: true, today: t
     let focused = OutlineView(outline: m.outline, doc: m.doc, folded: [], focus: m.lineRange(1).lowerBound)
     #expect(focused.hidden == IndexSet([0, 3]))
     #expect(focused.focusLevel == 1)
-}
-
-@Test func outlineNotesKeepEveryLineInABlock() {
-    var o = opts
-    o.outline = true
-    // Shapes.
-    #expect(TextModel("").isOutlineShaped)
-    #expect(TextModel("---\na: 1\n---\n- a\n  more\n\t- b\n\n- c\n  | x |\n  |---|\n").isOutlineShaped)
-    #expect(!TextModel("- a\nplain\n").isOutlineShaped)
-    #expect(TextModel("- a\n\t  > b\n\t  >\n\t  > c\n").isOutlineShaped)
-    // Typing on an empty line starts a block (pairs as ever).
-    #expect(run("|", options: o) { $0.type("h", options: $1) } == "- h|")
-    #expect(run("|", options: o) { $0.type("(", options: $1) } == "- (|)")
-    #expect(run("- a\n|", options: o) { $0.type("b", options: $1) } == "- a\n- b|")
-    // Return: an empty top-level item makes another; text outside blocks and
-    // continuation lines make blocks.
-    #expect(run("- a\n- |", options: o) { $0.newline(options: $1) } == "- a\n- \n- |")
-    #expect(run("plain|", options: o) { $0.newline(options: $1) } == "plain\n- |")
-    #expect(run("\t- a\n\t  more|", options: o) { $0.newline(options: $1) } == "\t- a\n\t  more\n\t- |")
-    // ⇧Return adds a line to the block; typing there stays in it.
-    #expect(run("\t- a|", options: o) { $0.softNewline(options: $1) } == "\t- a\n\t  |")
-    #expect(run("\t- a\n\t  |", options: o) { $0.type("x", options: $1) } == "\t- a\n\t  x|")
-    #expect(run("plain|", options: o) { $0.softNewline(options: $1) } == "plain\n|")
-    // ⌫ at a top-level item's start joins it to the line above.
-    #expect(run("- a\n\t- b\n- |c", options: o) { $0.backspace(options: $1) } == "- a\n\t- b|c")
-    #expect(run("- a\n- |", options: o) { $0.backspace(options: $1) } == "- a|")
-    #expect(run("- |a", options: o) { $0.backspace(options: $1) } == "- |a")
-    #expect(run("# T\n- |a", options: o) { $0.backspace(options: $1) } == "# T\n- |a")
-    #expect(run("# T\n- |", options: o) { $0.backspace(options: $1) } == "# T|")
-    #expect(run("- a\n  ```\n  x\n  ```\n- |b", options: o) { $0.backspace(options: $1) } == "- a\n  ```\n  x\n  ```|\n- b")
-    // Pasted paragraphs become blocks.
-    #expect(run("- x|", options: o) { m, o in m.paste("one\n\ntwo\n- three", options: o) } == "- xone\n- two\n- three|")
-    #expect(run("|", options: o) { m, o in m.paste("one\ntwo\n\nthree", options: o) } == "- one\n  two\n- three|")
-    #expect(run("- x|", options: o) { m, o in m.paste("single", options: o) } == "- xsingle|")
-    #expect(run("\t- x|", options: o) { m, o in m.paste("if a:\n    b()\n\nc\n", options: o) } == "\t- xif a:\n\t      b()\n\n\t  c|")
-    #expect(run("|", options: o) { m, o in m.paste("def f():\n  pass", options: o) } == "- def f():\n    pass|")
-    #expect(run("- a\n\t- x|", options: o) { m, o in m.paste("one\n\ntwo", options: o) } == "- a\n\t- xone\n\t- two|")
-    #expect(run("|", options: o) { $0.type("-", options: $1) } == "-|")
-    // Convert to Outline.
-    #expect(run("# H\nsome te|xt\n", options: o) { m, _ in m.convertToOutline() } == "- # H\n\t- some te|xt\n")
-    #expect(run("- a|", options: o) { m, _ in m.convertToOutline() } == "- a|")
-    // Documents as ever.
-    #expect(run("P\n- one\n- |", options: opts) { $0.newline(options: $1) } == "P\n- one\n|")
-    #expect(run("|", options: opts) { $0.type("h", options: $1) } == "h|")
 }
 
 @Test func enterBeforeTheMarkerInsertsAPlainNewline() {

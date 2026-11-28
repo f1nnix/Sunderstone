@@ -16,17 +16,17 @@ intent:GetVault
 intentexpect:^/
 intentexpect:~IntentsVault
 
-name:New Block for Today adds a block to today's page, gives the page's link, and shows nothing
+name:New Block for Today adds to today's page as it is, gives the page's link, and shows nothing
 intent:NewBlock text=Hello\nworld|title=Call Anna
 intentexpect:[[{today}]]
-diskexpect:daily/{today}/{today}.md|# {today}\n- Call Anna\n\t- Hello\n\t  world\n
+diskexpect:daily/{today}/{today}.md|# {today}\n\nCall Anna\nHello\nworld\n
 note:Home.md
 windowsexpect:1|1|Home|Home
 
-name:without a title the text is the block; files (a file, and data) are copied in and linked under it, the data's folder removed
+name:without a title the text alone; files (a file, and data) are copied in and linked after it, the data's folder removed
 intent:NewBlock text=see these|files=Tests/Fixtures/attachment.pdf,data:Tests/Fixtures/memo.txt
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n- see these\n\t- ![[attachment.pdf]]\n\t- ![[memo.txt]]\n
+diskcontains:daily/{today}/{today}.md|\n\nsee these\n![[attachment.pdf]]\n![[memo.txt]]\n
 diskexpect:daily/{today}/memo.txt|Remember the milk.
 diskexists:daily/{today}/attachment.pdf|yes
 stagedexpect:0
@@ -40,29 +40,24 @@ intent:NewBlock text=An idea|open=yes
 intentexpect:[[{today}]]
 note:{today}.md
 mode:editing
-notecontains:\n- An idea\n
+notecontains:\n\nAn idea\n
 
-name:Add to Daily Note adds a new block by default
+name:Add to Daily Note adds the text at the page's end, a blank line before it
 open:Home.md
 intent:AddToToday text=first thought
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n- first thought\n
+diskcontains:daily/{today}/{today}.md|\n\nfirst thought\n
 note:Home.md
-
-name:… or under the page's last block
-intent:AddToToday text=second thought|target=lastBlock
-intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n- first thought\n\t- second thought\n
 
 name:… with a file (a name the vault has gets a suffix)
 intent:AddToToday text=paid|files=Tests/Fixtures/attachment.pdf
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n- paid\n\t- ![[attachment-
+diskcontains:daily/{today}/{today}.md|\n\npaid\n![[attachment-
 
 name:… or to another day's page, made from the template
 intent:AddToToday text=planned|day=2026-03-04
 intentexpect:[[2026-03-04]]
-diskexpect:daily/2026-03-04/2026-03-04.md|# 2026-03-04\n- planned\n
+diskexpect:daily/2026-03-04/2026-03-04.md|# 2026-03-04\n\nplanned\n
 
 name:Add to Daily Note with nothing to add fails, asking nothing in a scripted run
 intent:AddToToday
@@ -73,12 +68,12 @@ open:daily/{today}/{today}.md
 intent:AddToToday text=from my phone
 intentexpect:[[{today}]]
 notecontains:paid
-notecontains:\n- from my phone\n
-diskcontains:daily/{today}/{today}.md|\n- from my phone\n
+notecontains:\n\nfrom my phone\n
+diskcontains:daily/{today}/{today}.md|\n\nfrom my phone\n
 
 name:Get Daily Note gives a day's page
 intent:GetDailyNote day=2026-03-04
-intentexpect:# 2026-03-04\n- planned\n
+intentexpect:# 2026-03-04\n\nplanned\n
 
 name:… and fails for a day without one
 intent:GetDailyNote day=2001-01-01
@@ -95,12 +90,12 @@ name:Save to Day Folder with no files fails
 intent:SaveToDayFolder
 intentexpect:error:Give files to save.
 
-name:Add Voice Note without a transcript: the recording in today's folder, a block with it
+name:Add Voice Note without a transcript: the recording in today's folder, its link on today's page
 open:Home.md
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no|title=Voice 14:32
 intentexpect:[[{today}]]
 intentexpect:dialog:Saved without a transcript.
-diskcontains:daily/{today}/{today}.md|\n- Voice 14:32\n\t- ![[voice.m4a]]\n
+diskcontains:daily/{today}/{today}.md|\n\nVoice 14:32\n![[voice.m4a]]\n
 diskexists:daily/{today}/voice.m4a|yes
 
 name:Add Voice Note transcribing, where Konijn may not use speech recognition: no transcript, and it says why
@@ -108,10 +103,10 @@ skipunless:nospeech
 intent:AddVoiceNote audio=data:Tests/Fixtures/voice.m4a|title=Unheard
 intentexpect:[[{today}]]
 intentexpect:dialog:^No transcript: Konijn hasn’t been allowed to use speech recognition
-diskcontains:daily/{today}/{today}.md|\n- Unheard\n\t- ![[voice-
+diskcontains:daily/{today}/{today}.md|\n\nUnheard\n![[voice-
 stagedexpect:0
 
-name:Add Voice Note transcribing on this Mac puts the transcript under the recording
+name:Add Voice Note transcribing on this Mac puts the transcript after the recording
 skipunless:speech
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|title=Heard
 intentexpect:[[{today}]]
@@ -127,14 +122,14 @@ intent:OpenDailyNote day=2026-01-02
 note:2026-01-02.md
 diskexpect:daily/2026-01-02/2026-01-02.md|# 2026-01-02\n
 
-name:Resume Last Block opens today's page at the end of its last block
+name:Resume Last Block opens today's page at the end of its text
 open:Home.md
 intent:NewBlock text=the latest
 intentexpect:[[{today}]]
 intent:ResumeLastBlock
 note:{today}.md
 mode:editing
-notecontains:\n- the latest\n
+notecontains:\n\nthe latest\n
 
 name:Run Command runs a command of the palette
 intent:RunCommand command=daily.today

@@ -42,13 +42,13 @@ next to the note, and a bar under the toolbar offers it.
 - **Links**: `[[note]]`, `[[note#heading|alias]]`, `[text](url)`, bare
   URLs. A click on a link opens it (⌘-click always); a link to a note that
   doesn't exist makes it. `[[` completes note names.
-- **Outlines**: lists are outlines, as in Logseq — a block is an item with
-  what is nested under it. Tab and ⇧Tab nest, ⌥⌘↑ / ⌥⌘↓ move a block with
-  its children, ⌃⌘← / ⌃⌘→ (or the chevron left of a bullet) fold and
-  unfold, ⌃⌘↓ (or a click on a bullet) shows one block alone with its path
-  above, ⌃⌘↑ and ⌘[ go back out. ⌥⌘C copies a link to the block
-  (`[[note#^id]]`, which opens it focused). Return under an item with
-  children starts its first child. **Escape** selects the caret's block:
+- **Nested lists**: a list item carries what is nested under it. Tab and
+  ⇧Tab nest, ⌥⌘↑ / ⌥⌘↓ move an item with its children, ⌃⌘← / ⌃⌘→ (or the
+  chevron left of a bullet) fold and unfold, ⌃⌘↓ (or a click on a bullet)
+  shows one item alone with its path above, ⌃⌘↑ and ⌘[ go back out. ⌥⌘C
+  copies a link to the item (`[[note#^id]]`, which opens it focused).
+  Return under an item with children starts its first child. **Escape**
+  selects the caret's block (an item with what is under it, or a paragraph):
   ↑ / ↓ step from block to block, ⇧↑ / ⇧↓ select several, and Tab, ⇧Tab,
   ⌥⌘↑ / ⌥⌘↓, ← / → (fold), Delete and ⌘X / ⌘C / ⌘V act on all of them;
   Return edits the block. On the Mac a note you haven't opened since
@@ -76,25 +76,22 @@ next to the note, and a bar under the toolbar offers it.
   there as "Skill: <name>".
 - **Back / Forward** (⌘[ / ⌘]) through the window's history.
 
-### Daily notes and blocks
+### Daily notes
 
-A page for every day — by default `daily/2026-11-23/2026-11-23.md` — whose
-items are the day's *blocks*: whatever you write down, in order, nested as
-you like. Pages made from a day's blocks live in its folder.
+A page for every day — by default `daily/2026-11-23/2026-11-23.md` — where
+whatever you write down goes, in order. Pages extracted from it live in its
+folder.
 
 - Go ▸ Today's Note (⇧⌘↩) opens today's note, made from the template if it
   doesn't exist yet (`{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`,
   `{{time:HH:mm}}`, `{{title}}`).
 - Go ▸ Previous / Next Daily Note (⌥⌘← / ⌥⌘→): the nearest day with notes;
   Go ▸ Daily Note…: pick a day.
-- File ▸ New Block (⇧⌘M): a new item at the end of today's page; Go ▸
-  Resume Last Block (⇧⌘J): the caret at the end of today's last block; Go ▸
-  Previous / Next Block: between sibling blocks.
+- File ▸ New Block (⇧⌘M): a fresh line at the end of today's page, after a
+  blank line; Go ▸ Resume Last Block (⇧⌘J): the caret at the end of
+  today's page; Go ▸ Previous / Next Item: between sibling list items.
 - Edit ▸ Extract to Page (⌥⌘X): the caret's block (or the selection) into a
   page of its own named for its first line, a link in its place.
-- The right sidebar's **References** shows the blocks of other notes that
-  link to the open one, live and editable; for a day's page also the tasks
-  done, scheduled or due that day.
 - Format ▸ Schedule Today / Push One Day: ⏳ on the caret's line (a line
   that isn't a task becomes one).
 - Settings ▸ Daily Notes: the folder, the name format (moment.js tokens; a
@@ -106,8 +103,7 @@ you like. Pages made from a day's blocks live in its folder.
 
 Panes are Markdown files agents write into `.konijn/panes` folders: the
 vault's show in every window, a folder's while a note in it is open. Each
-pane is a tab of the inspector (with the window's agent runs and its
-References). A line
+pane is a tab of the inspector (with the window's agent runs). A line
 that is only `![[note#^id]]`, `![[note#Heading]]` or `![[note]]` shows that
 part of the note live, and what you change there — ticking a task, typing —
 goes into the note. Pin a pane, move it left or right among the tabs, open
@@ -131,10 +127,7 @@ ended, the field under it answers it and the same session goes on.
 are its own and those of the folders above it. When it wants to run a command or another tool that isn't a
 file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
 `konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
-at (and the block at the caret), opening notes, writing panes,
-notifications, and the blocks of notes: `blocks_get`, `blocks_add`,
-`blocks_convert`, `refs` (also as `konijn blocks`, `konijn add`,
-`konijn convert`, `konijn refs`).
+at, opening notes, writing panes and notifications.
 
 How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
 (`.claude/skills/<name>/SKILL.md`), write panes, and use Konijn's tools from
@@ -143,8 +136,8 @@ Claude Code outside the app: [macos/docs/agents-guide.md](macos/docs/agents-guid
 ### Shortcuts
 
 Konijn's actions in Shortcuts, Spotlight and Siri, also when Konijn isn't
-running: Open Daily Note, New Block for Today, Add to Daily Note (any day,
-as a block or under the last one), Get Daily Note, Save to Day Folder,
+running: Open Daily Note, New Block for Today, Add to Daily Note (any day;
+the text goes at the end of its page as it is), Get Daily Note, Save to Day Folder,
 Resume Last Block, Run Command (any palette command), Get Current Vault,
 and on the Mac Add Voice Note (transcribed on the device) and Ask Agent
 (a prompt or a skill; gives the agent's answer). The ones that only write

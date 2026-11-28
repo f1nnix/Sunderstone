@@ -255,13 +255,41 @@ pub fn acceptable(stroke: &KeyStroke, command: &str) -> bool {
 /// Anything that isn't a list of strings is skipped.
 pub fn parse_keymap(json: &str) -> BTreeMap<String, Vec<String>> {
     let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(json) else { return BTreeMap::new() };
-    map.into_iter()
-        .filter_map(|(id, keys)| {
-            let keys = keys.as_array()?.iter().map(|k| k.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
-            Some((id, keys))
-        })
-        .collect()
+    let mut out = BTreeMap::new();
+    let mut renamed = Vec::new();
+    for (id, keys) in map {
+        let Some(keys) = keys.as_array().and_then(|a| a.iter().map(|k| k.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()) else {
+            continue;
+        };
+        match RENAMED.iter().find(|(old, _)| *old == id) {
+            Some((_, new)) => renamed.push((new.to_string(), keys)),
+            None => {
+                out.insert(id, keys);
+            }
+        }
+    }
+    // An old id binds its new one, unless the file names the new one too.
+    for (id, keys) in renamed {
+        out.entry(id).or_insert(keys);
+    }
+    out
 }
+
+/// Commands that were renamed, old id → new: shortcuts keymap.json gives
+/// an old id are the new one's.
+pub const RENAMED: &[(&str, &str)] = &[
+    ("outline.move-up", "list.move-up"),
+    ("outline.move-down", "list.move-down"),
+    ("outline.fold", "list.fold"),
+    ("outline.unfold", "list.unfold"),
+    ("outline.fold-all", "list.fold-all"),
+    ("outline.unfold-all", "list.unfold-all"),
+    ("outline.focus", "list.focus"),
+    ("outline.unfocus", "list.unfocus"),
+    ("outline.previous-block", "list.previous-item"),
+    ("outline.next-block", "list.next-item"),
+    ("outline.copy-link", "list.copy-link"),
+];
 
 pub fn keymap_json(user: &BTreeMap<String, Vec<String>>) -> String {
     serde_json::to_string_pretty(user).unwrap_or_else(|_| "{}".into())
@@ -512,6 +540,22 @@ mod tests {
         assert!(parse_keymap("not json").is_empty());
         let back = parse_keymap(&keymap_json(&user));
         assert_eq!(back, user);
+    }
+
+    #[test]
+    fn renamed_commands_keep_their_shortcuts() {
+        let user = parse_keymap(r#"{"outline.fold": ["cmd-y"], "outline.next-block": [], "outline.focus": ["cmd-1"], "list.focus": ["cmd-2"], "go.back": ["cmd-["]}"#);
+        assert_eq!(user["list.fold"], ["cmd-y"]);
+        assert!(user["list.next-item"].is_empty());
+        assert_eq!(user["list.focus"], ["cmd-2"], "the new id named too: it wins");
+        assert_eq!(user["go.back"], ["cmd-["]);
+        assert!(user.keys().all(|id| !id.starts_with("outline.")), "{user:?}");
+        // Written back under the new ids.
+        assert!(!keymap_json(&user).contains("outline."));
+        // Every new id is a command.
+        for (_, new) in RENAMED {
+            assert!(crate::commands::COMMANDS.iter().any(|c| c.id == *new), "{new}");
+        }
     }
 
     #[test]
