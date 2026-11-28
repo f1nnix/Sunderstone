@@ -714,6 +714,14 @@ pub enum SettingsEdit {
     /// The agent command: program and arguments with `{prompt}`,
     /// `{system}`, `{cwd}` placeholders; `None`: Claude Code's default.
     AgentCommand { command: Option<Vec<String>> },
+    /// Remote access (MCP over HTTP) on or off.
+    RemoteMcpEnabled { on: bool },
+    /// Where it listens: an IP address (empty: 127.0.0.1).
+    RemoteMcpAddress { address: String },
+    /// Its port (0: any free one).
+    RemoteMcpPort { port: u16 },
+    /// Regenerate: a new token; the old one stops working at once.
+    RemoteMcpNewToken,
 }
 
 impl From<SettingsEdit> for app::SettingsEdit {
@@ -734,6 +742,10 @@ impl From<SettingsEdit> for app::SettingsEdit {
             SettingsEdit::DailyFormat { format } => S::DailyFormat(format),
             SettingsEdit::DailyTemplate { template } => S::DailyTemplate(template),
             SettingsEdit::AgentCommand { command } => S::AgentCommand(command),
+            SettingsEdit::RemoteMcpEnabled { on } => S::RemoteMcpEnabled(on),
+            SettingsEdit::RemoteMcpAddress { address } => S::RemoteMcpAddress(address),
+            SettingsEdit::RemoteMcpPort { port } => S::RemoteMcpPort(port),
+            SettingsEdit::RemoteMcpNewToken => S::RemoteMcpNewToken,
         }
     }
 }

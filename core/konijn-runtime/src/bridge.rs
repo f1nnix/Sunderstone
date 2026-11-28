@@ -76,6 +76,18 @@ impl BridgeActivity {
     pub fn stats(&self) -> BridgeStats {
         BridgeStats { connections: self.connections.load(Ordering::SeqCst), requests: self.requests.load(Ordering::SeqCst) }
     }
+
+    /// A request of remote access's (`crate::remote`): counted, and open
+    /// as a connection until [`BridgeActivity::done`] (HTTP connections
+    /// that wait idle between requests don't count).
+    pub(crate) fn begin(&self) {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.connections.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn done(&self) {
+        self.connections.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The bridge of a runtime (`Config::bridge`).
@@ -332,7 +344,7 @@ fn read_requests<A: CoreApp>(conn: u64, reader: UnixStream, tx: &mpsc::Sender<St
         }
         activity.requests.fetch_add(1, Ordering::SeqCst);
         match parse_request(&line) {
-            Ok((id, method, params)) => match A::bridge_event(BridgeEvent::Request(BridgeRequest { conn, id, method, params })) {
+            Ok((id, method, params)) => match A::bridge_event(BridgeEvent::Request(BridgeRequest { conn, id, method, params, remote: false })) {
                 Some(event) => {
                     if !inbox.send(Msg::Event(event)) {
                         return;

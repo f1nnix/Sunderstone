@@ -351,6 +351,23 @@ pub enum BridgeOp {
     /// `{"id":…,"result":…}` or `{"id":…,"error":{"code":…,"message":…}}`;
     /// a connection that has closed drops it.
     Reply { conn: u64, id: u64, result: Result<String, BridgeError> },
+    /// Remote access (MCP over HTTP, Settings ▸ Agents): listen where
+    /// `listen` says, binding again if that changed; `None`: stop. The
+    /// runtime answers with `BridgeEvent::Remote` (where it listens, why
+    /// it can't, the token).
+    Remote(Option<RemoteListen>),
+    /// A new token for remote access: the old one stops working at once
+    /// (answered with `BridgeEvent::Remote`).
+    NewToken,
+}
+
+/// Where remote access listens (`remote_mcp` in settings.json).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteListen {
+    /// An IP address (`127.0.0.1`, a Tailscale address, `0.0.0.0`), or `localhost`.
+    pub address: String,
+    /// 0: any free port.
+    pub port: u16,
 }
 
 /// Why a bridge request failed (JSON-RPC style codes: see [`crate::bridge`]).

@@ -253,8 +253,70 @@ struct AgentsPage: View {
             } footer: {
                 Text("Konijn’s runs get its tools (what you’re looking at, panes, notifications, approvals) by themselves. For Claude Code in a terminal, paste the setup there once.")
             }
+            RemoteAccessSection(model: model)
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Remote access (`remote_mcp`): Konijn's tools over HTTP for agents on
+/// other machines, with a token; its address and port show while it is on.
+struct RemoteAccessSection: View {
+    @Bindable var model: SettingsModel
+
+    var remote: RemoteMcpSnapshot { model.settings.remoteMcp }
+
+    var body: some View {
+        Section {
+            Toggle(isOn: model.binding(\.remoteMcp.enabled) { .remoteMcpEnabled(on: $0) }) {
+                Text("Remote access")
+                if let error = remote.error, remote.enabled {
+                    Text(error).foregroundStyle(.red)
+                } else if remote.listening != nil {
+                    Text("Listening at \(remote.url)")
+                } else {
+                    Text("Konijn’s tools over HTTP, for agents on other machines")
+                }
+            }
+            if remote.enabled {
+                DraftField("Address", value: remote.address, prompt: "127.0.0.1") {
+                    model.store.edit(.remoteMcpAddress(address: $0))
+                }
+                DraftField("Port", value: String(remote.port), prompt: "7337") {
+                    if let port = UInt16($0.trimmingCharacters(in: .whitespaces)) { model.store.edit(.remoteMcpPort(port: port)) }
+                }
+                LabeledContent("Token") {
+                    HStack {
+                        Text(remote.token.map(Self.masked) ?? "None yet")
+                            .monospaced()
+                            .foregroundStyle(.secondary)
+                        Button("Copy") { if let token = remote.token { Self.copy(token) } }
+                            .disabled(remote.token == nil)
+                        Button("Regenerate") { model.store.edit(.remoteMcpNewToken) }
+                            .disabled(remote.token == nil)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Copy Client Setup") { if let setup = remote.clientSetup { Self.copy(setup) } }
+                        .disabled(remote.clientSetup == nil)
+                }
+            }
+        } header: {
+            Text("Remote Access")
+        } footer: {
+            Text("No TLS: from another machine, use it through Tailscale or an SSH tunnel.")
+        }
+    }
+
+    /// The token's last characters only.
+    static func masked(_ token: String) -> String {
+        String(repeating: "•", count: 12) + token.suffix(4)
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }
 

@@ -57,6 +57,11 @@
 //! [`METHOD_NOT_FOUND`], [`FAILED`] (the request was fine, doing it
 //! wasn't), [`NO_VAULT`], [`OTHER_VAULT`].
 //!
+//! Requests over remote access (MCP over HTTP for agents elsewhere,
+//! [`remote`]) come the same way, marked [`BridgeRequest::remote`]: an
+//! operation that isn't `OpSpec::remote` is refused, and so is `app.run`
+//! of a command that starts an agent or a script.
+//!
 //! Agent runs ([`crate::agents`]) get the bridge through `--mcp-config`:
 //! once the runtime says where the socket and the `konijn` program are
 //! ([`BridgeInfo`]), a run's start first writes `mcp.json` in the support
@@ -64,6 +69,7 @@
 
 mod app;
 mod notes;
+pub mod remote;
 mod runs;
 mod scripts;
 mod waits;
@@ -84,6 +90,7 @@ use crate::windows::{self, OpenHow};
 use crate::daily::CaptureResult;
 use crate::{Out, files, notices, sidebar, view};
 
+pub use self::remote::RemoteStatus;
 pub use self::waits::{EDITOR_MS, EditorOp, EditorState, FLUSH_MS, PANE_MS, SHELL_RUN_MS, ShellRequest, settle, shell_answered};
 
 pub use konijn_api::{APPROVE_TIMEOUT_MS, FAILED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NO_VAULT, OTHER_VAULT, decision};
@@ -119,6 +126,9 @@ pub enum BridgeEvent {
     Request(BridgeRequest),
     /// Connection `conn` closed: its approvals are dropped.
     Closed(u64),
+    /// Remote access: where it listens now, or why it can't (answering
+    /// `BridgeOp::Remote` and `BridgeOp::NewToken`).
+    Remote(RemoteStatus),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +159,10 @@ pub struct BridgeRequest {
     pub method: String,
     /// A JSON object (anything else reads as no params).
     pub params: Value,
+    /// It came over remote access (the runtime's HTTP transport), not the
+    /// socket: only `OpSpec::remote` operations, and `app.run` starts no
+    /// agent ([`remote::refused_command`]).
+    pub remote: bool,
 }
 
 /// A question for the user: may an agent run a tool?
@@ -203,6 +217,8 @@ pub struct Bridge {
     waiting: Vec<BridgeRequest>,
     /// Calls waiting for something before they are answered ([`waits`]).
     pending: Vec<waits::Pending>,
+    /// Remote access: what the runtime was told, what it said.
+    pub remote: remote::Remote,
     /// What the shell is asked to do, in order: the first shows in the
     /// view (`ViewModel::shell_request`) until it is answered.
     pub shell_requests: VecDeque<(ShellRequest, u64)>,
@@ -246,6 +262,7 @@ pub fn event(model: &mut Model, event: BridgeEvent, out: &mut Out) {
     match event {
         BridgeEvent::Ready(info) => model.bridge.info = Some(info),
         BridgeEvent::Request(r) => request(model, r, out),
+        BridgeEvent::Remote(status) => remote::status(model, status, out),
         BridgeEvent::Closed(conn) => {
             model.bridge.waiting.retain(|r| r.conn != conn);
             waits::closed(model, conn, out);
@@ -268,6 +285,8 @@ pub struct Call {
     pub id: u64,
     /// A JSON object.
     pub params: Value,
+    /// Over remote access ([`BridgeRequest::remote`]).
+    pub remote: bool,
 }
 
 impl Call {
@@ -361,11 +380,14 @@ pub fn pump(model: &mut Model, out: &mut Out) {
 }
 
 fn handle(model: &mut Model, r: BridgeRequest, out: &mut Out) {
-    let BridgeRequest { conn, id, method, params } = r;
+    let BridgeRequest { conn, id, method, params, remote } = r;
     let params = if params.is_object() { params } else { json!({}) };
-    let call = Call { conn, id, params };
+    let call = Call { conn, id, params, remote };
     if method == "ping" {
         return call.answer(out, Ok(json!({ "app": "Konijn", "version": VERSION })));
+    }
+    if remote && konijn_api::find(&method).is_some_and(|op| !op.remote) {
+        return call.answer(out, Err(error(METHOD_NOT_FOUND, format!("{method} isn’t offered over remote access"))));
     }
     match HANDLERS.iter().find(|(name, _)| *name == method) {
         Some((_, handler)) => handler(model, call, out),
@@ -937,7 +959,7 @@ fn read(model: &mut Model, op: u64, answer: FsOutput, out: &mut Out) {
         return match answer {
             FsOutput::Read(file) if panes::meta(&p.rel, &file.text).pinned => reply(out, p.conn, p.request, Err(pinned_refusal(&p.rel))),
             FsOutput::Read(_) => {
-                let call = Call { conn: p.conn, id: p.request, params: Value::Null };
+                let call = Call { conn: p.conn, id: p.request, params: Value::Null, remote: false };
                 trash_pane(model, &call, p.rel, out)
             }
             _ => reply(out, p.conn, p.request, Err(error(FAILED, format!("There’s no pane “{}”", p.rel)))),
@@ -1015,7 +1037,7 @@ fn details(tool: &str, input: &Value) -> String {
 }
 
 fn approve(model: &mut Model, call: Call, out: &mut Out) {
-    let Call { conn, id, params } = call;
+    let Call { conn, id, params, .. } = call;
     let tool = match required(&params, "tool_name") {
         Ok(t) => t.to_string(),
         Err(e) => return reply(out, conn, id, Err(e)),

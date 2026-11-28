@@ -85,7 +85,7 @@ impl Shell {
     fn script_request(&mut self, method: &str, params: Value) -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5000);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.send(Event::Bridge(BridgeEvent::Request(BridgeRequest { conn: 3, id, method: method.into(), params })));
+        self.send(Event::Bridge(BridgeEvent::Request(BridgeRequest { conn: 3, id, method: method.into(), params, remote: false })));
         id
     }
 

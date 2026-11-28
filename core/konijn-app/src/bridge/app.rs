@@ -2,7 +2,8 @@
 //! tabs: `app.commands`, `app.run`, `editor.*`, `sidebar.show`,
 //! `sidebar.hide`, `inspector.*`, `window.*`, `tab.*`.
 //!
-//! `app.run` runs a core command in the core; one that needs the editor's
+//! `app.run` runs a core command in the core (over remote access, none that
+//! starts an agent or a script: `agent.*`, `agent.skill:<name>`); one that needs the editor's
 //! selection, and the shell's own, go to the shell through `run_request`
 //! (as the palette's do) and are answered once the shell says it ran them.
 //! `editor.*` and `inspector.*` are asked of the shell ([`ShellRequest`]).
@@ -66,6 +67,10 @@ pub(super) fn run(model: &mut Model, call: Call, out: &mut Out) {
         Ok(id) => id.to_string(),
         Err(e) => return call.answer(out, Err(e)),
     };
+    if call.remote && super::remote::refused_command(&id) {
+        let msg = format!("“{id}” starts an agent or a script, which remote access can’t do (only Konijn on this Mac can)");
+        return call.answer(out, Err(error(FAILED, msg)));
+    }
     if let Some(skill) = agents::skill_command(&id) {
         let known = view::command_views(model).iter().any(|c| c.id == id);
         if !known {

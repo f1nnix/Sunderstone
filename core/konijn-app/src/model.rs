@@ -179,6 +179,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Shell(reply) => self::reply(model, *reply, out),
     }
     bridge::pump(model, out);
+    bridge::remote::sync(model, out);
     files::pump(model, out);
     attachments::pump(model, out);
     daily::pump(model, out);

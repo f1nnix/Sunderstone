@@ -70,7 +70,7 @@ use crux_core::{App, Command};
 
 pub use crate::agents::AgentInput;
 pub use crate::attachments::{Attached, Attachment};
-pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest, EditorOp, EditorState, ShellRequest};
+pub use crate::bridge::{BridgeEvent, BridgeInfo, BridgeRequest, EditorOp, EditorState, RemoteStatus, ShellRequest};
 pub use crate::capabilities::*;
 pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::daily::{CaptureAction, CaptureResult};

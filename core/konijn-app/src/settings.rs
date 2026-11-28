@@ -65,8 +65,68 @@ pub struct Settings {
     /// per run; `None`: Claude Code ([`crate::agents::DEFAULT_COMMAND`]).
     /// In the file: a list of strings, or one string split at spaces.
     pub agent_command: Option<Vec<String>>,
+    /// Remote access: MCP over HTTP for agents elsewhere (`remote_mcp`).
+    pub remote_mcp: RemoteMcp,
     /// Every other key of the file, kept as it was.
     pub extra: Map<String, Value>,
+}
+
+/// Remote access (Settings ▸ Agents ▸ Remote Access): Konijn's MCP tools
+/// over HTTP, for agents on other machines or in containers. In the file:
+/// `"remote_mcp": {"enabled": false, "address": "127.0.0.1", "port": 7337}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteMcp {
+    /// Off until the user turns it on.
+    pub enabled: bool,
+    /// Where it listens: [`REMOTE_MCP_ADDRESS`] (this Mac only), a
+    /// Tailscale address, `0.0.0.0` (every interface).
+    pub address: String,
+    /// [`REMOTE_MCP_PORT`]; 0: any free port.
+    pub port: u16,
+    /// Other keys of the object, kept as they were.
+    pub extra: Map<String, Value>,
+}
+
+/// Remote access listens on this Mac only unless the user says otherwise.
+pub const REMOTE_MCP_ADDRESS: &str = "127.0.0.1";
+/// Remote access's port: not one of IANA's well-known or common ones.
+pub const REMOTE_MCP_PORT: u16 = 7337;
+
+impl Default for RemoteMcp {
+    fn default() -> Self {
+        RemoteMcp { enabled: false, address: REMOTE_MCP_ADDRESS.into(), port: REMOTE_MCP_PORT, extra: Map::new() }
+    }
+}
+
+impl RemoteMcp {
+    /// The object's keys where they are of their type; the others keep defaults.
+    fn from_json(value: Value) -> RemoteMcp {
+        let Value::Object(mut map) = value else { return RemoteMcp::default() };
+        let mut r = RemoteMcp::default();
+        take_bool(&mut map, "enabled", &mut r.enabled);
+        take_str(&mut map, "address", &mut r.address);
+        r.address = remote_address(&r.address);
+        if let Some(port) = map.remove("port").as_ref().and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()) {
+            r.port = port;
+        }
+        r.extra = map;
+        r
+    }
+
+    /// Sorted keys, as the file has them.
+    fn to_json(&self) -> Value {
+        let mut fields: BTreeMap<String, Value> = self.extra.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        fields.insert("enabled".into(), self.enabled.into());
+        fields.insert("address".into(), self.address.clone().into());
+        fields.insert("port".into(), self.port.into());
+        Value::Object(fields.into_iter().collect())
+    }
+}
+
+/// An address as typed: trimmed, and empty meaning the default.
+fn remote_address(address: &str) -> String {
+    let address = address.trim();
+    if address.is_empty() { REMOTE_MCP_ADDRESS.into() } else { address.into() }
 }
 
 impl Default for Settings {
@@ -88,6 +148,7 @@ impl Default for Settings {
             daily_template: DAILY_TEMPLATE.into(),
             daily_saved: false,
             agent_command: None,
+            remote_mcp: RemoteMcp::default(),
             extra: Map::new(),
         }
     }
@@ -164,6 +225,9 @@ impl Settings {
             }
             _ => None,
         };
+        if let Some(remote) = map.remove("remote_mcp") {
+            s.remote_mcp = RemoteMcp::from_json(remote);
+        }
         s.text_scale = s.text_scale.clamp(0.5, 2.0);
         s.extra = map;
         Some(s)
@@ -191,6 +255,7 @@ impl Settings {
         if let Some(command) = &self.agent_command {
             fields.insert("agent_command".into(), Value::Array(command.iter().cloned().map(Value::String).collect()));
         }
+        fields.insert("remote_mcp".into(), self.remote_mcp.to_json());
         write(fields)
     }
 
@@ -419,6 +484,14 @@ pub enum SettingsEdit {
     DailyTemplate(String),
     /// The agent command template; `None`: back to Claude Code.
     AgentCommand(Option<Vec<String>>),
+    /// Remote access on or off.
+    RemoteMcpEnabled(bool),
+    /// Where it listens (trimmed; empty: [`REMOTE_MCP_ADDRESS`]).
+    RemoteMcpAddress(String),
+    RemoteMcpPort(u16),
+    /// Regenerate: a new token, the old one stops working at once (not a
+    /// setting: the token is a file of its own, `remote-mcp-token`).
+    RemoteMcpNewToken,
 }
 
 pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
@@ -440,6 +513,10 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
         SettingsEdit::AgentCommand(c) => next.agent_command = c.filter(|c| c.first().is_some_and(|p| !p.trim().is_empty())),
+        SettingsEdit::RemoteMcpEnabled(on) => next.remote_mcp.enabled = on,
+        SettingsEdit::RemoteMcpAddress(a) => next.remote_mcp.address = remote_address(&a),
+        SettingsEdit::RemoteMcpPort(p) => next.remote_mcp.port = p,
+        SettingsEdit::RemoteMcpNewToken => return crate::bridge::remote::new_token(model, out),
     }
     set(model, next, out);
 }
@@ -649,6 +726,23 @@ mod tests {
         assert_eq!(s.daily_folder, "/journal/");
         assert_eq!(s.daily_format, "YYYY-MM-DD");
         assert_eq!(s.daily_template, DAILY_TEMPLATE);
+    }
+
+    #[test]
+    fn remote_access_is_off_on_this_mac_by_default_and_round_trips() {
+        let s = Settings::default();
+        assert_eq!((s.remote_mcp.enabled, s.remote_mcp.address.as_str(), s.remote_mcp.port), (false, "127.0.0.1", 7337));
+        let written: Value = serde_json::from_str(&s.to_json()).unwrap();
+        assert_eq!(written["remote_mcp"], serde_json::json!({ "address": "127.0.0.1", "enabled": false, "port": 7337 }));
+        let s = Settings::from_json(r#"{"remote_mcp": {"enabled": true, "address": " 100.64.0.7 ", "port": 8000, "later": [1]}}"#).unwrap();
+        assert_eq!((s.remote_mcp.enabled, s.remote_mcp.address.as_str(), s.remote_mcp.port), (true, "100.64.0.7", 8000));
+        assert_eq!(Settings::from_json(&s.to_json()).unwrap(), s, "a newer version's key is kept");
+        assert!(s.to_json().contains("\"later\""));
+        // Mistyped or out of range: the defaults.
+        let s = Settings::from_json(r#"{"remote_mcp": {"enabled": "yes", "address": 7, "port": 70000}}"#).unwrap();
+        assert_eq!(s.remote_mcp, RemoteMcp::default());
+        assert_eq!(Settings::from_json(r#"{"remote_mcp": 1}"#).unwrap().remote_mcp, RemoteMcp::default());
+        assert_eq!(Settings::from_json(r#"{"remote_mcp": {"address": ""}}"#).unwrap().remote_mcp.address, "127.0.0.1");
     }
 
     #[test]

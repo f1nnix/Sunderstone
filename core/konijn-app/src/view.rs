@@ -79,6 +79,9 @@ pub struct ViewModel {
     /// The answers to the last captures (`Event::Capture`), oldest first;
     /// a new `Arc` whenever one comes.
     pub captures: Arc<Vec<CaptureResult>>,
+    /// Remote access as the runtime says it is (Settings ▸ Agents; its
+    /// settings are `settings.remote_mcp`); a new `Arc` when it changes.
+    pub remote_mcp: Arc<crate::bridge::RemoteStatus>,
 }
 
 /// An agent asks whether it may run a tool (its permission prompt).
@@ -693,6 +696,7 @@ pub fn view(model: &Model) -> ViewModel {
         scripts: if model.shell.agents { model.scripts.list.clone() } else { Arc::default() },
         approvals: model.derived.approvals.clone(),
         captures: model.daily.captures.clone(),
+        remote_mcp: model.bridge.remote.status.clone(),
     }
 }
 

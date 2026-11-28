@@ -725,6 +725,31 @@ pub struct SettingsSnapshot {
     pub agent_command: Vec<String>,
     /// `agent_command` is the user's (`SettingsEdit::AgentCommand`).
     pub agent_command_custom: bool,
+    /// Remote access: MCP over HTTP for agents elsewhere.
+    pub remote_mcp: RemoteMcpSnapshot,
+}
+
+/// Remote access (Settings ▸ Agents): its settings and what the runtime
+/// says of it.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct RemoteMcpSnapshot {
+    pub enabled: bool,
+    /// Where it listens (127.0.0.1, a Tailscale address, 0.0.0.0).
+    pub address: String,
+    /// 0: any free port.
+    pub port: u16,
+    /// Where it listens now (`127.0.0.1:7337`), if it does.
+    pub listening: Option<String>,
+    /// Why it doesn't, though it is on (the port is in use…).
+    pub error: Option<String>,
+    /// The token clients send (`Authorization: Bearer …`); `None` until it
+    /// is first turned on.
+    pub token: Option<String>,
+    /// Where clients reach it: `http://127.0.0.1:7337/mcp`.
+    pub url: String,
+    /// An MCP client's setup for it, with the URL and the token (Copy
+    /// Client Setup); `None` without a token.
+    pub client_setup: Option<String>,
 }
 
 // ----- building ------------------------------------------------------------------
@@ -739,7 +764,8 @@ pub(crate) struct Trackers {
     notices: Tracker<usize>,
     commands: Tracker<usize>,
     keys: Tracker<usize>,
-    settings: Tracker<usize>,
+    /// The settings and remote access's state.
+    settings: Tracker<(usize, usize)>,
     panes: Tracker<usize>,
     runs: Tracker<usize>,
     captures: Tracker<usize>,
@@ -791,7 +817,7 @@ pub(crate) fn build(view: &ViewModel, t: &mut Trackers) -> Snapshot {
         notices_version: t.notices.version(list_key(&view.notices)),
         commands_version: t.commands.version(list_key(&view.commands)),
         keys_version: t.keys.version(addr(&view.keys)),
-        settings_version: t.settings.version(addr(&view.settings)),
+        settings_version: t.settings.version((addr(&view.settings), addr(&view.remote_mcp))),
         run_request: view.run_request.as_ref().map(|(c, n)| RunRequest { command: c.clone(), serial: *n }),
         shell_request: view.shell_request.as_ref().map(|(r, n)| ShellRequestItem { serial: *n, request: shell_request(r) }),
         quitting: view.quitting,
@@ -1053,7 +1079,10 @@ pub(crate) fn command(c: &app::view::CommandView) -> CommandItem {
     }
 }
 
-pub(crate) fn settings(s: &app::settings::Settings) -> SettingsSnapshot {
+pub(crate) fn settings(view: &ViewModel) -> SettingsSnapshot {
+    let s = &view.settings;
+    let (r, status) = (&s.remote_mcp, &view.remote_mcp);
+    let url = app::bridge::remote::url(r, status);
     SettingsSnapshot {
         vault: s.vault.clone(),
         theme: s.theme.clone(),
@@ -1071,5 +1100,15 @@ pub(crate) fn settings(s: &app::settings::Settings) -> SettingsSnapshot {
         daily_template: s.daily_template.clone(),
         agent_command: s.agent_command(),
         agent_command_custom: s.agent_command.is_some(),
+        remote_mcp: RemoteMcpSnapshot {
+            enabled: r.enabled,
+            address: r.address.clone(),
+            port: r.port,
+            listening: status.listening.clone(),
+            error: status.error.clone(),
+            token: status.token.clone(),
+            client_setup: status.token.as_deref().map(|t| app::bridge::remote::client_setup(&url, t)),
+            url,
+        },
     }
 }

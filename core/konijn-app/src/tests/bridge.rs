@@ -42,9 +42,14 @@ pub(super) fn shell() -> Shell {
 impl Shell {
     /// Sends a request on connection `conn`; its id.
     pub(super) fn request_on(&mut self, conn: u64, method: &str, params: Value) -> u64 {
+        self.request_as(conn, method, params, false)
+    }
+
+    /// Sends a request on connection `conn`, over remote access if `remote`; its id.
+    pub(super) fn request_as(&mut self, conn: u64, method: &str, params: Value, remote: bool) -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.send(Event::Bridge(BridgeEvent::Request(BridgeRequest { conn, id, method: method.into(), params })));
+        self.send(Event::Bridge(BridgeEvent::Request(BridgeRequest { conn, id, method: method.into(), params, remote })));
         id
     }
 

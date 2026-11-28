@@ -21,6 +21,9 @@
 //!   `konijn-agent-out` (its output's readers).
 //! * `konijn-bridge` (with [`Config::bridge`]): the agents' socket, with a
 //!   `konijn-bridge-in` and a `konijn-bridge-out` thread per connection.
+//! * `konijn-remote` (with [`Config::bridge`], while the settings turn it
+//!   on): remote access, MCP over HTTP ([`remote`]), with a
+//!   `konijn-remote-conn` thread per connection.
 //!
 //! How each operation is carried out:
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
@@ -42,12 +45,16 @@
 //!   activity for `settle` (like idle watchers); their events do.
 //! * `BridgeOp::Reply`: the answer goes to its connection's writer
 //!   ([`bridge`]); requests come in as events (`CoreApp::bridge_event`).
+//! * `BridgeOp::Remote`: remote access stops, then listens where it says
+//!   (making the token first, if there is none); `NewToken` replaces the
+//!   token. Both answer with `BridgeEvent::Remote` ([`remote`]).
 
 pub mod agent;
 pub mod bridge;
 pub mod disk;
 mod exec;
 mod meta;
+pub mod remote;
 mod store;
 pub mod support;
 mod watch;
@@ -65,8 +72,9 @@ use std::time::{Duration, Instant};
 use crux_core::{App, Core, Request, RequestHandle, Resolvable, ResolveError};
 use konijn_app::{
     AgentEvent, AgentOp, BridgeEvent, BridgeInfo, BridgeOp, Effect, Event, FsOp, FsOutput, Konijn, LocalTime, PlatformOp,
-    StoreOp, StoreOutput, TimeOp, TimeOutput, WatchEvent, WatchOp,
+    RemoteListen, StoreOp, StoreOutput, TimeOp, TimeOutput, WatchEvent, WatchOp,
 };
+use konijn_app::bridge::RemoteStatus;
 use parking_lot::Mutex;
 
 pub use crate::bridge::{BridgeConfig, BridgeStats};
@@ -279,8 +287,12 @@ impl<A: CoreApp> Runtime<A> {
             watch: None,
             watch_serial: 0,
             agents: HashMap::new(),
+            has_bridge: config.bridge.is_some(),
             bridge: listener,
             bridge_conns: HashMap::new(),
+            bridge_activity: bridge_activity.clone(),
+            remote: None,
+            remote_status: RemoteStatus::default(),
             effects: VecDeque::new(),
             render: false,
             draining: None,
@@ -471,10 +483,18 @@ pub(crate) struct Rt<A: CoreApp> {
     watch_serial: u64,
     /// Agent runs under way, by the core's run id.
     agents: HashMap<u64, AgentEntry>,
+    /// The runtime has the agents' bridge ([`Config::bridge`]): remote
+    /// access may listen.
+    has_bridge: bool,
     /// The agents' socket, while it listens.
     bridge: Option<bridge::Listener>,
-    /// Where each open connection's answers go.
+    /// Where each open connection's answers go (the socket's, and each
+    /// remote call's).
     pub(crate) bridge_conns: HashMap<u64, mpsc::Sender<String>>,
+    bridge_activity: Arc<bridge::BridgeActivity>,
+    /// Remote access, while it listens, and what the core was told of it.
+    remote: Option<remote::Listener>,
+    remote_status: RemoteStatus,
     /// Effects still to be carried out, in the order the core issued them.
     effects: VecDeque<Effect>,
     /// The core asked for a render in this batch.
@@ -874,8 +894,69 @@ impl<A: CoreApp> Rt<A> {
                     self.bridge_conns.remove(&conn);
                 }
             }
+            BridgeOp::Remote(listen) => self.remote(listen),
+            BridgeOp::NewToken => self.remote_token(),
         }
         self.resolve(&mut handle, ());
+    }
+
+    // ----- remote access -----
+
+    /// Stops remote access, then listens where `listen` says (if anywhere).
+    fn remote(&mut self, listen: Option<RemoteListen>) {
+        if !self.has_bridge {
+            return;
+        }
+        if let Some(mut old) = self.remote.take() {
+            old.stop();
+        }
+        let mut status = RemoteStatus { token: remote::read_token(&self.support_dir), ..RemoteStatus::default() };
+        if let Some(listen) = listen.filter(|_| self.draining.is_none()) {
+            let token = match status.token.clone() {
+                Some(token) => Ok(token),
+                None => remote::new_token(&self.support_dir).map_err(|e| format!("its token couldn’t be made: {e}")),
+            };
+            let listening = token.and_then(|token| {
+                status.token = Some(token.clone());
+                remote::listen(&listen, token, self.inbox.clone(), self.bridge_activity.clone())
+            });
+            match listening {
+                Ok(listener) => {
+                    status.listening = Some(listener.addr().to_string());
+                    self.remote = Some(listener);
+                }
+                Err(why) => {
+                    log::warn!("remote access can’t listen: {why}");
+                    status.error = Some(why);
+                }
+            }
+        }
+        self.remote_said(status);
+    }
+
+    /// A new token; the old one stops working at once.
+    fn remote_token(&mut self) {
+        if !self.has_bridge {
+            return;
+        }
+        let mut status = self.remote_status.clone();
+        match remote::new_token(&self.support_dir) {
+            Ok(token) => {
+                if let Some(listener) = &self.remote {
+                    listener.set_token(&token);
+                }
+                status.token = Some(token);
+            }
+            Err(e) => status.error = Some(format!("a new token couldn’t be made: {e}")),
+        }
+        self.remote_said(status);
+    }
+
+    fn remote_said(&mut self, status: RemoteStatus) {
+        self.remote_status = status.clone();
+        if let Some(event) = A::bridge_event(BridgeEvent::Remote(status)) {
+            self.inbox.send(Msg::Event(event));
+        }
     }
 
     // ----- shutdown -----
@@ -901,6 +982,9 @@ impl<A: CoreApp> Rt<A> {
         if let Some(mut listener) = self.bridge.take() {
             log::debug!("the agents’ bridge at {} stops", listener.path().display());
             listener.stop();
+        }
+        if let Some(mut remote) = self.remote.take() {
+            remote.stop();
         }
         self.bridge_conns.clear();
         self.watch = None;

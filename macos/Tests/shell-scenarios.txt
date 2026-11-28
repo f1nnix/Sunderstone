@@ -284,6 +284,10 @@ settingsbutton:Reset to Default|disabled
 name:Settings ▸ Agents copies the setup of Konijn's tools for Claude Code
 settingsclick:Copy Setup for Claude Code
 clipboardexpect:claude mcp add --scope user --transport stdio konijn -- "{app}/Contents/Helpers/konijn" mcp
+
+name:Settings ▸ Agents has Remote Access, off until it is turned on
+settingstext:Remote Access
+settingstext:No TLS: from another machine, use it through Tailscale or an SSH tunnel.
 winaction:performClose:
 
 name:Close Window (⇧⌘W) closes the active window with all its tabs, and the app goes on

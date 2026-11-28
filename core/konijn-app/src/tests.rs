@@ -58,6 +58,8 @@ struct Shell {
     agent_cancels: Vec<u64>,
     /// The bridge's answers: (connection, request, result).
     bridge: Vec<(u64, u64, Result<String, BridgeError>)>,
+    /// What the runtime was told of remote access (`BridgeOp::Remote`, `NewToken`).
+    remote_ops: Vec<BridgeOp>,
     /// Hold back writes of `mcp.json` (agent runs wait for them).
     hold_mcp: bool,
     held_store: Vec<Request<StoreOp>>,
@@ -118,6 +120,7 @@ impl Shell {
             agent_runs: Vec::new(),
             agent_cancels: Vec::new(),
             bridge: Vec::new(),
+            remote_ops: Vec::new(),
             hold_mcp: false,
             held_store: Vec::new(),
             fake: None,
@@ -428,8 +431,10 @@ impl Shell {
                     vec![]
                 }
                 Effect::Bridge(req) => {
-                    let BridgeOp::Reply { conn, id, result } = req.operation.clone();
-                    self.bridge.push((conn, id, result));
+                    match req.operation.clone() {
+                        BridgeOp::Reply { conn, id, result } => self.bridge.push((conn, id, result)),
+                        op => self.remote_ops.push(op),
+                    }
                     vec![]
                 }
             };
@@ -1534,5 +1539,6 @@ mod daily;
 mod editing;
 mod outline;
 mod panes;
+mod remote;
 mod scripts;
 mod shell;

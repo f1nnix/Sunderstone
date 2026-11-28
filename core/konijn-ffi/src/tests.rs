@@ -180,6 +180,10 @@ fn starts_ready_with_the_vault_from_the_options() {
     assert!(f.core.key_table().iter().any(|b| b.command == "go.back" && b.keys == "cmd-[" && b.active));
     let settings = f.core.settings();
     assert_eq!((settings.theme.as_str(), settings.text_scale), ("system", 1.0));
+    let remote = settings.remote_mcp;
+    assert_eq!((remote.enabled, remote.address.as_str(), remote.port), (false, "127.0.0.1", 7337));
+    assert_eq!((remote.listening, remote.token, remote.client_setup), (None, None, None));
+    assert_eq!(remote.url, "http://127.0.0.1:7337/mcp");
     assert!(f.core.notices().is_empty());
     assert!(f.host.changed.load(Ordering::SeqCst) >= 1);
 }

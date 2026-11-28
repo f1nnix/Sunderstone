@@ -345,7 +345,7 @@ impl Core {
     }
 
     pub fn settings(&self) -> SettingsSnapshot {
-        snapshot::settings(&self.view().settings)
+        snapshot::settings(&self.view())
     }
 
     pub fn notices(&self) -> Vec<NoticeItem> {

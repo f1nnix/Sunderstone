@@ -172,8 +172,9 @@ pub struct OpSpec {
     pub read_only: bool,
     /// It removes something (a file goes to the Trash).
     pub destructive: bool,
-    /// It may be offered over a transport from elsewhere (a future HTTP
-    /// one): `false` for what only a local agent run may ask.
+    /// It may be offered over a transport from elsewhere (remote access,
+    /// MCP over HTTP: `konijn_runtime::remote`): `false` for what only a
+    /// local agent run may ask.
     pub remote: bool,
     /// It may wait long, for the user (an approval): an MCP client that
     /// goes away cancels it.
