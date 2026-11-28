@@ -272,7 +272,7 @@ pub enum PlatformOp {
     Beep,
     /// The core saved what it had: end the app.
     Quit,
-    /// A system notification from Konijn (an agent's `ui_notify`):
+    /// A system notification from Konijn (an agent's `app.notify`):
     /// UserNotifications on the Mac. `title` is the notification's bold
     /// line, if any; the app's name shows anyway.
     Notify { title: Option<String>, body: String },

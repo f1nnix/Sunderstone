@@ -235,7 +235,7 @@ pub struct Note {
     pub attached: Vec<Attached>,
     /// The editor's selection as it last said (`EditorInput::Select`):
     /// anchor and head, UTF-16 offsets of its text. For agents
-    /// (`ui_state`); the core decides nothing by it.
+    /// (`app.state`); the core decides nothing by it.
     pub selection: Option<(u32, u32)>,
 }
 
@@ -532,7 +532,7 @@ pub enum EditorInput {
     Attach { request: u64, items: Vec<Attachment> },
     /// The editor's selection moved (UTF-16 offsets of its text; `anchor ==
     /// head` for a caret). The shell sends it when the selection settles
-    /// (debounced), so agents can ask what the user selected (`ui_state`).
+    /// (debounced), so agents can ask what the user selected (`app.state`).
     Select { anchor: u32, head: u32 },
 }
 

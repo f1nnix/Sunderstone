@@ -408,6 +408,10 @@ fn runs_get_konijns_mcp_server_and_its_permission_prompt() {
     }
     assert!(env.contains(&("KONIJN_SOCKET".into(), "/support/konijn.sock".into())));
     assert!(env.contains(&("KONIJN_RUN".into(), run.id.0.to_string())));
+    // `konijn` is on its PATH, for the command line.
+    let (_, req) = shell.agent_runs.iter().find(|(r, _)| *r == run.id.0).unwrap();
+    let AgentOp::Start { path_first, .. } = req.operation.clone() else { panic!() };
+    assert_eq!(path_first, ["/Applications/Konijn.app/Contents/Helpers"]);
 
     // Its approvals show its title and its pane says it waits.
     shell.agent_running(&run);

@@ -73,7 +73,8 @@ next to the note, and a bar under the toolbar offers it.
 - **Quick Open** (⌘O): any note by fuzzy name; ⌘↩ opens it in a new tab.
 - **Command Palette** (⌘P or ⇧⌘P): every command that can run where you
   are, with its shortcut; recent ones first. Each of the agents' skills is
-  there as "Skill: <name>".
+  there as "Skill: <name>", each of the folder's scripts as "Script:
+  <name>".
 - **Back / Forward** (⌘[ / ⌘]) through the window's history.
 
 ### Daily notes
@@ -124,14 +125,53 @@ the inspector: its steps, the files it changed and its answer; once it
 ended, the field under it answers it and the same session goes on.
 **New Skill…** (Go menu, or a folder's menu) makes
 `<folder>/.claude/skills/<name>/SKILL.md` and opens it; a folder's skills
-are its own and those of the folders above it. When it wants to run a command or another tool that isn't a
-file edit, Konijn asks you (Allow ↩, Deny ⎋). Agents reach Konijn with
-`konijn mcp` (`Konijn.app/Contents/Helpers/konijn`): what you are looking
-at, opening notes, writing panes and notifications.
+are its own and those of the folders above it. When it wants to run a
+command or another tool that isn't a file edit, Konijn asks you (Allow ↩,
+Deny ⎋).
 
 How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
-(`.claude/skills/<name>/SKILL.md`), write panes, and use Konijn's tools from
-Claude Code outside the app: [macos/docs/agents-guide.md](macos/docs/agents-guide.md).
+(`.claude/skills/<name>/SKILL.md`) and write panes:
+[macos/docs/agents-guide.md](macos/docs/agents-guide.md).
+
+### Control Konijn from agents and scripts
+
+Konijn has one API for what it shows and does — notes as the editor has
+them, the editor, panes, the sidebar and inspector, windows and tabs, the
+day, Konijn's commands, agent runs and scripts — on the command line and
+as MCP tools. The command is `Konijn.app/Contents/Helpers/konijn`
+(`ln -s /Applications/Konijn.app/Contents/Helpers/konijn ~/.local/bin/`):
+`konijn <group> <verb> [arguments] [--options]`, the answer as JSON on
+standard output (`--plain`: just its main field), exit code 1 and
+`{"error":…}` when it fails; `konijn help` lists everything. When Konijn
+isn't running, the command starts it in the background.
+
+```sh
+konijn pane add Note.md                        # the note beside every note
+konijn editor insert "Call Anna"               # typed at the caret, one undo step
+konijn note read --plain                       # the active note, unsaved edits included
+konijn daily add "Ship the beta on Friday"     # at the end of today's page
+konijn app run view.sidebar                    # any palette command, by its id
+```
+
+- **MCP**: `konijn mcp` is the same operations as an MCP server on
+  standard input and output (`pane.add` is the tool `pane_add`). Konijn's
+  own agent runs get it by themselves; for Claude Code in a terminal,
+  Settings ▸ Agents ▸ Copy Setup for Claude Code.
+- **Remote access** (Settings ▸ Agents, off by default): the same tools
+  over HTTP (`POST http://127.0.0.1:7337/mcp`) for agents on another
+  machine or in a container, each request with the token Settings shows
+  (`Authorization: Bearer …`; Copy Client Setup copies a client's setup).
+  Starting agents and scripts isn't offered there. There is no TLS: from
+  elsewhere, only through Tailscale or an SSH tunnel.
+- **Folder scripts**: `<folder>/.konijn/scripts/<name>.sh` (or any
+  language its `#!` line names) runs from the folder's context menu (Run
+  Script ▸, its `# description:` as the tooltip), the palette ("Script:
+  <name>") or `konijn script run <name>`, in that folder, with `konijn` on
+  its `PATH`. Nothing shows while it runs; a failure is a notice.
+
+The operations, their answers and errors, the environment variables,
+remote access and scripts in full:
+[macos/docs/agents-guide.md](macos/docs/agents-guide.md).
 
 ### Shortcuts
 
@@ -148,14 +188,16 @@ into the vault run in the background without showing a window.
 Konijn ▸ Settings… (⌘,): General (the vault, where new notes and
 attachments go), Appearance (theme, text size, readable line length, serif
 headings), Editor (the view notes open in, auto-pairing, indentation),
-Daily Notes, Agents (the program agents run as, and a copy of the setup
-that gives Claude Code in a terminal Konijn's tools), Keyboard (every
+Daily Notes, Agents (the program agents run as, a copy of the setup
+that gives Claude Code in a terminal Konijn's tools, and remote access),
+Keyboard (every
 command's shortcuts; changes go to `keymap.json`). View ▸ Zoom In / Out /
 Actual Size (⌘+ / ⌘− / ⌘0) change the text size.
 
 Konijn keeps its own files in `~/Library/Application Support/Konijn/`:
 `settings.json`, `state.json` (open tabs, window frames), `keymap.json`,
-and `mcp.json` (how its agent runs reach it). Nothing of Konijn's own goes
+`mcp.json` (how its agent runs reach it), the socket `konijn.sock` and,
+once remote access was on, `remote-mcp-token`. Nothing of Konijn's own goes
 into a vault: only notes, attachments, conflict copies and panes (and on
 iOS a `.trash` folder where the volume has no Trash).
 
@@ -199,7 +241,7 @@ Mac for every push and pull request that touches `core/`, `macos/` or
 
 | Path | What |
 | --- | --- |
-| `core/` | the Rust core: `konijn-markdown`, `konijn-editor`, `konijn-app` (the Crux app), `konijn-runtime`, `konijn-ffi` (UniFFI for Swift), `konijn-cli` (`konijn`, `konijn mcp`); [core/README.md](core/README.md) |
+| `core/` | the Rust core: `konijn-markdown`, `konijn-editor`, `konijn-app` (the Crux app), `konijn-runtime`, `konijn-ffi` (UniFFI for Swift), `konijn-api` (the API's operations, command line and MCP), `konijn-cli` (`konijn`, `konijn mcp`); [core/README.md](core/README.md) |
 | `macos/` | the Mac and iOS apps: the Xcode project, `KonijnKit` (all the Swift code), App Intents, test vaults and scenarios, scripts |
 | `macos/docs/` | [architecture](macos/docs/architecture.md), the [app](macos/docs/spec-app.md) and [editor](macos/docs/spec-editor.md) specs, the [agents guide](macos/docs/agents-guide.md) |
 | `SampleVault/` | sample notes the tests parse |

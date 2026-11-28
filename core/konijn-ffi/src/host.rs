@@ -32,7 +32,7 @@ pub trait Host: Send + Sync {
     fn quit(&self);
 }
 
-/// System notifications (an agent's `ui_notify`): UserNotifications on the
+/// System notifications (an agent's `app.notify`): UserNotifications on the
 /// Mac. Called on the runtime's thread, like `Host`'s methods. Until a
 /// shell sets one (`Core::set_notifier`), notifications show only as
 /// notices.

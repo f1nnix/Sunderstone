@@ -1,5 +1,5 @@
 #if os(macOS)
-// System notifications: an agent's `ui_notify` (the core's `Notifier`) and
+// System notifications: an agent's `app.notify` (the core's `Notifier`) and
 // the approvals that come while Konijn is in the background
 // (ApprovalPresenter). Permission is asked once, lazily, with the first
 // notification: the system shows its own prompt and remembers the answer.

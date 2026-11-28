@@ -43,7 +43,7 @@ id!(
 
 id!(
     /// A question for the user from an agent's permission prompt
-    /// (`approve` on the bridge): allow or deny one tool call.
+    /// (`agent.approve` on the bridge): allow or deny one tool call.
     ApprovalId
 );
 

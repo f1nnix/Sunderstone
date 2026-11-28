@@ -368,7 +368,7 @@ pub enum EditorInput {
     /// The editor's selection settled (UTF-16 of its text; `anchor ==
     /// head` for a caret): send it when it stops moving (debounce ~300 ms)
     /// and when the editor shows a note, so agents can ask what the user
-    /// selected (`ui_state`). The core decides nothing by it.
+    /// selected (`app.state`). The core decides nothing by it.
     Select { anchor: u32, head: u32 },
 }
 

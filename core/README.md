@@ -8,7 +8,8 @@ crates `tl-app`, `tl-runtime`, `tl-ffi`).
 Konijn is the interface for viewing and editing a vault of Markdown notes.
 Agents (Claude Code and others, run in vault folders with their own skills)
 do the integrations; Konijn shows notes and the panes agents write
-(`.konijn/panes/*.md`) and tells agents what the user is looking at. See
+(`.konijn/panes/*.md`), and agents and scripts drive it through one API
+(`konijn …`, MCP). See
 `macos/docs/architecture.md` for the whole design and
 `macos/docs/agents-guide.md` for what agents get.
 
@@ -18,10 +19,11 @@ do the integrations; Konijn shows notes and the panes agents write
 |---|---|---|
 | `konijn-markdown` | Parser, Tasks lines, properties, code highlighting, TeX. Port of Swift `KonijnMarkdown` + `KonijnHighlight`. | — |
 | `konijn-editor` | Editing rules as pure functions (text + selection → edit plan). Port of Swift `KonijnEditor/Core`. | markdown |
-| `konijn-app` | The Crux core: all app state and behaviour. | markdown, crux_core |
-| `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage, agent runs (child processes). | app |
+| `konijn-api` | The API's registry: every operation agents and scripts can ask (`OPS`: name, parameters, read-only, destructive, remote), and what is built from it: the command line's parsing and help, the MCP protocol and tools, the agents' list of tools. Does no operation itself. | — |
+| `konijn-app` | The Crux core: all app state and behaviour, the API's operations included (`bridge`). | api, markdown, crux_core |
+| `konijn-runtime` | Carries out the core's effects: files, watching, timers, settings storage, agent runs and folder scripts (child processes), the bridge's socket and remote access (MCP over HTTP). | api, app |
 | `konijn-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index), and the file system and watcher a shell can bring (`files.rs`: iOS) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
-| `konijn-cli` | `konijn …` and `konijn mcp`: the agents' bridge to the running app (its socket), panes on the files without it. Bundled as `Konijn.app/Contents/Helpers/konijn`. | app, runtime |
+| `konijn-cli` | `konijn <group> <verb>` and `konijn mcp`: thin callers of the running app's socket (starting Konijn in the background when it isn't running). Bundled as `Konijn.app/Contents/Helpers/konijn`. | api, runtime |
 
 The core was ported from the Swift app's own logic (`macos/KonijnKit` on
 `main`: `git show main:macos/KonijnKit/…`), with its tests; the behaviour
@@ -35,8 +37,9 @@ The Mac's shell is the default. A shell that differs says so in
 `StartOptions` (FFI), which the core gets right after `Start` as
 `Event::Configure(ShellInfo)`:
 
-- `agents: false` — no agent runs (a phone can't start Claude Code): Ask
-  Agent… and the skills aren't offered, and a `konijn://agent` link says
+- `agents: false` — no agent runs and no folder scripts (a phone can't
+  start processes): Ask Agent…, the skills and the scripts aren't
+  offered, and a `konijn://agent` link says
   "Agents run in Konijn on the Mac". Panes agents wrote elsewhere are
   shown and edited as on the Mac.
 - `missing_commands` — the commands the shell can't carry out (the Mac's
@@ -67,7 +70,7 @@ runtime `Watcher`). For each `WatchOp::Start` the runtime hands the shell a
 `WatchSink` tagged with the watch, and `stop`s it when the core stops or
 replaces the watch; what the shell reports (`changed(structure, paths)`,
 `resync()`) goes through the same rules as `notify`'s batches (hidden paths
-dropped but panes and skills, paths under the root as the core named it,
+dropped but panes, scripts and skills, paths under the root as the core named it,
 too many a resync) and reaches the core as a `WatchEvent` for that watch's
 generation, so a stale watch is never heard. iOS watches with a file
 presenter (`NSFilePresenter`), which hears iCloud Drive's, File Providers'
@@ -77,17 +80,40 @@ isn't told anything: the shell sends `Activated` when it comes back (the
 core checks the open notes and rescans), and the core's own poll (the open
 notes every second, a rescan every ten) covers the rest.
 
-## The agents' bridge
+## The agents' bridge: one API
 
-Agents reach the running app through a local socket,
-`<support folder>/konijn.sock` (mode 0600; `konijn_runtime::bridge`), in
-JSON lines: `{"id":1,"method":"ui_state","params":{}}` →
-`{"id":1,"result":…}` or `{"id":1,"error":{"code":…,"message":…}}`. The
-methods (`konijn_app::bridge`) are the MCP tools of `konijn mcp` and the
-commands of `konijn`: `ui_state`, `ui_open`, `ui_reveal`, `ui_notify`,
-`panes_list`, `panes_put`, `panes_remove`, `panes_pin`, `approve` (Claude
-Code's permission prompt). Agent runs get `KONIJN_SOCKET` and, through
-`--mcp-config <support>/mcp.json`, the MCP server.
+Every operation agents and scripts can ask the running app for is
+described once, in `konijn_api::OPS` (`group.verb`: `pane.pin`, its
+parameters, whether it is read-only, destructive, offered remotely), and
+reached three ways, all ending in the same handler of the core
+(`konijn_app::bridge::HANDLERS`, a test checks there is one per operation
+and no other):
+
+- **the command line**: `konijn pane pin <pane> [--folder F]`, parsed by
+  `konijn_api::cli` from the parameters (its help too), sent by
+  `konijn-cli` over the socket; the answer printed as JSON (`--plain`: its
+  main field), a failure as `{"error":{"code":…,"message":…}}` with exit
+  code 1;
+- **MCP over stdio**: `konijn mcp` (`konijn_api::mcp`), a tool per
+  operation (`pane_pin`), its schema from the parameters, each call over
+  the socket as above; Konijn's agent runs get it through `--mcp-config
+  <support>/mcp.json` with `KONIJN_SOCKET` and `KONIJN_VAULT`;
+- **MCP over HTTP** (remote access, off by default): the runtime's
+  listener (`konijn_runtime::remote`, `POST /mcp`, a Bearer token),
+  offering only the operations marked remote.
+
+The socket is `<support folder>/konijn.sock` (mode 0600;
+`konijn_runtime::bridge`), JSON lines:
+`{"id":1,"method":"pane.pin","params":{"pane":"Inbox"}}` →
+`{"id":1,"result":…}` or `{"id":1,"error":{"code":…,"message":…}}`; the
+method is the operation's name. Each request (and each remote call) is an
+`Event::Bridge` for the core; what only the shell knows or does is asked
+of it — the editors' text, the editor's selection and edits, the
+inspector (`ViewModel::shell_request`), the shell's own commands (as the
+palette's: `run_request`) — and the shell answers with
+`Event::ShellAnswered`. Folder scripts (`.konijn/scripts`) run as agent
+runs do and call `konijn` on their `PATH`. `macos/docs/agents-guide.md` has
+the operations in full.
 
 ## Shortcuts (App Intents)
 

@@ -41,7 +41,7 @@ public final class NoteContentViewController: NSViewController, EditorController
     /// The last `Attach` request's number (unique per note: per editor).
     private var attachRequests: UInt64 = 0
     /// The selection as last told to the core (`Select`, for agents'
-    /// `ui_state`), and the debounce until it settles.
+    /// `app.state`), and the debounce until it settles.
     private var sentSelection: (note: UInt64, anchor: UInt32, head: UInt32)?
     private var selectionTimer: Timer?
     static let selectionSettle: TimeInterval = 0.3
@@ -324,7 +324,7 @@ public final class NoteContentViewController: NSViewController, EditorController
     }
 
     /// The selection settled (or a note was shown): the core keeps it for
-    /// agents (`ui_state`). UTF-16 offsets of the editor's text; the text
+    /// agents (`app.state`). UTF-16 offsets of the editor's text; the text
     /// itself goes on autosave, after it.
     func sendSelection() {
         selectionTimer?.invalidate()
