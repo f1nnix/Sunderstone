@@ -163,6 +163,13 @@ pub struct Content {
     pub caret: Option<u32>,
 }
 
+/// A banner action that waits for the note's file work to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    SaveAgain,
+    UseOther,
+}
+
 /// What the note is waiting for from the runtime.
 #[derive(Debug)]
 enum Io {
@@ -210,6 +217,9 @@ pub struct Note {
     op: u64,
     pub want_save: bool,
     pub want_check: bool,
+    /// Save Again or Use Other, clicked while a check was under way: done
+    /// once it ends (a banner button never goes unheard).
+    asked: Option<Asked>,
     /// The file is gone from its path; the next scan decides.
     pub missing: bool,
     /// A rename or trash of it (or its folder) is under way: no writes.
@@ -257,6 +267,7 @@ impl Note {
             op: 0,
             want_save: false,
             want_check: false,
+            asked: None,
             missing: false,
             frozen: false,
             discarded: false,
@@ -279,7 +290,12 @@ impl Note {
 
     /// Nothing under way and nothing asked for.
     pub fn settled(&self) -> bool {
-        matches!(self.io, Io::Idle) && !self.want_save && !self.want_check && self.resolving.is_none() && self.pending_copy.is_none()
+        matches!(self.io, Io::Idle)
+            && !self.want_save
+            && !self.want_check
+            && self.asked.is_none()
+            && self.resolving.is_none()
+            && self.pending_copy.is_none()
     }
 
     /// A write (or the copy before one) is under way.
@@ -387,6 +403,32 @@ impl Note {
         out.time(TimeOp::Now, move |o| Reply::Note(id, NoteReply { op: n, answer: NoteAnswer::Time(o) }));
     }
 
+    /// A banner action: now, or once the file work under way ends.
+    fn ask(&mut self, what: Asked, out: &mut Out) {
+        self.asked = Some(what);
+        self.kick(out);
+    }
+
+    /// Deleted: write the note again.
+    fn save_again(&mut self, out: &mut Out) {
+        if self.issue != Some(Issue::Deleted) {
+            return;
+        }
+        self.issue = None;
+        self.missing = false;
+        self.stamp = None;
+        if !self.read_only {
+            self.start_write(None, out);
+        }
+    }
+
+    /// Conflict: read the other version to take its text.
+    fn use_other(&mut self, out: &mut Out) {
+        let Some(Issue::Conflict { copy }) = self.issue.clone() else { return };
+        let path = paths::join(&self.root, &copy);
+        self.fs(FsOp::Read { path }, Io::Other { copy }, out);
+    }
+
     /// Starts what is asked for, if nothing is under way.
     fn kick(&mut self, out: &mut Out) {
         if self.frozen || !matches!(self.io, Io::Idle) {
@@ -395,7 +437,13 @@ impl Note {
         if self.discarded {
             self.want_save = false;
             self.want_check = false;
+            self.asked = None;
             return;
+        }
+        match self.asked.take() {
+            Some(Asked::SaveAgain) => return self.save_again(out),
+            Some(Asked::UseOther) => return self.use_other(out),
+            None => {}
         }
         if let Some(theirs) = self.pending_copy.take() {
             return self.start_conflict(theirs, out);
@@ -562,30 +610,13 @@ fn banner(model: &mut Model, id: NoteId, action: BannerAction, out: &mut Out) {
                 windows::open(model, w, &copy, windows::OpenHow::default(), out);
             }
         }
-        BannerAction::UseOther => {
-            let Some(Issue::Conflict { copy }) = note.issue.clone() else { return };
-            if !matches!(note.io, Io::Idle) {
-                return;
-            }
-            let path = paths::join(&note.root, &copy);
-            note.fs(FsOp::Read { path }, Io::Other { copy }, out);
-        }
+        BannerAction::UseOther => note.ask(Asked::UseOther, out),
         BannerAction::Dismiss => {
             if matches!(note.issue, Some(Issue::Conflict { .. })) {
                 note.issue = None;
             }
         }
-        BannerAction::SaveAgain => {
-            if note.issue != Some(Issue::Deleted) || !matches!(note.io, Io::Idle) {
-                return;
-            }
-            note.issue = None;
-            note.missing = false;
-            note.stamp = None;
-            if !note.read_only {
-                note.start_write(None, out);
-            }
-        }
+        BannerAction::SaveAgain => note.ask(Asked::SaveAgain, out),
         BannerAction::Discard => {
             if note.issue != Some(Issue::Deleted) {
                 return;

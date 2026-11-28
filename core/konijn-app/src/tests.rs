@@ -722,6 +722,24 @@ fn a_deleted_note_with_unsaved_text_is_not_recreated_silently() {
 }
 
 #[test]
+fn save_again_clicked_during_a_check_is_done_when_it_ends() {
+    let mut shell = Shell::new(&[("a.md", "a\n")]);
+    shell.files.remove("/v/a.md");
+    shell.type_text("a\nmore\n");
+    let id = shell.note().id;
+    assert!(shell.note().banner.is_some());
+    // The second's check of the note is under way as the button is pressed.
+    shell.hold = |op| matches!(op, FsOp::Stat { .. });
+    shell.advance(1000);
+    assert!(!shell.held.is_empty(), "a check under way");
+    shell.send(Event::Editor(id, EditorInput::Banner(BannerAction::SaveAgain)));
+    assert!(!shell.exists("a.md"));
+    shell.release();
+    assert_eq!(shell.disk("a.md"), "a\nmore\n");
+    assert!(shell.note().banner.is_none());
+}
+
+#[test]
 fn a_deleted_note_without_unsaved_text_closes() {
     let mut shell = Shell::new(&vault());
     let first = shell.window().id;
