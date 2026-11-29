@@ -359,15 +359,13 @@ impl Core {
     }
 
     /// Pane `pane`'s document (when its `PaneItem.version` moves); `None`
-    /// for an unknown pane or one whose document isn't ready. An agent
-    /// run's pane has the run as Markdown: the prompt, the steps, the
-    /// changed files as `[[links]]`, the result.
+    /// for an unknown pane or one whose document isn't ready.
     pub fn pane_document(&self, pane: u64) -> Option<PaneDocument> {
         let view = self.view();
         view.panes.iter().find(|p| p.id.0 == pane).and_then(snapshot::pane_document)
     }
 
-    /// The agent runs, newest first (`Snapshot.runs_version`).
+    /// The agent runs in the background, newest first (`Snapshot.runs_version`).
     pub fn agent_runs(&self) -> Vec<AgentRun> {
         self.view().runs.iter().map(snapshot::agent_run).collect()
     }
@@ -384,8 +382,8 @@ impl Core {
     }
 
     /// The agent run started with `AgentInput::Start.request` = `request`
-    /// (`None` before it is made, or once it was dismissed or another vault
-    /// opened). Reads the core's state now, as `capture_result` does: a
+    /// (`None` before it is made, or once newer runs pushed it out or
+    /// another vault opened). Reads the core's state now, as `capture_result` does: a
     /// Shortcuts action polls it until `state` is `Done`, `Failed` or
     /// `Cancelled`, then hands `result` (the agent's final text) on.
     pub fn agent_run(&self, request: u64) -> Option<AgentRun> {

@@ -1,5 +1,5 @@
-//! Agent runs: `agent.ask` (as Ask Agent… starts one; with `wait`,
-//! answered when it ends), `agent.runs`, `agent.cancel`.
+//! Agent runs in the background: `agent.ask` (with `wait`, answered when
+//! it ends), `agent.runs`, `agent.cancel`.
 
 use serde_json::{Value, json};
 

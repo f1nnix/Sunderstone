@@ -115,22 +115,28 @@ note's context menu in the sidebar; on iPhone the note's title menu). It
 writes a pane that is the whole note, live, and shows it; Close Pane takes
 it away again (the note stays).
 
-To start an agent: **Ask Agent…** (⌘J) and type what it should do in the
-box under the run it opens, or
-**Run Skill…** (or "Skill: <name>" in the palette), or a
-`konijn://agent?skill=…` link in a pane, or a folder's context menu in the
-sidebar (Ask Agent Here…, Run Skill ▸; the empty area's for the whole
-vault). It runs in the active note's folder, or the folder you chose
-(Claude Code by default, which must be installed), and shows as a tab of
-the inspector: where it works and on which note, its steps folded under a
-line, its answer and the files it changed; once it ended, the box under
-it answers it and the same session goes on. That box also picks the
-permission mode runs start in (Accept Edits by default).
+To ask an agent: **Ask Agent…** (⌘J), **Run Skill…** (or "Skill: <name>"
+in the palette), a `konijn://agent?skill=…` link in a pane, or a folder's
+context menu in the sidebar (Ask Agent Here…, Run Skill ▸; the empty
+area's for the whole vault). Konijn has no chat of its own: these open a
+new session of Claude Code in the Claude app, in the note's folder (or the
+folder you chose), with the note and the skill already in its message box;
+you send it there. The Claude app asks once each time whether to trust the
+folder. To give those sessions Konijn's tools (what you're looking at,
+panes, notifications), paste **Copy Setup for Claude Code** (Settings ▸
+Agents) in a terminal once.
+
+Agents also run in Konijn's background, started by Shortcuts (Ask Agent),
+scripts and other agents (`konijn agent ask`), with Claude Code by default
+(which must be installed) in the permission mode Settings ▸ Agents chooses
+(Accept Edits by default). Nothing shows while one works; when it ends, a
+notification says how it went, and a click opens its session in the
+Claude app.
 **New Skill…** (Go menu, or a folder's menu) makes
 `<folder>/.claude/skills/<name>/SKILL.md` and opens it; a folder's skills
 are its own and those of the folders above it. When it wants to run a
-command or another tool that isn't a file edit, Konijn asks you (Allow ↩,
-Deny ⎋).
+command or another tool that isn't a file edit, a run in the background
+asks you in Konijn (Allow ↩, Deny ⎋).
 
 How to set up a folder's rules (`AGENTS.md`, `CLAUDE.md`) and skills
 (`.claude/skills/<name>/SKILL.md`) and write panes:

@@ -4,7 +4,7 @@
 # as Claude Code does through `konijn mcp` (KONIJN_SOCKET, KONIJN_RUN come
 # from the app). Arguments: the prompt, the folder it runs in, Konijn's MCP
 # config (its server's command is the `konijn` program in the app's bundle).
-# The prompt says what to do:
+# The prompt says what to do; its result says what came of it:
 #   approve  asks to run `git push origin main` and says what it was told
 #   twice    asks twice at once (a command, then a web page)
 #   timeout  asks, and gives up waiting after 1.5 s
@@ -22,7 +22,6 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/fake-bridge-agent.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 
 esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '; }
-say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$(esc "$1")"; }
 tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$1" "$2" "$3"; }
 result() { printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","duration_ms":10}\n' "$(esc "$1")"; }
 # ask TOOL INPUT: `allow`, or why it was denied (`konijn agent approve`).
@@ -43,17 +42,15 @@ case "$1" in
     tool t1 Bash "$input"
     case "$1" in *timeout*) export KONIJN_APPROVE_TIMEOUT_MS=1500 ;; esac
     answer=$(ask Bash "$input")
-    say "$(outcome "git push" "$answer")"
-    [ "$answer" = allow ] && result "Pushed." || result "Not pushed."
+    [ "$answer" = allow ] && pushed="pushed" || pushed="not pushed"
+    result "$(outcome "git push" "$answer"); $pushed."
     ;;
   *twice*)
     ask Bash '{"command":"make test"}' > "$out/one" &
     sleep 0.5
     ask WebFetch '{"url":"https://example.com/notes","prompt":"Summarize"}' > "$out/two" &
     wait
-    say "$(outcome "make test" "$(cat "$out/one")")"
-    say "$(outcome "fetch" "$(cat "$out/two")")"
-    result "Asked twice."
+    result "$(outcome "make test" "$(cat "$out/one")"); $(outcome "fetch" "$(cat "$out/two")")."
     ;;
   *notify*)
     "$konijn" app notify "The week is summarized." --title Weekly > /dev/null

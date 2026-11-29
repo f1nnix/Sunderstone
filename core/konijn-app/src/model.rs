@@ -260,14 +260,14 @@ fn finish_quit(model: &mut Model, out: &mut Out) {
 }
 
 /// `konijn://` links: daily notes' and the Daily Notes plugin's, panes'
-/// actions (open a note at a line; start an agent run in the active note's
-/// folder); the routes of removed features are recognized and left alone.
+/// actions (open a note at a line; ask an agent in the Claude app, in the
+/// active note's folder); the routes of removed features are recognized and left alone.
 fn open_url(model: &mut Model, url: &str, out: &mut Out) {
     match urls::parse(url) {
         Some(urls::Route::Daily { action, day }) => daily::open_url(model, &action, day),
         Some(urls::Route::Plugin { id, path }) if id == "daily-notes" => daily::open_url(model, &path, urls::query(url, "day")),
         Some(urls::Route::Open { path, line }) => windows::open_location(model, &path, line, out),
-        Some(urls::Route::Agent { skill, prompt }) => agents::start(model, None, skill, prompt, None, out),
+        Some(urls::Route::Agent { skill, prompt }) => agents::ask(model, model.active, None, skill, prompt, out),
         Some(urls::Route::Task(_)) | Some(urls::Route::Plugin { .. }) | None => {}
     }
 }

@@ -149,27 +149,23 @@ open:Home.md
 intent:AskAgent prompt=write it down
 intentexpect:Wrote Agent.md.
 diskexpect:Agent.md|Written by the agent.
-paneclose:Run: write it down
+notifyexpect:write it down|-|Wrote Agent.md.||claude://resume?session=fake-scenario
 
 name:… with a skill, in a folder of the vault
 intent:AskAgent skill=summarize|folder=Projects|prompt=echo
 intentexpect:Echo: the summarize skill in Projects.
-paneclose:Run: summarize
 
 name:… in the vault itself (folder /)
 intent:AskAgent prompt=echo|folder=/
 intentexpect:Echo: a prompt in IntentsVault.
-paneclose:Run: echo
 
 name:a run that fails fails the action with what the agent said
 intent:AskAgent prompt=fail now
 intentexpect:error:Something broke.
-paneclose:Run: fail now
 
 name:a folder that isn't there fails it, saying so
 intent:AskAgent prompt=echo|folder=Nowhere
 intentexpect:error:There’s no folder “Nowhere” in the vault
-paneclose:Run: echo
 
 name:nothing asked fails it, asking nothing in a scripted run
 intent:AskAgent
@@ -178,17 +174,16 @@ intentexpect:error:Say what the agent should do: a prompt or a skill.
 name:a run longer than the timeout goes on in Konijn, and the answer says so
 intent:AskAgent prompt=slow walk|timeout=2
 intentexpect:Still running in Konijn after 2 s: Run: slow walk.
-panerunning:Run: slow walk|yes
-panecancel:Run: slow walk
-panerunning:Run: slow walk|no
-paneclose:Run: slow walk
+agentrunexpect:Run: slow walk|running
+agentruncancel:Run: slow walk
+agentrunexpect:Run: slow walk|cancelled
 
 name:without waiting, the answer comes once the run is under way
 intent:AskAgent prompt=slow stroll|wait=no
 intentexpect:Running in Konijn: Run: slow stroll.
-panerunning:Run: slow stroll|yes
-panecancel:Run: slow stroll
-paneclose:Run: slow stroll
+agentrunexpect:Run: slow stroll|running
+agentruncancel:Run: slow stroll
+agentrunexpect:Run: slow stroll|cancelled
 
 summary
 quit

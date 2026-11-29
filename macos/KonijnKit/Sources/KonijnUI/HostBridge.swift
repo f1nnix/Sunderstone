@@ -30,9 +30,7 @@ final class HostBridge: KonijnRust.Host, Sendable {
     }
 
     func openUrl(url: String) {
-        deliver {
-            if let u = URL(string: url) { NSWorkspace.shared.open(u) }
-        }
+        deliver { ExternalLinks.open(url) }
     }
 
     func reveal(path: String) {

@@ -229,14 +229,14 @@ struct AgentsPage: View {
                     set: { model.store.edit(.agentPermissionMode(mode: $0)) }
                 )) {
                     ForEach(agentPermissionModes(), id: \.self) { mode in
-                        Text(ComposerView.describe(mode).title).tag(mode)
+                        Text(PermissionMode.describe(mode).title).tag(mode)
                     }
                 }
-                .help(ComposerView.describe(model.settings.agentPermissionMode).help)
+                .help(PermissionMode.describe(model.settings.agentPermissionMode).help)
             } header: {
-                Text("Agent")
+                Text("Runs in the Background")
             } footer: {
-                Text("The program Ask Agent… and the skills run, in the note’s folder, and its arguments; {prompt}, {system}, {cwd}, {permission_mode}, {vault}, {note}, {skill} and {mcp_config} are filled in for each run. Empty: Claude Code. Runs start in the permission mode chosen here or under a run.")
+                Text("What Shortcuts and konijn agent ask start, in the note’s folder: the program and its arguments; {prompt}, {system}, {cwd}, {permission_mode}, {vault}, {note}, {skill} and {mcp_config} are filled in for each run. Empty: Claude Code. A notification says how a run went; click it to open the run in the Claude app. Ask Agent… and the skills open the Claude app instead.")
             }
             Section {
                 LabeledContent("Helper") {
@@ -258,9 +258,9 @@ struct AgentsPage: View {
                     .disabled(helper == nil)
                 }
             } header: {
-                Text("Claude Code Outside Konijn")
+                Text("Claude Code in the Claude App and the Terminal")
             } footer: {
-                Text("Konijn’s runs get its tools (what you’re looking at, panes, notifications, approvals) by themselves. For Claude Code in a terminal, paste the setup there once.")
+                Text("Ask Agent… opens a new session in the Claude app, in the note’s folder. To give its sessions Konijn’s tools (what you’re looking at, panes, notifications), paste the setup in a terminal once; Claude Code in a terminal gets them too. Runs in the background get them by themselves.")
             }
             RemoteAccessSection(model: model)
         }
@@ -378,6 +378,21 @@ enum AgentCommandLine {
             out.append(c)
         }
         return "claude mcp add --scope user --transport stdio konijn -- \"\(quoted)\" mcp"
+    }
+}
+
+/// Claude Code's permission modes (`--permission-mode`), as Settings names
+/// them.
+enum PermissionMode {
+    static func describe(_ mode: String) -> (title: String, help: String) {
+        switch mode {
+        case "acceptEdits": ("Accept Edits", "Edits files without asking; asks before running commands and the rest")
+        case "manual": ("Ask Permissions", "Asks before editing a file, running a command or anything else that changes things")
+        case "auto": ("Auto", "Claude Code decides what is safe to do without asking, and asks about the rest")
+        case "plan": ("Plan Mode", "Looks around and proposes a plan; changes nothing")
+        case "bypassPermissions": ("Bypass Permissions", "Does everything without asking")
+        default: (mode, mode)
+        }
     }
 }
 

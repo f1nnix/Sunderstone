@@ -39,7 +39,7 @@ notifyexpect:Allow the agent to run a command?|Run: slow|Bash: git push origin m
 attentionexpect:1
 approvalexpect:-
 windowsvisible:0
-panecancel:Run: slow
+agentruncancel:Run: slow
 notifyexpect:Allow the agent to run a command?|Run: slow|Bash: git push origin main|no
 attentionexpect:0
 headlessexpect:yes

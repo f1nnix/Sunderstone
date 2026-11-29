@@ -98,15 +98,16 @@ fn app_run_over_remote_access_starts_no_agent() {
         assert_eq!(e.code, bridge::FAILED, "{command}");
         assert!(e.message.contains("remote access can’t do"), "{command}: {}", e.message);
     }
+    let claude = |s: &Shell| s.platform.iter().filter(|p| matches!(p, PlatformOp::OpenUrl(u) if u.starts_with("claude://"))).count();
     assert!(shell.agent_runs.is_empty(), "no run started");
-    assert!(shell.view().switcher.is_none(), "Ask Agent… didn't open");
+    assert_eq!(claude(&shell), 0, "the Claude app didn't open");
     // Other commands run as they do locally.
     assert!(shell.view().sidebar.visible);
     let id = shell.request_as(9, "app.run", json!({ "command": "view.sidebar" }), true);
     assert_eq!(shell.answer(id).unwrap().unwrap(), json!({ "command": "view.sidebar", "ran": true }));
     assert!(!shell.view().sidebar.visible);
-    // Locally the skill runs.
+    // Locally the skill opens in the Claude app.
     let ran = shell.ok("app.run", json!({ "command": "agent.skill:review" }));
     assert_eq!(ran["ran"], true);
-    assert_eq!(shell.agent_runs.len(), 1);
+    assert_eq!(claude(&shell), 1);
 }

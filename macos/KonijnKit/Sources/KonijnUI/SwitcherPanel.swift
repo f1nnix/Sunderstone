@@ -10,8 +10,8 @@
 //
 // New Skill… is the same panel as a prompt (`SwitcherSnapshot.prompt`, the
 // palette's kind): sparkles instead of the magnifying glass, the core's one
-// row saying what Return makes and where. (Ask Agent… is a draft run in the
-// inspector, its composer under it: PaneInspector, RunPane.)
+// row saying what Return makes and where. (Ask Agent… is no panel: it
+// opens the Claude app.)
 //
 // Search Notes (⌘O by name, ⇧⌘F in the text) has a row under the field, as
 // Finder's search does: Titles | Full Text (Tab), and All Notes | the

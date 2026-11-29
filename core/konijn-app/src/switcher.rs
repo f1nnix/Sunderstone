@@ -11,11 +11,11 @@
 //!   detail, best first.
 //! * The palette lists the skills of the active note's folder too, as
 //!   "Skill: <name>" ([`crate::agents`]), and its scripts, as "Script:
-//!   <name>" ([`crate::scripts`]), where they run. (Ask Agent… is a draft
-//!   run in the inspector, not a panel: [`crate::agents::draft`].)
+//!   <name>" ([`crate::scripts`]), where they run. (Ask Agent… is no
+//!   panel: it opens the Claude app, [`crate::agents::ask`].)
 //! * Run Skill… (Skills): the skills an agent in the folder gets (its own
-//!   and those above it), filtered by name and description; Return runs
-//!   one there, ⌘↩ opens its `SKILL.md`. The last row makes a new skill:
+//!   and those above it), filtered by name and description; Return asks
+//!   the Claude app to use one there, ⌘↩ opens its `SKILL.md`. The last row makes a new skill:
 //!   named as typed, or New Skill… with nothing typed.
 //! * New Skill… (NewSkill): a name; Return makes
 //!   `<folder>/.claude/skills/<name>/SKILL.md` and opens it.
@@ -537,9 +537,8 @@ fn confirm(model: &mut Model, index: Option<usize>, new_window: bool, out: &mut 
                 // ⌘↩: the skill's instructions, to edit.
                 return windows::open(model, window, &skill.path, OpenHow::default(), out);
             }
-            let note = windows::note_path(model, window);
-            let folder = s.agent_folder(model);
-            agents::start(model, Some(folder), Some(skill.name), None, note, out);
+            // The note's own folder: the note goes along.
+            agents::ask(model, Some(window), s.folder.clone(), Some(skill.name), None, out);
         }
         (SwitcherKind::NewSkill, _) => {
             if agents::skill_slug(&s.query).is_empty() {

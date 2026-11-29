@@ -86,7 +86,7 @@ impl Ui for TestUi {
     fn write_clipboard(&self, _text: String) {}
     fn beep(&self) {}
     fn quit(&self) {}
-    fn notify(&self, title: Option<&str>, body: &str) {
+    fn notify(&self, title: Option<&str>, body: &str, _open: Option<&str>) {
         self.notified.lock().push((title.map(str::to_string), body.to_string()));
     }
 }

@@ -12,7 +12,8 @@
 // settings:PAGE, settings…, clipboardexpect, agentcommandexpect (the
 // Settings window: see `settingsCommand`) · pane…
 // (the inspector's panes: see `paneCommand`) · agent:PROMPT, approval…,
-// notify…, background:yes/no (agents and the bridge: see `bridgeCommand`) ·
+// notify…, opened…, background:yes/no (agents and the bridge: see
+// `bridgeCommand`) ·
 // intent…, windowsvisible, headlessexpect, reopen, diskexists,
 // diskcontains, stagedexpect (Shortcuts actions, performed in-process: see
 // `intentCommand`) · skipunless:speech|nospeech (the rest of the scenario
@@ -652,10 +653,10 @@ enum ScriptRunner {
                     }
                 case _ where name.hasPrefix("settings") || name == "clipboardexpect" || name == "agentcommandexpect":
                     await settingsCommand(name, arg, store: store, pass: pass, fail: fail)
-                case _ where name.hasPrefix("pane") || name == "inspector" || name.hasPrefix("reply")
-                    || ["runexpect", "runheaderexpect", "runtoggle"].contains(name):
+                case _ where name.hasPrefix("pane") || name == "inspector":
                     await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
                 case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
+                    || name.hasPrefix("opened") || name.hasPrefix("agentrun")
                     || name.hasPrefix("attention"):
                     await bridgeCommand(name, arg, store: store, pass: pass, fail: fail)
                 default: print("konijn script: unknown command \(name)")
@@ -817,7 +818,7 @@ enum ScriptRunner {
     }
 
     /// The inspector's panes, in the key window:
-    /// `paneexpect:TITLES|CHOSEN|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)|DOT(yes/no: runs under way)`
+    /// `paneexpect:TITLES|CHOSEN|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)`
     /// (CHOSEN: the chosen tab's title)
     /// (titles comma-separated in order, "-" for none; empty parts aren't
     /// checked) · `panetext:TITLE|TEXT` (the pane's text, `\n` newlines) ·
@@ -830,38 +831,24 @@ enum ScriptRunner {
     /// · `panetab:TITLE` (a click on its tab) · `panemenu:TITLE|ITEM`
     /// · `panemenuexpect:TITLE|ITEMS` ("—" separators, `(off)` disabled) ·
     /// `panesource:TITLE|N` (a click on embed N's mark) · `paneundo:TITLE` ·
-    /// `paneclose:TITLE` / `panecancel:TITLE` (a run: its header's ×, or
-    /// the composer's Stop) · `panerunning:TITLE|yes/no` · `inspector:toggle`
-    /// (the toolbar's inspector button) · `panereply:TEXT` (typed into the
-    /// chosen run's composer, then Return: a draft's prompt or a reply) ·
-    /// `replyexpect:shown/hidden|enabled/disabled|PLACEHOLDER|MODE|focused/unfocused`
-    /// (the composer; MODE: the permission mode shown; whether the
-    /// keyboard is in it) · `replymode:MODE` (one
-    /// chosen in the composer) · `runheaderexpect:TITLE|FOLDER|NOTE` (`-`:
-    /// none) · `runexpect:TITLE|SUMMARY|FOLDED yes/no|LAST LINE|ANSWER|CHANGED`
-    /// (its last turn as drawn: the line over the steps, whether they're
-    /// folded, the last step under it (`-`: not shown), the answer's start
-    /// (`-`: none), the changed files' titles, comma-separated (`-`: none)) ·
-    /// `runtoggle:TITLE` (a click on its last turn's line). Empty parts
-    /// aren't checked. A run's text (`panecontains`) is the core's Markdown
-    /// of it. Clicking or typing in a pane chooses its tab first, as a
-    /// person would.
+    /// `inspector:toggle` (the toolbar's inspector button). Empty parts
+    /// aren't checked. Clicking or typing in a pane chooses its tab first,
+    /// as a person would.
     static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
                             pass: (String) -> Void, fail: (String) -> Void) async {
         let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         let unescape = { (t: String) in t.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t") }
-        func section(_ title: String) async -> InspectorSection? {
-            var s: InspectorSection?
+        func section(_ title: String) async -> PaneSection? {
+            var s: PaneSection?
             _ = await poll(6) {
                 s = store.activeWindow?.inspector.section(titled: title)
-                if let p = s as? PaneSection { return p.shownVersion != 0 }
-                return (s as? RunSection)?.run != nil
+                return (s?.shownVersion ?? 0) != 0
             }
             if s == nil { print("NO PANE \(title)") }
             return s
         }
         /// The pane titled `title`, its tab chosen (to click or type in it).
-        func shownSection(_ title: String) async -> InspectorSection? {
+        func shownSection(_ title: String) async -> PaneSection? {
             guard let s = await section(title) else { return nil }
             if main.inspector.selectedID != s.paneID {
                 main.inspector.select(s.paneID, byUser: false)
@@ -869,23 +856,8 @@ enum ScriptRunner {
             }
             return s
         }
-        /// A pane with a document (not a run's).
         func paneSection(_ title: String, shown: Bool = false) async -> PaneSection? {
-            let s = shown ? await shownSection(title) : await section(title)
-            guard let p = s as? PaneSection else {
-                if s != nil { fail("\(title) is a run, not a pane with a document") }
-                return nil
-            }
-            return p
-        }
-        /// A run's pane, its tab chosen.
-        func runSection(_ title: String) async -> RunSection? {
-            let s = await shownSection(title)
-            guard let r = s as? RunSection else {
-                if s != nil { fail("\(title) isn’t a run") }
-                return nil
-            }
-            return r
+            shown ? await shownSection(title) : await section(title)
         }
         switch name {
         case "paneexpect":
@@ -900,7 +872,7 @@ enum ScriptRunner {
             let want = unescape(parts[1...].joined(separator: "|"))
             var got = ""
             let ok = await poll(4) {
-                got = (s as? PaneSection)?.editor.noteText ?? store.core.paneDocument(pane: s.paneID)?.text ?? ""
+                got = s.editor.noteText
                 return name == "panetext" ? got == want : got.contains(want)
             }
             if ok { pass("\(name) \(parts[0])") } else { fail("want \(name) \(want.debugDescription)\n  got  \(got.debugDescription)") }
@@ -960,76 +932,6 @@ enum ScriptRunner {
             guard let s = await section(arg), let b = main.inspector.tabBar.button(s.paneID) else { return print("NO TAB \(arg)") }
             b.performClick(nil)
             await settle(store)
-        case "panereply":
-            let composer = main.inspector.composer
-            guard !composer.isHidden, composer.state == .prompt || composer.state == .reply else { return fail("no composer to send \(arg)") }
-            main.window?.makeFirstResponder(composer.textView)
-            composer.textView.string = unescape(arg)
-            composer.textView.didChangeText()
-            composer.send()
-            await settle(store)
-        case "replyexpect":
-            let composer = main.inspector.composer
-            var got: [String] = []
-            let ok = await poll(6) {
-                let enabled = composer.state == .prompt || composer.state == .reply
-                got = [composer.isHidden ? "hidden" : "shown", enabled ? "enabled" : "disabled", composer.placeholderText,
-                       composer.modeButton.selectedItem?.representedObject as? String ?? "-",
-                       main.window?.firstResponder === composer.textView ? "focused" : "unfocused"]
-                return zip(parts, got).allSatisfy { $0.isEmpty || $0 == $1 }
-            }
-            if ok { pass("reply \(arg)") } else { fail("want reply \(arg)\n  got  \(got.joined(separator: "|"))") }
-        case "replymode":
-            let b = main.inspector.composer.modeButton
-            guard let i = b.itemArray.firstIndex(where: { $0.representedObject as? String == arg }) else { return fail("no mode \(arg)") }
-            b.selectItem(at: i)
-            if let action = b.action { NSApp.sendAction(action, to: b.target, from: b) }
-            await settle(store)
-        case "paneclose", "panecancel":
-            // A run's: its header's × (stops it while it runs, else closes
-            // it), or the composer's Stop.
-            guard await runSection(arg) != nil else { return }
-            let b = name == "paneclose" ? main.inspector.runHeader.closeButton : main.inspector.composer.sendButton
-            if name == "panecancel", main.inspector.composer.state != .running { print("NO BUTTON \(name) \(arg)") } else { b.performClick(nil) }
-            await settle(store)
-        case "panerunning":
-            // TITLE|yes/no: a run shows it runs (the header's spinner, Stop) or not.
-            guard parts.count >= 2, let s = await runSection(parts[0]) else { return }
-            var got = ""
-            let ok = await poll(6) {
-                let spinning = !main.inspector.runHeader.spinner.isHidden, stop = main.inspector.composer.state == .running
-                got = s.item.running && spinning && stop ? "yes" : !s.item.running && !spinning && !stop ? "no" : "between"
-                return got == parts[1]
-            }
-            if ok { pass("running \(arg)") } else { fail("want running \(arg)\n  got  \(got)") }
-        case "runheaderexpect":
-            guard parts.count >= 3, await runSection(parts[0]) != nil else { return }
-            var got: [String] = []
-            let ok = await poll(4) {
-                let shown = main.inspector.runHeader.shown
-                got = [shown.folder, shown.note]
-                return zip(parts.dropFirst(), got).allSatisfy { $0.isEmpty || $0 == $1 }
-            }
-            if ok { pass("run header \(arg)") } else { fail("want run header \(arg)\n  got  \(got.joined(separator: "|"))") }
-        case "runexpect":
-            guard parts.count >= 2, let s = await runSection(parts[0]) else { return }
-            var got: [String] = []
-            let ok = await poll(6) {
-                guard let t = s.turnViews.last else { got = ["no turns"]; return false }
-                let a = t.activity
-                let answer = t.resultEditor.flatMap { $0.view.isHidden ? nil : $0.noteText } ?? "-"
-                got = [a.isHidden ? "-" : a.toggle.title, a.isUnfolded ? "no" : "yes",
-                       a.lastLine.isHidden ? "-" : a.lastLine.stringValue, answer,
-                       t.changed.isHidden ? "-" : t.changed.titles.joined(separator: ",")]
-                return zip(parts.dropFirst(), got).enumerated().allSatisfy { i, p in
-                    p.0.isEmpty || (i == 3 ? p.1.hasPrefix(p.0) : p.0 == p.1)
-                }
-            }
-            if ok { pass("run \(arg)") } else { fail("want run \(arg)\n  got  \(got.joined(separator: "|"))") }
-        case "runtoggle":
-            guard let s = await runSection(arg), let t = s.turnViews.last else { return }
-            t.activity.toggle.performClick()
-            try? await Task.sleep(for: .milliseconds(100))
         case "panemenu":
             guard parts.count >= 2, let s = await section(parts[0]) else { return }
             let menu = NSMenu()
@@ -1127,7 +1029,16 @@ enum ScriptRunner {
     /// (a notification recorded, `-` for no title or subtitle; LIVE `yes`:
     /// not withdrawn; `-` alone: none) · `notifyclear` ·
     /// `attentionexpect:N` (Dock bounces outstanding) · `background:yes/no`
-    /// (approvals act as if Konijn were in the background).
+    /// (approvals act as if Konijn were in the background) ·
+    /// `openedexpect:URL` (a link Konijn opened in another app, recorded:
+    /// the Claude app's; compared percent-decoded, `\n` a newline, each `*`
+    /// any run of characters; `-`: none) ·
+    /// `openedclear`. A notification's link is a fifth part of
+    /// `notifyexpect`. Runs in the background: `agentrunexpect:TITLE|STATE|RESULT`
+    /// (the newest run titled TITLE: `starting`, `running`, `done`, `done
+    /// with an error`, `failed` or `cancelled`; text its result has, `\n`
+    /// newlines; empty parts aren't checked) · `agentruncancel:TITLE` (as
+    /// `konijn agent cancel` does).
     static func bridgeCommand(_ name: String, _ arg: String, store: AppStore,
                               pass: (String) -> Void, fail: (String) -> Void) async {
         let parts = arg.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
@@ -1161,14 +1072,47 @@ enum ScriptRunner {
             var got = "-"
             let ok = await poll(6) {
                 let all = SystemNotifications.shared.recorded
-                got = all.isEmpty ? "-" : all.map { [$0.title ?? "-", $0.subtitle ?? "-", $0.body, $0.live ? "yes" : "no"].joined(separator: "|") }
-                    .joined(separator: " ; ")
+                let fields = { (n: SystemNotifications.Posted) in [n.title ?? "-", n.subtitle ?? "-", n.body, n.live ? "yes" : "no", n.open ?? "-"] }
+                got = all.isEmpty ? "-" : all.map { fields($0).joined(separator: "|") }.joined(separator: " ; ")
                 if parts == ["-"] { return all.isEmpty }
-                return all.contains { n in matches(parts, [n.title ?? "-", n.subtitle ?? "-", n.body, n.live ? "yes" : "no"]) }
+                return all.contains { matches(parts, fields($0)) }
             }
             if ok { pass("notification \(arg)") } else { fail("want notification \(arg)\n  got  \(got)") }
         case "notifyclear":
             SystemNotifications.shared.clearRecorded()
+        case "openedexpect":
+            var got = "-"
+            let want = arg.replacingOccurrences(of: "\\n", with: "\n")
+            let ok = await poll(4) {
+                let all = ExternalLinks.opened.map { $0.removingPercentEncoding ?? $0 }
+                got = all.isEmpty ? "-" : all.map(\.debugDescription).joined(separator: " ; ")
+                if arg == "-" { return all.isEmpty }
+                return all.contains { globMatches(want, $0) }
+            }
+            if ok { pass("opened \(arg)") } else { fail("want opened \(arg)\n  got  \(got)") }
+        case "openedclear":
+            ExternalLinks.clearRecorded()
+        case "agentrunexpect":
+            var got = "no run"
+            let ok = await poll(8) {
+                guard let r = store.core.agentRuns().first(where: { $0.title == parts[0] }) else { return false }
+                let state = switch r.state {
+                case .starting: "starting"
+                case .running: "running"
+                case let .done(ok): ok ? "done" : "done with an error"
+                case .failed: "failed"
+                case .cancelled: "cancelled"
+                }
+                got = "\(state)|\(r.result ?? "-")"
+                let want = parts.dropFirst().map { $0.replacingOccurrences(of: "\\n", with: "\n") }
+                return (want.first.map { $0.isEmpty || $0 == state } ?? true)
+                    && (want.count < 2 || want[1].isEmpty || (r.result ?? "").contains(want[1]))
+            }
+            if ok { pass("run \(arg)") } else { fail("want run \(arg)\n  got  \(got.debugDescription)") }
+        case "agentruncancel":
+            guard let r = store.core.agentRuns().first(where: { $0.title == arg }) else { return print("NO RUN \(arg)") }
+            store.send(.agent(input: .cancel(run: r.id)))
+            await settle(store)
         case "attentionexpect":
             var got = -1
             let ok = await poll(4) {
@@ -1330,10 +1274,9 @@ enum ScriptRunner {
     static func paneState(_ store: AppStore) -> [String] {
         guard let w = store.activeWindow else { return [] }
         let sections = w.inspector.sections
-        func list(_ s: [InspectorSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
+        func list(_ s: [PaneSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
         return [list(sections), w.inspector.selected?.item.title ?? "-", list(sections.filter(\.item.pinned)),
-                w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no",
-                w.inspectorToggleBadged ? "yes" : "no"]
+                w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no"]
     }
 
     /// Until `check` holds, or `seconds` pass.
@@ -1360,6 +1303,20 @@ enum ScriptRunner {
     }
 
     /// Wanted parts against what is there; empty parts aren't checked.
+    /// `text` is `pattern`, each `*` in it any run of characters.
+    static func globMatches(_ pattern: String, _ text: String) -> Bool {
+        let pieces = pattern.components(separatedBy: "*")
+        guard pieces.count > 1 else { return pattern == text }
+        guard text.hasPrefix(pieces[0]), text.hasSuffix(pieces[pieces.count - 1]),
+              text.count >= pieces[0].count + pieces[pieces.count - 1].count else { return false }
+        var rest = text.dropFirst(pieces[0].count).dropLast(pieces[pieces.count - 1].count)
+        for piece in pieces.dropFirst().dropLast() where !piece.isEmpty {
+            guard let r = rest.range(of: piece) else { return false }
+            rest = rest[r.upperBound...]
+        }
+        return true
+    }
+
     static func matches(_ want: [String], _ got: [String]) -> Bool {
         for (i, w) in want.enumerated() where i < got.count && !w.isEmpty && w != got[i] { return false }
         return true

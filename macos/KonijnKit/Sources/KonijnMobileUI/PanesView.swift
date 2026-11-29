@@ -87,7 +87,7 @@ final class PaneSection: MobileEditorDelegate {
 
     func apply(_ p: PaneItem) {
         item = p
-        editor.url = p.transient ? nil : URL(filePath: p.absPath)
+        editor.url = URL(filePath: p.absPath)
         editor.readOnly = p.readOnly
         if p.ready, p.version != shownVersion { versionMoved() }
     }
@@ -97,7 +97,7 @@ final class PaneSection: MobileEditorDelegate {
         if shownVersion == 0 {
             adopt(doc)
             replacing = true
-            editor.load(doc.text, url: item.transient ? nil : URL(filePath: item.absPath), caret: 0)
+            editor.load(doc.text, url: URL(filePath: item.absPath), caret: 0)
             replacing = false
             shownVersion = doc.version
         } else if editor.noteText == doc.text {
@@ -302,7 +302,7 @@ struct PaneSectionView: View {
     @Bindable var section: PaneSection
 
     static func symbol(_ p: PaneItem) -> String {
-        p.icon ?? (p.transient ? "sparkles" : "doc.text")
+        p.icon ?? "doc.text"
     }
 
     var body: some View {
@@ -344,53 +344,47 @@ struct PaneSectionView: View {
 
 /// A pane's menu (the Mac's): Pin, Open as Note, Move Left / Right, the
 /// notes its embeds come from, Close Pane (its file to the Trash; not while
-/// pinned). A run's: Close Pane.
+/// pinned).
 struct PaneMenu: View {
     let section: PaneSection
 
     var body: some View {
         let p = section.item
         let store = section.store
-        if p.transient {
-            Button("Close Pane", systemImage: "xmark") {
+        Button(p.pinned ? "Unpin" : "Pin", systemImage: p.pinned ? "pin.slash" : "pin") {
+            store.send(.pane(pane: p.id, input: .pin(pinned: !p.pinned)))
+        }
+        Button("Open as Note", systemImage: "doc.text") {
+            section.flush()
+            store.showingPanes = false
+            store.send(.pane(pane: p.id, input: .open(newWindow: false)))
+        }
+        Section {
+            let left = store.paneNeighbour(of: p.id, after: false)
+            let right = store.paneNeighbour(of: p.id, after: true)
+            Button("Move Left", systemImage: "arrow.left") {
+                if let left { store.send(.pane(pane: p.id, input: .move(target: left.id, after: false))) }
+            }
+            .disabled(left == nil)
+            Button("Move Right", systemImage: "arrow.right") {
+                if let right { store.send(.pane(pane: p.id, input: .move(target: right.id, after: true))) }
+            }
+            .disabled(right == nil)
+        }
+        let sources = section.sources
+        if !sources.isEmpty {
+            Section("From") {
+                ForEach(sources, id: \.sourcePath) { e in
+                    Button(e.title, systemImage: "arrow.up.forward.square") { section.openSource(e) }
+                }
+            }
+        }
+        Section {
+            Button("Close Pane", systemImage: "trash", role: .destructive) {
+                section.flush()
                 store.send(.pane(pane: p.id, input: .close))
             }
-        } else {
-            Button(p.pinned ? "Unpin" : "Pin", systemImage: p.pinned ? "pin.slash" : "pin") {
-                store.send(.pane(pane: p.id, input: .pin(pinned: !p.pinned)))
-            }
-            Button("Open as Note", systemImage: "doc.text") {
-                section.flush()
-                store.showingPanes = false
-                store.send(.pane(pane: p.id, input: .open(newWindow: false)))
-            }
-            Section {
-                let left = store.paneNeighbour(of: p.id, after: false)
-                let right = store.paneNeighbour(of: p.id, after: true)
-                Button("Move Left", systemImage: "arrow.left") {
-                    if let left { store.send(.pane(pane: p.id, input: .move(target: left.id, after: false))) }
-                }
-                .disabled(left == nil)
-                Button("Move Right", systemImage: "arrow.right") {
-                    if let right { store.send(.pane(pane: p.id, input: .move(target: right.id, after: true))) }
-                }
-                .disabled(right == nil)
-            }
-            let sources = section.sources
-            if !sources.isEmpty {
-                Section("From") {
-                    ForEach(sources, id: \.sourcePath) { e in
-                        Button(e.title, systemImage: "arrow.up.forward.square") { section.openSource(e) }
-                    }
-                }
-            }
-            Section {
-                Button("Close Pane", systemImage: "trash", role: .destructive) {
-                    section.flush()
-                    store.send(.pane(pane: p.id, input: .close))
-                }
-                .disabled(p.pinned)
-            }
+            .disabled(p.pinned)
         }
     }
 }

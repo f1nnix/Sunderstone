@@ -100,10 +100,10 @@ pub trait Ui: Send + Sync + 'static {
     /// [`Runtime::shutdown`] (which sends `Quitting` once more).
     fn quit(&self);
     /// A system notification from Konijn (`PlatformOp::Notify`: an agent's
-    /// `app.notify`). Shells that can't show one leave it (the core shows a
-    /// notice too).
-    fn notify(&self, title: Option<&str>, body: &str) {
-        let _ = (title, body);
+    /// `app.notify`, a run that ended), its click opening `open` (a URL).
+    /// Shells that can't show one leave it (the core shows a notice too).
+    fn notify(&self, title: Option<&str>, body: &str, open: Option<&str>) {
+        let _ = (title, body, open);
     }
 }
 
@@ -809,7 +809,7 @@ impl<A: CoreApp> Rt<A> {
             PlatformOp::WriteClipboard(text) => ui.write_clipboard(text),
             PlatformOp::Beep => ui.beep(),
             PlatformOp::Quit => ui.quit(),
-            PlatformOp::Notify { title, body } => ui.notify(title.as_deref(), &body),
+            PlatformOp::Notify { title, body, open } => ui.notify(title.as_deref(), &body, open.as_deref()),
         }));
         if called.is_err() {
             log::error!("the shell panicked in a platform request");

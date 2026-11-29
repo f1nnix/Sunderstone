@@ -569,8 +569,10 @@ fn fake_agent(f: &Fixture, name: &str, body: &str) -> String {
 }
 
 #[test]
-fn agent_runs_come_as_transient_panes() {
+fn ask_agent_opens_the_claude_app_and_runs_end_in_a_notification() {
     let f = Fixture::start(Some("Projects/Old.md"));
+    let notes = Arc::new(Notes::default());
+    f.core.set_notifier(notes.clone());
     // Skills and rules of the note's folder chain.
     std::fs::create_dir_all(f.vault.join("Projects/.claude/skills/tidy")).unwrap();
     std::fs::write(f.vault.join("Projects/.claude/skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Tidies the project.\n---\n").unwrap();
@@ -585,18 +587,20 @@ fn agent_runs_come_as_transient_panes() {
     assert_eq!((context.skills[0].name.as_str(), context.skills[0].description.as_str()), ("tidy", "Tidies the project."));
     assert_eq!(f.core.agent_context(999_999), None);
 
-    // Ask Agent… is a draft run, chosen in the window's inspector; closed,
-    // it goes.
+    // Ask Agent… opens the Claude app in the note's folder, the note in
+    // its composer: no run, no pane.
+    let folder = konijn_app::paths::percent_encode(&f.vault.join("Projects").display().to_string());
     f.send(Input::Command { id: "agent.ask".into() });
-    let s = f.wait("the draft", |s| s.run_count == 1 && window_of(s).pane_request.is_some());
-    let draft = f.core.agent_runs().remove(0);
-    assert_eq!((draft.state.clone(), draft.title.as_str(), draft.can_reply, draft.turns.len()), (crate::snapshot::AgentRunState::Draft, "Ask Agent", true, 0));
-    assert_eq!(window_of(&s).pane_request, Some(draft.pane));
-    assert!(s.switcher.is_none());
-    f.send(Input::Pane { pane: draft.pane, input: PaneInput::Close });
-    f.wait("no draft", |s| s.run_count == 0);
+    let want = format!("open_url claude://code/new?folder={folder}&q=%40Old.md%20");
+    f.wait("the Claude app", |_| f.host.calls.lock().contains(&want));
+    // A folder's Run Skill ▸: the skill, in that folder.
+    f.send(Input::Agent { input: crate::input::AgentInput::Ask { folder: Some("Projects".into()), skill: Some("tidy".into()) } });
+    f.wait("the skill in the Claude app", |_| f.host.calls.lock().iter().any(|c| c.starts_with("open_url claude://") && c.contains("tidy")));
+    let s = f.core.snapshot();
+    assert_eq!((s.run_count, f.core.panes().len()), (0, 0));
 
-    // A run that finishes.
+    // A run in the background that finishes: a notification, its click
+    // opening the session in the Claude app.
     let note = f.vault.join("Projects/Old.md");
     let body = format!(
         r#"echo '{{"type":"system","subtype":"init","session_id":"fake-ffi"}}'
@@ -609,58 +613,52 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Added fou
     );
     fake_agent(&f, "fake-claude", &body);
     let s0 = f.core.snapshot();
-    f.send(Input::OpenUrl { url: "konijn://agent?prompt=Add%20four".into() });
+    f.send(Input::Agent { input: crate::input::AgentInput::Start { folder: None, skill: None, prompt: Some("Add four".into()), note: None, request: None } });
     let s1 = f.wait("the run's end", |s| {
         s.run_count == 1 && s.running_runs == 0 && f.core.agent_runs().first().is_some_and(|r| r.exit_code.is_some())
     });
-    assert!(s1.runs_version != s0.runs_version && s1.panes_version != s0.panes_version);
+    assert!(s1.runs_version != s0.runs_version);
     let run = f.core.agent_runs().remove(0);
     assert_eq!(run.state, crate::snapshot::AgentRunState::Done { ok: true });
     assert_eq!((run.title.as_str(), run.folder.as_str(), run.session.as_deref()), ("Run: Add four", "Projects", Some("fake-ffi")));
     assert_eq!(run.changed, ["Projects/Old.md"]);
-    assert_eq!((run.steps[0].tool.as_deref(), run.steps[0].text.as_str()), (Some("Edit"), "Edit Projects/Old.md"));
     assert_eq!(run.result.as_deref(), Some("Added four."));
-    let turn = &run.turns[0];
-    assert_eq!((turn.activity.as_str(), turn.steps[0].kind, turn.steps[0].label.as_str()), ("Edited a file", crate::snapshot::AgentStepKind::Tool, "Edit"));
-    assert_eq!((turn.prompt.as_deref(), turn.result.as_deref()), (Some("Add four"), Some("Added four.")));
-    let pane = f.core.panes().remove(0);
-    assert_eq!((pane.id, pane.transient, pane.run, pane.running, pane.read_only), (run.pane, true, Some(run.id), false, true));
-    assert_eq!(pane.icon.as_deref(), Some("sparkles"));
-    assert_eq!(window_of(&s1).panes.first(), Some(&pane.id), "first in the window");
-    let doc = f.core.pane_document(pane.id).unwrap();
-    assert!(doc.text.starts_with("> Add four\n\nin `Projects` · Done\n") && doc.text.contains("- [[Projects/Old]]"), "{}", doc.text);
+    assert!(f.core.panes().is_empty(), "no pane");
+    f.wait("the notification", |_| !notes.posted.lock().is_empty());
+    assert_eq!(
+        notes.posted.lock()[0],
+        (Some("Add four".into()), "Added four.".into(), Some("claude://resume?session=fake-ffi".into()))
+    );
     // The open note took the agent's change.
     f.wait("the note", |s| note_of(s).is_some_and(|n| f.core.note_text(n.id).as_deref() == Some("one\ntwo\nthree\nfour\n")));
-    // Close on a finished run dismisses it.
-    f.send(Input::Pane { pane: pane.id, input: PaneInput::Close });
-    f.wait("dismissed", |s| s.run_count == 0 && !window_of(s).panes.contains(&pane.id));
 
-    // A run that is cancelled: Close while it runs.
+    // A run that is cancelled: no notification.
     fake_agent(&f, "slow-claude", "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"slow\"}'\nsleep 30\n");
     f.send(Input::Agent { input: crate::input::AgentInput::Start { folder: None, skill: Some("tidy".into()), prompt: None, note: None, request: None } });
     f.wait("running", |s| s.running_runs == 1 && f.core.agent_runs().first().is_some_and(|r| r.session.is_some()));
     let run = f.core.agent_runs().remove(0);
     assert_eq!((run.skill.as_deref(), run.title.as_str()), (Some("tidy"), "Run: tidy"));
-    assert!(f.core.panes()[0].running);
     let asked = Instant::now();
-    f.send(Input::Pane { pane: run.pane, input: PaneInput::Close });
+    f.send(Input::Agent { input: crate::input::AgentInput::Cancel { run: run.id } });
     f.wait("cancelled", |s| s.running_runs == 0);
     assert!(asked.elapsed() < Duration::from_secs(5));
     assert_eq!(f.core.agent_runs()[0].state, crate::snapshot::AgentRunState::Cancelled);
-    f.send(Input::Agent { input: crate::input::AgentInput::Dismiss { run: run.id } });
-    f.wait("dismissed", |s| s.run_count == 0);
+    assert_eq!(notes.posted.lock().len(), 1);
 }
 
 // ----- the agents' bridge ---------------------------------------------------------------------
 
+/// A notification as posted: (bold line, text, the link a click opens).
+type Posted = (Option<String>, String, Option<String>);
+
 #[derive(Default)]
 struct Notes {
-    posted: Mutex<Vec<(Option<String>, String)>>,
+    posted: Mutex<Vec<Posted>>,
 }
 
 impl crate::host::Notifier for Notes {
-    fn notify(&self, title: Option<String>, body: String) {
-        self.posted.lock().push((title, body));
+    fn notify(&self, title: Option<String>, body: String, open: Option<String>) {
+        self.posted.lock().push((title, body, open));
     }
 }
 
@@ -716,7 +714,7 @@ fn agents_reach_the_core_through_the_bridge() {
     let answer = call(&socket, "app.notify", serde_json::json!({ "text": "Done", "title": "Weekly" }));
     assert_eq!(answer["result"]["notified"], true);
     f.wait("the notification", |_| !notes.posted.lock().is_empty());
-    assert_eq!(notes.posted.lock()[0], (Some("Weekly".into()), "Done".into()));
+    assert_eq!(notes.posted.lock()[0], (Some("Weekly".into()), "Done".into(), None));
 
     // An approval shows in the snapshot until the user answers.
     let asking = std::thread::spawn({

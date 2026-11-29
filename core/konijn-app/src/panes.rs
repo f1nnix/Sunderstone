@@ -54,10 +54,6 @@
 //! inspector (`Window::pane_request`); Close Pane takes it away (the pane's
 //! file, not the note). Renaming a note rewrites the links in pane files
 //! as in notes.
-//!
-//! Agent runs are panes too, transient ones without a file
-//! ([`crate::agents`]): they come first, in every window; input for them
-//! goes to [`agents::pane_input`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -969,18 +965,16 @@ impl Panes {
     }
 }
 
-/// The panes a window shows: the agent runs', the vault's, and those of
-/// the folders its note is in (`folder`: the note's folder, `None` without
-/// a note).
+/// The panes a window shows: the vault's, and those of the folders its
+/// note is in (`folder`: the note's folder, `None` without a note).
 pub fn visible(model: &Model, folder: Option<&str>) -> Vec<PaneId> {
-    let runs = model.agents.runs.iter().map(|r| r.pane);
-    let files = model
+    model
         .panes
         .list
         .iter()
         .filter(|p| p.loaded && !p.closing && (p.scope.is_empty() || folder.is_some_and(|f| is_under(f, &p.scope))))
-        .map(|p| p.id);
-    runs.chain(files).collect()
+        .map(|p| p.id)
+        .collect()
 }
 
 // ----- input -------------------------------------------------------------------------------
@@ -1000,20 +994,14 @@ pub enum PaneInput {
     /// pinned, and the pinned are numbered again), or, next to an unpinned
     /// one, unpinned.
     Move { target: PaneId, after: bool },
-    /// An unpinned pane's file goes to the Trash; a run's pane cancels the
-    /// run while it runs, and goes once it ended.
+    /// An unpinned pane's file goes to the Trash.
     Close,
-    /// A run's pane: stop the run (other panes: nothing).
-    Cancel,
     /// Open its file as a note.
     Open { new_window: bool },
     SetCollapsed(bool),
 }
 
 pub fn input(model: &mut Model, id: PaneId, input: PaneInput, out: &mut Out) {
-    if agents::pane_input(model, id, &input, out) {
-        return;
-    }
     if model.vault.is_none() || model.panes.get(id).is_none() {
         return;
     }
@@ -1037,7 +1025,6 @@ pub fn input(model: &mut Model, id: PaneId, input: PaneInput, out: &mut Out) {
             let path = pane.path.clone();
             files::trash(model, &path);
         }
-        PaneInput::Cancel => {}
         PaneInput::Open { new_window } => {
             let Some(path) = model.panes.get(id).map(|p| p.path.clone()) else { return };
             let w = windows::ensure_window(model);

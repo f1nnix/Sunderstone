@@ -35,7 +35,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private var inspectorWanted = false
     /// The inspector was given its width (the first time it showed).
     private var inspectorSized = false
-    private var panesApplied = false
     private(set) var snapshot: WindowSnapshot
     /// The rename popover, while it shows.
     var rename: RenamePopover?
@@ -215,35 +214,20 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// The window's panes from the core; the inspector and its toggle
     /// while there are any, shown as the user last chose for the vault.
     func applyPanes() {
-        let before = Set(inspector.sections.map(\.paneID))
         inspector.update(snapshot.panes, items: store.panesByID)
         setInspectorToggle(hasPanes)
-        // A run just started from this window: its pane shows.
-        let started = snapshot.panes.contains { store.panesByID[$0]?.transient == true && !before.contains($0) }
-        if started, panesApplied, store.snapshot.activeWindow == id, !store.inspectorShown {
-            store.setInspectorShown(true, apply: false)
-        }
-        panesApplied = true
         // Add to Panes: its pane shows, chosen (once the inspector has it).
         if snapshot.paneRequests != seenPaneRequest {
             seenPaneRequest = snapshot.paneRequests
             pendingPane = snapshot.paneRequest
         }
-        if let id = pendingPane, let section = inspector.section(id) {
+        if let id = pendingPane, inspector.section(id) != nil {
             pendingPane = nil
             if !store.inspectorShown { store.setInspectorShown(true, apply: false) }
             inspector.select(id, byUser: false)
-            // Ask Agent…: the keyboard in the draft's composer, once the
-            // inspector is out.
-            if (section as? RunSection)?.run?.state == .draft {
-                DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated { self?.inspector.focusComposer() }
-                }
-            }
         }
         let want = hasPanes && store.inspectorShown
         inspectorWanted = want
-        updateToggleBadge()
         guard inspectorItem.isCollapsed == want else { return }
         let animate = window?.isKeyWindow == true && window?.isVisible == true
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -274,18 +258,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         } else if !shown, let i = ids.firstIndex(of: .inspectorTrackingSeparator) {
             for j in (i..<ids.count).reversed() { toolbar.removeItem(at: j) }
         }
-    }
-
-    /// An agent at work while the inspector is hidden: a dot on its toggle.
-    private func updateToggleBadge() {
-        guard let toggle = window?.toolbar?.items.first(where: { $0.itemIdentifier == .toggleInspector }) else { return }
-        let dot = store.snapshot.runningRuns > 0 && !inspectorWanted
-        if (toggle.badge != nil) != dot { toggle.badge = dot ? ItemBadges.indicator : nil }
-    }
-
-    /// The toggle shows the running dot (scripts).
-    var inspectorToggleBadged: Bool {
-        window?.toolbar?.items.first { $0.itemIdentifier == .toggleInspector }?.badge != nil
     }
 
     /// The toolbar's toggle shows (scripts).
@@ -386,7 +358,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         if hasPanes, inspectorItem.isCollapsed == inspectorWanted {
             inspectorWanted = !inspectorItem.isCollapsed
             store.setInspectorShown(inspectorWanted)
-            updateToggleBadge()
         }
         // Its width, for the windows (tabs) to come.
         if !inspectorItem.isCollapsed, let last = split.splitView.arrangedSubviews.last, !last.isHidden,

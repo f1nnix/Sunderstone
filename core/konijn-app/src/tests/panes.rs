@@ -432,14 +432,13 @@ fn action_links_open_notes_and_ask_for_agents() {
     shell.send(Event::OpenUrl(format!("konijn://open?path={ROOT}/{RUN_PANE}")));
     assert_eq!(shell.note_path().as_deref(), Some(RUN_PANE));
 
-    // An agent link starts a run (see `tests/agents.rs`); every click is a new one.
-    assert!(shell.view().runs.is_empty());
+    // An agent link asks the Claude app (see `tests/agents.rs`), every
+    // click again.
     shell.send(Event::OpenUrl("konijn://agent?skill=day-picture&prompt=again".into()));
     shell.send(Event::OpenUrl("konijn://agent?skill=day-picture&prompt=again".into()));
-    let runs = shell.view().runs.clone();
-    assert_eq!(runs.len(), 2);
-    assert_eq!((runs[0].skill.as_deref(), runs[0].prompt.as_deref()), (Some("day-picture"), Some("again")));
-    assert_eq!(shell.agent_runs.len(), 2);
+    let opened: Vec<&PlatformOp> = shell.platform.iter().filter(|p| matches!(p, PlatformOp::OpenUrl(u) if u.starts_with("claude://code/new?"))).collect();
+    assert_eq!(opened.len(), 2);
+    assert!(shell.view().runs.is_empty() && shell.agent_runs.is_empty());
 }
 
 #[test]

@@ -272,10 +272,12 @@ pub enum PlatformOp {
     Beep,
     /// The core saved what it had: end the app.
     Quit,
-    /// A system notification from Konijn (an agent's `app.notify`):
-    /// UserNotifications on the Mac. `title` is the notification's bold
-    /// line, if any; the app's name shows anyway.
-    Notify { title: Option<String>, body: String },
+    /// A system notification from Konijn (an agent's `app.notify`, an
+    /// agent run that ended): UserNotifications on the Mac. `title` is the
+    /// notification's bold line, if any; the app's name shows anyway. A
+    /// click opens `open` (a URL: a run's session in the Claude app), else
+    /// brings Konijn forward.
+    Notify { title: Option<String>, body: String, open: Option<String> },
 }
 
 impl Operation for PlatformOp {

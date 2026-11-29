@@ -1,14 +1,16 @@
 #if os(macOS)
-// System notifications: an agent's `app.notify` (the core's `Notifier`) and
-// the approvals that come while Konijn is in the background
-// (ApprovalPresenter). Permission is asked once, lazily, with the first
-// notification: the system shows its own prompt and remembers the answer.
-// A click on a notification brings Konijn forward. While Konijn is in
-// front, a notification goes only to Notification Center: the core shows
-// it as a notice already.
+// System notifications: an agent's `app.notify` and agent runs that ended
+// (the core's `Notifier`), and the approvals that come while Konijn is in
+// the background (ApprovalPresenter). Permission is asked once, lazily,
+// with the first notification: the system shows its own prompt and
+// remembers the answer. A click on a notification opens its link (a run's
+// session in the Claude app), else brings Konijn forward. While Konijn is
+// in front, a notification goes only to Notification Center: the core
+// shows it as a notice already.
 //
 // Scripted runs (`--script`) post nothing and never ask: they record what
-// would have been posted, for the scenarios.
+// would have been posted, for the scenarios. Nor do they open links in
+// other apps (`ExternalLinks`): they record those too.
 
 import AppKit
 import KonijnRust
@@ -17,13 +19,30 @@ import UserNotifications
 /// The core's `Notifier`: called on the runtime's thread, it hops to the
 /// main actor and returns at once.
 final class AgentNotifier: KonijnRust.Notifier, Sendable {
-    func notify(title: String?, body: String) {
+    func notify(title: String?, body: String, open: String?) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                _ = SystemNotifications.shared.post(title: title, body: body)
+                _ = SystemNotifications.shared.post(title: title, body: body, open: open)
             }
         }
     }
+}
+
+/// Links the core opens in other apps (the Claude app's, a file's), through
+/// the workspace; a scripted run records them instead.
+@MainActor
+enum ExternalLinks {
+    /// A scripted run: record instead of opening.
+    static var recording = false
+    /// Scripted runs: every link, in order.
+    private(set) static var opened: [String] = []
+
+    static func open(_ url: String) {
+        if recording { return opened.append(url) }
+        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+    }
+
+    static func clearRecorded() { opened.removeAll() }
 }
 
 @MainActor
@@ -36,6 +55,8 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
         var title: String?
         var subtitle: String?
         var body: String
+        /// What a click opens.
+        var open: String?
         /// Still delivered: not withdrawn.
         var live = true
     }
@@ -68,14 +89,15 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
     }
 
-    /// Post a notification (`id`: to withdraw it later). Asks for permission
-    /// the first time; without it, nothing shows.
+    /// Post a notification (`id`: to withdraw it later; `open`: the link a
+    /// click opens). Asks for permission the first time; without it,
+    /// nothing shows.
     @discardableResult
-    func post(title: String?, subtitle: String? = nil, body: String, id: String? = nil) -> String {
+    func post(title: String?, subtitle: String? = nil, body: String, id: String? = nil, open: String? = nil) -> String {
         serial += 1
         let id = id ?? "konijn-\(serial)"
         if recording {
-            recorded.append(Posted(id: id, title: title, subtitle: subtitle, body: body))
+            recorded.append(Posted(id: id, title: title, subtitle: subtitle, body: body, open: open))
             return id
         }
         guard let center else { return id }
@@ -84,6 +106,7 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
         if let subtitle, !subtitle.isEmpty { content.subtitle = subtitle }
         content.body = body
         content.sound = .default
+        if let open { content.userInfo = ["open": open] }
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         Task { @MainActor in
             guard await self.authorized(center) else { return }
@@ -151,9 +174,13 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
         [.list]
     }
 
-    /// A click: Konijn comes forward, with the window an approval's sheet is on.
+    /// A click: its link opens (a run's session in the Claude app); else
+    /// Konijn comes forward, with the window an approval's sheet is on.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { SystemNotifications.bringForward() }
+        let open = response.notification.request.content.userInfo["open"] as? String
+        await MainActor.run {
+            if let open { ExternalLinks.open(open) } else { SystemNotifications.bringForward() }
+        }
     }
 
     static func bringForward() {

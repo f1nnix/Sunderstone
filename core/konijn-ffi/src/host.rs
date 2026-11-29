@@ -32,15 +32,16 @@ pub trait Host: Send + Sync {
     fn quit(&self);
 }
 
-/// System notifications (an agent's `app.notify`): UserNotifications on the
+/// System notifications (an agent's `app.notify`, a run that ended): UserNotifications on the
 /// Mac. Called on the runtime's thread, like `Host`'s methods. Until a
 /// shell sets one (`Core::set_notifier`), notifications show only as
 /// notices.
 #[uniffi::export(with_foreign)]
 pub trait Notifier: Send + Sync {
     /// Post a notification from Konijn: `title` its bold line (if any; the
-    /// app's name shows anyway), `body` the text.
-    fn notify(&self, title: Option<String>, body: String);
+    /// app's name shows anyway), `body` the text; a click opens `open` (a
+    /// URL: a run's session in the Claude app), else brings Konijn forward.
+    fn notify(&self, title: Option<String>, body: String, open: Option<String>);
 }
 
 pub(crate) struct HostUi {
@@ -77,10 +78,10 @@ impl konijn_runtime::Ui for HostUi {
         self.host.quit();
     }
 
-    fn notify(&self, title: Option<&str>, body: &str) {
+    fn notify(&self, title: Option<&str>, body: &str, open: Option<&str>) {
         let notifier = self.notifier.lock().clone();
         match notifier {
-            Some(n) => n.notify(title.map(str::to_string), body.to_string()),
+            Some(n) => n.notify(title.map(str::to_string), body.to_string(), open.map(str::to_string)),
             None => log::info!("notification (no notifier): {} {body}", title.unwrap_or("")),
         }
     }

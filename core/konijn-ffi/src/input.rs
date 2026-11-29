@@ -144,19 +144,24 @@ impl From<CaptureAction> for app::CaptureAction {
     }
 }
 
-/// Agent runs. Ask Agent… needs no input of its own: the command
-/// `agent.ask` opens the prompt (the switcher), and Return there starts the
-/// run; a skill's command is `agent.skill:<name>`.
+/// Agents. Ask Agent… is the command `agent.ask`, a skill's
+/// `agent.skill:<name>`: both open the Claude app.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum AgentInput {
-    /// Start a run in `folder` (vault-relative or absolute; `None`: the
-    /// active note's folder) with a skill, a prompt or both (neither:
-    /// a beep); `note`: the note it is about (`None`: the active one). It
-    /// shows as a transient pane at once. `request`: the shell's own
-    /// number (a Shortcuts action that waits for the run): the run carries
-    /// it (`AgentRun.request`, `Core::agent_run(request)`), and a start
-    /// that can't run (no vault, nothing asked, no such folder) still makes
-    /// a run, failed with the reason, instead of a beep or a notice.
+    /// A folder's Ask Agent Here… and Run Skill ▸: a new session of Claude
+    /// Code in the Claude app, in `folder` (vault-relative or absolute;
+    /// `None`: the active note's folder, the note in its composer), with
+    /// `skill` to use.
+    Ask { folder: Option<String>, skill: Option<String> },
+    /// Start a run in the background in `folder` (vault-relative or
+    /// absolute; `None`: the active note's folder) with a skill, a prompt
+    /// or both (neither: a beep); `note`: the note it is about (`None`: the
+    /// active one). Nothing shows while it works; a notification says how
+    /// it ended. `request`: the shell's own number (a Shortcuts action that
+    /// waits for the run): the run carries it (`AgentRun.request`,
+    /// `Core::agent_run(request)`), and a start that can't run (no vault,
+    /// nothing asked, no such folder) still makes a run, failed with the
+    /// reason, instead of a beep or a notice.
     Start {
         folder: Option<String>,
         skill: Option<String>,
@@ -168,27 +173,15 @@ pub enum AgentInput {
     /// Stop run `run` (SIGTERM, then SIGKILL after 3 s); it ends as
     /// cancelled.
     Cancel { run: u64 },
-    /// Drop run `run` and its pane (one under way is cancelled first).
-    Dismiss { run: u64 },
-    /// The composer sends `text` to run `run` (`AgentRun.can_reply`,
-    /// `PaneItem.can_reply`): a draft starts with it; a run that ended goes
-    /// on, its agent's session resumed, in the same pane.
-    Reply { run: u64, text: String },
-    /// Ask Agent…: the draft (one at a time) for the active window's note,
-    /// in `folder` (vault-relative or absolute; `None`: the note's folder),
-    /// chosen in that window's inspector (`WindowSnapshot.pane_request`).
-    Draft { folder: Option<String> },
 }
 
 impl From<AgentInput> for app::AgentInput {
     fn from(i: AgentInput) -> Self {
         use app::AgentInput as A;
         match i {
+            AgentInput::Ask { folder, skill } => A::Ask { folder, skill },
             AgentInput::Start { folder, skill, prompt, note, request } => A::Start { folder, skill, prompt, note, request },
             AgentInput::Cancel { run } => A::Cancel(app::RunId(run)),
-            AgentInput::Dismiss { run } => A::Dismiss(app::RunId(run)),
-            AgentInput::Reply { run, text } => A::Reply { run: app::RunId(run), text },
-            AgentInput::Draft { folder } => A::Draft { folder },
         }
     }
 }
@@ -488,11 +481,8 @@ pub enum PaneInput {
     /// an unpinned one, it is unpinned.
     Move { target: u64, after: bool },
     /// The close button of an unpinned pane: its file goes to the Trash
-    /// (pinned ones beep). A run's pane (`PaneItem.transient`): cancels the
-    /// run while it runs, dismisses the pane once it ended.
+    /// (pinned ones beep).
     Close,
-    /// A run's pane: stop the run (other panes: nothing).
-    Cancel,
     /// Open its file as a note.
     Open { new_window: bool },
     SetCollapsed { collapsed: bool },
@@ -508,7 +498,6 @@ impl From<PaneInput> for app::PaneInput {
             PaneInput::Pin { pinned } => P::Pin(pinned),
             PaneInput::Move { target, after } => P::Move { target: PaneId(target), after },
             PaneInput::Close => P::Close,
-            PaneInput::Cancel => P::Cancel,
             PaneInput::Open { new_window } => P::Open { new_window },
             PaneInput::SetCollapsed { collapsed } => P::SetCollapsed(collapsed),
         }
@@ -624,7 +613,7 @@ impl From<app::SwitcherKind> for SwitcherKind {
 }
 
 /// The agents' panels (the palette's kind, `SwitcherSnapshot.prompt` for a
-/// typed answer). Ask Agent… is no panel: `AgentInput::Draft`.
+/// typed answer). Ask Agent… is no panel: it opens the Claude app.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AgentPanel {
     /// Run Skill…: the skills of the folder (its own and those above).

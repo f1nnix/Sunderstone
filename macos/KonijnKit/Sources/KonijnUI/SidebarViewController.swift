@@ -290,9 +290,10 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         add("Move to Trash", "trash") { .files(input: .trash(path: n.path)) }
     }
 
-    /// Ask Agent Here…, Run Skill ▸ (the skills an agent in `folder` gets:
-    /// its own and those above it; ⌥ edits one), Run Script ▸ (when it has
-    /// scripts) and New Skill…, for `folder` (`""`: the vault).
+    /// Ask Agent Here… and Run Skill ▸ (the skills an agent in `folder`
+    /// gets: its own and those above it; ⌥ edits one), both in the Claude
+    /// app; Run Script ▸ (when it has scripts) and New Skill…, for `folder`
+    /// (`""`: the vault).
     func addAgentItems(_ menu: NSMenu, folder: String) {
         guard store.commandsByID["agent.ask"]?.enabled == true else { return }
         let send = { [weak self] (input: Input) in
@@ -302,13 +303,13 @@ public final class SidebarViewController: NSViewController, NSOutlineViewDataSou
         }
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem(folder.isEmpty ? "Ask Agent in Vault…" : "Ask Agent Here…", symbol: "sparkles") {
-            send(.agent(input: .draft(folder: folder)))
+            send(.agent(input: .ask(folder: folder, skill: nil)))
         })
         let skills = store.core.folderAgentContext(folder: folder)?.skills ?? []
         let sub = NSMenu()
         for k in skills {
             let run = ActionMenuItem(k.name) {
-                send(.agent(input: .start(folder: folder, skill: k.name, prompt: nil, note: nil)))
+                send(.agent(input: .ask(folder: folder, skill: k.name)))
             }
             run.toolTip = k.description.isEmpty ? nil : k.description
             sub.addItem(run)

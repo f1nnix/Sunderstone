@@ -36,8 +36,8 @@ id!(
 );
 
 id!(
-    /// An agent run: a program started in a vault folder, shown as a
-    /// transient pane until it is dismissed.
+    /// An agent run: a program started in a vault folder, in the
+    /// background.
     RunId
 );
 

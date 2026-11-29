@@ -336,9 +336,10 @@ set those properties. Answers its path, and whether it was created or changed.",
     },
     OpSpec {
         name: "agent.ask",
-        summary: "Starts an agent run in Konijn, as Ask Agent… does: a prompt, a skill or both, in a folder; with wait, answers when it ends",
-        details: "The run shows as a pane while it works. Answers the run (its id, state…); with wait, once it ended, with its \
-result. A wait longer than timeout is an error (the run goes on: agent.runs, agent.cancel).",
+        summary: "Starts an agent run in Konijn's background: a prompt, a skill or both, in a folder; with wait, answers when it ends",
+        details: "Nothing shows while it works; when it ends, a notification says how (a click opens its session in the Claude \
+app). Answers the run (its id, state…); with wait, once it ended, with its result. A wait longer than timeout is an error (the \
+run goes on: agent.runs, agent.cancel). To ask in the Claude app instead, as Ask Agent… does: app.run agent.ask.",
         params: &[
             ParamSpec::arg("prompt", Str, "What to ask.").optional(),
             ParamSpec::opt("skill", Str, "A skill of the folder (or a folder above) to run."),
@@ -353,7 +354,7 @@ result. A wait longer than timeout is an error (the run goes on: agent.runs, age
     },
     OpSpec {
         name: "agent.runs",
-        summary: "Lists the agent runs Konijn shows: running ones and those that ended (until dismissed), newest first",
+        summary: "Lists Konijn's agent runs in the background: running ones and the last that ended, newest first",
         read_only: true,
         ..OP
     },

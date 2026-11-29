@@ -156,10 +156,10 @@ fn sidebar_reveal_shows_a_file_in_the_sidebar_or_the_finder() {
 fn app_notify_posts_a_notification_and_a_notice() {
     let mut shell = shell();
     assert_eq!(shell.ok("app.notify", json!({ "text": "The week is summarized.", "title": "Weekly" })), json!({ "notified": true }));
-    assert!(shell.platform.contains(&PlatformOp::Notify { title: Some("Weekly".into()), body: "The week is summarized.".into() }));
+    assert!(shell.platform.contains(&PlatformOp::Notify { title: Some("Weekly".into()), body: "The week is summarized.".into(), open: None }));
     assert!(shell.notices().contains(&"Weekly: The week is summarized.".to_string()));
     shell.ok("app.notify", json!({ "text": "Done" }));
-    assert!(shell.platform.contains(&PlatformOp::Notify { title: None, body: "Done".into() }));
+    assert!(shell.platform.contains(&PlatformOp::Notify { title: None, body: "Done".into(), open: None }));
     assert_eq!(shell.ask_core("app.notify", json!({ "text": "  " })).unwrap_err().code, bridge::INVALID_PARAMS);
 }
 
@@ -413,27 +413,24 @@ fn runs_get_konijns_mcp_server_and_its_permission_prompt() {
     let AgentOp::Start { path_first, .. } = req.operation.clone() else { panic!() };
     assert_eq!(path_first, ["/Applications/Konijn.app/Contents/Helpers"]);
 
-    // Its approvals show its title and its pane says it waits.
+    // Its approvals show its title.
     shell.agent_running(&run);
     let mut params = approve_params("git push");
     params["run"] = json!(run.id.0.to_string());
     let id = shell.request_on(7, "agent.approve", params);
     let a = shell.approvals();
     assert_eq!((a[0].run, a[0].run_title.as_deref()), (Some(run.id), Some("Run: Tidy up")));
-    assert!(shell.run_pane_text(&run).contains("Waiting for you to allow `Bash: git push`"), "{}", shell.run_pane_text(&run));
-    // A second question waits behind the first: the pane names the one the
-    // sheet shows now, the oldest.
+    assert_eq!(a[0].summary, "Bash: git push");
+    // A second question waits behind the first.
     let mut second = approve_params("rm -rf build");
     second["run"] = json!(run.id.0.to_string());
     let id2 = shell.request_on(8, "agent.approve", second);
     assert_eq!(shell.approvals().len(), 2);
-    assert!(shell.run_pane_text(&run).contains("`Bash: git push`"), "{}", shell.run_pane_text(&run));
     // The run ends: what it asked is denied.
     shell.agent_event(&run, AgentEvent::Exited { code: Some(0) });
     assert_eq!(shell.answer(id).unwrap().unwrap()["behavior"], "deny");
     assert_eq!(shell.answer(id2).unwrap().unwrap()["behavior"], "deny");
     assert!(shell.approvals().is_empty());
-    assert!(!shell.run_pane_text(&run).contains("Waiting"));
 }
 
 #[test]
@@ -514,11 +511,5 @@ impl Shell {
 
     pub(super) fn agent_running(&mut self, run: &view::RunView) {
         self.agent_event(run, AgentEvent::Started { pid: 42 });
-    }
-
-    fn run_pane_text(&self, run: &view::RunView) -> String {
-        let v = self.view();
-        let pane = v.panes.iter().find(|p| p.run == Some(run.id)).expect("its pane");
-        (*pane.text.clone().unwrap()).clone()
     }
 }

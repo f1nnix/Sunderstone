@@ -429,7 +429,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             return false;
         }
         note_recent(model, id);
-        agents::start(model, None, Some(skill.to_string()), None, None, out);
+        agents::ask(model, model.active, None, Some(skill.to_string()), None, out);
         return true;
     }
     let Some(c) = spec(id) else { return false };
@@ -516,7 +516,7 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             windows::select_number(model, n, out);
         }
         id if id.starts_with("daily.") || id == "list.copy-link" => daily::command(model, id),
-        "agent.ask" => agents::draft(model, window.or(model.active), None, out),
+        "agent.ask" => agents::ask(model, window.or(model.active), None, None, None, out),
         "agent.run-skill" => switcher::toggle(model, switcher::SwitcherKind::Skills),
         "agent.new-skill" => switcher::toggle(model, switcher::SwitcherKind::NewSkill),
         _ => return false,

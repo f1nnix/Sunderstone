@@ -458,13 +458,15 @@ fn a_numbered_agent_run_carries_its_number_to_its_result() {
     assert_eq!(run.state, RunState::Done { ok: true });
     assert_eq!(run.result.as_deref(), Some("Ticked “call Bob” and made a day pane."));
 
-    // A numbered start that can't run still answers: a failed run.
+    // A numbered start that can't run still answers: a failed run, with
+    // no notice, beep or notification.
+    let (notices, platform) = (shell.notices().len(), shell.platform.len());
     shell.send(Event::Agent(start(Some("nowhere"), Some("x"), Some(42))));
     shell.send(Event::Agent(start(None, Some("  "), Some(43))));
     let state = |r: u64| shell.view().runs.iter().find(|x| x.request == Some(r)).map(|x| x.state.clone());
     assert_eq!(state(42), Some(RunState::Failed { message: "There’s no folder “nowhere” in the vault".into() }));
     assert_eq!(state(43), Some(RunState::Failed { message: "Say what the agent should do: a prompt or a skill".into() }));
-    assert!(shell.notices().is_empty() && !shell.platform.contains(&PlatformOp::Beep));
+    assert_eq!((shell.notices().len(), shell.platform.len()), (notices, platform));
     let mut shell = Shell::with(&[], &[]);
     shell.send(Event::Agent(start(None, Some("x"), Some(44))));
     let run = shell.view().runs.first().cloned().unwrap();

@@ -125,6 +125,19 @@ pub fn file_url(path: &str) -> String {
     out
 }
 
+/// `s` as a URL's query value: every byte but the unreserved ones
+/// (letters, digits, `-_.~`) percent-encoded.
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Percent-decoding for URL parts (`+` stays unless `plus` says it is a space).
 pub fn percent_decode(s: &str, plus: bool) -> String {
     let bytes = s.as_bytes();
@@ -207,6 +220,8 @@ mod tests {
 
     #[test]
     fn decodes_percent() {
+        assert_eq!(percent_encode("/a b/Ё&q=1"), "%2Fa%20b%2F%D0%81%26q%3D1");
+        assert_eq!(percent_decode(&percent_encode("@\"Мой план.md\" "), false), "@\"Мой план.md\" ");
         assert_eq!(percent_decode("a%20b+c", true), "a b c");
         assert_eq!(percent_decode("a%2", false), "a%2");
         assert_eq!(percent_decode("%zz", false), "%zz");

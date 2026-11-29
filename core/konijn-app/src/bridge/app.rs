@@ -77,10 +77,9 @@ pub(super) fn run(model: &mut Model, call: Call, out: &mut Out) {
             let msg = format!("The active note’s folder has no skill “{skill}” (konijn app commands lists the commands)");
             return call.answer(out, Err(invalid(msg)));
         }
-        let before = model.agents.runs.first().map(|r| r.id);
+        // A skill opens in the Claude app, as from the palette.
         commands::run(model, &id, Source::Api, out);
-        let started = model.agents.runs.first().filter(|r| Some(r.id) != before).map(|r| r.id.0);
-        return call.answer(out, Ok(json!({ "command": id, "ran": true, "run": started })));
+        return call.answer(out, Ok(json!({ "command": id, "ran": true })));
     }
     let Some(c) = commands::spec(&id) else {
         return call.answer(out, Err(invalid(format!("Konijn has no command “{id}” (konijn app commands lists them)"))));

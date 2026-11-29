@@ -88,7 +88,7 @@ use crate::panes::{self, PaneInput};
 use crate::paths::{self, file_name, has_hidden_component, is_hidden, parent, stem};
 use crate::windows::{self, OpenHow};
 use crate::daily::CaptureResult;
-use crate::{Out, files, notices, sidebar, view};
+use crate::{Out, files, notices, sidebar};
 
 pub use self::remote::RemoteStatus;
 pub use self::waits::{EDITOR_MS, EditorOp, EditorState, FLUSH_MS, PANE_MS, SHELL_RUN_MS, ShellRequest, settle, shell_answered};
@@ -266,11 +266,7 @@ pub fn event(model: &mut Model, event: BridgeEvent, out: &mut Out) {
         BridgeEvent::Closed(conn) => {
             model.bridge.waiting.retain(|r| r.conn != conn);
             waits::closed(model, conn, out);
-            let gone: Vec<Approval> = model.bridge.approvals.iter().filter(|a| a.conn == conn).cloned().collect();
             model.bridge.approvals.retain(|a| a.conn != conn);
-            for a in gone {
-                asking_changed(model, a.run);
-            }
         }
     }
 }
@@ -670,9 +666,6 @@ fn selection(n: &crate::notes::Note) -> Option<Value> {
 }
 
 pub(crate) fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
-    if let Some(r) = model.agents.by_pane(id) {
-        return Some(json!({ "path": view::run_pane_path(r.id), "title": r.title, "run": r.id.0 }));
-    }
     let root = &model.vault.as_ref()?.root;
     let p = model.panes.get(id)?;
     Some(json!({
@@ -689,7 +682,6 @@ pub(crate) fn pane_json(model: &Model, id: PaneId) -> Option<Value> {
 
 pub(crate) fn run_json(r: &agents::Run) -> Value {
     let (state, message) = match &r.state {
-        RunState::Draft => ("draft", None),
         RunState::Starting => ("starting", None),
         RunState::Running => ("running", None),
         RunState::Done { ok: true } => ("done", None),
@@ -757,7 +749,7 @@ fn notify(model: &mut Model, params: &Value, out: &mut Out) -> Answer {
         Some(t) => format!("{}: {}", line(t), line(&body)),
         None => line(&body),
     };
-    out.platform(PlatformOp::Notify { title, body });
+    out.platform(PlatformOp::Notify { title, body, open: None });
     notices::show_with(model, &notice, Some("bell"), 8000, out);
     Ok(json!({ "notified": true }))
 }
@@ -895,7 +887,7 @@ fn loaded_pane(model: &Model, params: &Value) -> Result<(PaneId, String), Bridge
 /// The file panes the active window's inspector shows, in order.
 fn shown_panes(model: &Model) -> Vec<PaneId> {
     let folder = windows::active_path(model).map(|p| parent(&p).to_string());
-    panes::visible(model, folder.as_deref()).into_iter().filter(|id| model.agents.by_pane(*id).is_none()).collect()
+    panes::visible(model, folder.as_deref())
 }
 
 fn pane_move(model: &mut Model, call: Call, out: &mut Out) {
@@ -1075,7 +1067,6 @@ fn approve(model: &mut Model, call: Call, out: &mut Out) {
         input,
         summary,
     });
-    asking_changed(model, run);
     out.time(TimeOp::Sleep { ms: timeout }, move |_| Reply::Bridge(BridgeReply::Expired(approval)));
 }
 
@@ -1088,7 +1079,6 @@ fn settle_approval(model: &mut Model, id: ApprovalId, allow: bool, message: &str
     let Some(at) = model.bridge.approvals.iter().position(|a| a.id == id) else { return };
     let a = model.bridge.approvals.remove(at);
     reply(out, a.conn, a.request, Ok(decision(allow, &a.input, message)));
-    asking_changed(model, a.run);
 }
 
 /// Run `run` ended: what it asked is denied.
@@ -1111,15 +1101,6 @@ pub fn run_of(model: &Model, a: &Approval) -> Option<RunId> {
             .find(|r| r.steps.iter().any(|s| matches!(s, agents::Step::Tool { id: Some(x), .. } if x == id)))
             .map(|r| r.id)
     })
-}
-
-/// A run's pane says when it waits for the user: the question the shell
-/// asks now, the oldest of the run's (`Snapshot.approval` is the first).
-fn asking_changed(model: &mut Model, run: Option<RunId>) {
-    let Some(run) = run else { return };
-    let asking = model.bridge.approvals.iter().find(|a| a.run == Some(run)).map(|a| a.summary.clone());
-    let name = model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_default();
-    agents::set_asking(model, run, asking, &name);
 }
 
 // ----- answers -------------------------------------------------------------------------------

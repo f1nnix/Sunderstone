@@ -1,6 +1,6 @@
 //! Agents in folders: what an agent started in a vault folder gets (the
-//! rules files and skills of that folder and the folders above it), and
-//! the runs themselves, shown as transient panes.
+//! rules files and skills of that folder and the folders above it), asking
+//! one in the Claude app, and the runs in the background.
 //!
 //! Discovery. Walking up from a folder to the vault's root, every folder
 //! may hold rules (`AGENTS.md`, `CLAUDE.md`, any case: visible notes, so
@@ -15,27 +15,26 @@
 //! above it. The palette lists each available skill as "Skill: <name>"
 //! (category "Agents", command id `agent.skill:<name>`).
 //!
-//! Runs. `Event::Agent(AgentInput::Start)`, a skill's palette entry or a
-//! `konijn://agent` link start one in a folder (the active note's unless
-//! given). Ask Agent… (⌘J, or a folder's Ask Agent Here…) opens a draft
-//! instead: a run's pane with nothing asked yet, for the window's note and
-//! its folder (or the one given), chosen in the window's inspector, where
-//! the shell's composer takes the prompt (`AgentInput::Reply` starts it).
-//! There is one draft at a time: asking again points it at the note shown
-//! now. The program and arguments
-//! come from the `agent_command` setting (Claude Code by default; see
-//! [`DEFAULT_COMMAND`]) and run as `AgentOp::Start`; the lines it writes
-//! are read here ([`stream`]) into steps (what it said, the tools it
-//! called, each in a line), the files it changed (from its edit tools,
-//! and, loosely, what the watcher or an open note saw change while it ran)
-//! and its result. A run is a transient pane (no file): "Run: <skill or the
-//! prompt's first words>", its document composed from the prompt, the
-//! steps, the result and the changed files as `[[links]]`; a reply adds a
-//! turn after the earlier ones ([`Turn`]). The Mac shows a run's turns
-//! itself (`RunView::turns`), the steps folded under a line that sums them
-//! up ([`activity`]). Closing it
-//! cancels it while it runs and dismisses it once it ended; the last
-//! [`KEEP`] runs are kept until dismissed (running ones always).
+//! Asking. Konijn has no chat of its own: Ask Agent… (⌘J, or a folder's
+//! Ask Agent Here…), a skill's palette entry or Run Skill, and a
+//! `konijn://agent` link open a new session of Claude Code in the Claude
+//! app ([`ask`]: `claude://code/new`), in the note's folder (or the one
+//! given), its composer holding the note (`@<file>`) and the skill to use,
+//! for the user to send. The app asks whether to trust the folder.
+//!
+//! Runs in the background. `Event::Agent(AgentInput::Start)` (Shortcuts,
+//! the API's `agent.ask`, scripts) starts one in a folder (the active
+//! note's unless given), with nothing shown while it works. The program
+//! and arguments come from the `agent_command` setting (Claude Code by
+//! default; see [`DEFAULT_COMMAND`]) and run as `AgentOp::Start`; the lines
+//! it writes are read here ([`stream`]) into steps (what it said, the
+//! tools it called), the files it changed (from its edit tools, and,
+//! loosely, what the watcher or an open note saw change while it ran) and
+//! its result. What it asks permission for comes as an approval (the
+//! shell's sheet). When it ends, a notification says how (and a notice,
+//! in front); a click opens its session in the Claude app
+//! ([`resume_url`]). The last [`KEEP`] runs that ended are kept (running
+//! ones always), for the API and Shortcuts.
 
 pub mod stream;
 
@@ -43,11 +42,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::capabilities::*;
-use crate::ids::{PaneId, RunId};
+use crate::ids::RunId;
 use crate::index::VaultIndex;
 use crate::model::{Model, Reply};
-use crate::panes::PaneInput;
-use crate::paths::{self, extension, file_name, has_hidden_component, is_hidden, is_note, parent, stem};
+use crate::paths::{self, extension, file_name, has_hidden_component, is_hidden, parent};
 use crate::{Out, bridge, notes, notices, panes, switcher, windows};
 
 use self::stream::{Outcome, StreamEvent};
@@ -67,12 +65,15 @@ pub const KEEP: usize = 5;
 pub const SETTLE_MS: u64 = 1500;
 /// Lines of standard error kept per run (the last ones).
 const STDERR_KEEP: usize = 20;
-/// Steps a run's pane lists (the last ones).
-const STEPS_SHOWN: usize = 40;
-/// The SF Symbol of runs' panes.
+/// The SF Symbol of runs' notices.
 pub const RUN_ICON: &str = "sparkles";
-/// A draft's title (nothing asked yet).
-pub const DRAFT_TITLE: &str = "Ask Agent";
+/// A new Claude Code session in the Claude app (`folder`, `q`: its
+/// composer's text, sent by the user).
+pub const CLAUDE_NEW: &str = "claude://code/new";
+/// A Claude Code session started elsewhere, opened in the Claude app
+/// (`session`). The app's own link, not in its documentation (which has
+/// `claude --desktop --resume <session>` instead).
+pub const CLAUDE_RESUME: &str = "claude://resume";
 
 /// The permission modes a run may start in (Claude Code's
 /// `--permission-mode`; the `agent_permission_mode` setting, filled in as
@@ -284,11 +285,6 @@ impl Agents {
     fn run_mut(&mut self, id: RunId) -> Option<&mut Run> {
         self.runs.iter_mut().find(|r| r.id == id)
     }
-
-    /// The run whose pane is `pane`.
-    pub fn by_pane(&self, pane: PaneId) -> Option<&Run> {
-        self.runs.iter().find(|r| r.pane == pane)
-    }
 }
 
 /// The folders' rules, and the skills, an agent in `folder` gets.
@@ -467,13 +463,12 @@ fn attributing(model: &Model) -> Vec<RunId> {
 /// unless that was before it started. A file that is gone by the time it
 /// is looked at counts: when it went can't be told.
 fn attribute(model: &mut Model, path: &str, runs: &[RunId], changed_ns: Option<i128>) {
-    let name = vault_name(model);
     for r in model.agents.runs.iter_mut().filter(|r| runs.contains(&r.id)) {
         if changed_ns.is_some_and(|ns| r.changed_before_start(ns)) {
             continue;
         }
         if r.add_changed(path.to_string()) {
-            r.refresh(&name);
+            r.touch();
         }
     }
 }
@@ -482,8 +477,6 @@ fn attribute(model: &mut Model, path: &str, runs: &[RunId], changed_ns: Option<i
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunState {
-    /// Nothing asked yet: the composer waits for the prompt.
-    Draft,
     /// Asked for; the program isn't running yet.
     Starting,
     Running,
@@ -498,99 +491,9 @@ pub enum RunState {
 pub enum Step {
     /// What it said.
     Text(String),
-    /// What it thought (when thinking is on).
-    Thinking(String),
     /// A tool it called (`name`), in a line: `Edit` / `daily/…/x.md`,
     /// `Bash:` / `git status`.
     Tool { id: Option<String>, name: String, label: String, detail: Option<String>, failed: bool },
-}
-
-impl Step {
-    /// The step in one line of plain text.
-    pub fn line(&self) -> String {
-        match self {
-            Step::Text(t) => stream::first_line(t, 200),
-            Step::Thinking(t) => format!("Thought: {}", stream::first_line(t, 200)),
-            Step::Tool { label, detail, .. } => stream::Summary { label: label.clone(), detail: detail.clone() }.plain(),
-        }
-    }
-}
-
-/// An earlier turn of a run (a reply started the next): what was asked
-/// and what came of it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Turn {
-    pub prompt: Option<String>,
-    pub skill: Option<String>,
-    pub state: RunState,
-    pub steps: Vec<Step>,
-    pub changed: Vec<String>,
-    pub result: Option<Outcome>,
-}
-
-/// What kind of thing a tool call does, for [`activity`].
-fn tool_kind(name: &str) -> &'static str {
-    match name {
-        "Read" | "NotebookRead" => "read",
-        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
-        "Bash" | "BashOutput" | "KillShell" => "command",
-        "Grep" | "Glob" | "LS" => "search",
-        "WebFetch" => "fetch",
-        "WebSearch" => "web",
-        "Task" | "Agent" => "agent",
-        "TodoWrite" => "todo",
-        n if n.starts_with("mcp__konijn__") => "konijn",
-        _ => "tool",
-    }
-}
-
-/// A count in words: "a file", "2 files".
-fn counted(n: usize, one: &str, many: &str) -> String {
-    if n == 1 { one.to_string() } else { format!("{n} {many}") }
-}
-
-/// The steps summed up in a line, the kinds in the order they first came:
-/// "Thought, read 2 files, ran a command, edited a file"; what it said on
-/// the way only when it did nothing else ("Wrote 2 messages"; empty: no
-/// steps).
-pub fn activity(steps: &[Step]) -> String {
-    let mut kinds: Vec<(&'static str, usize)> = Vec::new();
-    for st in steps {
-        let kind = match st {
-            Step::Text(_) => "text",
-            Step::Thinking(_) => "thought",
-            Step::Tool { name, .. } => tool_kind(name),
-        };
-        match kinds.iter_mut().find(|(k, _)| *k == kind) {
-            Some((_, n)) => *n += 1,
-            None => kinds.push((kind, 1)),
-        }
-    }
-    let only_text = kinds.iter().all(|(k, _)| *k == "text");
-    let parts: Vec<String> = kinds
-        .iter()
-        .filter(|(k, _)| only_text || *k != "text")
-        .map(|&(k, n)| match k {
-            "thought" => "thought".to_string(),
-            "text" => format!("wrote {}", counted(n, "a message", "messages")),
-            "read" => format!("read {}", counted(n, "a file", "files")),
-            "edit" => format!("edited {}", counted(n, "a file", "files")),
-            "command" => format!("ran {}", counted(n, "a command", "commands")),
-            "search" => format!("searched {}", if n == 1 { "once".to_string() } else { format!("{n} times") }),
-            "fetch" => format!("fetched {}", counted(n, "a page", "pages")),
-            "web" => format!("searched the web{}", if n == 1 { String::new() } else { format!(" {n} times") }),
-            "agent" => format!("ran {}", counted(n, "a subagent", "subagents")),
-            "todo" => "made a plan".to_string(),
-            "konijn" => format!("used Konijn{}", if n == 1 { String::new() } else { format!(" {n} times") }),
-            _ => format!("used {}", counted(n, "a tool", "tools")),
-        })
-        .collect();
-    let line = parts.join(", ");
-    let mut chars = line.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => line,
-    }
 }
 
 #[derive(Debug)]
@@ -599,8 +502,6 @@ pub struct Run {
     /// The shell's number for the start that made it (`AgentInput::Start`),
     /// so a Shortcuts action can find its run and wait for its result.
     pub request: Option<u64>,
-    /// Its transient pane.
-    pub pane: PaneId,
     /// "Run: <skill>" or "Run: <the prompt's first words>".
     pub title: String,
     /// Vault-relative (`""`: the vault).
@@ -631,17 +532,8 @@ pub struct Run {
     pending: HashMap<String, String>,
     /// The program waits for `mcp.json` to be written before it starts.
     waiting_start: Option<AgentOp>,
-    /// It asks the user (an approval): what, in a line.
-    pub asking: Option<String>,
     /// Ended a moment ago: the watcher's news still counts as its own.
     settling: bool,
-    pub collapsed: bool,
-    /// Its earlier turns (a reply continues it), oldest first: they come
-    /// before the current one in its pane.
-    pub history: Vec<Turn>,
-    /// The pane's document, and its version (moves when the text does).
-    pub text: Arc<String>,
-    pub version: u64,
     /// Moves on every change of the run.
     pub rev: u64,
     vault_root: String,
@@ -651,30 +543,6 @@ impl Run {
     /// Starting or running.
     pub fn running(&self) -> bool {
         matches!(self.state, RunState::Starting | RunState::Running)
-    }
-
-    /// Nothing asked yet.
-    pub fn draft(&self) -> bool {
-        self.state == RunState::Draft
-    }
-
-    /// The composer sends: a draft's prompt, or a reply to a run that
-    /// ended whose program said which session it was (Claude Code's
-    /// `stream-json` does), so a reply resumes it.
-    pub fn can_reply(&self) -> bool {
-        self.draft() || (!self.running() && self.session.is_some())
-    }
-
-    /// The current turn, as an earlier one would be kept.
-    pub fn turn(&self) -> Turn {
-        Turn {
-            prompt: self.prompt.clone(),
-            skill: self.skill.clone().filter(|_| self.history.is_empty()),
-            state: self.state.clone(),
-            steps: self.steps.clone(),
-            changed: self.changed.clone(),
-            result: self.result.clone(),
-        }
     }
 
     /// Changes seen on disk now count as its own.
@@ -708,14 +576,9 @@ impl Run {
         true
     }
 
-    /// The document again, after any change.
-    fn refresh(&mut self, vault_name: &str) {
+    /// It changed: the views follow.
+    fn touch(&mut self) {
         self.rev += 1;
-        let text = compose(self, vault_name);
-        if *self.text != text {
-            self.text = Arc::new(text);
-            self.version += 1;
-        }
     }
 
     fn apply(&mut self, event: StreamEvent) {
@@ -725,8 +588,7 @@ impl Run {
                 self.model = model.or(self.model.take());
             }
             StreamEvent::Text { text, nested: false } => self.steps.push(Step::Text(text.trim().to_string())),
-            StreamEvent::Thinking { text, nested: false } => self.steps.push(Step::Thinking(text.trim().to_string())),
-            StreamEvent::Text { nested: true, .. } | StreamEvent::Thinking { nested: true, .. } => {}
+            StreamEvent::Text { nested: true, .. } | StreamEvent::Thinking { .. } => {}
             StreamEvent::ToolUse { id, name, input, .. } => {
                 let summary = stream::summarize(&name, &input, &self.vault_root, &self.cwd);
                 if let Some(file) = stream::edited_file(&name, &input) {
@@ -795,26 +657,7 @@ impl Run {
     }
 }
 
-// ----- a run's pane --------------------------------------------------------------------------
-
-/// `s` as inline code.
-fn code(s: &str) -> String {
-    let s = s.replace('\n', " ");
-    if s.contains('`') { format!("`` {s} ``") } else { format!("`{s}`") }
-}
-
-/// A changed file in a run's pane: a link for the vault's visible files.
-fn changed_link(path: &str) -> String {
-    if path.starts_with('/') || has_hidden_component(path) || path.contains("]]") || path.contains('|') {
-        return code(path);
-    }
-    if is_note(file_name(path)) {
-        let dir = parent(path);
-        format!("[[{}]]", child(dir, stem(file_name(path))))
-    } else {
-        format!("[[{path}]]")
-    }
-}
+// ----- titles and notifications ------------------------------------------------------------
 
 /// "Run: <skill>", else "Run: <the prompt's first words>".
 fn title(skill: Option<&str>, prompt: Option<&str>) -> String {
@@ -835,143 +678,107 @@ fn title(skill: Option<&str>, prompt: Option<&str>) -> String {
     format!("Run: {t}")
 }
 
-fn status(r: &Run) -> String {
-    match &r.state {
-        RunState::Draft => "Not started".into(),
-        RunState::Starting if r.cancelling => "Cancelling…".into(),
-        RunState::Running if r.cancelling => "Cancelling…".into(),
-        RunState::Running if r.asking.is_some() => format!("Waiting for you to allow {}", code(r.asking.as_deref().unwrap_or(""))),
-        RunState::Starting => "Starting…".into(),
-        RunState::Running => "Running…".into(),
-        RunState::Done { ok: true } => "Done".into(),
-        RunState::Done { ok: false } => "Finished with an error".into(),
+/// What the notification of a run that ended says: (its bold line, the
+/// text). `None` for one that was cancelled (whoever cancelled it knows).
+pub fn ended_note(r: &Run) -> Option<(String, String)> {
+    let what = r.title.strip_prefix("Run: ").unwrap_or(&r.title).to_string();
+    let answer = || r.result.as_ref().and_then(|o| o.text.as_deref()).map(|t| stream::first_line(t, 200)).filter(|t| !t.is_empty());
+    let body = match &r.state {
+        RunState::Done { ok: true } => answer().unwrap_or_else(|| "Done".into()),
+        RunState::Done { ok: false } => answer().map_or_else(|| "Finished with an error".into(), |a| format!("Finished with an error: {a}")),
         RunState::Failed { message } => format!("Failed: {message}"),
-        RunState::Cancelled => "Cancelled".into(),
-    }
+        RunState::Cancelled | RunState::Starting | RunState::Running => return None,
+    };
+    Some((what, body))
 }
 
-/// A turn's steps as its pane shows them: not the last thing it said when
-/// that is its result (not twice).
-pub fn shown_steps(t: &Turn) -> Vec<&Step> {
-    let result = t.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
-    t.steps.iter().filter(|st| !matches!(st, Step::Text(x) if Some(x.trim()) == result)).collect()
+/// The link that opens session `session` in the Claude app.
+pub fn resume_url(session: &str) -> String {
+    format!("{CLAUDE_RESUME}?session={}", paths::percent_encode(session))
 }
 
-/// How a turn that ended ended, in a line (an earlier turn's).
-fn ended(state: &RunState) -> String {
-    match state {
-        RunState::Done { ok: true } => "Done".into(),
-        RunState::Done { ok: false } => "Finished with an error".into(),
-        RunState::Failed { message } => format!("Failed: {message}"),
-        RunState::Cancelled => "Cancelled".into(),
-        RunState::Draft | RunState::Starting | RunState::Running => "Stopped".into(),
+// ----- asking in the Claude app --------------------------------------------------------------
+
+/// The Claude app's link for a new session of Claude Code in `cwd`
+/// (absolute), its composer holding `text` (none: empty).
+pub fn claude_url(cwd: &str, text: &str) -> String {
+    let mut url = format!("{CLAUDE_NEW}?folder={}", paths::percent_encode(cwd));
+    if !text.is_empty() {
+        url.push_str("&q=");
+        url.push_str(&paths::percent_encode(text));
     }
+    url
 }
 
-/// A run's pane document: its earlier turns, a rule after each, then the
-/// current one.
-pub fn compose(r: &Run, vault_name: &str) -> String {
-    let place = if r.folder.is_empty() { code(vault_name) } else { code(&r.folder) };
-    let mut s = String::new();
-    for turn in &r.history {
-        s.push_str(&compose_turn(turn, &place, &ended(&turn.state)));
-        s.push_str("\n---\n\n");
-    }
-    s.push_str(&compose_turn(&r.turn(), &place, &status(r)));
-    s
+/// A note as Claude Code's composer mentions a file: `@<name>`, in quotes
+/// when it has spaces (`@"Weekly plan.md"`).
+pub fn mention(name: &str) -> String {
+    if name.chars().any(char::is_whitespace) { format!("@\"{name}\"") } else { format!("@{name}") }
 }
 
-/// A turn of a run: what was asked, where and how it goes (`status`), the
-/// steps, its result and the files it changed (the skill only on the
-/// first).
-fn compose_turn(t: &Turn, place: &str, status: &str) -> String {
-    let mut s = String::new();
-    if let Some(p) = t.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-        for line in p.lines() {
-            s.push_str(if line.trim().is_empty() { ">" } else { "> " });
-            s.push_str(line.trim_end());
-            s.push('\n');
-        }
-        s.push('\n');
-    }
-    let mut meta = Vec::new();
-    if let Some(k) = &t.skill {
-        meta.push(format!("Skill {}", code(k)));
-    }
-    meta.push(format!("in {place}"));
-    meta.push(status.to_string());
-    s.push_str(&meta.join(" · "));
-    s.push('\n');
-
-    let result = t.result.as_ref().and_then(|o| o.text.as_deref()).map(str::trim).filter(|t| !t.is_empty());
-    let steps = shown_steps(t);
-    if !steps.is_empty() {
-        s.push('\n');
-        let skip = steps.len().saturating_sub(STEPS_SHOWN);
-        if skip > 0 {
-            s.push_str(&format!("- … {skip} earlier {}\n", if skip == 1 { "step" } else { "steps" }));
-        }
-        for st in &steps[skip..] {
-            s.push_str("- ");
-            match st {
-                Step::Text(x) => s.push_str(&stream::first_line(x, 200)),
-                Step::Thinking(x) => {
-                    s.push_str("Thought: ");
-                    s.push_str(&stream::first_line(x, 200));
-                }
-                Step::Tool { label, detail, failed, .. } => {
-                    s.push_str(label);
-                    if let Some(d) = detail {
-                        s.push(' ');
-                        s.push_str(&code(d));
-                    }
-                    if *failed {
-                        s.push_str(" — failed");
-                    }
-                }
-            }
-            s.push('\n');
-        }
-    }
-    if let Some(x) = result {
-        s.push('\n');
-        s.push_str(x);
-        s.push('\n');
-    }
-    if !t.changed.is_empty() {
-        s.push_str("\n**Changed**\n");
-        for p in &t.changed {
-            s.push_str("- ");
-            s.push_str(&changed_link(p));
-            s.push('\n');
-        }
-    }
-    if let Some(line) = t.result.as_ref().map(stats).filter(|l| !l.is_empty()) {
-        s.push_str(&format!("\n_{line}_\n"));
-    }
-    s
-}
-
-/// How long a turn took and how many turns the agent took, in a line
-/// ("12.3 s · 6 turns"; empty: neither said). Not the cost: Claude Code
-/// says what the tokens would cost on the API, which isn't what a
-/// subscription pays.
-pub fn stats(o: &Outcome) -> String {
+/// What a new session's composer holds: the skill to use (with its file,
+/// when known), what to do, then the note (and a space after it, to go on
+/// typing); empty when there's none of them.
+pub fn claude_text(skill: Option<&str>, file: Option<&str>, prompt: Option<&str>, note: Option<&str>) -> String {
     let mut parts = Vec::new();
-    if let Some(ms) = o.duration_ms {
-        parts.push(format!("{:.1} s", ms as f64 / 1000.0));
+    if let Some(k) = skill {
+        parts.push(prompt_text(Some(k), file, None));
     }
-    if let Some(n) = o.turns {
-        parts.push(format!("{n} {}", if n == 1 { "turn" } else { "turns" }));
+    if let Some(p) = prompt {
+        parts.push(p.to_string());
     }
-    parts.join(" · ")
+    if let Some(n) = note {
+        parts.push(format!("{} ", mention(n)));
+    }
+    parts.join("\n\n")
 }
 
-// ----- starting, cancelling, dismissing ------------------------------------------------------
+/// Ask Agent…, Run Skill, a skill's palette entry, a `konijn://agent`
+/// link: a new session of Claude Code in the Claude app, in `folder`
+/// (vault-relative or absolute; `None`: window `window`'s note's folder,
+/// the note mentioned in its composer), with `skill` to use and `prompt`
+/// in the composer for the user to send. The notes are saved first: the
+/// agent reads them from disk.
+pub fn ask(
+    model: &mut Model,
+    window: Option<crate::ids::WindowId>,
+    folder: Option<String>,
+    skill: Option<String>,
+    prompt: Option<String>,
+    out: &mut Out,
+) {
+    if !model.shell.agents {
+        return notices::show(model, UNAVAILABLE, out);
+    }
+    let Some(vault) = model.vault.as_ref() else { return out.platform(PlatformOp::Beep) };
+    let root = vault.root.clone();
+    let note = window.and_then(|w| windows::note_path(model, w)).filter(|n| !n.is_empty());
+    let (folder, note) = match folder {
+        Some(f) => match vault.rel(f.trim()) {
+            Some(r) if r.is_empty() || vault.is_folder(&r) => (r, None),
+            _ => return notices::show(model, &format!("There’s no folder “{}” in the vault", f.trim()), out),
+        },
+        None => (note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(), note),
+    };
+    let skill = clean(skill);
+    // The skill's own file: the app may not look for skills above the folder.
+    let file = skill.as_deref().and_then(|k| {
+        context(&vault.index, &model.agents.skills, &folder).skills.into_iter().find(|s| s.name == k).map(|s| paths::join(&root, &s.path))
+    });
+    let text = claude_text(skill.as_deref(), file.as_deref(), clean(prompt).as_deref(), note.as_deref().map(file_name));
+    notes::save_all(model, out);
+    out.platform(PlatformOp::OpenUrl(claude_url(&paths::join(&root, &folder), &text)));
+}
+
+// ----- starting and cancelling -----------------------------------------------------------------
 
 /// What `Event::Agent` asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentInput {
+    /// Ask Agent… ([`ask`]): a new session in the Claude app, in `folder`
+    /// (vault-relative or absolute; `None`: the active note's folder),
+    /// with `skill` to use.
+    Ask { folder: Option<String>, skill: Option<String> },
     /// Start a run in `folder` (vault-relative or absolute; `None`: the
     /// active note's folder) with a skill, a prompt or both; `note` is the
     /// note it is about (`None`: the active one). With `request` (the
@@ -979,32 +786,16 @@ pub enum AgentInput {
     /// (no vault, nothing asked, no such folder) still makes a run, failed
     /// with the reason, instead of a beep or a notice.
     Start { folder: Option<String>, skill: Option<String>, prompt: Option<String>, note: Option<String>, request: Option<u64> },
-    /// Ask Agent…: the draft, for the active window's note, in `folder`
-    /// (vault-relative or absolute; `None`: the note's folder), chosen in
-    /// that window's inspector.
-    Draft { folder: Option<String> },
     /// Stop a run under way.
     Cancel(RunId),
-    /// Drop a run and its pane (one under way is cancelled first).
-    Dismiss(RunId),
-    /// The composer sends `text` ([`Run::can_reply`]): a draft starts with
-    /// it; a run that ended goes on with it, its agent's session resumed,
-    /// in the same pane.
-    Reply { run: RunId, text: String },
 }
 
 pub fn input(model: &mut Model, input: AgentInput, out: &mut Out) {
     match input {
+        AgentInput::Ask { folder, skill } => ask(model, model.active, folder, skill, None, out),
         AgentInput::Start { folder, skill, prompt, note, request } => start_for(model, request, folder, skill, prompt, note, out),
-        AgentInput::Draft { folder } => draft(model, model.active, folder, out),
         AgentInput::Cancel(run) => cancel(model, run, out),
-        AgentInput::Dismiss(run) => dismiss(model, run, out),
-        AgentInput::Reply { run, text } => reply_to(model, run, &text, out),
     }
-}
-
-fn vault_name(model: &Model) -> String {
-    model.vault.as_ref().map(|v| v.name.clone()).unwrap_or_default()
 }
 
 /// Konijn's context for the agent (`{system}`).
@@ -1112,7 +903,7 @@ pub fn start_for(
     if skill.is_none() && prompt.is_none() {
         return refuse(model, request, skill, prompt, Refusal::NothingAsked, out);
     }
-    let (root, name) = (vault.root.clone(), vault.name.clone());
+    let root = vault.root.clone();
     let note = match note {
         Some(n) => vault.rel(&n).filter(|n| !n.is_empty()),
         None => windows::active_path(model),
@@ -1129,19 +920,16 @@ pub fn start_for(
     let skill_file = skill.as_deref().and_then(|k| {
         context(&vault.index, &model.agents.skills, &folder).skills.into_iter().find(|s| s.name == k).map(|s| paths::join(&root, &s.path))
     });
-    let mut run = new_run(model, request, skill, prompt, note, folder, cwd, root);
+    let run = new_run(model, request, skill, prompt, note, folder, cwd, root);
     let id = run.id;
-    run.refresh(&name);
     add(model, run);
     let Some(r) = model.agents.run(id) else { return };
     let text = prompt_text(r.skill.as_deref(), skill_file.as_deref(), r.prompt.as_deref());
-    launch(model, id, &text, None, out);
+    launch(model, id, &text, out);
 }
 
-/// Starts run `id`'s program with `text` (the prompt it gets), resuming
-/// session `resume` (a reply: `--resume <session>` after the program).
-fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &mut Out) {
-    let name = vault_name(model);
+/// Starts run `id`'s program with `text` (the prompt it gets).
+fn launch(model: &mut Model, id: RunId, text: &str, out: &mut Out) {
     let Some(r) = model.agents.run(id) else { return };
     let (root, cwd, skill) = (r.vault_root.clone(), r.cwd.clone(), r.skill.clone());
     let note_abs = r.note.as_deref().map(|n| paths::join(&root, n));
@@ -1163,18 +951,15 @@ fn launch(model: &mut Model, id: RunId, text: &str, resume: Option<&str>, out: &
     let template = model.settings.agent_command();
     let mut args = template.iter().map(|a| expand(a, &vars));
     let program = args.next().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let mut args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
+    let args = without_unavailable(args.collect(), mcp.is_some(), mcp.as_ref().is_some_and(|m| m.approvals));
 
     let Some(program) = program else {
         if let Some(r) = model.agents.run_mut(id) {
             r.state = RunState::Failed { message: "the agent_command setting names no program".into() };
-            r.refresh(&name);
+            r.touch();
         }
-        return;
+        return ended(model, id, out);
     };
-    if let Some(session) = resume {
-        args.splice(0..0, ["--resume".to_string(), session.to_string()]);
-    }
     // The agent reads the notes from disk: what the core has goes there first.
     notes::save_all(model, out);
     out.time(TimeOp::Now, move |o| Reply::Agents(AgentsReply::Now { run: id, out: o }));
@@ -1262,87 +1047,6 @@ pub fn new_skill(model: &mut Model, window: crate::ids::WindowId, folder: &str, 
     out.fs(FsOp::Put { path: abs, text }, move |o| Reply::Agents(AgentsReply::SkillMade { window, path, caret, out: o }));
 }
 
-/// Ask Agent…: the draft (there is one at a time) for window `window`'s
-/// note, in `folder` (`None`: the note's folder), chosen in its inspector.
-/// One that is there already now points at that note and folder.
-pub fn draft(model: &mut Model, window: Option<crate::ids::WindowId>, folder: Option<String>, out: &mut Out) {
-    if !model.shell.agents {
-        return notices::show(model, UNAVAILABLE, out);
-    }
-    let Some(vault) = model.vault.as_ref() else { return out.platform(PlatformOp::Beep) };
-    let root = vault.root.clone();
-    let note = window.and_then(|w| windows::note_path(model, w)).filter(|n| !n.is_empty());
-    let folder = match folder {
-        Some(f) => match vault.rel(f.trim()) {
-            Some(r) if r.is_empty() || vault.is_folder(&r) => r,
-            _ => return notices::show(model, &format!("There’s no folder “{}” in the vault", f.trim()), out),
-        },
-        None => note.as_deref().map(|n| parent(n).to_string()).unwrap_or_default(),
-    };
-    let cwd = paths::join(&root, &folder);
-    let name = vault_name(model);
-    let pane = match model.agents.runs.iter_mut().find(|r| r.draft()) {
-        Some(r) => {
-            (r.folder, r.cwd, r.note) = (folder, cwd, note);
-            r.refresh(&name);
-            r.pane
-        }
-        None => {
-            let mut run = new_run(model, None, None, None, note, folder, cwd, root);
-            run.state = RunState::Draft;
-            run.title = DRAFT_TITLE.to_string();
-            run.refresh(&name);
-            let pane = run.pane;
-            add(model, run);
-            pane
-        }
-    };
-    if let Some(w) = window {
-        panes::show(model, w, pane);
-    }
-}
-
-/// What a reply says when the run can't take one.
-pub const CANT_REPLY: &str = "This run can’t be continued: its agent didn’t say which session it was";
-
-/// The composer sends `text` to run `id`: a draft starts with it as its
-/// prompt; a run that ended goes on, the same agent session, in the same
-/// pane, after what the run said so far.
-pub fn reply_to(model: &mut Model, id: RunId, text: &str, out: &mut Out) {
-    let text = text.trim();
-    let name = vault_name(model);
-    let Some(r) = model.agents.run_mut(id) else { return };
-    if text.is_empty() || r.running() {
-        return out.platform(PlatformOp::Beep);
-    }
-    if r.draft() {
-        r.prompt = Some(text.to_string());
-        r.title = title(None, Some(text));
-        r.state = RunState::Starting;
-        r.refresh(&name);
-        return launch(model, id, text, None, out);
-    }
-    let Some(session) = r.session.clone() else { return notices::show(model, CANT_REPLY, out) };
-    let turn = r.turn();
-    r.history.push(turn);
-    r.request = None;
-    r.prompt = Some(text.to_string());
-    r.state = RunState::Starting;
-    r.cancelling = false;
-    r.pid = None;
-    r.started = None;
-    r.steps.clear();
-    r.changed.clear();
-    r.result = None;
-    r.exit_code = None;
-    r.stderr.clear();
-    r.pending.clear();
-    r.asking = None;
-    r.settling = false;
-    r.refresh(&name);
-    launch(model, id, text, Some(&session), out);
-}
-
 /// What a start says where agents don't run (`ShellInfo::agents`).
 pub const UNAVAILABLE: &str = "Agents run in Konijn on the Mac";
 
@@ -1371,10 +1075,8 @@ fn refuse(model: &mut Model, request: Option<u64>, skill: Option<String>, prompt
         };
     }
     let root = model.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
-    let name = vault_name(model);
     let mut run = new_run(model, request, skill, prompt, None, String::new(), root.clone(), root);
     run.state = RunState::Failed { message };
-    run.refresh(&name);
     add(model, run);
 }
 
@@ -1393,7 +1095,6 @@ fn new_run(
     Run {
         id: model.ids.run(),
         request,
-        pane: model.ids.pane(),
         title: title(skill.as_deref(), prompt.as_deref()),
         folder,
         cwd,
@@ -1413,24 +1114,9 @@ fn new_run(
         stderr: VecDeque::new(),
         pending: HashMap::new(),
         waiting_start: None,
-        asking: None,
         settling: false,
-        collapsed: false,
-        history: Vec::new(),
-        text: Arc::default(),
-        version: 0,
         rev: 0,
         vault_root: root,
-    }
-}
-
-/// Run `run` asks the user `asking` (a tool call in a line), or no longer.
-pub fn set_asking(model: &mut Model, run: RunId, asking: Option<String>, vault_name: &str) {
-    if let Some(r) = model.agents.run_mut(run)
-        && r.asking != asking
-    {
-        r.asking = asking;
-        r.refresh(vault_name);
     }
 }
 
@@ -1440,9 +1126,9 @@ fn add(model: &mut Model, run: Run) {
     trim(&mut model.agents.runs);
 }
 
-/// Finished runs past [`KEEP`] go, the oldest first (not the draft).
+/// Finished runs past [`KEEP`] go, the oldest first.
 fn trim(runs: &mut Vec<Run>) {
-    let finished = |r: &Run| !r.running() && !r.draft();
+    let finished = |r: &Run| !r.running();
     while runs.iter().filter(|r| finished(r)).count() > KEEP {
         let Some(at) = runs.iter().rposition(finished) else { break };
         runs.remove(at);
@@ -1450,51 +1136,26 @@ fn trim(runs: &mut Vec<Run>) {
 }
 
 pub fn cancel(model: &mut Model, id: RunId, out: &mut Out) {
-    let name = vault_name(model);
     let Some(r) = model.agents.run_mut(id) else { return };
     if !r.running() || r.cancelling {
         return;
     }
     r.cancelling = true;
-    r.refresh(&name);
+    r.touch();
     out.agent_cancel(id);
 }
 
-pub fn dismiss(model: &mut Model, id: RunId, out: &mut Out) {
-    if model.agents.run(id).is_some_and(Run::running) {
-        out.agent_cancel(id);
-    }
-    model.agents.runs.retain(|r| r.id != id);
+/// Run `id` ended: what it asked is denied, the oldest finished runs go,
+/// and a notification says how it went (a notice too, for a Konijn in
+/// front), its click opening the session in the Claude app.
+fn ended(model: &mut Model, id: RunId, out: &mut Out) {
+    let note = model.agents.run(id).and_then(|r| ended_note(r).map(|(title, body)| (title, body, r.session.as_deref().map(resume_url))));
+    trim(&mut model.agents.runs);
     bridge::run_ended(model, id, out);
-}
-
-/// Input for pane `pane` if it is a run's (true then): closing cancels a
-/// run under way and dismisses one that ended; it can't be edited, pinned,
-/// moved or opened.
-pub fn pane_input(model: &mut Model, pane: PaneId, input: &PaneInput, out: &mut Out) -> bool {
-    let Some(id) = model.agents.by_pane(pane).map(|r| r.id) else { return false };
-    let running = model.agents.run(id).is_some_and(Run::running);
-    match input {
-        PaneInput::Close if running => cancel(model, id, out),
-        PaneInput::Close => dismiss(model, id, out),
-        PaneInput::Cancel => cancel(model, id, out),
-        PaneInput::SetCollapsed(c) => {
-            if let Some(r) = model.agents.run_mut(id) {
-                r.collapsed = *c;
-                r.rev += 1;
-            }
-        }
-        PaneInput::Edit { .. } | PaneInput::TextChanged { .. } => {
-            // Shown already: the document comes again as it is.
-            if let Some(r) = model.agents.run_mut(id) {
-                r.version += 1;
-                r.rev += 1;
-            }
-            out.platform(PlatformOp::Beep);
-        }
-        PaneInput::Pin(_) | PaneInput::Move { .. } | PaneInput::Open { .. } => out.platform(PlatformOp::Beep),
+    if let Some((title, body, open)) = note {
+        notices::show_with(model, &format!("{title}: {body}"), Some(RUN_ICON), 8000, out);
+        out.platform(PlatformOp::Notify { title: Some(title), body, open });
     }
-    true
 }
 
 // ----- answers ---------------------------------------------------------------------------------
@@ -1519,7 +1180,6 @@ pub enum AgentsReply {
 }
 
 pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
-    let name = vault_name(model);
     match reply {
         AgentsReply::Skill { generation, path, op, out: answer } => skill_read(model, generation, path, op, answer, out),
         AgentsReply::Run { run, event } => {
@@ -1556,10 +1216,9 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
                     r.state = if r.cancelling { RunState::Cancelled } else { RunState::Failed { message } };
                 }
             }
-            r.refresh(&name);
+            r.touch();
             if !r.running() {
-                trim(&mut model.agents.runs);
-                bridge::run_ended(model, run, out);
+                ended(model, run, out);
             }
         }
         AgentsReply::Now { run, out: answer } => {
@@ -1594,8 +1253,8 @@ pub fn reply(model: &mut Model, reply: AgentsReply, out: &mut Out) {
             let Some(mut op) = r.waiting_start.take() else { return };
             if r.cancelling {
                 r.state = RunState::Cancelled;
-                r.refresh(&name);
-                return trim(&mut model.agents.runs);
+                r.touch();
+                return ended(model, run, out);
             }
             if !matches!(answer, StoreOutput::Saved)
                 && let AgentOp::Start { args, .. } = &mut op
@@ -1675,10 +1334,20 @@ mod tests {
         assert_eq!(title(None, Some("Summarize the week")), "Run: Summarize the week");
         assert_eq!(title(None, Some("one two three four five six seven")), "Run: one two three four five six…");
         assert_eq!(title(None, Some("first line\nsecond")), "Run: first line…");
-        assert_eq!(changed_link("daily/2026-11-23/2026-11-23.md"), "[[daily/2026-11-23/2026-11-23]]");
-        assert_eq!(changed_link("img.png"), "[[img.png]]");
-        assert_eq!(changed_link(".konijn/panes/day.md"), "`.konijn/panes/day.md`");
-        assert_eq!(changed_link("/elsewhere/x.md"), "`/elsewhere/x.md`");
-        assert_eq!(code("a`b"), "`` a`b ``");
+    }
+
+    #[test]
+    fn the_claude_apps_links() {
+        assert_eq!(mention("Plan.md"), "@Plan.md");
+        assert_eq!(mention("Weekly plan.md"), "@\"Weekly plan.md\"");
+        assert_eq!(claude_text(None, None, None, None), "");
+        assert_eq!(claude_text(None, None, None, Some("Plan.md")), "@Plan.md ");
+        assert_eq!(
+            claude_text(Some("tidy"), Some("/v/.claude/skills/tidy/SKILL.md"), Some("only today"), Some("Plan.md")),
+            "Use the “tidy” skill (/v/.claude/skills/tidy/SKILL.md).\n\nonly today\n\n@Plan.md "
+        );
+        assert_eq!(claude_url("/v/My notes", ""), "claude://code/new?folder=%2Fv%2FMy%20notes");
+        assert_eq!(claude_url("/v", "@Plan.md "), "claude://code/new?folder=%2Fv&q=%40Plan.md%20");
+        assert_eq!(resume_url("3f2a-b"), "claude://resume?session=3f2a-b");
     }
 }

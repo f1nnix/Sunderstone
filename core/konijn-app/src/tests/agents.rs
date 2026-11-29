@@ -1,16 +1,16 @@
 //! Agents in folders end to end against the in-memory shell: the rules and
-//! skills a folder gets, the palette's skills, Ask Agent…, and runs fed by
-//! a fake agent stream (the shell holds each run's `AgentOp::Start` and the
-//! test answers it).
+//! skills a folder gets, the palette's skills, Ask Agent… (the Claude app's
+//! link), and runs in the background fed by a fake agent stream (the shell
+//! holds each run's `AgentOp::Start` and the test answers it).
 
 use super::*;
 use crate::agents::stream::tests::RUN;
-use crate::agents::{AgentContext, RunState};
-use crate::panes::PaneInput;
+use crate::agents::{AgentContext, RunState, claude_url};
 use crate::switcher::{SwitcherInput, SwitcherKind};
-use crate::view::{PaneView, RunView};
+use crate::view::RunView;
 
 const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+const SESSION: &str = "0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10";
 
 fn skill(name: &str, description: &str) -> String {
     format!("---\nname: {name}\ndescription: {description}\n---\n# {name}\n\nSteps…\n")
@@ -21,6 +21,7 @@ fn agent_vault() -> Vec<(&'static str, String)> {
         ("Welcome.md", "Hello\n".into()),
         (DAY, "# 2026-11-23\n- [ ] call Bob\n".into()),
         ("job/Spec.md", "Spec\n".into()),
+        ("job/Weekly plan.md", "Plan\n".into()),
         ("job/deep/Inner.md", "Inner\n".into()),
         ("AGENTS.md", "Be brief.\n".into()),
         ("job/claude.md", "Job rules.\n".into()),
@@ -61,19 +62,22 @@ impl Shell {
         self.runs().into_iter().next().expect("a run")
     }
 
-    fn run_pane(&self, run: &RunView) -> PaneView {
-        self.view().panes.iter().find(|p| p.run == Some(run.id)).cloned().expect("the run's pane")
+    /// The links opened so far (the Claude app's, here).
+    fn opened(&self) -> Vec<String> {
+        self.platform.iter().filter_map(|p| if let PlatformOp::OpenUrl(u) = p { Some(u.clone()) } else { None }).collect()
     }
 
-    fn run_text(&self) -> String {
-        let run = self.last_run();
-        (*self.run_pane(&run).text.unwrap()).clone()
+    /// The notifications posted so far: (bold line, text, link of a click).
+    fn notified(&self) -> Vec<(Option<String>, String, Option<String>)> {
+        self.platform
+            .iter()
+            .filter_map(|p| if let PlatformOp::Notify { title, body, open } = p { Some((title.clone(), body.clone(), open.clone())) } else { None })
+            .collect()
     }
 
     /// The fake agent writes `event` for run `run`.
     fn agent(&mut self, run: &RunView, event: AgentEvent) {
         let mut effects = Vec::new();
-        // The latest start of the run (a reply starts it again).
         if let Some((_, req)) = self.agent_runs.iter_mut().rev().find(|(r, _)| *r == run.id.0) {
             effects = self.core.resolve(req, event).unwrap();
         }
@@ -91,12 +95,10 @@ impl Shell {
         self.agent_runs.iter().rev().find(|(r, _)| *r == run.id.0).map(|(_, req)| req.operation.clone()).expect("started")
     }
 
-    /// Ask Agent…, then the prompt sent from the draft's composer.
-    fn ask(&mut self, prompt: &str) {
-        self.cmd("agent.ask");
-        let draft = self.last_run();
-        assert_eq!(draft.state, RunState::Draft);
-        self.send(Event::Agent(AgentInput::Reply { run: draft.id, text: prompt.into() }));
+    /// A run in the background (Shortcuts, `konijn agent ask`), in the
+    /// active note's folder.
+    fn start(&mut self, prompt: &str) {
+        self.send(Event::Agent(AgentInput::Start { folder: None, skill: None, prompt: Some(prompt.into()), note: None, request: None }));
     }
 }
 
@@ -205,13 +207,15 @@ fn the_palette_lists_the_skills_of_the_notes_folder() {
             ("agent.skill:tidy".into(), "Skill: tidy".into(), Some("Agents".into()), None),
         ]
     );
-    // Choosing one runs it here.
+    // Choosing one asks the Claude app to use it here, about the note.
     shell.send(Event::Switcher(SwitcherInput::Query("review".into())));
     assert_eq!(shell.view().switcher.unwrap().rows[0].id, "agent.skill:review");
     shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
-    let run = shell.last_run();
-    assert_eq!((run.skill.as_deref(), run.prompt.as_deref(), run.folder.as_str()), (Some("review"), None, "job"));
-    assert_eq!(run.title, "Run: review");
+    assert_eq!(
+        shell.opened(),
+        [claude_url("/v/job", "Use the “review” skill (/v/job/.claude/skills/review/SKILL.md).\n\n@Spec.md ")]
+    );
+    assert!(shell.runs().is_empty(), "nothing runs in Konijn");
     // Recently run: first next time.
     shell.cmd("file.command-palette");
     assert_eq!(shell.view().switcher.unwrap().rows[0].id, "agent.skill:review");
@@ -225,65 +229,29 @@ fn the_palette_lists_the_skills_of_the_notes_folder() {
 }
 
 #[test]
-fn ask_agent_opens_a_draft_whose_prompt_starts_the_run() {
+fn ask_agent_opens_a_new_session_in_the_claude_app() {
     let mut shell = start_shell();
     shell.go("job/Spec.md");
     let ask = shell.command_view("agent.ask");
     assert_eq!((ask.category.as_str(), ask.shortcut.as_deref(), ask.menu.map(|m| m.menu)), ("Agents", Some("⌘J"), Some("Go")));
     assert!(shell.command_view("edit.jump-to-selection").keys.is_empty(), "⌘J moved to Ask Agent…");
 
-    // A draft in the inspector, chosen, for the note and its folder: no panel.
+    // In the note's folder, the note in the composer; what was typed is on
+    // disk first. No panel, no pane, no run.
+    shell.type_text("Spec\nmore\n");
     shell.cmd("agent.ask");
-    assert!(shell.view().switcher.is_none());
-    let draft = shell.last_run();
-    assert_eq!((draft.title.as_str(), draft.state.clone(), draft.can_reply), ("Ask Agent", RunState::Draft, true));
-    assert_eq!((draft.folder.as_str(), draft.note.as_deref(), draft.prompt.as_deref()), ("job", Some("job/Spec.md"), None));
-    assert!(draft.turns.is_empty());
-    let pane = shell.run_pane(&draft);
-    assert_eq!((pane.title.as_str(), pane.running), ("Ask Agent", false));
-    assert_eq!(shell.window().panes.first(), Some(&pane.id));
-    assert_eq!(shell.window().pane_request, Some(pane.id));
-    assert!(!shell.agent_runs.iter().any(|(r, _)| *r == draft.id.0), "nothing runs yet");
-    // Nothing typed: a beep, still a draft.
-    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "  ".into() }));
-    assert_eq!(shell.last_run().state, RunState::Draft);
-
-    // Asked again from another note: the same draft, pointed at it.
-    shell.go("Welcome.md");
-    let requests = shell.window().pane_requests;
+    assert_eq!(shell.opened(), ["claude://code/new?folder=%2Fv%2Fjob&q=%40Spec.md%20"]);
+    assert_eq!(shell.disk("job/Spec.md"), "Spec\nmore\n");
+    assert!(shell.view().switcher.is_none() && shell.runs().is_empty() && shell.agent_runs.is_empty());
+    assert_eq!(shell.window().pane_request, None);
+    // A name with spaces, in quotes.
+    shell.go("job/Weekly plan.md");
     shell.cmd("agent.ask");
-    assert_eq!(shell.runs().len(), 1, "one draft at a time");
-    let again = shell.last_run();
-    assert_eq!((again.id, again.folder.as_str(), again.note.as_deref()), (draft.id, "", Some("Welcome.md")));
-    assert_eq!(shell.window().pane_requests, requests + 1, "chosen again");
-    shell.go("job/Spec.md");
+    assert_eq!(shell.opened().last().unwrap(), &claude_url("/v/job", "@\"Weekly plan.md\" "));
+    // Without a note: the vault, nothing in the composer.
+    shell.cmd("file.new-tab");
     shell.cmd("agent.ask");
-
-    // The composer sends the prompt: the run starts in the draft's pane.
-    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "Summarize the spec for the team".into() }));
-    let run = shell.last_run();
-    assert_eq!(run.id, draft.id);
-    assert_eq!(run.title, "Run: Summarize the spec for the team");
-    assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("job", "/v/job", Some("job/Spec.md")));
-    assert_eq!(run.state, RunState::Starting);
-    let AgentOp::Start { run: id, cwd, program, args, env, path_first } = shell.start_op(&run) else { panic!() };
-    assert_eq!((id, cwd.as_str(), program.as_str()), (run.id.0, "/v/job", "claude"));
-    assert!(path_first.is_empty(), "an agent's PATH is the login shell's");
-    assert_eq!(args[..2], ["-p".to_string(), "Summarize the spec for the team".to_string()]);
-    assert_eq!(args[2..5], ["--output-format", "stream-json", "--verbose"]);
-    assert_eq!(args[5], "--append-system-prompt");
-    assert!(args[6].contains("/v") && args[6].contains("/v/job/Spec.md") && args[6].contains(".konijn/panes"), "{}", args[6]);
-    assert_eq!(args[7..], ["--permission-mode", "acceptEdits"]);
-    assert!(env.contains(&("KONIJN_VAULT".into(), "/v".into())) && env.contains(&("KONIJN_NOTE".into(), "/v/job/Spec.md".into())));
-    // The clock says when it started.
-    assert_eq!(run.started_ms, Some(0));
-    // The pane is there, first, in every window, with the prompt.
-    let pane = shell.run_pane(&run);
-    assert_eq!((pane.title.as_str(), pane.icon.as_deref(), pane.read_only, pane.running), (run.title.as_str(), Some("sparkles"), true, true));
-    assert_eq!(shell.window().panes.first(), Some(&pane.id));
-    assert_eq!(shell.run_text(), "> Summarize the spec for the team\n\nin `job` · Starting…\n");
-    assert_eq!(run.turns.len(), 1);
-    assert_eq!(run.turns[0].prompt.as_deref(), Some("Summarize the spec for the team"));
+    assert_eq!(shell.opened().last().unwrap(), "claude://code/new?folder=%2Fv");
 }
 
 #[test]
@@ -292,7 +260,7 @@ fn runs_start_in_the_permission_mode_chosen() {
     shell.go("job/Spec.md");
     assert_eq!(shell.view().settings.agent_permission_mode, "acceptEdits");
     shell.send(Event::Settings(SettingsEdit::AgentPermissionMode("manual".into())));
-    shell.ask("Look around");
+    shell.start("Look around");
     let AgentOp::Start { args, .. } = shell.start_op(&shell.last_run()) else { panic!() };
     assert_eq!(args[7..], ["--permission-mode", "manual"]);
     // One it doesn't know: the default.
@@ -301,90 +269,71 @@ fn runs_start_in_the_permission_mode_chosen() {
     // A command of the user's own: as they wrote it.
     shell.send(Event::Settings(SettingsEdit::AgentPermissionMode("plan".into())));
     shell.send(Event::Settings(SettingsEdit::AgentCommand(Some(vec!["my-agent".into(), "--mode={permission_mode}".into(), "{prompt}".into()]))));
-    shell.ask("Plan it");
+    shell.start("Plan it");
     let AgentOp::Start { program, args, .. } = shell.start_op(&shell.last_run()) else { panic!() };
     assert_eq!((program.as_str(), args), ("my-agent", vec!["--mode=plan".to_string(), "Plan it".into()]));
 }
 
-// ----- runs -----------------------------------------------------------------------------
+// ----- runs in the background ------------------------------------------------------------------
 
 #[test]
-fn a_run_shows_its_steps_changes_and_result() {
+fn a_run_in_the_background_ends_in_a_notification() {
     let mut shell = start_shell();
     shell.go("job/Spec.md");
-    shell.ask("Tick Bob off");
+    shell.start("Tick Bob off");
     let run = shell.last_run();
+    assert_eq!(run.title, "Run: Tick Bob off");
+    assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("job", "/v/job", Some("job/Spec.md")));
+    assert_eq!(run.state, RunState::Starting);
+    let AgentOp::Start { run: id, cwd, program, args, env, path_first } = shell.start_op(&run) else { panic!() };
+    assert_eq!((id, cwd.as_str(), program.as_str()), (run.id.0, "/v/job", "claude"));
+    assert!(path_first.is_empty(), "an agent's PATH is the login shell's");
+    assert_eq!(args[..2], ["-p".to_string(), "Tick Bob off".to_string()]);
+    assert_eq!(args[2..5], ["--output-format", "stream-json", "--verbose"]);
+    assert_eq!(args[5], "--append-system-prompt");
+    assert!(args[6].contains("/v") && args[6].contains("/v/job/Spec.md") && args[6].contains(".konijn/panes"), "{}", args[6]);
+    assert_eq!(args[7..], ["--permission-mode", "acceptEdits"]);
+    assert!(env.contains(&("KONIJN_VAULT".into(), "/v".into())) && env.contains(&("KONIJN_NOTE".into(), "/v/job/Spec.md".into())));
+    // The clock says when it started; nothing shows: no pane.
+    assert_eq!(run.started_ms, Some(0));
+    assert!(shell.view().panes.is_empty() && shell.window().panes.is_empty());
+
     shell.agent(&run, AgentEvent::Started { pid: 4242 });
     assert_eq!(shell.last_run().state, RunState::Running);
-    let v0 = shell.run_pane(&run).version;
     shell.agent_lines(&run, RUN);
-    assert!(shell.run_pane(&run).version > v0, "the document moved");
     assert_eq!(shell.last_run().state, RunState::Running, "until the program ends");
+    assert!(shell.notified().is_empty());
     shell.agent(&run, AgentEvent::Stderr("a warning".into()));
     shell.agent(&run, AgentEvent::Exited { code: Some(0) });
 
     let done = shell.last_run();
     assert_eq!(done.state, RunState::Done { ok: true });
-    assert_eq!(done.session.as_deref(), Some("0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10"));
+    assert_eq!(done.session.as_deref(), Some(SESSION));
     assert_eq!(done.changed, [DAY, ".konijn/panes/day.md"], "from the edit tools that worked");
-    assert_eq!((done.cost_usd, done.duration_ms, done.exit_code), (Some(0.0421), Some(12345), Some(0)));
-    let steps: Vec<(Option<&str>, &str, bool)> = done.steps.iter().map(|s| (s.tool.as_deref(), s.text.as_str(), s.failed)).collect();
-    assert_eq!(
-        steps,
-        [
-            (None, "I'll look at today's note first.", false),
-            (Some("Read"), "Read daily/…/2026-11-23.md", false),
-            (None, "Thought: Tick it.", false),
-            (Some("Edit"), "Edit daily/…/2026-11-23.md", false),
-            (Some("Bash"), "Bash: git status --short…", true),
-            (Some("Write"), "Write .konijn/…/day.md", false),
-            (None, "Ticked “call Bob” and made a day pane.", false),
-        ]
-    );
-    // Its result last, without a heading; the files it changed after it;
-    // no cost (a subscription doesn't pay what Claude Code says).
-    assert_eq!(
-        shell.run_text(),
-        "> Tick Bob off\n\nin `job` · Done\n\n\
-- I'll look at today's note first.\n\
-- Read `daily/…/2026-11-23.md`\n\
-- Thought: Tick it.\n\
-- Edit `daily/…/2026-11-23.md`\n\
-- Bash: `git status --short…` — failed\n\
-- Write `.konijn/…/day.md`\n\
-\nTicked “call Bob” and made a day pane.\n\
-\n**Changed**\n\
-- [[daily/2026-11-23/2026-11-23]]\n\
-- `.konijn/panes/day.md`\n\
-\n_12.3 s · 6 turns_\n"
-    );
-    // The Mac shows the turn itself: the steps summed up, the result
-    // apart from them.
-    let turn = &done.turns[0];
-    assert_eq!(turn.activity, "Read a file, thought, edited 2 files, ran a command");
-    assert_eq!(turn.steps.len(), 6, "not the result again");
-    assert_eq!((turn.steps[2].kind, turn.steps[2].detail.as_deref()), (crate::view::StepKind::Thinking, Some("Tick it.")));
-    assert_eq!((turn.steps[4].label.as_str(), turn.steps[4].detail.as_deref()), ("Bash:", Some("git status --short…")));
-    assert_eq!((turn.result.as_deref(), turn.stats.as_str()), (Some("Ticked “call Bob” and made a day pane."), "12.3 s · 6 turns"));
-    let pane = shell.run_pane(&done);
-    assert!(!pane.running);
+    assert_eq!((done.duration_ms, done.exit_code), (Some(12345), Some(0)));
+    assert_eq!(done.result.as_deref(), Some("Ticked “call Bob” and made a day pane."));
+    // How it went: a notification whose click opens the session in the
+    // Claude app, and a notice.
+    let open = format!("claude://resume?session={SESSION}");
+    assert_eq!(shell.notified(), [(Some("Tick Bob off".into()), "Ticked “call Bob” and made a day pane.".into(), Some(open))]);
+    assert!(shell.notices().contains(&"Tick Bob off: Ticked “call Bob” and made a day pane.".to_string()), "{:?}", shell.notices());
     // Lines after the end change nothing.
-    let v = pane.version;
     shell.agent(&run, AgentEvent::Line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"late"}]}}"#.into()));
-    assert_eq!(shell.run_pane(&done).version, v);
+    assert_eq!(shell.last_run(), done);
+    assert_eq!(shell.notified().len(), 1);
 }
 
 #[test]
 fn runs_that_fail_say_why() {
     let mut shell = start_shell();
     // It couldn't start.
-    shell.ask("one");
+    shell.start("one");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Failed("Couldn’t find “claude”".into()));
     assert_eq!(shell.last_run().state, RunState::Failed { message: "Couldn’t find “claude”".into() });
-    assert!(shell.run_text().contains("in `v` · Failed: Couldn’t find “claude”"), "{}", shell.run_text());
+    assert_eq!(shell.notified(), [(Some("one".into()), "Failed: Couldn’t find “claude”".into(), None)], "no session to open");
     // It exited badly: the last thing it wrote on standard error.
-    shell.ask("two");
+    shell.start("two");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 1 });
     shell.agent(&run, AgentEvent::Stderr("Error: Invalid API key".into()));
@@ -392,104 +341,80 @@ fn runs_that_fail_say_why() {
     shell.agent(&run, AgentEvent::Exited { code: Some(1) });
     assert_eq!(shell.last_run().state, RunState::Failed { message: "Error: Invalid API key".into() });
     // Its result says it failed.
-    shell.ask("three");
+    shell.start("three");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 2 });
     shell.agent(&run, AgentEvent::Line(r#"{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":10}"#.into()));
     shell.agent(&run, AgentEvent::Exited { code: Some(0) });
     assert_eq!(shell.last_run().state, RunState::Done { ok: false });
-    shell.ask("four");
+    assert_eq!(shell.notified().last().unwrap().1, "Finished with an error");
+    shell.start("four");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 3 });
     shell.agent(&run, AgentEvent::Line(r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded"}"#.into()));
     shell.agent(&run, AgentEvent::Exited { code: Some(1) });
     assert_eq!(shell.last_run().state, RunState::Failed { message: "API Error: 529 Overloaded".into() });
     // Not a word of JSON, exit 0: done (another runner).
-    shell.ask("five");
+    shell.start("five");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Line("plain output".into()));
     shell.agent(&run, AgentEvent::Exited { code: Some(0) });
     assert_eq!(shell.last_run().state, RunState::Done { ok: true });
+    assert_eq!(shell.notified().last().unwrap().1, "Done");
     // Killed by a signal.
-    shell.ask("six");
+    shell.start("six");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Exited { code: None });
     assert_eq!(shell.last_run().state, RunState::Failed { message: "it was stopped by a signal".into() });
+    assert_eq!(shell.notified().len(), 6);
 }
 
 #[test]
-fn closing_a_run_cancels_it_then_dismisses_it() {
+fn a_cancelled_run_says_nothing() {
     let mut shell = start_shell();
-    shell.ask("Long job");
+    shell.start("Long job");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 7 });
-    let pane = shell.run_pane(&run).id;
-    // Edits, pins, moves are turned down.
-    let v = shell.run_pane(&run).version;
-    shell.send(Event::Pane(pane, PaneInput::TextChanged { text: "mine".into(), seen: v }));
-    shell.send(Event::Pane(pane, PaneInput::Pin(true)));
-    assert!(shell.run_pane(&run).version > v, "the shell takes the document again");
-    assert_eq!(shell.platform.iter().filter(|p| **p == PlatformOp::Beep).count(), 2);
-    // Collapsed in memory.
-    shell.send(Event::Pane(pane, PaneInput::SetCollapsed(true)));
-    assert!(shell.run_pane(&run).collapsed);
-    // Close while it runs: cancel (once).
-    shell.send(Event::Pane(pane, PaneInput::Close));
-    shell.send(Event::Pane(pane, PaneInput::Cancel));
+    // Cancelled once, however often asked.
+    shell.send(Event::Agent(AgentInput::Cancel(run.id)));
+    shell.send(Event::Agent(AgentInput::Cancel(run.id)));
     assert_eq!(shell.agent_cancels, [run.id.0]);
     assert!(shell.last_run().cancelling);
-    assert!(shell.run_text().contains("Cancelling…"));
     shell.agent(&run, AgentEvent::Exited { code: None });
     assert_eq!(shell.last_run().state, RunState::Cancelled);
-    assert!(shell.run_text().contains("· Cancelled"));
-    // Close once it ended: the pane goes.
-    shell.send(Event::Pane(pane, PaneInput::Close));
-    assert!(shell.runs().is_empty());
-    assert!(!shell.view().panes.iter().any(|p| p.id == pane));
-    assert!(!shell.window().panes.contains(&pane));
-
-    // Dismissing one under way cancels it and drops it at once.
-    shell.ask("Another");
-    let run = shell.last_run();
-    shell.send(Event::Agent(AgentInput::Dismiss(run.id)));
-    assert_eq!(shell.agent_cancels, [run.id.0 - 2, run.id.0]);
-    assert!(shell.runs().is_empty());
-    // Its stream's end changes nothing.
-    shell.agent(&run, AgentEvent::Exited { code: None });
-    assert!(shell.runs().is_empty());
-    // Cancel through the input; one that ended can't be.
-    shell.ask("Third");
+    assert!(shell.notified().is_empty(), "whoever cancelled it knows");
+    // One that ended can't be.
+    shell.send(Event::Agent(AgentInput::Cancel(run.id)));
+    assert_eq!(shell.agent_cancels.len(), 1);
+    // Cancelled before it started.
+    shell.start("Third");
     let run = shell.last_run();
     shell.send(Event::Agent(AgentInput::Cancel(run.id)));
     shell.agent(&run, AgentEvent::Failed("killed before it started".into()));
     assert_eq!(shell.last_run().state, RunState::Cancelled);
-    shell.send(Event::Agent(AgentInput::Cancel(run.id)));
-    assert_eq!(shell.agent_cancels.len(), 3);
+    assert!(shell.notified().is_empty());
 }
 
 #[test]
 fn five_finished_runs_are_kept_and_running_ones_always() {
     let mut shell = start_shell();
-    shell.ask("still running");
+    shell.start("still running");
     let first = shell.last_run();
     for i in 0..7 {
-        shell.ask(&format!("run {i}"));
+        shell.start(&format!("run {i}"));
         let run = shell.last_run();
         shell.agent(&run, AgentEvent::Exited { code: Some(0) });
     }
     let titles: Vec<String> = shell.runs().iter().map(|r| r.title.clone()).collect();
     assert_eq!(titles, ["Run: run 6", "Run: run 5", "Run: run 4", "Run: run 3", "Run: run 2", "Run: still running"]);
     assert!(shell.runs().iter().any(|r| r.id == first.id));
-    // Panes in the same order, before the files'.
-    let panes: Vec<String> = shell.view().panes.iter().map(|p| p.title.clone()).collect();
-    assert_eq!(panes, titles);
 }
 
 #[test]
 fn changes_on_disk_during_a_run_count_as_its_own_loosely() {
     let mut shell = start_shell();
     shell.go("job/Spec.md");
-    shell.ask("Do things");
+    shell.start("Do things");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 9 });
     // A file no window has, written by the agent.
@@ -507,8 +432,7 @@ fn changes_on_disk_during_a_run_count_as_its_own_loosely() {
     shell.agent(&run, AgentEvent::Exited { code: Some(0) });
     shell.put("/v/Welcome.md", "Hi\n");
     shell.watch(false, &["Welcome.md"]);
-    assert_eq!(shell.last_run().changed.last().map(String::as_str), Some("Welcome.md"));
-    assert!(shell.run_text().contains("- [[job/New note]]\n- [[job/Spec]]\n- [[Welcome]]\n"), "{}", shell.run_text());
+    assert_eq!(shell.last_run().changed, ["job/New note.md", "job/Spec.md", "Welcome.md"]);
     // …and then no more.
     shell.advance(2000);
     shell.put("/v/daily/x.md", "x\n");
@@ -525,7 +449,7 @@ fn a_late_report_of_a_change_from_before_the_run_isnt_its_own() {
     shell.put("/v/job/Rules.md", "rules\n");
     shell.put("/v/job/Spec.md", "Spec\nedited elsewhere\n");
     shell.advance(50);
-    shell.ask("Do things");
+    shell.start("Do things");
     let run = shell.last_run();
     shell.agent(&run, AgentEvent::Started { pid: 9 });
     shell.watch(true, &["job/Rules.md"]);
@@ -545,30 +469,31 @@ fn a_late_report_of_a_change_from_before_the_run_isnt_its_own() {
 }
 
 #[test]
-fn agent_links_and_skill_commands_start_runs_in_the_notes_folder() {
+fn agent_links_and_skill_commands_open_the_claude_app_in_the_notes_folder() {
     let mut shell = start_shell();
     shell.go("job/deep/Inner.md");
     shell.send(Event::OpenUrl("konijn://agent?skill=day-picture&prompt=For%20tomorrow".into()));
-    let run = shell.last_run();
-    assert_eq!((run.skill.as_deref(), run.prompt.as_deref(), run.folder.as_str()), (Some("day-picture"), Some("For tomorrow"), "job/deep"));
-    let AgentOp::Start { args, .. } = shell.start_op(&run) else { panic!() };
     // The skill's file: the nearest folder's of that name.
-    assert_eq!(args[1], "Use the “day-picture” skill (/v/job/.claude/skills/day-picture/SKILL.md).\n\nFor tomorrow");
-    assert_eq!(run.title, "Run: day-picture");
-    assert!(shell.run_text().starts_with("> For tomorrow\n\nSkill `day-picture` · in `job/deep` · Starting…\n"));
-    // A link that asks for nothing: a beep.
+    let text = "Use the “day-picture” skill (/v/job/.claude/skills/day-picture/SKILL.md).\n\nFor tomorrow\n\n@Inner.md ";
+    assert_eq!(shell.opened(), [claude_url("/v/job/deep", text)]);
+    // A link that asks for nothing: the note alone.
     shell.send(Event::OpenUrl("konijn://agent".into()));
-    assert_eq!(shell.runs().len(), 1);
-    assert!(shell.platform.contains(&PlatformOp::Beep));
-    // A skill's command, and a start with its own folder and note.
+    assert_eq!(shell.opened().last().unwrap(), &claude_url("/v/job/deep", "@Inner.md "));
+    // A skill's command.
     shell.cmd("agent.skill:tidy");
-    assert_eq!(shell.last_run().skill.as_deref(), Some("tidy"));
+    assert_eq!(shell.opened().last().unwrap(), &claude_url("/v/job/deep", "Use the “tidy” skill (/v/.claude/skills/tidy/SKILL.md).\n\n@Inner.md "));
+    assert!(shell.runs().is_empty());
+    // A run in the background with its own folder and note.
     shell.send(Event::Agent(AgentInput::Start { folder: Some("/v/daily".into()), skill: None, prompt: Some("x".into()), note: Some(DAY.into()), request: None }));
     let run = shell.last_run();
     assert_eq!((run.folder.as_str(), run.cwd.as_str(), run.note.as_deref()), ("daily", "/v/daily", Some(DAY)));
     shell.send(Event::Agent(AgentInput::Start { folder: Some("nowhere".into()), skill: None, prompt: Some("x".into()), note: None, request: None }));
-    assert_eq!(shell.runs().len(), 3);
+    assert_eq!(shell.runs().len(), 1);
     assert!(shell.notices().iter().any(|n| n.contains("nowhere")));
+    // One that asks for nothing: a beep.
+    shell.send(Event::Agent(AgentInput::Start { folder: None, skill: None, prompt: None, note: None, request: None }));
+    assert_eq!(shell.runs().len(), 1);
+    assert!(shell.platform.contains(&PlatformOp::Beep));
 }
 
 #[test]
@@ -578,14 +503,14 @@ fn the_agent_command_setting_names_the_program() {
     let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
     let mut shell = Shell::with(&refs, &[("settings.json", settings)]);
     shell.go("job/Spec.md");
-    shell.ask("hello {cwd}");
+    shell.start("hello {cwd}");
     let AgentOp::Start { program, args, .. } = shell.start_op(&shell.last_run()) else { panic!() };
     assert_eq!(program, "/opt/bin/runner");
     assert_eq!(args, ["--cwd=/v/job", "hello {cwd}", "", "/v/job/Spec.md"]);
     // Kept as written; back to Claude Code.
     assert_eq!(shell.view().settings.agent_command.as_ref().map(Vec::len), Some(5));
     shell.send(Event::Settings(SettingsEdit::AgentCommand(None)));
-    shell.ask("again");
+    shell.start("again");
     let AgentOp::Start { program, .. } = shell.start_op(&shell.last_run()) else { panic!() };
     assert_eq!(program, "claude");
     shell.advance(1000);
@@ -599,7 +524,7 @@ fn the_agent_command_setting_names_the_program() {
 #[test]
 fn another_vault_drops_the_runs() {
     let mut shell = start_shell();
-    shell.ask("running");
+    shell.start("running");
     let run = shell.last_run();
     shell.folders.insert("/w".into());
     shell.put("/w/a.md", "a\n");
@@ -609,62 +534,10 @@ fn another_vault_drops_the_runs() {
     assert!(shell.context().skills.is_empty());
 }
 
-// ----- replies -----------------------------------------------------------------------------
-
-#[test]
-fn a_reply_resumes_the_session_in_the_same_pane() {
-    let mut shell = start_shell();
-    shell.go("job/Spec.md");
-    shell.ask("Tick Bob off");
-    let run = shell.last_run();
-    let pane = shell.run_pane(&run).id;
-    // Not while it runs.
-    assert!(!shell.last_run().can_reply);
-    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "and Ann".into() }));
-    assert!(shell.platform.contains(&PlatformOp::Beep));
-    shell.agent(&run, AgentEvent::Started { pid: 1 });
-    shell.agent_lines(&run, RUN);
-    shell.agent(&run, AgentEvent::Exited { code: Some(0) });
-    assert!(shell.last_run().can_reply && shell.run_pane(&run).can_reply);
-    let first = shell.run_text();
-
-    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "  Now tick Ann off too  ".into() }));
-    let again = shell.last_run();
-    assert_eq!((again.id, again.state.clone(), again.prompt.as_deref()), (run.id, RunState::Starting, Some("Now tick Ann off too")));
-    assert!(again.steps.is_empty() && again.changed.is_empty() && !again.can_reply);
-    assert_eq!(shell.run_pane(&again).id, pane, "the same pane");
-    let AgentOp::Start { args, cwd, .. } = shell.start_op(&again) else { panic!() };
-    assert_eq!(cwd, "/v/job");
-    assert_eq!(args[..4], ["--resume", "0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10", "-p", "Now tick Ann off too"]);
-    assert_eq!(shell.run_text(), format!("{first}\n---\n\n> Now tick Ann off too\n\nin `job` · Starting…\n"));
-    shell.agent(&again, AgentEvent::Started { pid: 2 });
-    shell.agent_lines(&again, r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":1000,"num_turns":1,"result":"Ann is ticked off.","session_id":"0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10","total_cost_usd":0.01}"#);
-    shell.agent(&again, AgentEvent::Exited { code: Some(0) });
-    let text = shell.run_text();
-    assert!(text.starts_with(&first) && text.ends_with("in `job` · Done\n\nAnn is ticked off.\n\n_1.0 s · 1 turn_\n"), "{text}");
-    assert_eq!(shell.last_run().title, "Run: Tick Bob off", "the title stays");
-    let turns = shell.last_run().turns;
-    assert_eq!(turns.iter().map(|t| t.prompt.as_deref()).collect::<Vec<_>>(), [Some("Tick Bob off"), Some("Now tick Ann off too")]);
-    assert_eq!((turns[0].state.clone(), turns[1].result.as_deref()), (RunState::Done { ok: true }, Some("Ann is ticked off.")));
-}
-
-#[test]
-fn a_run_without_a_session_cant_be_answered() {
-    let mut shell = start_shell();
-    shell.ask("one");
-    let run = shell.last_run();
-    shell.agent(&run, AgentEvent::Started { pid: 1 });
-    shell.agent(&run, AgentEvent::Exited { code: Some(0) });
-    assert!(!shell.last_run().can_reply);
-    shell.send(Event::Agent(AgentInput::Reply { run: run.id, text: "more".into() }));
-    assert!(shell.notices().iter().any(|n| n.contains("can’t be continued")), "{:?}", shell.notices());
-    assert_eq!(shell.last_run().state, RunState::Done { ok: true });
-}
-
 // ----- Run Skill… and New Skill… -------------------------------------------------------------
 
 #[test]
-fn run_skill_lists_the_folders_skills_and_runs_one_there() {
+fn run_skill_lists_the_folders_skills_and_asks_for_one_there() {
     let mut shell = start_shell();
     shell.go("job/deep/Inner.md");
     let rs = shell.command_view("agent.run-skill");
@@ -687,10 +560,10 @@ fn run_skill_lists_the_folders_skills_and_runs_one_there() {
     let titles: Vec<String> = shell.view().switcher.unwrap().rows.iter().map(|r| r.title.clone()).collect();
     assert_eq!(titles, ["review", "New Skill “spec”"]);
     shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
-    let run = shell.last_run();
-    assert_eq!((run.skill.as_deref(), run.folder.as_str(), run.note.as_deref()), (Some("review"), "job/deep", Some("job/deep/Inner.md")));
-    let AgentOp::Start { args, .. } = shell.start_op(&run) else { panic!() };
-    assert_eq!(args[1], "Use the “review” skill (/v/job/.claude/skills/review/SKILL.md).");
+    assert_eq!(
+        shell.opened(),
+        [claude_url("/v/job/deep", "Use the “review” skill (/v/job/.claude/skills/review/SKILL.md).\n\n@Inner.md ")]
+    );
     // ⌘↩ opens the skill's file.
     shell.cmd("agent.run-skill");
     shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: true }));
@@ -707,18 +580,19 @@ fn the_sidebar_opens_the_agents_panels_for_a_folder() {
     let titles: Vec<String> = shell.view().switcher.unwrap().rows.iter().map(|r| r.title.clone()).collect();
     assert_eq!(titles, ["day-picture", "journal", "tidy", "New Skill…"]);
     shell.send(Event::Switcher(SwitcherInput::Confirm { new_window: false }));
-    let run = shell.last_run();
-    assert_eq!((run.skill.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("day-picture"), "daily", "/v/daily"));
-    // Ask Agent… for the vault itself: a draft there, about the note shown.
-    shell.send(Event::Agent(AgentInput::Draft { folder: Some(String::new()) }));
-    let draft = shell.last_run();
-    assert_eq!((draft.state.clone(), draft.folder.as_str(), draft.cwd.as_str(), draft.note.as_deref()), (RunState::Draft, "", "/v", Some("job/Spec.md")));
-    shell.send(Event::Agent(AgentInput::Reply { run: draft.id, text: "Tidy the vault".into() }));
-    let run = shell.last_run();
-    assert_eq!((run.prompt.as_deref(), run.folder.as_str(), run.cwd.as_str()), (Some("Tidy the vault"), "", "/v"));
-    // A folder that isn't there: a notice, no draft.
-    shell.send(Event::Agent(AgentInput::Draft { folder: Some("nowhere".into()) }));
-    assert!(shell.runs().iter().all(|r| r.state != RunState::Draft));
+    // In that folder: not about the note shown.
+    assert_eq!(shell.opened(), [claude_url("/v/daily", "Use the “day-picture” skill (/v/.claude/skills/day-picture/SKILL.md).")]);
+    // Ask Agent Here… for the vault itself: nothing in the composer.
+    shell.send(Event::Agent(AgentInput::Ask { folder: Some(String::new()), skill: None }));
+    assert_eq!(shell.opened().last().unwrap(), "claude://code/new?folder=%2Fv");
+    // Run Skill ▸ on a folder.
+    shell.send(Event::Agent(AgentInput::Ask { folder: Some("job".into()), skill: Some("review".into()) }));
+    assert_eq!(shell.opened().last().unwrap(), &claude_url("/v/job", "Use the “review” skill (/v/job/.claude/skills/review/SKILL.md)."));
+    // A folder that isn't there: a notice.
+    shell.send(Event::Agent(AgentInput::Ask { folder: Some("nowhere".into()), skill: None }));
+    assert_eq!(shell.opened().len(), 3);
+    assert!(shell.notices().iter().any(|n| n.contains("nowhere")));
+    assert!(shell.runs().is_empty());
     // A folder that isn't there.
     shell.send(Event::Switcher(SwitcherInput::OpenIn { kind: SwitcherKind::Skills, folder: "nowhere".into() }));
     assert!(shell.view().switcher.is_none());

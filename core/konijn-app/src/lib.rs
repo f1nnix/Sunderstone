@@ -25,8 +25,9 @@
 //!   edit the notes they show;
 //! * [`corpus`]: every note's text, read in the background, for full-text
 //!   search ([`search`]);
-//! * [`agents`]: agents in folders: the rules and skills of a folder, and
-//!   runs (Claude Code by default) shown as transient panes;
+//! * [`agents`]: agents in folders: the rules and skills of a folder,
+//!   asking in the Claude app, and runs in the background (Claude Code by
+//!   default) that say how they went in a notification;
 //! * [`scripts`]: folders' scripts (`.konijn/scripts`), run from a
 //!   folder's menu, the palette or `konijn script run` (the Mac only);
 //! * [`bridge`]: what agents ask the running app (`konijn mcp`, the

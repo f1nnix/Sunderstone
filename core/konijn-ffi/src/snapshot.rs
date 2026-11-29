@@ -14,13 +14,12 @@
 //! lists the panes it shows (`WindowSnapshot.panes`, in order); a pane's
 //! document comes from `Core::pane_document` when its `version` moves.
 //!
-//! Agents: every agent run is a transient pane (`PaneItem.transient`, its
-//! `run` id; first in every window) whose document is the run as Markdown;
-//! `Core::agent_runs` has the runs themselves when `Snapshot.runs_version`
-//! moves. A window's agent context (the rules and skills of its note's
-//! folder chain) comes from `Core::agent_context` when its
-//! `WindowSnapshot.agent_version` moves. Ask Agent… is the switcher with
-//! `SwitcherSnapshot.prompt` set (its `kind` says `Commands`).
+//! Agents: Ask Agent… opens the Claude app (the core's `PlatformOp::OpenUrl`),
+//! so no chat shows here. `Core::agent_runs` has the runs in the
+//! background (Shortcuts, the API) when `Snapshot.runs_version` moves;
+//! one that ended says so in a notification (`Notifier`). A window's agent
+//! context (the rules and skills of its note's folder chain) comes from
+//! `Core::agent_context` when its `WindowSnapshot.agent_version` moves.
 //!
 //! Captures (the Shortcuts actions, `Input::Capture`): `capture_version`
 //! moves when one is answered; `Core::capture_result(request)` has the
@@ -181,21 +180,9 @@ pub struct PaneItem {
     pub version: u64,
     /// The document is there (`false` while the notes it embeds are read).
     pub ready: bool,
-    /// An agent run's pane: no file (`path` is `konijn://agent/run/<id>`),
-    /// read-only, can't be pinned, moved or opened. `PaneInput::Close`
-    /// cancels the run while it runs (`running`) and dismisses the pane
-    /// once it ended; `PaneInput::Cancel` only cancels.
-    pub transient: bool,
-    /// Its run (`AgentRun.id`), for a transient pane.
-    pub run: Option<u64>,
-    /// Its run is under way: show a Cancel button.
-    pub running: bool,
-    /// Its run ended and can be answered (`AgentInput::Reply`).
-    #[uniffi(default = false)]
-    pub can_reply: bool,
 }
 
-/// An agent run (`Core::agent_runs`, newest first).
+/// An agent run in the background (`Core::agent_runs`, newest first).
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct AgentRun {
     pub id: u64,
@@ -203,8 +190,6 @@ pub struct AgentRun {
     /// (`AgentInput::Start.request`).
     #[uniffi(default = None)]
     pub request: Option<u64>,
-    /// Its transient pane in `Core::panes`.
-    pub pane: u64,
     /// "Run: <skill>" or "Run: <the prompt's first words>".
     pub title: String,
     /// The vault folder it runs in (`""`: the vault).
@@ -223,54 +208,17 @@ pub struct AgentRun {
     /// The agent's session id (Claude Code's `session_id`: `claude
     /// --resume <id>` continues it).
     pub session: Option<String>,
-    /// The composer sends (`AgentInput::Reply`): a draft's prompt, or a
-    /// reply to a run that ended.
-    #[uniffi(default = false)]
-    pub can_reply: bool,
-    /// What it did, in order (the current turn).
-    pub steps: Vec<AgentStep>,
-    /// Files it changed: vault-relative (absolute outside the vault; the
-    /// current turn).
+    /// Files it changed: vault-relative (absolute outside the vault).
     pub changed: Vec<String>,
-    /// Its final text (the current turn's).
+    /// Its final text.
     pub result: Option<String>,
-    pub cost_usd: Option<f64>,
     pub duration_ms: Option<u64>,
     /// The program's exit code (`None` while it runs, or if a signal ended it).
     pub exit_code: Option<i32>,
-    /// It waits for the user to allow a tool call: which, in a line.
-    #[uniffi(default = None)]
-    pub asking: Option<String>,
-    /// Its turns, oldest first, the current one last (a draft: none).
-    #[uniffi(default = [])]
-    pub turns: Vec<AgentTurn>,
-}
-
-/// A turn of a run: what was asked, and what came of it.
-#[derive(uniffi::Record, Clone, Debug, PartialEq)]
-pub struct AgentTurn {
-    pub prompt: Option<String>,
-    /// The skill (the first turn's).
-    pub skill: Option<String>,
-    pub state: AgentRunState,
-    /// Its steps summed up in a line ("Read 2 files, ran a command"; empty:
-    /// no steps).
-    pub activity: String,
-    /// What it did, in order (not its result again).
-    pub steps: Vec<AgentStep>,
-    /// Files it changed: vault-relative (absolute outside the vault).
-    pub changed: Vec<String>,
-    /// Its final text, Markdown.
-    pub result: Option<String>,
-    /// How long it took, in how many of the agent's turns ("12.3 s · 6
-    /// turns"; empty: not said).
-    pub stats: String,
 }
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum AgentRunState {
-    /// Nothing asked yet: the composer takes the prompt.
-    Draft,
     /// Asked for; the program isn't running yet.
     Starting,
     Running,
@@ -278,38 +226,6 @@ pub enum AgentRunState {
     Done { ok: bool },
     Failed { message: String },
     Cancelled,
-}
-
-/// One thing a run did.
-#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
-pub struct AgentStep {
-    /// The tool it called (`Edit`, `Bash`, `Read`…); `None` for what it
-    /// said or thought.
-    pub tool: Option<String>,
-    /// `Edit daily/…/x.md`, `Bash: git status`, or the first line of what
-    /// it said (`Thought: …` for what it thought).
-    pub text: String,
-    /// The tool call failed (or was turned down).
-    pub failed: bool,
-    pub kind: AgentStepKind,
-    /// A tool call's label (`Edit`, `Bash:`); empty for what it said or
-    /// thought.
-    #[uniffi(default = "")]
-    pub label: String,
-    /// A tool call's subject (a path, a command), or the whole of what it
-    /// said or thought.
-    #[uniffi(default = None)]
-    pub detail: Option<String>,
-}
-
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentStepKind {
-    /// What it said on the way.
-    Text,
-    /// What it thought.
-    Thinking,
-    /// A tool it called.
-    Tool,
 }
 
 /// What an agent started in a window gets (`Core::agent_context`): the
@@ -333,8 +249,9 @@ pub struct AgentFolder {
     pub rules: Vec<String>,
 }
 
-/// A skill (`.claude/skills/<name>/SKILL.md`); run it with
-/// `AgentInput::Start { skill }` or the command `agent.skill:<name>`.
+/// A skill (`.claude/skills/<name>/SKILL.md`); ask the Claude app to use
+/// it with `AgentInput::Ask { skill }` or the command `agent.skill:<name>`
+/// (`AgentInput::Start { skill }` runs it in the background).
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct AgentSkill {
     pub name: String,
@@ -974,17 +891,12 @@ pub(crate) fn pane(p: &app::view::PaneView) -> PaneItem {
         read_only: p.read_only,
         version: p.version,
         ready: p.text.is_some(),
-        transient: p.run.is_some(),
-        run: p.run.map(|r| r.0),
-        running: p.running,
-        can_reply: p.can_reply,
     }
 }
 
 fn run_state(s: &app::agents::RunState) -> AgentRunState {
     use app::agents::RunState as S;
     match s {
-        S::Draft => AgentRunState::Draft,
         S::Starting => AgentRunState::Starting,
         S::Running => AgentRunState::Running,
         S::Done { ok } => AgentRunState::Done { ok: *ok },
@@ -993,27 +905,10 @@ fn run_state(s: &app::agents::RunState) -> AgentRunState {
     }
 }
 
-fn agent_step(s: &app::view::StepView) -> AgentStep {
-    use app::view::StepKind as K;
-    AgentStep {
-        tool: s.tool.clone(),
-        text: s.text.clone(),
-        failed: s.failed,
-        kind: match s.kind {
-            K::Text => AgentStepKind::Text,
-            K::Thinking => AgentStepKind::Thinking,
-            K::Tool => AgentStepKind::Tool,
-        },
-        label: s.label.clone(),
-        detail: s.detail.clone(),
-    }
-}
-
 pub(crate) fn agent_run(r: &app::view::RunView) -> AgentRun {
     AgentRun {
         id: r.id.0,
         request: r.request,
-        pane: r.pane.0,
         title: r.title.clone(),
         folder: r.folder.clone(),
         cwd: r.cwd.clone(),
@@ -1024,28 +919,10 @@ pub(crate) fn agent_run(r: &app::view::RunView) -> AgentRun {
         state: run_state(&r.state),
         cancelling: r.cancelling,
         session: r.session.clone(),
-        can_reply: r.can_reply,
-        steps: r.steps.iter().map(agent_step).collect(),
         changed: r.changed.clone(),
         result: r.result.clone(),
-        cost_usd: r.cost_usd,
         duration_ms: r.duration_ms,
         exit_code: r.exit_code,
-        asking: r.asking.clone(),
-        turns: r
-            .turns
-            .iter()
-            .map(|t| AgentTurn {
-                prompt: t.prompt.clone(),
-                skill: t.skill.clone(),
-                state: run_state(&t.state),
-                activity: t.activity.clone(),
-                steps: t.steps.iter().map(agent_step).collect(),
-                changed: t.changed.clone(),
-                result: t.result.clone(),
-                stats: t.stats.clone(),
-            })
-            .collect(),
     }
 }
 

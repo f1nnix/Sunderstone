@@ -154,6 +154,7 @@ enum Call {
     Clipboard(String),
     Beep,
     Quit,
+    Notify(Option<String>, String, Option<String>),
 }
 
 #[derive(Default)]
@@ -183,6 +184,9 @@ impl Ui for Recorder {
     }
     fn quit(&self) {
         self.calls.lock().push(Call::Quit);
+    }
+    fn notify(&self, title: Option<&str>, body: &str, open: Option<&str>) {
+        self.calls.lock().push(Call::Notify(title.map(str::to_string), body.to_string(), open.map(str::to_string)));
     }
 }
 
@@ -1105,8 +1109,9 @@ fn the_konijn_core_runs_a_folders_script() {
     rt.shutdown();
 }
 
-/// The Konijn core with a fake Claude Code: a run started in a folder
-/// edits a note, and the core reads its stream into the run's pane.
+/// The Konijn core with a fake Claude Code: a run started in a folder in
+/// the background edits a note, the core reads its stream, and a
+/// notification says how it went.
 #[test]
 fn the_konijn_core_runs_a_fake_agent() {
     use konijn_app::agents::RunState;
@@ -1139,7 +1144,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Shipped.",
     );
     std::fs::write(support.join("settings.json"), settings).unwrap();
     let ui = Arc::new(Recorder::default());
-    let rt = Runtime::start(Config::at(&support), ui);
+    let rt = Runtime::start(Config::at(&support), ui.clone());
     let deadline = Instant::now() + WAIT;
     while rt.view().vault.is_none() {
         assert!(Instant::now() < deadline, "the vault didn't open");
@@ -1164,11 +1169,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Shipped.",
     assert_eq!(run.state, RunState::Done { ok: true }, "{run:?}");
     assert_eq!(run.session.as_deref(), Some("fake-1"));
     assert_eq!(run.changed, ["job/Spec.md"]);
-    assert_eq!(run.steps[0].text, "Asked: Ship it");
+    assert_eq!(run.result.as_deref(), Some("Shipped."));
     assert_eq!(std::fs::read_to_string(vault.join("job/Spec.md")).unwrap(), "- [x] ship it\n");
-    let view = rt.view();
-    let pane = view.panes.iter().find(|p| p.run == Some(run.id)).unwrap();
-    let text = pane.text.as_ref().unwrap();
-    assert!(text.contains("- Edit `job/Spec.md`\n") && text.contains("- [[job/Spec]]\n") && text.contains("\nShipped.\n\n**Changed**\n"), "{text}");
+    assert!(rt.view().panes.is_empty(), "no pane");
+    let note = Call::Notify(Some("Ship it".into()), "Shipped.".into(), Some("claude://resume?session=fake-1".into()));
+    let deadline = Instant::now() + WAIT;
+    while !ui.calls.lock().contains(&note) {
+        assert!(Instant::now() < deadline, "no notification: {:?}", ui.calls.lock());
+        std::thread::sleep(Duration::from_millis(10));
+    }
     rt.shutdown();
 }
