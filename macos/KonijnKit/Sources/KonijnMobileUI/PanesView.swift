@@ -1,13 +1,15 @@
 #if os(iOS)
-// The panes agents write into `.konijn/panes` folders (konijn-app
-// panes.rs), shown beside the note on iPad (the inspector column) and in a
-// sheet on iPhone: the active window's, in the core's order (the vault's,
-// and those of the folders its note is in). Agents don't run on the phone;
-// what they wrote on the Mac comes with the vault.
+// The inspector: the panes agents write into `.konijn/panes` folders
+// (konijn-app panes.rs), shown beside the note on iPad (the inspector
+// column) and in a sheet on iPhone: the active window's, in the core's
+// order (the vault's, and those of the folders its note is in), then the
+// note's Contents (its headings; a tap takes the note there) and Properties
+// (its front matter, edited there; the note hides it). Agents don't
+// run on the phone; what they wrote on the Mac comes with the vault.
 //
-// As on the Mac, each pane is a tab: a row of them (a symbol and the title)
-// over the chosen one (`MobileStore.chosenPane`; when its pane goes, the tab
-// in its place). A long press on a tab gives its pane's menu, as does the
+// As on the Mac, each is a tab: a row of them (a symbol and the title)
+// over the chosen one (`MobileStore.chosenTab`; when it goes, the tab in
+// its place). A long press on a tab gives its pane's menu, as does the
 // pane's header (its symbol and title, a pin when pinned, the menu) over
 // its composed document in the note's own editor, embedded
 // (`MobileEditorController(embedded:)`: Live Preview, as tall as its
@@ -25,6 +27,13 @@ import UIKit
 import KonijnRust
 import KonijnCore
 import KonijnEditor
+
+/// A tab of the inspector: a pane, or Contents.
+enum InspectorTab: Hashable {
+    case pane(UInt64)
+    case contents
+    case properties
+}
 
 @MainActor @Observable
 final class PaneSection: MobileEditorDelegate {
@@ -202,35 +211,46 @@ final class PaneSection: MobileEditorDelegate {
     }
 }
 
-/// The active window's panes: their tabs over the chosen one.
+/// The active window's inspector: its tabs over the chosen one.
 struct PanesView: View {
     let store: MobileStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let panes = store.windowPanes
-        let shown = store.shownPane
+        let tabs = store.windowTabs
+        let shown = store.shownTab
         NavigationStack {
             ScrollView {
-                if let p = shown, let s = store.section(p.id) {
-                    PaneSectionView(section: s)
+                switch shown {
+                case let .pane(id)?:
+                    if let s = store.section(id) {
+                        PaneSectionView(section: s)
+                            .padding(.bottom, 16)
+                    }
+                case .contents?:
+                    ContentsView(store: store)
                         .padding(.bottom, 16)
+                case .properties?:
+                    PropertiesView(store: store)
+                        .padding(.bottom, 16)
+                case nil:
+                    EmptyView()
                 }
             }
             // Each tab from its top.
-            .id(shown?.id)
+            .id(shown)
             .safeAreaBar(edge: .top) {
-                if !panes.isEmpty {
-                    PaneTabs(store: store, panes: panes, chosen: shown?.id)
+                if !tabs.isEmpty {
+                    PaneTabs(store: store, tabs: tabs, chosen: shown)
                 }
             }
             .overlay {
-                if panes.isEmpty {
+                if tabs.isEmpty {
                     ContentUnavailableView("No Panes", systemImage: "rectangle.stack",
                                            description: Text("Agents put panes in a folder’s .konijn/panes."))
                 }
             }
-            .navigationTitle("Panes")
+            .navigationTitle("Inspector")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if UIDevice.current.userInterfaceIdiom == .phone {
@@ -243,19 +263,19 @@ struct PanesView: View {
     }
 }
 
-/// The tabs: a row of buttons (the pane's symbol and title), scrolled
-/// sideways when they don't fit, the chosen one tinted.
+/// The tabs: a row of buttons (the pane's symbol and title, or Contents),
+/// scrolled sideways when they don't fit, the chosen one tinted.
 struct PaneTabs: View {
     let store: MobileStore
-    let panes: [PaneItem]
-    let chosen: UInt64?
+    let tabs: [InspectorTab]
+    let chosen: InspectorTab?
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    ForEach(panes, id: \.id) { p in
-                        tab(p).id(p.id)
+                    ForEach(tabs, id: \.self) { t in
+                        tab(t).id(t)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -269,18 +289,19 @@ struct PaneTabs: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Panes")
+        .accessibilityLabel("Inspector")
     }
 
-    @ViewBuilder func tab(_ p: PaneItem) -> some View {
-        let on = p.id == chosen
+    @ViewBuilder func tab(_ t: InspectorTab) -> some View {
+        let on = t == chosen
+        let pane: PaneItem? = if case let .pane(id) = t { store.panesByID[id] } else { nil }
         Button {
-            store.choosePane(p.id)
+            store.choose(t)
         } label: {
             Label {
-                Text(p.title).lineLimit(1).frame(maxWidth: 180)
+                Text(pane?.title ?? (t == .properties ? "Properties" : "Contents")).lineLimit(1).frame(maxWidth: 180)
             } icon: {
-                Image(systemName: PaneSectionView.symbol(p))
+                Image(systemName: pane.map(PaneSectionView.symbol) ?? (t == .properties ? "list.bullet.rectangle" : "list.bullet.indent"))
             }
             .font(.subheadline.weight(on ? .semibold : .regular))
             .padding(.horizontal, 12)
@@ -291,9 +312,149 @@ struct PaneTabs: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if let s = store.section(p.id) { PaneMenu(section: s) }
+            if let pane, let s = store.section(pane.id) { PaneMenu(section: s) }
+            if t == .properties {
+                Button(store.frontmatterShown ? "Hide Front Matter in Note" : "Show Front Matter in Note", systemImage: "text.alignleft") {
+                    store.toggleFrontmatter()
+                }
+            }
         }
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The note's headings, indented by level under the shallowest; a tap
+/// takes the note there.
+struct ContentsView: View {
+    let store: MobileStore
+
+    var body: some View {
+        let headings = store.noteHeadings
+        let top = headings.map(\.level).min() ?? 1
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if headings.isEmpty {
+                Text("No Headings")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
+            ForEach(headings, id: \.line) { h in
+                let depth = h.level - top
+                Button {
+                    store.showHeading(h.line)
+                } label: {
+                    Text(h.title.isEmpty ? "Untitled" : h.title)
+                        .font(depth == 0 ? .body.weight(.medium) : .body)
+                        .foregroundStyle(h.title.isEmpty ? .tertiary : depth == 0 ? .primary : .secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 16 + CGFloat(depth) * 16)
+                        .padding(.trailing, 16)
+                        .padding(.vertical, 9)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(h.title.isEmpty ? "Untitled heading" : h.title)
+            }
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Contents")
+    }
+}
+
+/// The note's properties (its front matter, which the note hides): a row
+/// each, its name and its value — a switch for `true` / `false`, else a field
+/// (a list as "a, b"), set on Return or when it lets go of the keyboard; a
+/// long press removes one. Add Property names a new one.
+struct PropertiesView: View {
+    let store: MobileStore
+    @State private var adding = false
+    @State private var newName = ""
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        let props = store.noteProperties
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if props.isEmpty && !adding {
+                Text("No Properties")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
+            ForEach(props, id: \.key) { p in
+                PropertyRowView(store: store, property: p)
+            }
+            if adding {
+                TextField("Name", text: $newName)
+                    .focused($nameFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { finishAdding() }
+                    .onChange(of: nameFocused) { if !nameFocused { finishAdding() } }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+            }
+            Button("Add Property", systemImage: "plus") {
+                adding = true
+                nameFocused = true
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Properties")
+    }
+
+    private func finishAdding() {
+        guard adding else { return }
+        adding = false
+        let name = newName
+        newName = ""
+        if !name.trimmingCharacters(in: .whitespaces).isEmpty { store.addProperty(name) }
+    }
+}
+
+/// A property's row: its name, then a switch or a field.
+struct PropertyRowView: View {
+    let store: MobileStore
+    let property: NoteProperty
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(property.key)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 96, alignment: .leading)
+            switch property.value {
+            case let .bool(on):
+                Toggle(property.key, isOn: Binding(get: { on }, set: { store.setProperty(property, $0 ? "true" : "false") }))
+                    .labelsHidden()
+                Spacer(minLength: 0)
+            default:
+                TextField("Empty", text: $text)
+                    .focused($focused)
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.done)
+                    .onSubmit { store.setProperty(property, text) }
+                    .onChange(of: focused) { if !focused { store.setProperty(property, text) } }
+                    .accessibilityLabel(property.key)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .contentShape(.rect)
+        .onAppear { text = property.shown }
+        .onChange(of: property) { if !focused { text = property.shown } }
+        .contextMenu {
+            Button("Remove Property", systemImage: "trash", role: .destructive) { store.removeProperty(property) }
+        }
     }
 }
 

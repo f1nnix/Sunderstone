@@ -322,8 +322,23 @@ text:$$\nx^2\n$$\n\nb|
 rowh:0:0
 rowh:2:0
 
-name:frontmatter renders as properties
+name:a note's front matter doesn't show: the inspector's Properties tab has it
 text:---\ntags: [a, b]\ndone: false\n---\n\nbody|
+rowh:0:0
+rowh:1:0
+rowh:3:0
+rowh:5:>0
+
+name:what would change the hidden front matter is turned down (backspace at the body's start)
+text:---\ndone: false\n---\n|body
+keys:backspace
+expect:---\ndone: false\n---\n|body
+keys:cmd-a backspace
+expect:---\ndone: false\n---\n|
+
+name:shown in the note (Show Front Matter in Note), the front matter renders as properties
+text:---\ntags: [a, b]\ndone: false\n---\n\nbody|
+frontmatter:shown
 rowh:0:4
 rowh:3:18
 shown:4-8
@@ -333,6 +348,7 @@ name:clicking a property checkbox flips it (and keeps the rest)
 text:---\ndone: false\n---\n\nbody|
 clickprop:1
 expect:---\ndone: true\n---\n\nbody|
+frontmatter:hidden
 
 name:clicking a callout's chevron unfolds it
 text:> [!note]- T\n> body\n\nx|
@@ -479,6 +495,53 @@ rowh:1:0
 clickfold:0
 rowh:1:20
 
+name:fold on a heading hides its section, up to the next heading of its level or higher
+text:# A|\nx\n## B\ny\n# C\nz
+keys:ctrl-cmd-left
+rowh:1:0
+rowh:2:0
+rowh:3:0
+rowh:4:>0
+rowh:5:>0
+keys:ctrl-cmd-right
+rowh:1:>0
+rowh:3:>0
+
+name:fold in a section's text folds its heading, the caret to it; again, the heading above
+text:# A\nx\n## B\ny|\n# C\nz
+keys:ctrl-cmd-left
+rowh:3:0
+expect:# A\nx\n## B|\ny\n# C\nz
+keys:ctrl-cmd-left
+rowh:1:0
+rowh:2:0
+expect:# A|\nx\n## B\ny\n# C\nz
+run:list.unfold-all
+rowh:3:>0
+
+name:return at a folded heading's end opens its section
+text:# A|\nx\n# C
+keys:ctrl-cmd-left enter
+expect:# A\n|\nx\n# C
+rowh:2:>0
+
+name:the chevron left of a heading folds and unfolds it
+text:# A|\nx\n# C
+clickfold:0
+rowh:1:0
+clickfold:0
+rowh:1:>0
+
+name:fold all folds headings and items; unfold all opens them
+text:# A|\nx\n- a\n\t- b\n# C\nz
+run:list.fold-all
+rowh:1:0
+rowh:5:0
+rowh:4:>0
+run:list.unfold-all
+rowh:1:>0
+rowh:3:>0
+
 name:focus in shows the caret's block alone and focus out the one above
 text:- a\n\t- x|\n\t\t- y\n- b
 keys:ctrl-cmd-down
@@ -558,6 +621,18 @@ keys:down
 blocks:2
 keys:up right
 rowh:1:20
+keys:escape
+
+name:in block mode left folds a heading, right unfolds it; left on its text selects the heading
+text:# A|\nx\n# C\nz
+keys:escape left
+rowh:1:0
+keys:down
+blocks:2
+keys:up right
+rowh:1:>0
+keys:down left
+blocks:0
 keys:escape
 
 name:focusing in block mode selects the focused block; focusing out keeps the selection

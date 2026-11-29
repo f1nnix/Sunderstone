@@ -16,9 +16,12 @@ with live parts of your notes in them.
 ### The window
 
 A window is the system's split view: the vault's folders and notes in the
-sidebar, the note, and — when there are panes — the inspector on the
-right, with its toggle at the end of the toolbar (View ▸ Show Sidebar,
-`⌘\`; View ▸ Show Inspector, ⌥⌘I). The window's title is the note's
+sidebar, the note, and the inspector on the right, with its toggle at the
+end of the toolbar (View ▸ Show Sidebar, `⌘\`; View ▸ Show Inspector,
+⌥⌘I). The inspector has a tab for each pane (below) and two for the note:
+**Contents**, its headings as you type them (a click goes there), and
+**Properties**, its front matter, edited there. It shows by itself when the
+vault has panes; otherwise when you show it. The window's title is the note's
 name, the subtitle its folder. Tabs are the system's window tabs
 (File ▸ New Tab, ⌘T); drag a tab out to make a window.
 
@@ -47,11 +50,15 @@ next to the note, and a bar under the toolbar offers it.
   chevron left of a bullet) fold and unfold, ⌃⌘↓ (or a click on a bullet)
   shows one item alone with its path above, ⌃⌘↑ and ⌘[ go back out. ⌥⌘C
   copies a link to the item (`[[note#^id]]`, which opens it focused).
+  A heading folds the same way (⌃⌘← / ⌃⌘→, or the chevron left of it):
+  everything under it up to the next heading of its level or higher; ⌃⌘←
+  in a section's text folds its heading, again the heading above.
   Return under an item with children starts its first child. **Escape**
   selects the caret's block (an item with what is under it, or a paragraph):
   ↑ / ↓ step from block to block, ⇧↑ / ⇧↓ select several, and Tab, ⇧Tab,
-  ⌥⌘↑ / ⌥⌘↓, ← / → (fold), Delete and ⌘X / ⌘C / ⌘V act on all of them;
-  Return edits the block. On the Mac a note you haven't opened since
+  ⌥⌘↑ / ⌥⌘↓, ← / → (fold: items and headings; ← on a block that doesn't
+  fold selects the item or heading it is under), Delete and ⌘X / ⌘C / ⌘V
+  act on all of them; Return edits the block. On the Mac a note you haven't opened since
   Konijn started opens this way, its first block selected (an empty one
   opens for typing); one you come back to is as you left it.
 - **Lists and tasks**: Return continues a list, checkboxes toggle with a
@@ -62,8 +69,11 @@ next to the note, and a bar under the toolbar offers it.
 - **Tables** you edit in place (Tab between cells, Return for the next
   row); wide ones scroll sideways.
 - **Blocks**: code with syntax highlighting, quotes, callouts `> [!note]`,
-  math `$…$` and `$$…$$`, horizontal rules, frontmatter as properties,
-  images and embeds `![[image.png|300]]`.
+  math `$…$` and `$$…$$`, horizontal rules, images and embeds
+  `![[image.png|300]]`. The front matter isn't shown in the note: the
+  inspector's Properties tab shows and edits it (a checkbox for
+  `true`/`false`, text, lists as `a, b`; its tab's menu has Show Front
+  Matter in Note for the YAML itself).
 - **Files**: paste or drop images and files: they are copied into the vault
   (Settings ▸ General ▸ New attachments) and linked.
 - **Find**: ⌘F, ⌥⌘F (replace), ⌘G / ⇧⌘G, ⌘E (use the selection).
@@ -104,7 +114,7 @@ folder.
 
 Panes are Markdown files agents write into `.konijn/panes` folders: the
 vault's show in every window, a folder's while a note in it is open. Each
-pane is a tab of the inspector (with the window's agent runs). A line
+pane is a tab of the inspector, before Contents and Properties. A line
 that is only `![[note#^id]]`, `![[note#Heading]]` or `![[note]]` shows that
 part of the note live, and what you change there — ticking a task, typing —
 goes into the note. Pin a pane, move it left or right among the tabs, open
@@ -214,9 +224,11 @@ iOS a `.trash` folder where the volume has no Trash).
 
 The iOS app opens a vault from Files (an Obsidian vault in iCloud Drive, a
 File Provider) or one of its own (On My iPhone ▸ Konijn, iCloud Drive ▸
-Konijn), with the same editor, Quick Open, palette, daily notes, panes
-(tabs beside the note on iPad, in a sheet on iPhone; Add to Panes too) and
-Shortcuts actions. Agents don't run on iOS; the panes they wrote on the Mac
+Konijn), with the same editor, Quick Open, palette, daily notes, the
+inspector (panes, Contents and Properties as tabs beside the note on iPad,
+in a sheet on iPhone; Add to Panes too) and Shortcuts actions. On iPhone
+the formatting bar over the keyboard scrolls sideways when its buttons
+don't fit. Agents don't run on iOS; the panes they wrote on the Mac
 show and edit there.
 
 ## Building

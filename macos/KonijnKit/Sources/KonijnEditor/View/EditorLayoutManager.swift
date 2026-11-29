@@ -700,7 +700,8 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
         }
         if let start = d.itemStart, fr.first {
             let chevron = Self.itemChevronRect(gutterX: d.gutterX, top: used.minY, lineHeight: used.height).insetBy(dx: -4, dy: -2)
-            if chevron.contains(point) { return .itemChevron(start) }
+            // (A heading's text starts right after its chevron: the margin only.)
+            if chevron.contains(point), !d.headingFold || point.x < d.gutterX { return .itemChevron(start) }
             switch d.gutter {
             case .bullet, .ordered:
                 let handle = NSRect(x: d.gutterX + 1, y: used.minY, width: EditorStyle.indent - 3, height: used.height)

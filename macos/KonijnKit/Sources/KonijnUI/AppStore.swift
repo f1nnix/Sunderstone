@@ -602,31 +602,52 @@ public final class AppStore {
 
     // MARK: - The inspector
 
-    /// Whether the inspector shows (for windows with panes): the user's
-    /// choice per vault, in the defaults (a scripted run keeps it for the
-    /// run only).
-    var inspectorShown: Bool {
-        guard let root = snapshot.vault?.root else { return true }
-        if launch.script != nil { return !scriptInspectorHidden.contains(root) }
-        let hidden = UserDefaults.standard.stringArray(forKey: Self.inspectorHiddenKey) ?? []
-        return !hidden.contains(root)
+    /// Whether the inspector shows in a window that has something for it:
+    /// the user's choice per vault, in the defaults (a scripted run keeps it
+    /// for the run only). Until the user shows or hides it, it shows when the
+    /// window has panes (`filePanes`), not for Contents and Properties alone.
+    func inspectorShown(filePanes: Bool) -> Bool {
+        guard let root = snapshot.vault?.root else { return filePanes }
+        let (hidden, shown) = inspectorChoices
+        if hidden.contains(root) { return false }
+        return filePanes || shown.contains(root)
+    }
+
+    /// The vaults the user hid the inspector in, and those they showed it in.
+    private var inspectorChoices: (hidden: Set<String>, shown: Set<String>) {
+        if launch.script != nil { return (scriptInspectorHidden, scriptInspectorShown) }
+        let d = UserDefaults.standard
+        return (Set(d.stringArray(forKey: Self.inspectorHiddenKey) ?? []), Set(d.stringArray(forKey: Self.inspectorShownKey) ?? []))
     }
 
     static let inspectorHiddenKey = "KonijnInspectorHiddenVaults"
+    static let inspectorShownKey = "KonijnInspectorShownVaults"
     /// The inspector's width as last made (a new window's), this run.
     var inspectorWidth: CGFloat = 300
     private var scriptInspectorHidden: Set<String> = []
+    private var scriptInspectorShown: Set<String> = []
 
-    /// `apply`: every window follows now (else the caller's next update).
+    /// The user showed or hid the inspector, for the vault. `apply`: every
+    /// window follows now (else the caller's next update).
     func setInspectorShown(_ shown: Bool, apply: Bool = true) {
-        guard let root = snapshot.vault?.root, shown != inspectorShown else { return }
-        if launch.script != nil {
-            if shown { scriptInspectorHidden.remove(root) } else { scriptInspectorHidden.insert(root) }
+        guard let root = snapshot.vault?.root else { return }
+        let before = inspectorChoices
+        var (hidden, shownIn) = before
+        if shown {
+            hidden.remove(root)
+            shownIn.insert(root)
         } else {
-            var hidden = UserDefaults.standard.stringArray(forKey: Self.inspectorHiddenKey) ?? []
-            hidden.removeAll { $0 == root }
-            if !shown { hidden.append(root) }
-            UserDefaults.standard.set(hidden, forKey: Self.inspectorHiddenKey)
+            hidden.insert(root)
+            shownIn.remove(root)
+        }
+        if hidden != before.hidden || shownIn != before.shown {
+            if launch.script != nil {
+                scriptInspectorHidden = hidden
+                scriptInspectorShown = shownIn
+            } else {
+                UserDefaults.standard.set(hidden.sorted(), forKey: Self.inspectorHiddenKey)
+                UserDefaults.standard.set(shownIn.sorted(), forKey: Self.inspectorShownKey)
+            }
         }
         if apply { for w in windows.values { w.applyPanes() } }
     }

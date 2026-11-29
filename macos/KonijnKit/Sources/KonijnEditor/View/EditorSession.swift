@@ -83,6 +83,26 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     /// The first offset after the frontmatter, so properties open rendered.
     public var firstBodyOffset: Int { firstBodyOffset(storage.length) }
 
+    /// The front matter isn't shown (a note's editor: the inspector's
+    /// Properties tab edits it); an embedded editor shows it.
+    public var hidesFrontmatter = false {
+        didSet { if oldValue != hidesFrontmatter { restyleAll() } }
+    }
+
+    /// The front matter's lines while it is hidden (nil: shown, there is
+    /// none, or nothing comes after it, where the caret could go).
+    var hiddenFrontmatter: Range<Int>? {
+        guard hidesFrontmatter, let b = doc.blocks.first, case .frontmatter = b.kind, b.range.lowerBound == 0,
+              b.lines.upperBound < doc.lines.count else { return nil }
+        return b.lines
+    }
+
+    /// Where the hidden front matter ends: an edit before it is turned down
+    /// (the Properties tab's go through).
+    public var hiddenFrontmatterEnd: Int? {
+        hiddenFrontmatter.map { doc.lines[$0.upperBound].range.lowerBound }
+    }
+
     func firstBodyOffset(_ length: Int) -> Int {
         guard let b = doc.blocks.first, case .frontmatter = b.kind, b.range.lowerBound == 0 else { return 0 }
         let next = b.lines.upperBound
@@ -102,7 +122,8 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
         input.missingEmbeds = missingEmbeds
-        let view = folded.isEmpty && focusAnchor == nil ? OutlineView() : OutlineView(outline: Outline(doc: doc, text: text), doc: doc, folded: folded, focus: focusAnchor)
+        var view = folded.isEmpty && focusAnchor == nil ? OutlineView() : OutlineView(outline: Outline(doc: doc, text: text), doc: doc, folded: folded, focus: focusAnchor)
+        if let fm = hiddenFrontmatter { view.hidden.insert(integersIn: fm) }
         input.outline = view
         if view != outlineView || !view.hidden.isEmpty {
             outlineView = view

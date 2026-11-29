@@ -136,6 +136,9 @@ enum ScriptRunner {
                     // or the core changes it, in Reading view too.
                     let kv = arg.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
                     editor.setPropertyAnywhere(kv[0], kv.count > 1 ? kv[1] : "")
+                case "frontmatter":
+                    // `frontmatter:shown|hidden`: Show Front Matter in Note.
+                    editor.showsFrontmatter = arg == "shown"
                 case "caret": tv.setSelectedRange(NSRange(location: Int(arg) ?? 0, length: 0))
                 case "tablescroll":
                     // `tablescroll:DX`: scroll the wide table at the caret sideways.
@@ -572,10 +575,13 @@ enum ScriptRunner {
                     if ok { pass("\(name) \(arg)") } else { fail("want \(name): \(arg) in \(mark(editor.noteText, tv.selectedRange(), caret: "|").debugDescription)") }
                 case "rowh":
                     // The height line L takes on screen (its fragments, spaces included).
+                    // (`L:>0`: it shows.)
                     let p = arg.split(separator: ":")
-                    let li = Int(p.first ?? "0") ?? 0, want = Double(p.last ?? "0") ?? 0
+                    let li = Int(p.first ?? "0") ?? 0
+                    let more = p.last?.hasPrefix(">") == true
+                    let want = Double((p.last ?? "0").drop { $0 == ">" }) ?? 0
                     let got = editor.lineHeightOnScreen(li)
-                    if abs(got - want) < 0.6 { pass("line \(li) \(want)") } else { fail("want line \(li) height \(want)\n  got \(got)") }
+                    if more ? got > want + 0.5 : abs(got - want) < 0.6 { pass("line \(li) \(more ? ">" : "")\(want)") } else { fail("want line \(li) height \(more ? ">" : "")\(want)\n  got \(got)") }
                 case "click", "clickbox", "clickchevron", "clickprop", "clickbullet", "clickfold":
                     // A mouse click on character N, or on line N's checkbox,
                     // callout chevron, property checkbox, bullet (focus) or
@@ -653,7 +659,7 @@ enum ScriptRunner {
                     }
                 case _ where name.hasPrefix("settings") || name == "clipboardexpect" || name == "agentcommandexpect":
                     await settingsCommand(name, arg, store: store, pass: pass, fail: fail)
-                case _ where name.hasPrefix("pane") || name == "inspector":
+                case _ where name.hasPrefix("pane") || name == "inspector" || name.hasPrefix("contents") || name.hasPrefix("propert"):
                     await paneCommand(name, arg, main: main, store: store, pass: pass, fail: fail)
                 case _ where name == "agent" || name == "background" || name.hasPrefix("approval") || name.hasPrefix("notify")
                     || name.hasPrefix("opened") || name.hasPrefix("agentrun")
@@ -819,7 +825,8 @@ enum ScriptRunner {
 
     /// The inspector's panes, in the key window:
     /// `paneexpect:TITLES|CHOSEN|PINNED|INSPECTOR(shown/hidden)|TOGGLE(yes/no)`
-    /// (CHOSEN: the chosen tab's title)
+    /// (TITLES: the panes'; CHOSEN: the chosen tab's title, a pane's or
+    /// Contents)
     /// (titles comma-separated in order, "-" for none; empty parts aren't
     /// checked) · `panetext:TITLE|TEXT` (the pane's text, `\n` newlines) ·
     /// `panecontains:TITLE|TEXT` · `paneembeds:TITLE|SOURCES` (its embeds'
@@ -831,7 +838,12 @@ enum ScriptRunner {
     /// · `panetab:TITLE` (a click on its tab) · `panemenu:TITLE|ITEM`
     /// · `panemenuexpect:TITLE|ITEMS` ("—" separators, `(off)` disabled) ·
     /// `panesource:TITLE|N` (a click on embed N's mark) · `paneundo:TITLE` ·
-    /// `inspector:toggle` (the toolbar's inspector button). Empty parts
+    /// `inspector:toggle` (the toolbar's inspector button) ·
+    /// `contentsexpect:H1 TITLE|H2 TITLE…` (the note's headings in Contents)
+    /// · `contentsclick:TITLE` (a click on its row) ·
+    /// `propertiesexpect:KEY=VALUE|…` · `propertyedit:KEY|VALUE` ·
+    /// `propertyclick:KEY` · `propertyadd:NAME` · `propertyremove:KEY`
+    /// (Properties: see there). Empty parts
     /// aren't checked. Clicking or typing in a pane chooses its tab first,
     /// as a person would.
     static func paneCommand(_ name: String, _ arg: String, main: NoteWindowController, store: AppStore,
@@ -850,8 +862,8 @@ enum ScriptRunner {
         /// The pane titled `title`, its tab chosen (to click or type in it).
         func shownSection(_ title: String) async -> PaneSection? {
             guard let s = await section(title) else { return nil }
-            if main.inspector.selectedID != s.paneID {
-                main.inspector.select(s.paneID, byUser: false)
+            if main.inspector.selectedID != .pane(s.paneID) {
+                main.inspector.select(.pane(s.paneID), byUser: false, chosen: true)
                 try? await Task.sleep(for: .milliseconds(150))
             }
             return s
@@ -929,11 +941,84 @@ enum ScriptRunner {
             store.flushEditors()
             await settle(store)
         case "panetab":
-            guard let s = await section(arg), let b = main.inspector.tabBar.button(s.paneID) else { return print("NO TAB \(arg)") }
+            // A pane's tab, or one of the inspector's own (Contents).
+            var tab = main.inspector.page(titled: arg)?.tab
+            if tab == nil, let s = await section(arg) { tab = s.tab }
+            guard let tab, let b = main.inspector.tabBar.button(tab) else { return print("NO TAB \(arg)") }
             b.performClick(nil)
             await settle(store)
+        case "contentsexpect":
+            // The note's headings in Contents: `H<level> <title>` joined by
+            // `|` (`-`: none).
+            var got = ""
+            let ok = await poll(3) {
+                let h = main.inspector.contents.headings
+                got = h.isEmpty ? "-" : h.map { "H\($0.level) \($0.title)" }.joined(separator: "|")
+                return got == arg
+            }
+            if ok { pass("contents") } else { fail("want contents \(arg)\n  got  \(got)") }
+        case "propertiesexpect":
+            // The note's properties in Properties: `KEY=VALUE` joined by `|`
+            // (a list as `a, b`, a checkbox `true`/`false`; `-`: none).
+            var got = ""
+            let ok = await poll(3) {
+                let p = main.inspector.properties.properties
+                got = p.isEmpty ? "-" : p.map { "\($0.key)=\($0.shown)" }.joined(separator: "|")
+                return got == arg
+            }
+            if ok { pass("properties") } else { fail("want properties \(arg)\n  got  \(got)") }
+        case "propertyedit", "propertyclick", "propertyadd", "propertyremove":
+            // KEY|VALUE: typed into its field, then Return · KEY: a click on
+            // its checkbox · NAME: Add Property, the name typed, Return ·
+            // KEY: its row's Remove Property. (Properties chosen first.)
+            if main.inspector.selectedID != .properties {
+                main.inspector.select(.properties, byUser: false, chosen: true)
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            let props = main.inspector.properties
+            func typeInto(_ field: NSTextField, _ text: String) {
+                // (Focusing a field being edited would end its editing first.)
+                if field.currentEditor() == nil { main.window?.makeFirstResponder(field) }
+                guard let fe = field.currentEditor() as? NSTextView else { return }
+                fe.selectAll(nil)
+                fe.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                fe.insertNewline(nil)
+            }
+            switch name {
+            case "propertyadd":
+                props.addProperty()
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let field = main.window?.firstResponder as? NSTextView, let f = field.delegate as? NSTextField else { return fail("no name field") }
+                typeInto(f, arg)
+            default:
+                guard let r = props.row(parts[0]) else { return fail("no property \(parts[0]) in Properties") }
+                switch name {
+                case "propertyedit": typeInto(r.field, parts.count > 1 ? parts[1...].joined(separator: "|") : "")
+                case "propertyclick": r.box.performClick(nil)
+                default:
+                    guard let item = props.menu(for: r)?.items.first(where: { $0.title == "Remove Property" }), let action = item.action else { return fail("no Remove Property") }
+                    NSApp.sendAction(action, to: item.target, from: item)
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            await settle(store)
+        case "contentsclick":
+            // A click on the heading titled TITLE (Contents chosen first).
+            if main.inspector.selectedID != .contents {
+                main.inspector.select(.contents, byUser: false, chosen: true)
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            guard let r = main.inspector.contents.row(titled: arg) else { return fail("no heading \(arg.debugDescription) in Contents") }
+            r.scrollToVisible(r.bounds)
+            guard let w = r.window else { return fail("Contents isn't on screen") }
+            MousePoster.post(at: r.convert(NSPoint(x: r.bounds.midX, y: r.bounds.midY), to: nil), window: w)
+            try? await Task.sleep(for: .milliseconds(300))
+            await settle(store)
         case "panemenu":
-            guard parts.count >= 2, let s = await section(parts[0]) else { return }
+            // A pane's menu, or the menu of one of the inspector's own tabs.
+            var page: (any InspectorPage)? = main.inspector.page(titled: parts[0])
+            if page == nil, parts.count >= 2 { page = await section(parts[0]) }
+            guard parts.count >= 2, let s = page else { return }
             let menu = NSMenu()
             s.fillMenu(menu)
             if let item = menu.items.first(where: { $0.title == parts[1] }) {
@@ -1275,7 +1360,7 @@ enum ScriptRunner {
         guard let w = store.activeWindow else { return [] }
         let sections = w.inspector.sections
         func list(_ s: [PaneSection]) -> String { s.isEmpty ? "-" : s.map(\.item.title).joined(separator: ",") }
-        return [list(sections), w.inspector.selected?.item.title ?? "-", list(sections.filter(\.item.pinned)),
+        return [list(sections), w.inspector.selectedPage?.tabTitle ?? "-", list(sections.filter(\.item.pinned)),
                 w.inspectorItem.isCollapsed ? "hidden" : "shown", w.inspectorToggleShown ? "yes" : "no"]
     }
 

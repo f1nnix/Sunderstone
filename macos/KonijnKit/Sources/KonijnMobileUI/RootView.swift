@@ -195,9 +195,10 @@ struct NotesView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if !store.windowPanes.isEmpty {
-                        // Shows and hides the panes (iPad: the inspector column).
-                        Button(store.showingPanes ? "Hide Panes" : "Panes", systemImage: "rectangle.stack") {
+                    if !store.windowTabs.isEmpty {
+                        // Shows and hides the inspector: the panes and Contents
+                        // (iPad: the inspector column).
+                        Button(store.showingPanes ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
                             store.showingPanes.toggle()
                         }
                     }

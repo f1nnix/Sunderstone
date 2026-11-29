@@ -1,7 +1,9 @@
 # Agents' panes in the window's inspector: discovery, which window shows
 # which, live embeds both ways (a box ticked in a pane is ticked in its note
 # on disk; a note changed on disk changes the pane), typing, pin, move,
-# tabs, the pane menu, links, the inspector's toggle; agents in the Claude
+# tabs, the pane menu, links, the inspector's toggle; Contents (the note's
+# headings, a click goes there) and Properties (its front matter, edited
+# there; the note hides it); agents in the Claude
 # app (a konijn://agent link, Ask Agent…, a folder's Ask Agent Here… and
 # Run Skill ▸: the link it opens, recorded) and runs in the background (a
 # notification when one ends); Run Skill…, New Skill…; a folder's scripts
@@ -221,10 +223,87 @@ keys:enter
 diskexpect:Projects/hello.txt|Hello from Projects\n
 open:Home.md
 
-name:with no panes there is no inspector and no toggle
+name:Contents, the inspector's own tab after the panes, lists the note's headings as Live Preview reads them
+diskwrite:Guide.md|# Guide\n\nIntro.\n\n## Setup\n\nSteps.\n\n### Details **in bold** and [[Home]]\n\n## Use\n\nText.\n
+wait:600
+open:Guide.md
+panetab:Contents
+paneexpect:Picture of the day,News|Contents||shown|yes
+contentsexpect:H1 Guide|H2 Setup|H3 Details in bold and Home|H2 Use
+
+name:Contents follows typing
+caret:87
+type:## Added
+contentsexpect:H1 Guide|H2 Setup|H3 Details in bold and Home|H2 Use|H2 Added
+
+name:a click in Contents takes the caret to the heading's end
+contentsclick:Use
+expect:# Guide\n\nIntro.\n\n## Setup\n\nSteps.\n\n### Details **in bold** and [[Home]]\n\n## Use|\n\nText.\n## Added
+
+name:in block mode a click in Contents selects the heading's block
+keys:escape
+contentsclick:Setup
+blocks:4
+keys:escape
+
+name:a note without headings says so; another note's headings replace them
+open:Quote.md
+contentsexpect:-
+open:Guide.md
+contentsexpect:H1 Guide|H2 Setup|H3 Details in bold and Home|H2 Use|H2 Added
+open:Home.md
+
+name:Properties, the tab after Contents, has the note's front matter, which the note itself hides
+diskwrite:Props.md|---\ntags: [a, b]\ndone: false\nstatus: draft\n---\n# Props\n\nBody.\n
+wait:600
+open:Props.md
+panetab:Properties
+paneexpect:Picture of the day,News|Properties||shown|yes
+propertiesexpect:tags=a, b|done=false|status=draft
+rowh:0:0
+rowh:4:0
+rowh:5:>0
+blocks:5
+
+name:a checkbox in Properties flips the property in the note
+propertyclick:done
+notecontains:done: true
+propertiesexpect:tags=a, b|done=true|status=draft
+
+name:a value edited in place is set, quoted when YAML needs it; a list stays a list
+propertyedit:status|in review: final
+notecontains:status: "in review: final"
+propertyedit:tags|a, b, c
+notecontains:tags: [a, b, c]
+propertiesexpect:tags=a, b, c|done=true|status=in review: final
+
+name:Add Property adds one; Remove Property takes it away, and undo brings it back
+propertyadd:due
+notecontains:due: \n---
+propertiesexpect:tags=a, b, c|done=true|status=in review: final|due=
+propertyremove:due
+propertiesexpect:tags=a, b, c|done=true|status=in review: final
+undo
+propertiesexpect:tags=a, b, c|done=true|status=in review: final|due=
+
+name:a property changed in the note's file shows in Properties
+paneflush
+wait:800
+diskwrite:Props.md|---\ndone: true\n---\n# Props\n
+propertiesexpect:done=true
+
+name:Show Front Matter in Note (the tab's menu) shows it as text in the note, and hides it again
+panemenu:Properties|Show Front Matter in Note
+rowh:0:>0
+panemenu:Properties|Show Front Matter in Note
+rowh:0:0
+open:Home.md
+propertiesexpect:-
+
+name:with no panes Contents and Properties stay, the inspector as the user last chose it, with its toggle
 diskdelete:.konijn/panes/news.md
 diskdelete:.konijn/panes/picture.md
-paneexpect:-|||hidden|no
+paneexpect:-|Properties||shown|yes
 
 summary
 quit

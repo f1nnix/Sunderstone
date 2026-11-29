@@ -124,6 +124,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         }
     }
     var undoItem: UIBarButtonItem?
+    /// The iPhone bar's undo button.
+    var undoButton: UIButton?
     /// The caret as last seen (which way it moved, to step over what is hidden).
     var lastCaret = 0
     var tablePan: UIPanGestureRecognizer?
@@ -133,6 +135,27 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public init(embedded: Bool = false) {
         self.embedded = embedded
         super.init(nibName: nil, bundle: nil)
+        session.hidesFrontmatter = !embedded
+    }
+
+    /// The front matter shows in the note as text (Properties ▸ Show Front
+    /// Matter in Note); another note hides it again.
+    public var showsFrontmatter: Bool {
+        get { !session.hidesFrontmatter }
+        set { session.hidesFrontmatter = !embedded && !newValue }
+    }
+
+    /// The note's text made `text` by the Properties tab: one undoable
+    /// edit, saved as typing is.
+    public func applyPropertyEdit(_ text: String) {
+        loadViewIfNeeded()
+        let edits = Merge.edits(from: session.storage.string, to: text).map { TextEdit($0.range, $0.text) }
+        guard !edits.isEmpty else { return }
+        let r = textView.selectedRange
+        let wasEditable = textView.isEditable
+        textView.isEditable = true
+        _ = perform(.edit(edits, selection: mapSelection(Selection(r.location, NSMaxRange(r)), through: edits), kind: .other), scroll: false, save: true)
+        textView.isEditable = wasEditable
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -282,6 +305,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         loadViewIfNeeded()
         saveTimer?.invalidate()
         saveTimer = nil
+        if url != self.url { showsFrontmatter = false }
         completion.close()
         session.folded.removeAll()
         session.focusAnchor = nil
@@ -429,6 +453,8 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard !applying else { return true }
         if let mayEdit, !mayEdit(range) { return false }
+        // Before the hidden front matter's end: it would break the YAML unseen.
+        if let end = session.hiddenFrontmatterEnd, range.location < end, !(tv.undoManager?.isUndoing ?? false) { return false }
         guard tv.markedTextRange == nil else { return true }
         // Return (or Tab) with the note list showing takes the chosen note.
         if completion.isOpen, text == "\n" || text == "\t" {
@@ -440,6 +466,11 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         let selected = tv.selectedRange
         var typed = false
         if text == "\n" {
+            // At a folded heading's end: its section opens, so the new line shows.
+            if selected.length == 0, session.openHeadingFold(endingAt: selected.location) {
+                rememberFolds()
+                m = model
+            }
             plan = m.newline(options: options)
         } else if text == "\t" {
             plan = m.tab(options: options)

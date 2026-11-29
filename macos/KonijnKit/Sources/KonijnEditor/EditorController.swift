@@ -68,6 +68,9 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     /// The note's parse, kept in step with the text.
     public var doc: Document { session.doc }
+    /// The note's text storage (the text view's, also while a load swaps
+    /// the text with the layout detached).
+    public var noteStorage: NSTextStorage { session.storage }
     /// Header offsets of callouts whose fold was flipped.
     var folded: Set<Int> {
         get { session.folded }
@@ -118,6 +121,30 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public init(embedded: Bool = false) {
         self.embedded = embedded
         super.init(nibName: nil, bundle: nil)
+        session.hidesFrontmatter = !embedded
+    }
+
+    /// The front matter shows in the note as text (Properties ▸ Show Front
+    /// Matter in Note); another note hides it again.
+    public var showsFrontmatter: Bool {
+        get { !session.hidesFrontmatter }
+        set { session.hidesFrontmatter = !embedded && !newValue }
+    }
+
+    /// The note's text made `text` by the Properties tab: one undoable
+    /// edit, handed over at once.
+    public func applyPropertyEdit(_ text: String) {
+        let edits = Merge.edits(from: storage.string, to: text).map { TextEdit($0.range, $0.text) }
+        guard !edits.isEmpty else { return }
+        applyEdits(edits, selection: nil)
+    }
+
+    /// A user's edit before the hidden front matter's end (it would break
+    /// the YAML unseen): turned down.
+    func touchesHiddenFrontmatter(_ ranges: [NSRange]) -> Bool {
+        guard !restyling, !externalEdit, let end = session.hiddenFrontmatterEnd else { return false }
+        if let u = textView.undoManager, u.isUndoing || u.isRedoing { return false }
+        return ranges.contains { $0.location < end }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -295,6 +322,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     public func load(_ text: String, url: URL?, caret: Int? = nil) {
         saveTimer?.invalidate()
         saveTimer = nil
+        if url != self.url { showsFrontmatter = false }
         leaveBlockMode(remember: false)
         folded.removeAll()
         session.focusAnchor = nil
@@ -411,6 +439,34 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         view.window?.makeFirstResponder(textView)
         textView.setSelectedRange(NSRange(location: at, length: 0))
         textView.scrollRangeToVisible(NSRange(location: at, length: 0))
+    }
+
+    /// Take the note to the heading on line `line` (the inspector's
+    /// Contents): out of a focused block that doesn't hold it, the folds
+    /// around it open; in block mode its block is selected, else the caret
+    /// goes to its end; it comes to the top of the view, and the keyboard to
+    /// the note.
+    public func showHeading(line: Int) {
+        guard line >= 0, line < doc.lines.count, case .heading = doc.lines[line].kind else { return }
+        let end = doc.lines[line].range.upperBound
+        let wasBlocks = blockMode
+        if wasBlocks { leaveBlockMode(remember: false) }
+        textView.setSelectedRange(NSRange(location: end, length: 0))
+        revealSelection()
+        if wasBlocks { enterBlockMode() }
+        view.window?.makeFirstResponder(textView)
+        scrollToTop(doc.lines[line].range.lowerBound)
+    }
+
+    /// Scroll so the line holding `offset` is at the top (or as near as
+    /// the end of the text lets it).
+    func scrollToTop(_ offset: Int) {
+        guard let lm = textView.layoutManager, let tc = textView.textContainer, offset <= storage.length else { return }
+        lm.ensureLayout(for: tc)
+        let glyph = lm.glyphIndexForCharacter(at: min(offset, max(storage.length - 1, 0)))
+        let rect = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let y = max(rect.minY + textView.textContainerOrigin.y - 12, 0)
+        textView.scroll(NSPoint(x: 0, y: y))
     }
 
     /// Tests: how tall line `li` is on screen (all its fragments).
@@ -541,6 +597,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         rememberFolds()
     }
 
+    public func openHeadingFold(endingAt offset: Int) {
+        if session.openHeadingFold(endingAt: offset) { rememberFolds() }
+    }
+
     public func focusItem(start: Int) {
         setFocus(start, notify: true)
     }
@@ -606,28 +666,22 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         let here = o.atOrAbove(li)
         switch kind {
         case .fold:
-            guard let i = here else { return NSSound.beep() }
-            let focusLines = session.outlineView.focusLines
-            let shown = { (j: Int) in focusLines?.contains(o.items[j].line) ?? true }
-            if o.hasChildren(i), !folded.contains(start(i)), start(i) != session.focusAnchor {
-                toggleItemFold(start: start(i))
-            } else if let p = o.items[i].parent, start(i) != session.focusAnchor, shown(p) {
-                textView.setSelectedRange(NSRange(location: m.lineRange(o.items[p].contentEnd - 1).upperBound, length: 0))
-                if !folded.contains(start(p)) { toggleItemFold(start: start(p)) }
-            } else {
-                NSSound.beep()
+            // An item, its parent, or a heading (Folding.swift).
+            guard let (at, caret) = m.foldTarget(folded: folded, focus: session.focusAnchor, focusLines: session.outlineView.focusLines) else {
+                return NSSound.beep()
             }
+            if let caret { textView.setSelectedRange(NSRange(location: caret, length: 0)) }
+            toggleItemFold(start: at)
         case .unfold:
-            guard let i = here, folded.contains(start(i)) else { return NSSound.beep() }
-            toggleItemFold(start: start(i))
+            guard let at = m.unfoldTarget(folded: folded) else { return NSSound.beep() }
+            toggleItemFold(start: at)
         case .foldAll:
-            let all = o.items.indices.filter { o.hasChildren($0) }.map(start)
-            folded.formUnion(all)
+            folded.formUnion(m.foldableStarts)
             session.restyleAll()
             keepCaretVisible()
             rememberFolds()
         case .unfoldAll:
-            folded.subtract(o.items.indices.map(start))
+            folded.subtract(m.foldStarts)
             session.restyleAll()
             rememberFolds()
         case .focusIn:
@@ -793,26 +847,30 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
             let insert = "\n" + text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines)
             textView.perform(.edit([TextEdit(end..<end, insert)], selection: Selection(end + 1, end + insert.utf16.count), kind: .other))
         case .left:
-            let selected = Array(lo...hi)
-            let foldable = selected.compactMap { blocks[$0].item }.filter { i in
-                let s = m.lineRange(m.outline.items[i].line).lowerBound
-                return m.outline.hasChildren(i) && !folded.contains(s) && s != session.focusAnchor
+            // Items with children and headings with sections fold; else a
+            // single block's parent is selected: the item it is under, or
+            // the heading whose section it is in.
+            let o = m.outline
+            let foldable = (lo...hi).map { m.lineRange(blocks[$0].line).lowerBound }.filter { s in
+                m.canFold(line: m.lineOf(s)) && !folded.contains(s) && s != session.focusAnchor
             }
             if !foldable.isEmpty {
-                let o = m.outline
-                for i in foldable { folded.insert(m.lineRange(o.items[i].line).lowerBound) }
+                folded.formUnion(foldable)
                 session.restyleAll()
                 rememberFolds()
                 if let (b2, a2, h2, m2) = currentBlocks() { selectBlocks(anchor: a2, head: h2, b2, m2) }
-            } else if lo == hi, let i = blocks[h].item, let p = m.outline.items[i].parent,
+            } else if lo == hi, let i = blocks[h].item, let p = o.items[i].parent,
                       let pi = blocks.firstIndex(where: { $0.item == p }) {
+                selectBlocks(anchor: pi, head: pi, blocks, m)
+            } else if lo == hi, session.focusAnchor == nil, blocks[h].item.map({ o.items[$0].parent == nil }) ?? true,
+                      let hl = HeadingFolds.heading(above: blocks[h].line, m.doc),
+                      let pi = blocks.firstIndex(where: { $0.line == hl }) {
                 selectBlocks(anchor: pi, head: pi, blocks, m)
             } else {
                 NSSound.beep()
             }
         case .right:
-            let o = m.outline
-            let starts = (lo...hi).compactMap { blocks[$0].item }.map { m.lineRange(o.items[$0].line).lowerBound }.filter { folded.contains($0) }
+            let starts = (lo...hi).map { m.lineRange(blocks[$0].line).lowerBound }.filter { folded.contains($0) }
             guard !starts.isEmpty else { return NSSound.beep() }
             folded.subtract(starts)
             session.restyleAll()
@@ -849,13 +907,19 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         if let lines = session.outlineView.focusLines, !lines.contains(li) {
             setFocus(nil, notify: true)
         }
-        guard let i = o.atOrAbove(li) else { return }
         var opened = false
-        for j in o.ancestors(i) + [i] {
-            let s = m.lineRange(o.items[j].line).lowerBound
-            if folded.contains(s) && o.items[j].line != li {
-                folded.remove(s)
-                opened = true
+        // The folded headings whose sections hold it.
+        for s in session.headingFolds(around: li) {
+            folded.remove(s)
+            opened = true
+        }
+        if let i = o.atOrAbove(li) {
+            for j in o.ancestors(i) + [i] {
+                let s = m.lineRange(o.items[j].line).lowerBound
+                if folded.contains(s) && o.items[j].line != li {
+                    folded.remove(s)
+                    opened = true
+                }
             }
         }
         if opened {
@@ -913,6 +977,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
         guard mode == .editing || restyling || externalEdit else { return false }
+        if touchesHiddenFrontmatter([range]) {
+            NSSound.beep()
+            return false
+        }
         if !restyling, !externalEdit, let mayEdit, !mayEdit(range) {
             NSSound.beep()
             return false
@@ -922,6 +990,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
 
     public func textView(_ textView: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
         guard mode == .editing || restyling || externalEdit else { return false }
+        if touchesHiddenFrontmatter(ranges.map(\.rangeValue)) {
+            NSSound.beep()
+            return false
+        }
         if !restyling, !externalEdit, let mayEdit, !ranges.allSatisfy({ mayEdit($0.rangeValue) }) {
             NSSound.beep()
             return false

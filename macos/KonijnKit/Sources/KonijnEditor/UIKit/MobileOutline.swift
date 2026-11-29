@@ -38,6 +38,28 @@ extension MobileEditorController {
         textView.selectedRange = NSRange(location: min(max(at, 0), session.storage.length), length: 0)
     }
 
+    /// Take the note to the heading on line `line` (the inspector's
+    /// Contents): the caret to its end (the keyboard stays as it is), out of
+    /// a focused block that doesn't hold it, the folds around it open; it
+    /// comes to the top of the view.
+    public func showHeading(line: Int) {
+        let doc = session.doc
+        guard line >= 0, line < doc.lines.count, case .heading = doc.lines[line].kind else { return }
+        let start = doc.lines[line].range.lowerBound
+        setCaret(doc.lines[line].range.upperBound)
+        // From far away: the folds around it open (as for a link).
+        keepSelectionVisible(from: -1_000_000)
+        let lm = session.layout
+        lm.ensureLayout(for: session.container)
+        let glyph = lm.glyphIndexForCharacter(at: min(start, max(session.storage.length - 1, 0)))
+        let rect = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let inset = textView.adjustedContentInset
+        let top = -inset.top
+        let bottom = max(textView.contentSize.height + inset.bottom - textView.bounds.height, top)
+        let y = min(max(rect.minY + textView.textContainerInset.top - 12 - inset.top, top), bottom)
+        textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: y), animated: false)
+    }
+
     public func toggleItemFold(start: Int) {
         guard start <= session.storage.length else { return }
         let fold = !session.folded.contains(start)
@@ -97,26 +119,21 @@ extension MobileEditorController {
         let here = o.atOrAbove(li)
         switch kind {
         case .fold:
-            guard let i = here else { return }
-            let focusLines = session.outlineView.focusLines
-            let shown = { (j: Int) in focusLines?.contains(o.items[j].line) ?? true }
-            if o.hasChildren(i), !session.folded.contains(start(i)), start(i) != session.focusAnchor {
-                toggleItemFold(start: start(i))
-            } else if let p = o.items[i].parent, start(i) != session.focusAnchor, shown(p) {
-                setCaret(m.lineRange(o.items[p].contentEnd - 1).upperBound)
-                if !session.folded.contains(start(p)) { toggleItemFold(start: start(p)) }
-            }
+            // An item, its parent, or a heading (Folding.swift).
+            guard let (at, caret) = m.foldTarget(folded: session.folded, focus: session.focusAnchor, focusLines: session.outlineView.focusLines) else { return }
+            if let caret { setCaret(caret) }
+            toggleItemFold(start: at)
         case .unfold:
-            guard let i = here, session.folded.contains(start(i)) else { return }
-            toggleItemFold(start: start(i))
+            guard let at = m.unfoldTarget(folded: session.folded) else { return }
+            toggleItemFold(start: at)
         case .foldAll:
-            session.folded.formUnion(o.items.indices.filter { o.hasChildren($0) }.map(start))
+            session.folded.formUnion(m.foldableStarts)
             session.restyleAll()
             keepCaretVisible()
             rememberFolds()
             reportHeight()
         case .unfoldAll:
-            session.folded.subtract(o.items.indices.map(start))
+            session.folded.subtract(m.foldStarts)
             session.restyleAll()
             rememberFolds()
             reportHeight()
@@ -167,13 +184,19 @@ extension MobileEditorController {
         }
         if let lines = session.outlineView.focusLines, !lines.contains(li) { setFocus(nil, notify: true) }
         let o = m.outline
-        guard let i = o.atOrAbove(li) else { return }
         var opened = false
-        for j in o.ancestors(i) + [i] {
-            let s = m.lineRange(o.items[j].line).lowerBound
-            if session.folded.contains(s), o.items[j].line != li {
-                session.folded.remove(s)
-                opened = true
+        // The folded headings whose sections hold it.
+        for s in session.headingFolds(around: li) {
+            session.folded.remove(s)
+            opened = true
+        }
+        if let i = o.atOrAbove(li) {
+            for j in o.ancestors(i) + [i] {
+                let s = m.lineRange(o.items[j].line).lowerBound
+                if session.folded.contains(s), o.items[j].line != li {
+                    session.folded.remove(s)
+                    opened = true
+                }
             }
         }
         if opened {

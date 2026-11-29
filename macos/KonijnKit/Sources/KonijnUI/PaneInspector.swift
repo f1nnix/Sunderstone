@@ -2,9 +2,12 @@
 // The window's inspector (its right sidebar): the panes agents write into
 // `.konijn/panes` folders (konijn-app panes.rs), one tab each, in the
 // core's order (`WindowSnapshot.panes`: the vault's panes and the folders'
-// the window's note is in). The split view's inspector item holds it; the
-// window shows it, and its toolbar toggle, only while it has panes. (Agents
-// have no tab here: Ask Agent… opens the Claude app.)
+// the window's note is in), then the inspector's own tabs for the window's
+// note: Contents, its headings (InspectorContents.swift), and Properties,
+// its front matter (InspectorProperties.swift). The split view's
+// inspector item holds it; the window has it, and its toolbar toggle,
+// while it has a tab. (Agents have no tab here: Ask Agent… opens the Claude
+// app.)
 //
 // The tabs are a row of the system's accessory bar buttons (a symbol and
 // the title, shortened; the whole title in its tooltip), scrolled sideways
@@ -32,6 +35,31 @@ import KonijnRust
 import KonijnCore
 import KonijnEditor
 
+/// A tab of the inspector: a pane, or one of the inspector's own.
+enum InspectorTab: Hashable {
+    case pane(UInt64)
+    case contents
+    case properties
+}
+
+/// What shows under a tab.
+@MainActor
+protocol InspectorPage: NSViewController {
+    var tab: InspectorTab { get }
+    var tabTitle: String { get }
+    var tabSymbol: String? { get }
+    /// Its width the stack's (made again each time it goes in).
+    var widthConstraint: NSLayoutConstraint? { get set }
+    /// Where a click on its tab puts the keyboard (nil: where it is).
+    var keyView: NSView? { get }
+    /// Its height again (put back into the inspector).
+    func refreshHeight()
+    /// Hand its typing over, if any.
+    func flush()
+    /// Its tab's menu (nothing: none).
+    func fillMenu(_ menu: NSMenu)
+}
+
 @MainActor
 final class PaneInspectorViewController: NSViewController {
     unowned let store: AppStore
@@ -39,17 +67,49 @@ final class PaneInspectorViewController: NSViewController {
     let scroll = NSScrollView()
     let tabBar = PaneTabBar()
     private let stack = NSStackView()
-    /// The sections, in order; only the chosen one shows.
+    /// The panes' sections, in order.
     private(set) var sections: [PaneSection] = []
-    /// The chosen tab's pane.
-    private(set) var selectedID: UInt64?
+    /// The note's headings and its properties (while the window has a note).
+    let contents = ContentsSection()
+    let properties = PropertiesSection()
+    /// The window's note's editor (Contents reads it, a click goes there).
+    weak var noteEditor: EditorController?
+    /// The window has a note (its own tabs show).
+    private(set) var hasNote = false
+    /// The chosen tab.
+    private(set) var selectedID: InspectorTab?
+    /// Nobody chose it (it was the first there was): the first tab stays
+    /// chosen as tabs come, panes before the note's own.
+    private var choiceIsDefault = true
     /// Where each tab was scrolled to, while it isn't shown.
-    private var scrolledTo: [UInt64: CGFloat] = [:]
+    private var scrolledTo: [InspectorTab: CGFloat] = [:]
+    private var noteRefreshScheduled = false
 
     init(store: AppStore, window: UInt64) {
         self.store = store
         windowID = window
         super.init(nibName: nil, bundle: nil)
+        contents.onChoose = { [weak self] line in self?.noteEditor?.showHeading(line: line) }
+        properties.onSet = { [weak self] p, value in
+            guard let e = self?.noteEditor, let next = NoteProperties.setting(e.noteText, p, to: value) else { return }
+            e.applyPropertyEdit(next)
+        }
+        properties.onAdd = { [weak self] name in
+            guard let self, let e = self.noteEditor else { return }
+            guard let next = NoteProperties.adding(e.noteText, key: name, to: self.properties.properties) else { return NSSound.beep() }
+            e.applyPropertyEdit(next)
+        }
+        properties.onRemove = { [weak self] p in
+            guard let e = self?.noteEditor, let next = NoteProperties.removing(e.noteText, key: p.key) else { return }
+            e.applyPropertyEdit(next)
+        }
+        properties.frontmatterShown = { [weak self] in self?.noteEditor?.showsFrontmatter ?? false }
+        properties.onToggleFrontmatter = { [weak self] in
+            guard let e = self?.noteEditor else { return }
+            e.showsFrontmatter.toggle()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(noteStorageEdited(_:)),
+                                               name: NSTextStorage.didProcessEditingNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -74,12 +134,12 @@ final class PaneInspectorViewController: NSViewController {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
-        tabBar.onSelect = { [weak self] id in self?.select(id, byUser: true) }
-        tabBar.menuFor = { [weak self] id in
-            guard let s = self?.section(id) else { return nil }
+        tabBar.onSelect = { [weak self] tab in self?.select(tab, byUser: true) }
+        tabBar.menuFor = { [weak self] tab in
+            guard let p = self?.page(tab) else { return nil }
             let menu = NSMenu()
-            s.fillMenu(menu)
-            return menu
+            p.fillMenu(menu)
+            return menu.items.isEmpty ? nil : menu
         }
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
@@ -97,15 +157,18 @@ final class PaneInspectorViewController: NSViewController {
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12),
         ])
-        scroll.setAccessibilityLabel("Panes")
+        scroll.setAccessibilityLabel("Inspector")
+        addChild(contents)
+        addChild(properties)
         view = root
     }
 
-    /// The window's panes (`ids`, in order), from the vault's (`items`).
-    func update(_ ids: [UInt64], items: [UInt64: PaneItem]) {
+    /// The window's panes (`ids`, in order), from the vault's (`items`);
+    /// `hasNote`: the window shows a note (Contents is there for it).
+    func update(_ ids: [UInt64], items: [UInt64: PaneItem], hasNote: Bool) {
         _ = view
         let shown = ids.filter { items[$0] != nil }
-        let before = sections.map(\.paneID)
+        let before = pages.map(\.tab)
         var byID: [UInt64: PaneSection] = [:]
         for s in sections { byID[s.paneID] = s }
         var next: [PaneSection] = []
@@ -118,14 +181,22 @@ final class PaneInspectorViewController: NSViewController {
             s.flush()
             s.removeFromParent()
             s.view.removeFromSuperview()
-            scrolledTo[s.paneID] = nil
+            scrolledTo[.pane(s.paneID)] = nil
         }
         sections = next
         for s in next { s.apply(items[s.paneID]!) }
-        if selectedID == nil || !next.contains(where: { $0.paneID == selectedID }) {
+        if hasNote != self.hasNote {
+            self.hasNote = hasNote
+            refreshNote()
+        }
+        let now = pages
+        if selectedID == nil || !now.contains(where: { $0.tab == selectedID }) {
             // Gone: the tab in its place, else the first.
+            if selectedID == nil { choiceIsDefault = true }
             let at = selectedID.flatMap { id in before.firstIndex(of: id) } ?? 0
-            select(next.isEmpty ? nil : next[min(at, next.count - 1)].paneID, byUser: false)
+            select(now.isEmpty ? nil : now[min(at, now.count - 1)].tab, byUser: false)
+        } else if choiceIsDefault, let first = now.first?.tab, first != selectedID {
+            select(first, byUser: false)
         } else {
             showSelected()
         }
@@ -138,53 +209,96 @@ final class PaneInspectorViewController: NSViewController {
         return s
     }
 
+    /// Every tab's page, in the tabs' order: the panes, then the
+    /// inspector's own (with a note).
+    var pages: [any InspectorPage] { sections + (hasNote ? [contents, properties] : []) }
+
+    func page(_ tab: InspectorTab) -> (any InspectorPage)? { pages.first { $0.tab == tab } }
+
     func section(_ id: UInt64) -> PaneSection? { sections.first { $0.paneID == id } }
 
     /// The section titled `title` (scripts).
     func section(titled title: String) -> PaneSection? { sections.first { $0.item.title == title } }
 
-    var selected: PaneSection? { selectedID.flatMap(section) }
+    /// The page titled `title`, a pane's or the inspector's own (scripts).
+    func page(titled title: String) -> (any InspectorPage)? { pages.first { $0.tabTitle == title } }
+
+    var selectedPage: (any InspectorPage)? { selectedID.flatMap(page) }
+
+    /// The chosen tab's pane, if it is a pane's.
+    var selected: PaneSection? { selectedPage as? PaneSection }
 
     /// Tab `id` chosen (by a click: `byUser`); the one before keeps where
-    /// it was scrolled to and hands its typing over.
-    func select(_ id: UInt64?, byUser: Bool) {
+    /// it was scrolled to and hands its typing over. `chosen`: someone chose
+    /// it (a click, Add to Panes), so it stays chosen.
+    func select(_ id: InspectorTab?, byUser: Bool, chosen: Bool = false) {
         _ = view
-        if let old = selected, old.paneID != id {
+        if byUser || chosen { choiceIsDefault = false }
+        if let old = selectedPage, old.tab != id {
             old.flush()
             if let r = view.window?.firstResponder as? NSView, r.isDescendant(of: old.view) {
                 view.window?.makeFirstResponder(nil)
             }
-            scrolledTo[old.paneID] = scroll.contentView.bounds.minY
+            scrolledTo[old.tab] = scroll.contentView.bounds.minY
         }
         let changed = id != selectedID
         selectedID = id
         showSelected()
-        guard changed, let s = selected else { return }
+        guard changed, let p = selectedPage else { return }
         view.layoutSubtreeIfNeeded()
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: scrolledTo[s.paneID] ?? 0))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scrolledTo[p.tab] ?? 0))
         scroll.reflectScrolledClipView(scroll.contentView)
         // A click: the keyboard to its text.
-        if byUser { view.window?.makeFirstResponder(s.keyView) }
+        if byUser, let key = p.keyView { view.window?.makeFirstResponder(key) }
     }
 
-    /// Only the chosen tab's pane is in the inspector (the others wait out
+    /// Only the chosen tab's page is in the inspector (the others wait out
     /// of it); the tabs as they are now.
     private func showSelected() {
-        let want = selected?.view
+        let want = selectedPage?.view
         if stack.arrangedSubviews.first !== want || stack.arrangedSubviews.count > 1 {
             for v in stack.arrangedSubviews {
                 stack.removeArrangedSubview(v)
                 v.removeFromSuperview()
             }
-            if let s = selected {
-                stack.addArrangedSubview(s.view)
+            if let p = selectedPage {
+                stack.addArrangedSubview(p.view)
                 // Made again: taken out, it lost the constraint.
-                s.widthConstraint = s.view.widthAnchor.constraint(equalTo: stack.widthAnchor)
-                s.widthConstraint?.isActive = true
-                s.refreshHeight()
+                p.widthConstraint = p.view.widthAnchor.constraint(equalTo: stack.widthAnchor)
+                p.widthConstraint?.isActive = true
+                p.refreshHeight()
             }
         }
-        tabBar.show(sections.map { PaneTabBar.Tab(id: $0.paneID, title: $0.item.title, symbol: $0.item.icon) }, selected: selectedID)
+        tabBar.show(pages.map { PaneTabBar.Tab(id: $0.tab, title: $0.tabTitle, symbol: $0.tabSymbol) }, selected: selectedID)
+    }
+
+    // MARK: - The note
+
+    /// The window's note changed (typed, another note): Contents follows,
+    /// once the editor has parsed it.
+    @objc private func noteStorageEdited(_ n: Notification) {
+        guard let ts = n.object as? NSTextStorage, ts === noteEditor?.noteStorage,
+              ts.editedMask.contains(.editedCharacters), !noteRefreshScheduled else { return }
+        noteRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.noteRefreshScheduled = false
+                self.refreshNote()
+            }
+        }
+    }
+
+    /// The inspector's own tabs, from the note as its editor has it.
+    func refreshNote() {
+        guard hasNote, let editor = noteEditor else {
+            contents.show([])
+            properties.show([])
+            return
+        }
+        let text = editor.noteStorage.string as NSString
+        contents.show(NoteContents.headings(editor.doc, text: text))
+        properties.show(NoteProperties.read(editor.doc, text: text))
     }
 
     /// Hand every pane's typing over.
@@ -227,7 +341,7 @@ final class InspectorDocumentView: NSView {
 @MainActor
 final class PaneTabBar: NSView {
     struct Tab: Equatable {
-        var id: UInt64
+        var id: InspectorTab
         var title: String
         var symbol: String?
     }
@@ -235,14 +349,14 @@ final class PaneTabBar: NSView {
     static let height: CGFloat = 34
     /// The longest title a tab shows (the tooltip has it whole).
     static let titleLength = 18
-    var onSelect: ((UInt64) -> Void)?
-    var menuFor: ((UInt64) -> NSMenu?)?
+    var onSelect: ((InspectorTab) -> Void)?
+    var menuFor: ((InspectorTab) -> NSMenu?)?
     private let scroll = NSScrollView()
     private let row = NSStackView()
     private let separator = NSBox()
-    private var buttons: [UInt64: TabButton] = [:]
+    private var buttons: [InspectorTab: TabButton] = [:]
     private(set) var tabs: [Tab] = []
-    private(set) var selected: UInt64?
+    private(set) var selected: InspectorTab?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -288,14 +402,14 @@ final class PaneTabBar: NSView {
         fit.isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
-        setAccessibilityLabel("Panes")
+        setAccessibilityLabel("Inspector")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ next: [Tab], selected id: UInt64?) {
+    func show(_ next: [Tab], selected id: InspectorTab?) {
         let reorder = next.map(\.id) != tabs.map(\.id)
-        var keep: [UInt64: TabButton] = [:]
+        var keep: [InspectorTab: TabButton] = [:]
         for t in next {
             let b = buttons[t.id] ?? makeButton(t.id)
             b.set(t)
@@ -317,9 +431,9 @@ final class PaneTabBar: NSView {
         }
     }
 
-    private func makeButton(_ id: UInt64) -> TabButton {
+    private func makeButton(_ id: InspectorTab) -> TabButton {
         let b = TabButton()
-        b.paneID = id
+        b.tab = id
         b.target = self
         b.action = #selector(clicked(_:))
         b.menuFor = { [weak self] in self?.menuFor?(id) }
@@ -329,11 +443,11 @@ final class PaneTabBar: NSView {
     @objc private func clicked(_ sender: TabButton) {
         // A click on the chosen tab leaves it on.
         sender.state = .on
-        onSelect?(sender.paneID)
+        onSelect?(sender.tab)
     }
 
-    /// The tab of pane `id` (scripts).
-    func button(_ id: UInt64) -> NSButton? { buttons[id] }
+    /// The tab `id` (scripts).
+    func button(_ id: InspectorTab) -> NSButton? { buttons[id] }
 }
 
 @MainActor
@@ -344,7 +458,7 @@ private final class FlippedView: NSView {
 /// A tab: the pane's symbol and title, on while chosen.
 @MainActor
 final class TabButton: NSButton {
-    var paneID: UInt64 = 0
+    var tab = InspectorTab.contents
     var menuFor: (() -> NSMenu?)?
     private var shown: PaneTabBar.Tab?
 
@@ -381,7 +495,7 @@ final class TabButton: NSButton {
 // MARK: - A pane
 
 @MainActor
-final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDelegate {
+final class PaneSection: NSViewController, InspectorPage, EditorControllerDelegate, NSMenuDelegate {
     unowned let store: AppStore
     let windowID: UInt64
     let paneID: UInt64
@@ -404,6 +518,10 @@ final class PaneSection: NSViewController, EditorControllerDelegate, NSMenuDeleg
     /// Set while the core's text goes in (embeds don't move with it).
     private var replacing = false
     private var heightScheduled = false
+
+    var tab: InspectorTab { .pane(paneID) }
+    var tabTitle: String { item.title }
+    var tabSymbol: String? { item.icon }
 
     struct Embed: Equatable {
         var range: NSRange

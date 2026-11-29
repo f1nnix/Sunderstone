@@ -11,6 +11,7 @@
 // that may show another note, and when the app leaves the foreground.
 
 import Foundation
+import UIKit
 import KonijnRust
 import KonijnCore
 import KonijnEditor
@@ -37,6 +38,13 @@ final class NoteController: MobileEditorDelegate {
         editor.delegate = self
         editor.resolver = store.links
         editor.completions = { [unowned store] q in store.core.completeLinks(query: q, limit: 8).map(\.name) }
+        // Contents follows the text.
+        NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: editor.session.storage, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.editor.session.storage.editedMask.contains(.editedCharacters) else { return }
+                self.store.noteTextChanged()
+            }
+        }
     }
 
     /// The window as the core has it now.

@@ -10,10 +10,11 @@
 // The title is the note's name (the vault's when there is none), the
 // subtitle its folder, or a notice while it shows (AppStore.applyNotices).
 //
-// The agents' panes are the split view's inspector (PaneInspector.swift),
-// with the toolbar's inspector toggle at the trailing end: both only while
-// the window has panes. Whether it shows is the user's, per vault
-// (AppStore.inspectorShown).
+// The agents' panes and the note's Contents are the split view's inspector
+// (PaneInspector.swift), with the toolbar's inspector toggle at the
+// trailing end: both while the window has a tab for it. Whether it shows is
+// the user's, per vault (AppStore.inspectorShown: until they choose, while
+// the window has panes).
 //
 // Frames: the first window takes the last saved frame; tabs share their
 // group's; whichever window the user moves or resizes saves it.
@@ -99,7 +100,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
         split.addSplitViewItem(inspectorItem)
-        split.hasPanes = { [weak self] in self?.hasPanes ?? false }
+        split.hasPanes = { [weak self] in self?.hasTabs ?? false }
         // The note's banner: under the toolbar, over the note's column.
         contentItem.addTopAlignedAccessoryViewController(content.banner)
         // The focused block's path (Focus In), under it.
@@ -129,6 +130,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         content.editor.settings = store.editorSettings
         content.editor.resolver = store.links
         content.editor.completeLinks = { [unowned store] q in store.core.completeLinks(query: q, limit: 8).map(\.name) }
+        inspector.noteEditor = content.editor
 
         NotificationCenter.default.addObserver(self, selector: #selector(splitResized), name: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
         firstResponderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
@@ -208,14 +210,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: - Panes (the inspector)
 
-    /// The window shows panes.
-    var hasPanes: Bool { !inspector.sections.isEmpty }
+    /// The inspector has a tab: a pane, or Contents for the note.
+    var hasTabs: Bool { !inspector.pages.isEmpty }
 
     /// The window's panes from the core; the inspector and its toggle
-    /// while there are any, shown as the user last chose for the vault.
+    /// while it has a tab, shown as the user last chose for the vault.
     func applyPanes() {
-        inspector.update(snapshot.panes, items: store.panesByID)
-        setInspectorToggle(hasPanes)
+        inspector.update(snapshot.panes, items: store.panesByID, hasNote: snapshot.note != nil)
+        setInspectorToggle(hasTabs)
         // Add to Panes: its pane shows, chosen (once the inspector has it).
         if snapshot.paneRequests != seenPaneRequest {
             seenPaneRequest = snapshot.paneRequests
@@ -223,10 +225,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
         if let id = pendingPane, inspector.section(id) != nil {
             pendingPane = nil
-            if !store.inspectorShown { store.setInspectorShown(true, apply: false) }
-            inspector.select(id, byUser: false)
+            if !store.inspectorShown(filePanes: true) { store.setInspectorShown(true, apply: false) }
+            inspector.select(.pane(id), byUser: false, chosen: true)
         }
-        let want = hasPanes && store.inspectorShown
+        let want = hasTabs && store.inspectorShown(filePanes: !inspector.sections.isEmpty)
         inspectorWanted = want
         guard inspectorItem.isCollapsed == want else { return }
         let animate = window?.isKeyWindow == true && window?.isVisible == true
@@ -355,7 +357,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard let window, window.isKeyWindow, !closingFromCore else { return }
         // The inspector shown or hidden by the user (its toolbar button,
         // View ▸ Show Inspector, a drag): for every window of the vault.
-        if hasPanes, inspectorItem.isCollapsed == inspectorWanted {
+        if hasTabs, inspectorItem.isCollapsed == inspectorWanted {
             inspectorWanted = !inspectorItem.isCollapsed
             store.setInspectorShown(inspectorWanted)
         }
@@ -479,7 +481,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 }
 
 /// The window's split view: the inspector's toggle works (and its menu
-/// item is enabled) only while the window has panes.
+/// item is enabled) only while the inspector has a tab.
 @MainActor
 final class WindowSplitViewController: NSSplitViewController {
     var hasPanes: () -> Bool = { false }

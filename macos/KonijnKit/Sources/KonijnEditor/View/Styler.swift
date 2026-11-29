@@ -148,6 +148,7 @@ public struct Styler {
         }
         h.combine(collapsedByFold(li))
         h.combine(input.outline.foldedItems.contains(li))
+        h.combine(input.outline.foldedHeadings.contains(li))
         h.combine(input.outline.focusLevel)
         if case .embed = l.kind { h.combine(isMissingEmbed(l)) }
         return h.finalize()
@@ -322,9 +323,13 @@ public struct Styler {
         BlockDecorCache.shared.reset()
         var li = lines.lowerBound
         while li < lines.upperBound {
-            // Tables lay out as one unit.
+            // Tables lay out as one unit (folded away: each row hidden).
             if let b = block(doc.lines[li]), case .table = b.kind {
-                styleTable(b, into: storage)
+                if collapsedByFold(li) {
+                    for t in b.lines { styleLine(t, into: storage) }
+                } else {
+                    styleTable(b, into: storage)
+                }
                 li = b.lines.upperBound
                 continue
             }
@@ -472,6 +477,13 @@ public struct Styler {
             if level >= 6 { textColor = EditorColors.faint }
             para.firstIndent = x
             para.headIndent = x
+            if l.quote == nil {
+                // It folds its section: the chevron left of it.
+                decor.itemStart = l.range.lowerBound
+                decor.itemFolded = input.outline.foldedHeadings.contains(li)
+                decor.headingFold = true
+                decor.gutterX = x
+            }
             setBase(range, font: font, color: textColor, para: para, decor: decor, into: s)
             if touches(l.range) {
                 color(marker, EditorColors.mark, s)

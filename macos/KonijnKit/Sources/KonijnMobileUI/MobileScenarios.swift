@@ -273,7 +273,34 @@ final class AppChecks {
         } else {
             check("a tick in a pane edits the note it embeds", false, "no Buy milk in the pane")
         }
+
+        // Contents: the note's headings, a tab after the panes; a tap takes
+        // the note to one.
+        store.choose(.contents)
+        let contentsListed = await until { store.shownTab == .contents && store.noteHeadings.map(\.title) == ["Home"] }
+        check("Contents and Properties are tabs after the panes; Contents lists the note's headings",
+              contentsListed && Array(store.windowTabs.suffix(2)) == [.contents, .properties],
+              "tabs \(store.windowTabs), headings \(store.noteHeadings.map(\.title))")
+        store.showHeading(0)
+        let wentToHeading = await until { store.note.editor.textView.selectedRange.location == 6 }
+        check("a heading chosen in Contents takes the note there", wentToHeading, "selection \(store.note.editor.textView.selectedRange)")
         store.showingPanes = false
+
+        // Properties: the note's front matter, hidden in the note, set there.
+        coordinatedWrite("Props.md", "---\ndone: false\n---\n# Props\n")
+        _ = await until(6) { store.children(of: "").contains { $0.name == "Props" } }
+        store.open("Props.md")
+        let propsShown = await until { store.note.notePath == "Props.md" && store.noteProperties == [NoteProperty(key: "done", value: .bool(false))] }
+        let session = store.note.editor.session
+        session.layout.ensureLayout(for: session.container)
+        let fenceHeight = session.layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).height
+        check("Properties shows the note's front matter, which the note hides", propsShown && session.hiddenFrontmatterEnd != nil && fenceHeight < 0.5,
+              "properties \(store.noteProperties), hides \(session.hidesFrontmatter), hidden \(Array(session.outlineView.hidden)), line 0 height \(fenceHeight)")
+        if let done = store.noteProperties.first { store.setProperty(done, "true") }
+        let propSet = await until(6) { disk("Props.md").contains("done: true") }
+        check("a property set in Properties is saved in the note", propSet, disk("Props.md").debugDescription)
+        store.open("Home.md")
+        _ = await until { store.note.notePath == "Home.md" }
 
         // Add to Panes: the note's own pane, shown and chosen.
         store.send(.files(input: .addToPanes(path: "Quote.md")))

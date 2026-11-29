@@ -71,13 +71,24 @@ public final class MobileStore {
         public var id: String { rawValue }
     }
     public var sheet: Sheet?
-    /// The panes (an inspector beside the note on iPad, a sheet on iPhone).
+    /// The inspector: the panes and the note's Contents (beside the note on
+    /// iPad, a sheet on iPhone).
     public var showingPanes = false
-    /// The Panes view's chosen tab (`keepPaneChoice`).
-    private(set) var chosenPane: UInt64?
-    /// The window's panes when the choice was last kept (for the tab in the
+    /// The inspector's chosen tab (`keepPaneChoice`).
+    private(set) var chosenTab: InspectorTab?
+    /// Someone chose it (a tap, Add to Panes): else the first tab stays
+    /// chosen as tabs come, panes before the note's own.
+    @ObservationIgnored private var tabChosen = false
+    /// The window's tabs when the choice was last kept (for the tab in the
     /// place of one that went).
-    @ObservationIgnored private var paneOrder: [UInt64] = []
+    @ObservationIgnored private var paneOrder: [InspectorTab] = []
+    /// The note's headings and properties, as Contents and Properties show
+    /// them (from the editor's text).
+    private(set) var noteHeadings: [NoteHeading] = []
+    private(set) var noteProperties: [NoteProperty] = []
+    /// Show Front Matter in Note (Properties' menu), for the note shown.
+    private(set) var frontmatterShown = false
+    @ObservationIgnored private var headingsScheduled = false
     /// Add to Panes asked for this pane: chosen and shown once the window has it.
     @ObservationIgnored private var pendingPane: UInt64?
     /// iPhone: the list or the note.
@@ -427,7 +438,7 @@ public final class MobileStore {
             if w.paneRequests > asked { pendingPane = w.paneRequest }
             if let id = pendingPane, windowPanes.contains(where: { $0.id == id }) {
                 pendingPane = nil
-                choosePane(id)
+                choose(.pane(id))
                 showingPanes = true
             }
             let last = seen.renames[w.id] ?? w.renameRequests
@@ -590,35 +601,116 @@ public final class MobileStore {
             }()
             s.apply(item)
         }
-        if windowPanes.isEmpty { showingPanes = false }
+        if windowTabs.isEmpty { showingPanes = false }
     }
 
     func section(_ id: UInt64) -> PaneSection? { sections[id] }
 
-    /// The pane the Panes view shows: its chosen tab.
+    /// The inspector's tabs in the active window: its panes, then Contents
+    /// while it has a note.
+    var windowTabs: [InspectorTab] {
+        windowPanes.map { .pane($0.id) } + (activeWindow?.note != nil ? [.contents, .properties] : [])
+    }
+
+    /// The tab the inspector shows: the chosen one, else the first.
+    var shownTab: InspectorTab? {
+        let tabs = windowTabs
+        return tabs.first { $0 == chosenTab } ?? tabs.first
+    }
+
+    /// The pane the inspector shows, when its tab is a pane's.
     var shownPane: PaneItem? {
-        let panes = windowPanes
-        return panes.first { $0.id == chosenPane } ?? panes.first
+        guard case let .pane(id)? = shownTab else { return nil }
+        return panesByID[id]
     }
 
-    /// Tab `id` chosen; the one before hands its typing over.
-    func choosePane(_ id: UInt64) {
-        guard id != chosenPane else { return }
-        if let old = chosenPane { sections[old]?.flush() }
-        chosenPane = id
-        paneOrder = windowPanes.map(\.id)
+    /// Tab `tab` chosen; the one before hands its typing over.
+    func choose(_ tab: InspectorTab) {
+        tabChosen = true
+        guard tab != chosenTab else { return }
+        if case let .pane(old)? = chosenTab { sections[old]?.flush() }
+        chosenTab = tab
+        paneOrder = windowTabs
     }
 
-    /// The chosen tab while the window has its pane; gone (or none yet),
-    /// the tab in its place, else the first.
+    func choosePane(_ id: UInt64) { choose(.pane(id)) }
+
+    /// The chosen tab while the window has it; gone (or none yet), the tab
+    /// in its place, else the first.
     private func keepPaneChoice() {
-        let ids = windowPanes.map(\.id)
-        defer { paneOrder = ids }
-        guard !ids.isEmpty else { return }
-        if let c = chosenPane, ids.contains(c) { return }
-        let at = chosenPane.flatMap { paneOrder.firstIndex(of: $0) } ?? 0
-        let next = ids[min(at, ids.count - 1)]
-        if chosenPane != next { chosenPane = next }
+        let tabs = windowTabs
+        defer { paneOrder = tabs }
+        guard !tabs.isEmpty else { return }
+        if !tabChosen {
+            if chosenTab != tabs[0] { chosenTab = tabs[0] }
+            return
+        }
+        if let c = chosenTab, tabs.contains(c) { return }
+        let at = chosenTab.flatMap { paneOrder.firstIndex(of: $0) } ?? 0
+        let next = tabs[min(at, tabs.count - 1)]
+        if chosenTab != next { chosenTab = next }
+    }
+
+    // MARK: - Contents
+
+    /// The note's text changed (typed, another note): Contents follows,
+    /// once the editor has parsed it.
+    func noteTextChanged() {
+        guard !headingsScheduled else { return }
+        headingsScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.headingsScheduled = false
+                let editor = self.note.editor
+                let text = editor.session.storage.string as NSString
+                let next = NoteContents.headings(editor.session.doc, text: text)
+                if next != self.noteHeadings { self.noteHeadings = next }
+                let props = NoteProperties.read(editor.session.doc, text: text)
+                if props != self.noteProperties { self.noteProperties = props }
+                if editor.showsFrontmatter != self.frontmatterShown { self.frontmatterShown = editor.showsFrontmatter }
+            }
+        }
+    }
+
+    // MARK: - Properties
+
+    /// A property's field says `value` now: the note's front matter follows.
+    func setProperty(_ p: NoteProperty, _ value: String) {
+        let e = note.editor
+        guard let next = NoteProperties.setting(e.noteText, p, to: value) else { return }
+        e.applyPropertyEdit(next)
+    }
+
+    func addProperty(_ name: String) {
+        let e = note.editor
+        guard let next = NoteProperties.adding(e.noteText, key: name, to: noteProperties) else { return }
+        e.applyPropertyEdit(next)
+    }
+
+    func removeProperty(_ p: NoteProperty) {
+        let e = note.editor
+        guard let next = NoteProperties.removing(e.noteText, key: p.key) else { return }
+        e.applyPropertyEdit(next)
+    }
+
+    /// Show Front Matter in Note, flipped.
+    func toggleFrontmatter() {
+        note.editor.showsFrontmatter.toggle()
+        frontmatterShown = note.editor.showsFrontmatter
+    }
+
+    /// A heading chosen in Contents: the note goes there (on iPhone the
+    /// sheet goes first).
+    func showHeading(_ line: Int) {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            showingPanes = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                MainActor.assumeIsolated { self?.note.editor.showHeading(line: line) }
+            }
+        } else {
+            note.editor.showHeading(line: line)
+        }
     }
 
     /// The pane next to `id`: Move Left / Move Right.

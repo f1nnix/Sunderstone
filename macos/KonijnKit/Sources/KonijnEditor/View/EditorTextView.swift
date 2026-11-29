@@ -24,8 +24,10 @@ public protocol EditorTextViewDelegate: AnyObject {
     var isReading: Bool { get }
     func openLink(_ target: LinkTarget.Kind)
     func toggleFold(header: Int)
-    /// A list item's chevron: fold or unfold what is under it.
+    /// A list item's or a heading's chevron: fold or unfold what is under it.
     func toggleItemFold(start: Int)
+    /// Return at a folded heading's end (`offset`): its section opens first.
+    func openHeadingFold(endingAt offset: Int)
     /// A list item's bullet: show that block alone.
     func focusItem(start: Int)
     /// Fold, unfold, focus in or out (menus and keys).
@@ -240,6 +242,8 @@ public final class EditorTextView: NSTextView {
         if editor?.completionHandles(#selector(insertNewline(_:))) == true { return }
         if let e = editor, e.blockMode { return e.blockKey(.edit) }
         guard editingAllowed else { return }
+        // At a folded heading's end: its section opens, so the new line shows.
+        if selectedRange().length == 0 { editor?.openHeadingFold(endingAt: selectedRange().location) }
         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true, NSApp.currentEvent?.type == .keyDown {
             run { m, _ in m.softNewline() }
             return
@@ -717,8 +721,8 @@ public final class EditorTextView: NSTextView {
         hoverArea = area
     }
 
-    /// The pointer is over a list item's line: its chevron shows when it has
-    /// blocks under it.
+    /// The pointer is over a list item's or a heading's line: its chevron
+    /// shows when it has something under it.
     func updateHoverItem(_ inText: NSPoint) {
         guard let storage = textStorage, storage.length > 0, let lm = layoutManager, let tc = textContainer else { return setHoverItem(nil) }
         let gi = lm.glyphIndex(for: inText, in: tc, fractionOfDistanceThroughGlyph: nil)
@@ -727,8 +731,7 @@ public final class EditorTextView: NSTextView {
         let ci = lm.characterIndexForGlyph(at: gi)
         guard ci <= storage.length, let m = model else { return setHoverItem(nil) }
         let li = m.lineOf(min(ci, storage.length))
-        let o = m.outline
-        guard let i = o.item(at: li), o.hasChildren(i) else { return setHoverItem(nil) }
+        guard m.canFold(line: li) else { return setHoverItem(nil) }
         setHoverItem(m.lineRange(li).lowerBound)
     }
 

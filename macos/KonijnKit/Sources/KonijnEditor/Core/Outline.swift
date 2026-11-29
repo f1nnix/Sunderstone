@@ -273,14 +273,70 @@ extension TextModel {
     }
 }
 
-/// What the outline hides from view: the lines under folded items and,
-/// with a block focused, every line outside it (whose levels then start at
-/// the focused item's).
+/// Headings as folds (spec-editor.md §9.3): a heading at the left edge
+/// (not in a quote or a callout) folds its section, the lines under it up to
+/// the next heading of the same or a higher level, or the end of the note.
+public enum HeadingFolds {
+    /// Whether line `li` is a heading that can fold (at the left edge).
+    public static func isHeading(_ doc: Document, _ li: Int) -> Bool {
+        guard li >= 0, li < doc.lines.count, case .heading = doc.lines[li].kind else { return false }
+        return doc.lines[li].quote == nil
+    }
+
+    static func level(_ doc: Document, _ li: Int) -> Int? {
+        guard isHeading(doc, li), case let .heading(level, _, _) = doc.lines[li].kind else { return nil }
+        return level
+    }
+
+    /// The lines heading `li` folds away; nil when it isn't a heading or
+    /// nothing but blank lines is under it.
+    public static func section(_ doc: Document, _ li: Int) -> Range<Int>? {
+        guard let level = level(doc, li) else { return nil }
+        var end = li + 1
+        var any = false
+        while end < doc.lines.count {
+            if let l = Self.level(doc, end), l <= level { break }
+            if case .blank = doc.lines[end].kind {} else { any = true }
+            end += 1
+        }
+        return any ? (li + 1)..<end : nil
+    }
+
+    /// The heading whose section line `li` is in (nil: above the first
+    /// heading); a heading line is in its parent's.
+    public static func heading(above li: Int, _ doc: Document) -> Int? {
+        let own = level(doc, li) ?? Int.max
+        var j = min(li, doc.lines.count) - 1
+        while j >= 0 {
+            if let l = level(doc, j), l < own { return j }
+            j -= 1
+        }
+        return nil
+    }
+
+    /// The line that starts at `offset`, if one does.
+    public static func line(startingAt offset: Int, _ doc: Document) -> Int? {
+        var lo = 0, hi = doc.lines.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let s = doc.lines[mid].range.lowerBound
+            if s == offset { return mid }
+            if s < offset { lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return nil
+    }
+}
+
+/// What the outline hides from view: the lines under folded items and
+/// folded headings and, with a block focused, every line outside it (whose
+/// levels then start at the focused item's).
 public struct OutlineView: Sendable, Equatable {
     /// Hidden lines.
     public var hidden = IndexSet()
     /// Lines of folded items (with something under them).
     public var foldedItems = Set<Int>()
+    /// Lines of folded headings (with something in their sections).
+    public var foldedHeadings = Set<Int>()
     /// The focused item's lines (it and what is under it), if any.
     public var focusLines: Range<Int>?
     /// The focused item's level: what shows is drawn this much to the left.
@@ -288,14 +344,20 @@ public struct OutlineView: Sendable, Equatable {
 
     public init() {}
 
-    /// `folded`: line starts of folded items; `focus`: the focused item's.
+    /// `folded`: line starts of folded items and headings; `focus`: the
+    /// focused item's.
     public init(outline o: Outline, doc: Document, folded: Set<Int>, focus: Int?) {
         var byStart: [Int: Int] = [:]
         for (i, it) in o.items.enumerated() { byStart[doc.lines[it.line].range.lowerBound] = i }
         for at in folded {
-            guard let i = byStart[at], o.hasChildren(i) else { continue }
-            foldedItems.insert(o.items[i].line)
-            hidden.insert(integersIn: o.items[i].childLines)
+            if let i = byStart[at] {
+                guard o.hasChildren(i) else { continue }
+                foldedItems.insert(o.items[i].line)
+                hidden.insert(integersIn: o.items[i].childLines)
+            } else if let li = HeadingFolds.line(startingAt: at, doc), let section = HeadingFolds.section(doc, li) {
+                foldedHeadings.insert(li)
+                hidden.insert(integersIn: section)
+            }
         }
         if let f = focus, let i = byStart[f] {
             let it = o.items[i]
