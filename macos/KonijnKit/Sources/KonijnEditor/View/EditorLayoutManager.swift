@@ -477,6 +477,15 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                     let box = Self.checkboxRect(gutterX: d.gutterX, top: top, lineHeight: lh).offsetBy(dx: origin.x, dy: 0)
                     Self.drawCheckbox(box, checked: checked)
                 }
+                if let hang = d.hang {
+                    // Marks hanging in the margin, on the line's baseline.
+                    let font = d.hangFont ?? (s.attribute(.font, at: c.location, effectiveRange: nil) as? NSFont) ?? .systemFont(ofSize: 13)
+                    let str = NSAttributedString(string: hang, attributes: [.font: font, .foregroundColor: EditorColors.mark])
+                    let size = str.size()
+                    let baseline = self.location(forGlyphAt: self.glyphIndexForCharacter(at: fr.char)).y
+                    str.draw(with: NSRect(x: origin.x + d.hangRight - size.width, y: frag.minY + origin.y + baseline - font.ascender,
+                                          width: size.width + 1, height: size.height), options: [.usesLineFragmentOrigin])
+                }
                 if let start = d.itemStart, d.itemFolded || self.hoverItem == start {
                     self.drawItemChevron(folded: d.itemFolded, rect: Self.itemChevronRect(gutterX: d.gutterX, top: top, lineHeight: lh).offsetBy(dx: origin.x, dy: 0))
                 }
@@ -508,6 +517,22 @@ public final class EditorLayoutManager: NSLayoutManager, NSLayoutManagerDelegate
                     r.fill()
                 }
                 NSGraphicsContext.restoreGraphicsState()
+            }
+            if last, !d.gallery.isEmpty {
+                // A gallery's mosaic, under the line or in its place.
+                let top = (d.fixedHeight != nil ? frag.minY : used.maxY) + origin.y + 6
+                for (url, f) in d.gallery {
+                    let r = NSRect(x: origin.x + used.minX + f.minX, y: top + f.minY, width: f.width, height: f.height)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).addClip()
+                    if let url, let image = self.image(url) {
+                        image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    } else {
+                        EditorColors.codeBackground.setFill()
+                        r.fill()
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
+                }
             }
         }
     }

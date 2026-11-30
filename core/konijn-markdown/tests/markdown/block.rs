@@ -462,6 +462,18 @@ fn embeds() {
 }
 
 #[test]
+fn galleries() {
+    let t = "![](a.png, b.png)\n![trip](one.jpg,two.jpg , <with, comma.png>, my%20pic.png)\n![](a.png)\n![](a.png, )\n![x](y) ![z](w)";
+    let d = doc(t);
+    let gallery = |t: &[&str]| LineKind::Gallery { targets: t.iter().map(|s| s.to_string()).collect() };
+    assert_eq!(d.lines[0].kind, gallery(&["a.png", "b.png"]));
+    assert_eq!(d.lines[1].kind, gallery(&["one.jpg", "two.jpg", "with, comma.png", "my pic.png"]));
+    assert!(is_embed(&d.lines[2].kind), "one path is an image");
+    assert!(!matches!(d.lines[3].kind, LineKind::Gallery { .. }), "an empty path isn't a gallery");
+    assert_eq!(d.lines[4].kind, LineKind::Paragraph);
+}
+
+#[test]
 fn footnote_definitions() {
     let t = "[^1]: Footnotes are *styled*.\n[^long-name]:x\n[^]: no\n[^a b]: no";
     let d = doc(t);

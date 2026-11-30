@@ -30,6 +30,11 @@ public struct StyleInput {
     public var missingEmbeds: Set<String> = []
     /// What folded items and the focused block hide.
     public var outline = OutlineView()
+    /// Marks hang in the margin (a note's editor; spec-editor.md §2.5):
+    /// list markers, numbers and checkboxes, quote bars and a heading's
+    /// `#`s sit left of the text's edge, which list items, quotes and
+    /// headings share with paragraphs.
+    public var hangs = false
 
     public init(text: NSString, doc: Document, selection: Range<Int>?, style: EditorStyle, dark: Bool,
                 resolver: (any LinkResolver)?, folded: Set<Int>, today: LocalDate, width: CGFloat,
@@ -113,6 +118,7 @@ public struct Styler {
         h.combine(l.list?.task?.state)
         let lineTouched = touches(l.range)
         h.combine(lineTouched)
+        h.combine(blankHeight(li))
         if let list = l.list { h.combine(inPrefix(list.prefix)) }
         for i in l.inlines {
             h.combine(i.range.lowerBound - base)
@@ -146,6 +152,13 @@ public struct Styler {
             h.combine(size.width)
             h.combine(size.height)
         }
+        if case let .gallery(targets) = l.kind {
+            for t in targets {
+                let size = imageURL(t).flatMap { input.imageSize($0) }
+                h.combine(size?.width)
+                h.combine(size?.height)
+            }
+        }
         h.combine(collapsedByFold(li))
         h.combine(input.outline.foldedItems.contains(li))
         h.combine(input.outline.foldedHeadings.contains(li))
@@ -174,6 +187,7 @@ public struct Styler {
         case let .tableRow(header, cells, _): h.combine(14); h.combine(header); h.combine(cells.count)
         case .tableDelimiter: h.combine(15)
         case let .embed(target, w, hgt, wiki): h.combine(16); h.combine(target); h.combine(w); h.combine(hgt); h.combine(wiki)
+        case let .gallery(targets): h.combine(18); h.combine(targets)
         case let .footnoteDef(label): h.combine(17); h.combine(label.count)
         }
     }
@@ -296,7 +310,20 @@ public struct Styler {
     }
 
     private func lineHeightIfShown(_ li: Int) -> CGFloat {
-        collapsedByFold(li) ? 0 : st.lineHeight
+        collapsedByFold(li) ? 0 : blankHeight(li) ?? st.lineHeight
+    }
+
+    /// A blank line between blocks is less than a line: a paragraph's
+    /// break (0.55 of a line), and less still right under a heading (0.25),
+    /// so a heading sits with its text. Nil for other lines (and blanks in
+    /// quotes, callouts and the like).
+    func blankHeight(_ li: Int) -> CGFloat? {
+        let l = doc.lines[li]
+        guard case .blank = l.kind, l.quote == nil, l.block == nil else { return nil }
+        if li > 0, headingLevel(li - 1) != nil || isSetextUnderline(li - 1) {
+            return (st.lineHeight * 0.25).rounded()
+        }
+        return (st.lineHeight * 0.55).rounded()
     }
 
     // MARK: - Folding
@@ -464,6 +491,11 @@ public struct Styler {
             } else {
                 x += EditorStyle.quoteIndent * CGFloat(q.depth) + 4
                 decor.quoteBars = q.depth
+                if input.hangs {
+                    // The bars hang: the text starts at the edge.
+                    x -= EditorStyle.quoteIndent + 4
+                    decor.quoteX -= EditorStyle.quoteIndent + 4
+                }
             }
         }
 
@@ -477,15 +509,28 @@ public struct Styler {
             if level >= 6 { textColor = EditorColors.faint }
             para.firstIndent = x
             para.headIndent = x
+            // The `#`s hang left of the text while they show.
+            // (In the body's size: a heading's own would outgrow the margin.)
+            let marks = input.hangs && touches(l.range) ? slice(marker).trimmingCharacters(in: .whitespaces) : ""
+            let marksFont = st.bodyFont
+            let marksWidth = marks.isEmpty ? 0 : (marks as NSString).size(withAttributes: [.font: marksFont]).width + EditorStyle.hangGap
             if l.quote == nil {
-                // It folds its section: the chevron left of it.
+                // It folds its section: the chevron left of it (and of its marks).
                 decor.itemStart = l.range.lowerBound
                 decor.itemFolded = input.outline.foldedHeadings.contains(li)
                 decor.headingFold = true
-                decor.gutterX = x
+                decor.gutterX = x - marksWidth
             }
             setBase(range, font: font, color: textColor, para: para, decor: decor, into: s)
-            if touches(l.range) {
+            if input.hangs {
+                hide(marker, s)
+                if !marks.isEmpty {
+                    decor.hang = marks
+                    decor.hangRight = x - EditorStyle.hangGap
+                    decor.hangFont = marksFont
+                }
+                if let closing { if touches(l.range) { color(closing, EditorColors.mark, s) } else { hide(closing, s) } }
+            } else if touches(l.range) {
                 color(marker, EditorColors.mark, s)
                 if let closing { color(closing, EditorColors.mark, s) }
             } else {
@@ -543,6 +588,9 @@ public struct Styler {
         case let .embed(target, width, _, wiki):
             styleEmbed(li, target: target, width: width, wiki: wiki, x: x, decor: decor, para: &para, into: s)
 
+        case let .gallery(targets):
+            styleGallery(li, targets: targets, x: x, decor: decor, para: &para, into: s)
+
         case let .footnoteDef(label):
             para.firstIndent = x
             para.headIndent = x
@@ -551,6 +599,10 @@ public struct Styler {
             inlines(l, within: l.content, s)
 
         case .blank, .paragraph:
+            if let h = blankHeight(li) {
+                para.lineHeight = h
+                decor.lineHeight = h
+            }
             if let level = setextLevel(li) {
                 font = st.headingFont(level)
                 para.lineHeight = st.headingLineHeight(level)
@@ -566,7 +618,7 @@ public struct Styler {
             }
             var textX = x
             if l.indentLevel > 0, !underItem {
-                textX += EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel, 0))
+                textX += EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel - hangLevels, 0))
             }
             para.firstIndent = textX
             para.headIndent = textX
@@ -596,8 +648,14 @@ public struct Styler {
     /// Hide a quote's `>` prefix unless revealed (Mark colour when shown).
     func quotePrefix(_ l: Line, revealed: Bool, _ s: NSMutableAttributedString) {
         guard let q = l.quote else { return }
-        if revealed { color(q.range, EditorColors.mark, s) } else { hide(q.range, s) }
+        // (Hanging, a quote's `>`s never show: its bars say it; a callout's
+        // header still shows them.)
+        let hung = input.hangs && block(l).map { if case .callout = $0.kind { false } else { true } } ?? true
+        if revealed && !hung { color(q.range, EditorColors.mark, s) } else { hide(q.range, s) }
     }
+
+    /// Levels of list indent the margin takes (hanging: the top level's).
+    var hangLevels: Int { input.hangs ? 1 : 0 }
 
     func styleSetextUnderline(_ li: Int, decor: LineDecor, into s: NSMutableAttributedString) {
         let l = doc.lines[li]
@@ -616,11 +674,12 @@ public struct Styler {
         guard let list = l.list else { return }
         let base = input.outline.focusLevel
         let level = CGFloat(max(list.level - base, 0))
-        let gx = x + EditorStyle.indent * level
+        // Hanging: the top level's marker in the margin, its text at the edge.
+        let gx = x + EditorStyle.indent * (level - CGFloat(hangLevels))
         decor.itemStart = l.range.lowerBound
         decor.itemFolded = input.outline.foldedItems.contains(li)
         let revealed = inPrefix(list.prefix)
-        let textX = revealed ? gx + 4 : gx + EditorStyle.indent
+        let textX = revealed && !input.hangs ? gx + 4 : gx + EditorStyle.indent
         para.firstIndent = textX
         para.headIndent = gx + EditorStyle.indent
         var color0 = EditorColors.text
@@ -629,7 +688,12 @@ public struct Styler {
         setBase(fullRange(li), font: st.bodyFont, color: color0, para: para, decor: decor, into: s)
         // The indent whitespace is always hidden.
         hide(list.indent, s)
-        if revealed {
+        if revealed && input.hangs {
+            // The marker as written, hanging left of the text.
+            hide(list.marker.lowerBound..<list.prefix.upperBound, s)
+            decor.hang = slice(list.marker.lowerBound..<list.prefix.upperBound).trimmingCharacters(in: .whitespaces)
+            decor.hangRight = textX - EditorStyle.hangGap
+        } else if revealed {
             color(list.marker.lowerBound..<list.prefix.upperBound, EditorColors.mark, s)
         } else {
             hide(list.marker.lowerBound..<list.prefix.upperBound, s)
@@ -643,7 +707,7 @@ public struct Styler {
             }
             decor.gutterColor = EditorColors.faint
         }
-        decor.guides = (0..<max(list.level - base, 0)).map { x + EditorStyle.indent * CGFloat($0) + 11 - 2.5 }
+        decor.guides = (0..<max(list.level - base, 0)).map { x + EditorStyle.indent * CGFloat($0 - hangLevels) + 11 - 2.5 }
         quotePrefix(l, revealed: inCallout ? revealedBlock : touches(l.range), s)
         if checked {
             s.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
@@ -795,7 +859,7 @@ public struct Styler {
     /// How far right a line under a list item (its continuation text, or a
     /// construct that is the item's content) starts: under the item's text.
     func underItemShift(_ l: Line) -> CGFloat {
-        l.indentLevel > 0 ? EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel, 0)) : 0
+        l.indentLevel > 0 ? EditorStyle.indent * CGFloat(max(l.indentLevel - input.outline.focusLevel - hangLevels, 0)) : 0
     }
 
     /// The indentation that puts a construct under its item is hidden (a
@@ -1079,6 +1143,32 @@ public struct Styler {
         decor.image = url
         decor.imageSize = size
         decor.extraBelow = 6 + size.height + 6
+        if touches(l.range) {
+            color(l.range, EditorColors.mark, s)
+        } else {
+            hide(l.range, s)
+            decor.fixedHeight = decor.extraBelow
+            decor.clickTarget = l.range.upperBound
+        }
+    }
+
+    /// A gallery: its images as a mosaic filling the column (`Mosaic`),
+    /// under its source while the caret is on it, else in its place. An
+    /// image still loading, missing, or a file that isn't one, takes a 4:3
+    /// placeholder.
+    func styleGallery(_ li: Int, targets: [String], x: CGFloat, decor: LineDecor, para: inout Para, into s: NSMutableAttributedString) {
+        let l = doc.lines[li]
+        para.firstIndent = x
+        para.headIndent = x
+        setBase(fullRange(li), font: st.bodyFont, color: EditorColors.text, para: para, decor: decor, into: s)
+        let urls = targets.map(imageURL)
+        let aspects = urls.map { u -> CGFloat in
+            guard let u, let size = input.imageSize(u), size.width > 0, size.height > 0 else { return 4.0 / 3.0 }
+            return size.width / size.height
+        }
+        let frames = Mosaic.layout(aspects: aspects, width: max(input.width - x, 40))
+        decor.gallery = Array(zip(urls, frames)).map { (url: $0.0, frame: $0.1) }
+        decor.extraBelow = 6 + Mosaic.height(frames) + 6
         if touches(l.range) {
             color(l.range, EditorColors.mark, s)
         } else {

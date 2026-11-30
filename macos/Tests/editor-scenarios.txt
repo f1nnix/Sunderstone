@@ -150,7 +150,7 @@ name:down visits every line
 platform:mac
 text:# |T\n\nP\n\n## H\n\nZ
 keys:down down down down down down
-expect:# T\n\nP\n\n## H\n\nZ|
+expect:# T\n\nP\n\n## H\n\n|Z
 
 name:up visits every line
 # The Mac's own vertical moves (iOS keeps UITextView's).
@@ -164,7 +164,7 @@ name:down one line at a time
 platform:mac
 text:# |T\n\nP\n\n## H\n\nZ
 keys:down down down down
-expect:# T\n\nP\n\n## H|\n\nZ
+expect:# T\n\nP\n\n## |H\n\nZ
 
 name:table tab moves to the next cell
 text:| a | b |\n| - | - |\n| c‸ | d |
@@ -248,6 +248,25 @@ property:checklist=true
 expect:---\nchecklist: true\n---\na|
 run:view.reading
 
+# Hanging marks (spec-editor §2.5): text starts at the column's edge.
+name:a list item's text starts where a paragraph's does: its bullet hangs in the margin
+text:P\n\n- a\n- [ ] b\n1. c\n\t- d|
+textx:0:0
+textx:5:0
+textx:13:0
+textx:18:0
+textx:23:22
+
+name:a quote's text starts at the edge, its bar in the margin
+text:P\n\n> q|
+textx:5:0
+
+name:a heading's marks hang while the caret is on it: its text doesn't move
+text:P\n\n## H|
+textx:6:0
+caret:0
+textx:6:0
+
 # Live Preview: which marks show (spec-editor §2.1).
 name:bold marks hide when the caret is away
 text:a **b** c|
@@ -263,15 +282,18 @@ name:a list prefix stays hidden with the caret at the content start
 text:- |item
 hidden:0-2
 
-name:a list prefix shows with the caret inside it
+name:a list prefix hangs in the margin with the caret inside it
 text:-| item
-shown:0-2
+hidden:0-2
+hang:0:-
 
-name:heading marks show on their line only
+name:heading marks hang in the margin on their line only
 text:# T|\n\nx
-shown:0-2
+hidden:0-2
+hang:0:#
 text:# T\n\nx|
 hidden:0-2
+hang:0:-
 
 name:a block id hides with its space unless touched
 text:task ^abc123\nx|
@@ -292,12 +314,12 @@ text:```\ncode\n```\n\nx|
 rowh:0:8
 rowh:2:8
 text:```\nco|de\n```\n\nx
-rowh:0:17
+rowh:0:20
 
 name:a table's delimiter row takes no space
 text:| a |\n| - |\n| b |\n\nx‸
 rowh:1:0
-rowh:0:26
+rowh:0:34
 
 name:a folded callout hides its body until the caret is in it
 text:> [!note]- T\n> body\n\nx|
@@ -354,11 +376,19 @@ name:clicking a callout's chevron unfolds it
 text:> [!note]- T\n> body\n\nx|
 rowh:1:0
 clickchevron:0
-rowh:1:28
+rowh:1:34
+
+name:a gallery line is a mosaic of its images (missing ones as placeholders), its source on the caret's line only
+text:![](one.png, two.png, three.png)\n\nx|
+hidden:0-32
+rowh:0:>100
+text:![](one.png, two.png, three.png)|\n\nx
+shown:0-32
+rowh:0:>100
 
 name:an image embed that resolves to nothing renders as a link
 text:![[nothere.png]]\n\nx|
-rowh:0:20
+rowh:0:24
 hidden:0-3
 
 name:cmd-backspace deletes to the line start, and stops there
@@ -368,25 +398,19 @@ expect:one\n|
 keys:cmd-backspace
 expect:one\n|
 
-name:cmd-left on a list item goes before its marker on the second press
+name:cmd-left on a list item goes to its text's start, its marker hanging in the margin
 text:- item|
 keys:cmd-left
 expect:- |item
 keys:cmd-left
-expect:|- item
-keys:cmd-left
-expect:|- item
+expect:- |item
 
-name:a nested item alternates between its marker and its indent
+name:a nested item's cmd-left stays at its text's start (the marker hangs)
 text:- a\n  - item|
 keys:cmd-left
 expect:- a\n  - |item
 keys:cmd-left
-expect:- a\n|  - item
-keys:cmd-left
-expect:- a\n  |- item
-keys:cmd-left
-expect:- a\n|  - item
+expect:- a\n  - |item
 
 name:shift-cmd-left selects to the content start first
 text:- item|
@@ -400,10 +424,10 @@ expect:- |
 keys:cmd-backspace
 expect:|
 
-name:cmd-left in a quote goes before the quote mark (shown on the caret's line)
+name:cmd-left in a quote goes to its text's start (its bar hangs in the margin)
 text:> quoted|
 keys:cmd-left
-expect:|> quoted
+expect:> |quoted
 
 name:cmd-left before a link lands after its hidden brackets, then before them
 text:[[Note]] text|
@@ -468,9 +492,9 @@ text:- a|\n\t- x\n\t  more\n- b
 keys:ctrl-cmd-left
 rowh:1:0
 rowh:2:0
-rowh:3:20
+rowh:3:24
 keys:ctrl-cmd-right
-rowh:1:20
+rowh:1:24
 
 name:fold from a child folds its parent and the caret goes up
 text:- a\n\t- x|\n- b
@@ -493,7 +517,7 @@ text:- a|\n\t- x\n- b
 clickfold:0
 rowh:1:0
 clickfold:0
-rowh:1:20
+rowh:1:24
 
 name:fold on a heading hides its section, up to the next heading of its level or higher
 text:# A|\nx\n## B\ny\n# C\nz
@@ -553,7 +577,7 @@ focusbar:Scratch › a
 rowh:3:0
 keys:ctrl-cmd-up
 focusbar:
-rowh:3:20
+rowh:3:24
 
 name:a bullet's click focuses its block and back shows the note again
 text:- a\n\t- x\n- b|
@@ -562,7 +586,7 @@ focusbar:Scratch › a › x
 rowh:2:0
 run:go.back
 focusbar:
-rowh:2:20
+rowh:2:24
 
 name:return at the focused block's end adds its first child
 text:- a|\n- b
@@ -620,7 +644,7 @@ rowh:1:0
 keys:down
 blocks:2
 keys:up right
-rowh:1:20
+rowh:1:24
 keys:escape
 
 name:in block mode left folds a heading, right unfolds it; left on its text selects the heading

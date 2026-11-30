@@ -134,10 +134,20 @@ public final class LineDecor: NSObject, @unchecked Sendable {
     public var itemStart: Int?
     public var itemFolded = false
     public var headingFold = false
+    /// Marks shown hanging in the margin (a heading's `#`s, a list marker as
+    /// written while the caret is in it), right-aligned to `hangRight`, on
+    /// the line's baseline.
+    public var hang: String?
+    public var hangRight: CGFloat = 0
+    /// The hanging marks' font (nil: the line's).
+    public var hangFont: NSFont?
     public var chevronColor: NSColor?
     /// An embedded image below the text.
     public var image: URL?
     public var imageSize: CGSize = .zero
+    /// A gallery's images below the text (nil: a file that isn't an image
+    /// or isn't there), each in its frame of the mosaic.
+    public var gallery: [(url: URL?, frame: CGRect)] = []
     /// An embedded file (not an image) below the text, drawn as a card.
     public var file: FileCard?
     /// A click on the line puts the caret here (HR, images, rendered blocks).

@@ -582,6 +582,19 @@ enum ScriptRunner {
                     let want = Double((p.last ?? "0").drop { $0 == ">" }) ?? 0
                     let got = editor.lineHeightOnScreen(li)
                     if more ? got > want + 0.5 : abs(got - want) < 0.6 { pass("line \(li) \(more ? ">" : "")\(want)") } else { fail("want line \(li) height \(more ? ">" : "")\(want)\n  got \(got)") }
+                case "hang":
+                    // `hang:L:TEXT`: line L's marks hang in the margin reading
+                    // TEXT (`-`: none).
+                    let p = arg.split(separator: ":", maxSplits: 1).map(String.init)
+                    let li = Int(p.first ?? "0") ?? 0
+                    let got = editor.hangOnLine(li) ?? "-"
+                    if got == (p.count > 1 ? p[1] : "-") { pass("hang \(arg)") } else { fail("want hang \(arg)\n  got \(got)") }
+                case "textx":
+                    // `textx:N:X`: character N is drawn X from the column's left edge.
+                    let p = arg.split(separator: ":")
+                    let n = Int(p.first ?? "0") ?? 0, want = Double(p.last ?? "0") ?? 0
+                    let got = editor.xOnScreen(n)
+                    if abs(got - want) < 0.6 { pass("x of \(n) \(want)") } else { fail("want x of \(n) \(want)\n  got \(got)") }
                 case "click", "clickbox", "clickchevron", "clickprop", "clickbullet", "clickfold":
                     // A mouse click on character N, or on line N's checkbox,
                     // callout chevron, property checkbox, bullet (focus) or

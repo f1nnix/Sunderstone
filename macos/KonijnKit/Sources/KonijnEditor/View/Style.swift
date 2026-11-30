@@ -2,6 +2,8 @@
 // Sizes scale with the text zoom; fixed paddings and indents do not.
 
 public import KonijnPlatform
+import CoreText
+import Foundation
 
 /// The text zoom steps of View ▸ Zoom In / Out.
 public let textScaleSteps: [Double] = [0.75, 0.85, 0.92, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75]
@@ -23,72 +25,84 @@ public struct EditorStyle: Sendable {
 
     // MARK: Sizes
 
-    public var bodySize: CGFloat { 13 * scale }
-    public var lineHeight: CGFloat { (13 * scale * 1.5).rounded() }
-    public var monoSize: CGFloat { 12 * scale }
-    public var monoLineHeight: CGFloat { (12 * scale * 1.4).rounded() }
-    public var calloutSize: CGFloat { 12 * scale }
-    public var calloutLineHeight: CGFloat { (12 * scale * 1.4).rounded() }
-    public var footnoteSize: CGFloat { 11 * scale }
-    public var footnoteLineHeight: CGFloat { (11 * scale * 1.3).rounded() }
-    public var cellLineHeight: CGFloat { (bodySize * 1.35).rounded() }
+    // The body at 15 pt with a 1.6 line height (24 pt): room to read and
+    // write in; the rest follows it on the same rhythm (issue #6).
+    /// The body's size at scale 1 (iOS scales it to its own body size).
+    public static let baseBodySize: CGFloat = 15
+    public var bodySize: CGFloat { Self.baseBodySize * scale }
+    public var lineHeight: CGFloat { (bodySize * 1.6).rounded() }
+    public var monoSize: CGFloat { 13 * scale }
+    public var monoLineHeight: CGFloat { (13 * scale * 1.5).rounded() }
+    public var calloutSize: CGFloat { 14 * scale }
+    public var calloutLineHeight: CGFloat { (14 * scale * 1.5).rounded() }
+    public var footnoteSize: CGFloat { 12 * scale }
+    public var footnoteLineHeight: CGFloat { (12 * scale * 1.4).rounded() }
+    public var cellLineHeight: CGFloat { (bodySize * 1.45).rounded() }
 
     public func headingSize(_ level: Int) -> CGFloat {
         let pt: CGFloat = switch level {
-        case 1: 26
-        case 2: 22
-        case 3: 17
-        case 4: 15
-        default: 13
+        case 1: 28
+        case 2: 23
+        case 3: 19
+        case 4: 17
+        default: 15
         }
         return pt * scale
     }
 
     public func headingLineHeight(_ level: Int) -> CGFloat {
-        max((headingSize(level) * 1.22).rounded(), lineHeight)
+        max((headingSize(level) * 1.25).rounded(), lineHeight)
     }
 
     /// Space above a heading, in line heights (×0.4 right under another heading).
     public func headingSpaceAbove(_ level: Int) -> CGFloat {
         let lh: CGFloat = switch level {
-        case 1: 2.0
-        case 2: 1.6
-        case 3: 1.3
-        default: 1.0
+        case 1: 1.5
+        case 2: 1.3
+        case 3: 1.1
+        default: 0.9
         }
-        return lh * lineHeight
+        return (lh * lineHeight).rounded()
     }
 
     public func headingSpaceBelow(_ level: Int) -> CGFloat {
-        (level <= 3 ? 0.4 : 0.2) * lineHeight
+        ((level <= 3 ? 0.35 : 0.2) * lineHeight).rounded()
     }
 
     // MARK: Geometry (not scaled)
 
     public static let indent: CGFloat = 22
+    /// Between a hanging mark and the text's edge.
+    public static let hangGap: CGFloat = 6
+    /// The least leading margin of a note's column: the hanging marks and
+    /// a fold chevron left of them.
+    public static let hangMargin: CGFloat = 44
     public static let quoteIndent: CGFloat = 16
-    public static let codePadX: CGFloat = 12
-    public static let codePadY: CGFloat = 8
-    public static let calloutPadX: CGFloat = 12
-    public static let calloutPadY: CGFloat = 8
-    public static let cellPadX: CGFloat = 10
-    public static let cellPadY: CGFloat = 4
+    public static let codePadX: CGFloat = 14
+    public static let codePadY: CGFloat = 10
+    public static let calloutPadX: CGFloat = 14
+    public static let calloutPadY: CGFloat = 10
+    public static let cellPadX: CGFloat = 12
+    public static let cellPadY: CGFloat = 6
     public static let propertyKeyColumn: CGFloat = 120
 
-    /// The text column's width limit with "readable line length": 40 em,
+    /// The text column's width limit with "readable line length": 36 em,
     /// about 70 characters, so it follows the text size.
-    public var readableWidth: CGFloat { (40 * bodySize).rounded() }
+    public var readableWidth: CGFloat { (36 * bodySize).rounded() }
 
     // MARK: Fonts
 
-    public var bodyFont: NSFont { .systemFont(ofSize: bodySize) }
+    public var bodyFont: NSFont {
+        FontOverride.body.flatMap { FontOverride.font($0, bodySize, .regular) } ?? .systemFont(ofSize: bodySize)
+    }
     public var monoFont: NSFont { .monospacedSystemFont(ofSize: monoSize, weight: .regular) }
     public var calloutFont: NSFont { .systemFont(ofSize: calloutSize) }
     public var footnoteFont: NSFont { .systemFont(ofSize: footnoteSize) }
     /// Headings 1–3 in New York semibold when serif headings are on; 4–6
     /// stay in SF, where a small serif would get lost.
     public func headingFont(_ level: Int) -> NSFont {
-        serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
+        if let family = FontOverride.headings, let f = FontOverride.font(family, headingSize(level), .semibold) { return f }
+        return serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
     }
     /// New York semibold (the system serif; a serif bold is too heavy at
     /// these sizes).
@@ -96,6 +110,90 @@ public struct EditorStyle: Sendable {
         let sf = NSFont.systemFont(ofSize: size, weight: .semibold)
         guard let descriptor = sf.fontDescriptor.withDesign(.serif) else { return sf }
         return NSFont(descriptor: descriptor, size: size) ?? sf
+    }
+}
+
+/// Fonts other than the editor's for a run, to compare typefaces (the
+/// samples of issue #6): `--font-dir DIR` registers the fonts in DIR for the
+/// process, `--font-headings FAMILY` and `--font-body FAMILY` use them (or
+/// any installed family). Not a setting: nothing is saved.
+public enum FontOverride {
+    public static let headings: String? = { _ = registered; return argument("--font-headings") }()
+    public static let body: String? = { _ = registered; return argument("--font-body") }()
+
+    private static let registered: Bool = { _ = registeredNames; return true }()
+
+    /// The registered fonts' PostScript names (their named instances
+    /// too), by family.
+    private static let registeredNames: [String: [String]] = {
+        guard let dir = argument("--font-dir"),
+              let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return [:] }
+        var names: [String: [String]] = [:]
+        for f in files.sorted() where f.hasSuffix(".ttf") || f.hasSuffix(".otf") {
+            let url = URL(fileURLWithPath: dir).appendingPathComponent(f) as CFURL
+            CTFontManagerRegisterFontsForURL(url, .process, nil)
+            for d in (CTFontManagerCreateFontDescriptorsFromURL(url) as? [CTFontDescriptor]) ?? [] {
+                guard let family = CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute) as? String,
+                      let name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String else { continue }
+                names[family, default: []].append(name)
+            }
+        }
+        return names
+    }()
+
+    /// The members of `family`, by PostScript name.
+    static func members(_ family: String) -> [String] {
+        if let names = registeredNames[family] { return names }
+        #if os(macOS)
+        return (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? []).compactMap { $0.first as? String }
+        #else
+        return UIFont.fontNames(forFamilyName: family)
+        #endif
+    }
+
+    /// The member of `family` for `weight`, by its name (a static family's
+    /// fonts don't always say their weight): Regular or Roman for the text,
+    /// SemiBold, else Medium, else Bold for headings; never an italic.
+    static func member(_ family: String, _ weight: NSFont.Weight) -> String? {
+        let names = members(family).filter { !$0.lowercased().contains("italic") }
+        let wanted = weight == .regular ? ["regular", "roman", "book", "text"] : ["semibold", "medium", "bold"]
+        for w in wanted {
+            if let n = names.first(where: { $0.split(separator: "-").last.map { $0.lowercased() == w || $0.lowercased().hasSuffix("_" + w) } ?? false }) { return n }
+        }
+        return weight == .regular ? names.first { !$0.contains("-") } ?? names.first : nil
+    }
+
+    static func argument(_ name: String) -> String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    /// `family` at `size` and `weight` (nil: no such family). `System`,
+    /// `System Mono` and `New York` are the system's own.
+    static func font(_ family: String, _ size: CGFloat, _ weight: NSFont.Weight) -> NSFont? {
+        switch family {
+        case "System": return .systemFont(ofSize: size, weight: weight)
+        case "System Mono": return .monospacedSystemFont(ofSize: size, weight: weight)
+        case "New York":
+            let sf = NSFont.systemFont(ofSize: size, weight: weight)
+            guard let d = sf.fontDescriptor.withDesign(.serif) else { return sf }
+            #if os(macOS)
+            return NSFont(descriptor: d, size: size) ?? sf
+            #else
+            return UIFont(descriptor: d, size: size)
+            #endif
+        default: break
+        }
+        if let name = member(family, weight), let f = NSFont(name: name, size: size) { return f }
+        let d = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
+        #if os(macOS)
+        guard let f = NSFont(descriptor: d, size: size), f.familyName == family else { return nil }
+        #else
+        let f = UIFont(descriptor: d, size: size)
+        guard f.familyName == family else { return nil }
+        #endif
+        return f
     }
 }
 

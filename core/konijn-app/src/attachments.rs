@@ -17,7 +17,9 @@
 //! it gets a random suffix (`photo-k3x9qa.jpg`), so `![[photo-k3x9qa.jpg]]`
 //! finds this file and no other. The answer is the text to insert, one
 //! link per line: `[[Note]]` for a note, `![[name.png]]` for anything else
-//! (the vault-relative path where the name alone would find another file).
+//! (the vault-relative path where the name alone would find another file);
+//! two or more images and nothing else, one gallery line instead:
+//! `![](a.png, b.png)`.
 //! It reaches the editor in [`crate::view::NoteView::attached`], tagged with the
 //! editor's request number; the editor inserts it where the paste or drop
 //! happened. What can't be attached is left out (a notice says why, unless
@@ -153,7 +155,8 @@ fn ask_fs(model: &mut Model, op: FsOp, wait: Wait, out: &mut Out) {
 fn finish(model: &mut Model) {
     let Some(batch) = model.attachments.queue.pop_front() else { return };
     if let Some(note) = notes::find_mut(model, batch.note) {
-        note.attached.push(Attached { request: batch.request, text: batch.links.join("\n") });
+        let text = gallery_text(&batch.links).unwrap_or_else(|| batch.links.join("\n"));
+        note.attached.push(Attached { request: batch.request, text });
         if note.attached.len() > KEPT {
             note.attached.remove(0);
         }
@@ -241,6 +244,25 @@ fn link(model: &mut Model, rel: &str) {
     if let Some(batch) = model.attachments.queue.front_mut() {
         batch.links.push(text);
     }
+}
+
+/// Two or more images at once (and nothing else): one gallery line,
+/// `![](a.png, b.png)`, a name with a comma in angle brackets.
+fn gallery_text(links: &[String]) -> Option<String> {
+    if links.len() < 2 {
+        return None;
+    }
+    const IMAGES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tiff", "heic"];
+    let mut names = Vec::with_capacity(links.len());
+    for l in links {
+        let name = l.strip_prefix("![[")?.strip_suffix("]]")?;
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+        if !IMAGES.contains(&ext.as_str()) {
+            return None;
+        }
+        names.push(if name.contains(',') { format!("<{name}>") } else { name.to_string() });
+    }
+    Some(format!("![]({})", names.join(", ")))
 }
 
 /// How a note links the vault's file at `rel`: `[[Note]]` for a note (the

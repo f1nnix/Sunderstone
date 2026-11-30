@@ -119,6 +119,10 @@ pub enum LineKind {
     /// without the size suffix or `#heading` part. `width`/`height` come
     /// from `|300` or `|300x200`.
     Embed { target: String, width: Option<u32>, height: Option<u32>, wiki: bool },
+    /// A line that is only an image link with several paths in its round
+    /// brackets, separated by commas: `![alt](a.png, b.png)` (a path with a
+    /// comma in angle brackets). The paths as `Embed`'s `target`s.
+    Gallery { targets: Vec<String> },
     /// `[^label]: text`. `label` covers `[^label]:` plus the following
     /// spaces.
     FootnoteDef { label: Range<usize> },

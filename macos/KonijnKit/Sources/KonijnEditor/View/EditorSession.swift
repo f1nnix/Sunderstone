@@ -26,6 +26,9 @@ public protocol EditorSessionHost: AnyObject {
     var stylingNote: URL? { get }
     /// The styling changed outside an edit: redraw.
     func stylingDidChange()
+    /// Lines were restyled: what hangs in the margin (outside the lines'
+    /// own rects, which TextKit redraws) is drawn again too.
+    func stylingMarginsChanged()
 }
 
 @MainActor
@@ -83,6 +86,12 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
     /// The first offset after the frontmatter, so properties open rendered.
     public var firstBodyOffset: Int { firstBodyOffset(storage.length) }
 
+    /// Marks hang in the margin (a note's editor; a pane's column is too
+    /// narrow for it).
+    public var hangsMarks = false {
+        didSet { if oldValue != hangsMarks { restyleAll() } }
+    }
+
     /// The front matter isn't shown (a note's editor: the inspector's
     /// Properties tab edits it); an embedded editor shows it.
     public var hidesFrontmatter = false {
@@ -122,6 +131,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
                           today: LocalDate(Date()), width: host?.stylingWidth ?? 600,
                           imageSize: { [weak self] url in MainActor.assumeIsolated { self?.images.size(url) } })
         input.missingEmbeds = missingEmbeds
+        input.hangs = hangsMarks
         var view = folded.isEmpty && focusAnchor == nil ? OutlineView() : OutlineView(outline: Outline(doc: doc, text: text), doc: doc, folded: folded, focus: focusAnchor)
         if let fm = hiddenFrontmatter { view.hidden.insert(integersIn: fm) }
         input.outline = view
@@ -226,6 +236,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         restyling = true
         styler.apply(lines: expandToBlocks(lines), to: ts)
         restyling = false
+        if hangsMarks { host?.stylingMarginsChanged() }
         if Self.timing { print(String(format: "TIMING restyle %d lines (%d…) %.1f ms", lines.count, p, (CFAbsoluteTimeGetCurrent() - t2) * 1000)) }
     }
 
@@ -285,6 +296,7 @@ public final class EditorSession: NSObject, @preconcurrency NSTextStorageDelegat
         }
         storage.endEditing()
         restyling = false
+        if hangsMarks { host?.stylingMarginsChanged() }
     }
 
     func shiftFolds(_ range: NSRange, _ delta: Int) {

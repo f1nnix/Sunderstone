@@ -436,6 +436,48 @@ fn parse_size(u: &[u16], from: usize, to: usize) -> Option<(u32, Option<u32>)> {
     Some((number(r.start, r.end)?, None))
 }
 
+/// `![alt](a, b, …)` from `ts` to `te`: the paths in the round brackets
+/// when there are two or more, split at commas outside `<…>`, trimmed, angle
+/// brackets taken off; `None` otherwise (one path is an `Embed`).
+fn gallery_targets(b: &[u16], ts: usize, te: usize) -> Option<Vec<String>> {
+    if b[te - 1] != RPAREN {
+        return None;
+    }
+    // The alt text's end: the first `](`.
+    let close = (ts + 2..te - 1).find(|&k| b[k] == RBRACKET && b[k + 1] == LPAREN)?;
+    let (start, end) = (close + 2, te - 1);
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let (mut from, mut angled) = (start, false);
+    for (k, &c) in b.iter().enumerate().take(end).skip(start) {
+        match c {
+            LT => angled = true,
+            GT => angled = false,
+            COMMA if !angled => {
+                parts.push((from, k));
+                from = k + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push((from, end));
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut targets = Vec::with_capacity(parts.len());
+    for (s, e) in parts {
+        let (mut s, mut e) = (skip_ws(b, s, e), trim_ws_end(b, s, e));
+        if e > s + 1 && b[s] == LT && b[e - 1] == GT {
+            s += 1;
+            e -= 1;
+        }
+        if e <= s {
+            return None;
+        }
+        targets.push(percent_decode(String::from_utf16_lossy(&b[s..e])));
+    }
+    Some(targets)
+}
+
 fn percent_decode(s: String) -> String {
     if !s.contains('%') || s.contains("://") {
         return s;
@@ -930,6 +972,10 @@ impl<'a> BlockParser<'a> {
         let te = trim_ws_end(b, ts, e);
         if te < ts + 5 || b[ts] != BANG || b[ts + 1] != LBRACKET || !(b[te - 1] == RBRACKET || b[te - 1] == RPAREN) {
             return None;
+        }
+        if let Some(targets) = gallery_targets(b, ts, te) {
+            let inl = self.inlines(ts..te);
+            return Some((LineKind::Gallery { targets }, inl, ts..te));
         }
         let inl = self.inlines(ts..te);
         let first = inl.first()?;

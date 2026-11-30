@@ -122,6 +122,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         self.embedded = embedded
         super.init(nibName: nil, bundle: nil)
         session.hidesFrontmatter = !embedded
+        session.hangsMarks = !embedded
     }
 
     /// The front matter shows in the note as text (Properties ▸ Show Front
@@ -469,6 +470,20 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         textView.scroll(NSPoint(x: 0, y: y))
     }
 
+    /// Tests: the marks hanging in the margin on line `li`, if any.
+    public func hangOnLine(_ li: Int) -> String? {
+        guard li < doc.lines.count else { return nil }
+        return layout.lineDecor(at: doc.lines[li].range.lowerBound)?.hang
+    }
+
+    /// Tests: where character `offset` is drawn, from the column's left edge.
+    public func xOnScreen(_ offset: Int) -> Double {
+        guard offset < storage.length, let lm = textView.layoutManager else { return -1 }
+        let g = lm.glyphIndexForCharacter(at: offset)
+        let frag = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+        return Double(frag.minX + lm.location(forGlyphAt: g).x)
+    }
+
     /// Tests: how tall line `li` is on screen (all its fragments).
     public func lineHeightOnScreen(_ li: Int) -> Double {
         guard li < doc.lines.count, let lm = textView.layoutManager else { return -1 }
@@ -596,6 +611,8 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         if fold { keepCaretVisible(item: start) }
         rememberFolds()
     }
+
+    public var hangsMarks: Bool { session.hangsMarks }
 
     public func openHeadingFold(endingAt offset: Int) {
         if session.openHeadingFold(endingAt: offset) { rememberFolds() }
@@ -972,6 +989,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
     var styledReading = true
     public var stylingNote: URL? { url }
     public func stylingDidChange() { textView?.needsDisplay = true }
+    public func stylingMarginsChanged() { textView?.setNeedsDisplay(textView.visibleRect) }
 
     // MARK: - NSTextViewDelegate
 

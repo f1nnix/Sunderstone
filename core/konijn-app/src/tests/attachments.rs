@@ -97,6 +97,24 @@ fn files_of_the_vault_are_linked_where_they_are() {
 }
 
 #[test]
+fn several_images_at_once_are_one_gallery() {
+    let mut shell = Shell::new(&vault());
+    shell.put("/v/Sub/img.png", "another");
+    shell.watch(true, &["Sub/img.png"]);
+    shell.put("/outside/a, b.jpg", "JPEG");
+    shell.attach(1, vec![file("/v/Projects/img.png"), file("/v/Sub/img.png"), file("/outside/a, b.jpg")]);
+    let text = shell.attached(1).unwrap_or_default();
+    assert!(text.starts_with("![](img.png, Sub/img.png, <"), "{text}");
+    assert!(text.ends_with(".jpg>)") && !text.contains('\n'), "{text}");
+    // With something that isn't an image, a link per line as before.
+    shell.attach(2, vec![file("/v/Projects/img.png"), file("/v/Welcome.md")]);
+    assert_eq!(shell.attached(2).as_deref(), Some("![[img.png]]\n[[Welcome]]"));
+    // One image: an embed.
+    shell.attach(3, vec![file("/v/Projects/img.png")]);
+    assert_eq!(shell.attached(3).as_deref(), Some("![[img.png]]"));
+}
+
+#[test]
 fn what_cant_be_attached_says_why() {
     let mut shell = Shell::new(&vault());
     shell.read_only_dirs.push("/v".into());

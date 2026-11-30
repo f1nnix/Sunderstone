@@ -126,6 +126,9 @@ public enum LineKind: Sendable, Hashable {
     /// without the size suffix or `#heading` part. `width`/`height` come from
     /// `|300` or `|300x200`.
     case embed(target: String, width: Int?, height: Int?, wiki: Bool)
+    /// A line that is only an image link with several paths in its round
+    /// brackets: `![alt](a.png, b.png)`. The paths, as `embed`'s targets.
+    case gallery(targets: [String])
     /// `[^label]: text`. `label` covers `[^label]:` plus the following
     /// spaces.
     case footnoteDef(label: Range<Int>)

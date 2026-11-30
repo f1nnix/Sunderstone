@@ -26,6 +26,8 @@ public protocol EditorTextViewDelegate: AnyObject {
     func toggleFold(header: Int)
     /// A list item's or a heading's chevron: fold or unfold what is under it.
     func toggleItemFold(start: Int)
+    /// Marks hang in the margin (spec-editor.md §2.3).
+    var hangsMarks: Bool { get }
     /// Return at a folded heading's end (`offset`): its section opens first.
     func openHeadingFold(endingAt offset: Int)
     /// A list item's bullet: show that block alone.
@@ -89,9 +91,11 @@ public final class EditorTextView: NSTextView {
         if let m = sideMargins {
             return (m.leading, max(available - m.leading - m.trailing, 60))
         }
+        // The marks hang left of the column: room for them on the left.
         let maxWidth = readable ? style.readableWidth : .greatestFiniteMagnitude
-        let width = max(min(available - 40, maxWidth), 160)
-        let x = max(((available - width) / 2).rounded(), 16)
+        let margin = EditorStyle.hangMargin
+        let width = max(min(available - margin - 20, maxWidth), 160)
+        let x = max(((available - width) / 2).rounded(), min(margin, max(available - width, 16)))
         return (x, width)
     }
 
@@ -294,7 +298,7 @@ public final class EditorTextView: NSTextView {
 
     public override func deleteToBeginningOfLine(_ sender: Any?) {
         guard editingAllowed else { return }
-        let rowStart = rowEdgeStart(selectedRange().location)
+        let rowStart = rowEdgeStart(selectedRange().location, intoMarks: true)
         run { m, _ in m.deleteToLineStart(rowStart: rowStart) }
     }
 
@@ -444,7 +448,8 @@ public final class EditorTextView: NSTextView {
     }
 
     /// ⌘← / ⌃A: the visual row's start; pressed again at a list item's
-    /// content start, before its marker (which reveals it).
+    /// content start, before its marker (which reveals it) — unless the
+    /// marks hang in the margin.
     public override func moveToBeginningOfLine(_ sender: Any?) {
         guard model != nil else { return super.moveToBeginningOfLine(sender) }
         setSelectedRange(NSRange(location: rowEdgeStart(selectedRange().location), length: 0))
@@ -455,12 +460,15 @@ public final class EditorTextView: NSTextView {
     /// item's first row, when the caret is already there, before the whole
     /// prefix — and since the indent stays hidden once the marker shows, nested
     /// items alternate between the marker and the indent.
-    func rowEdgeStart(_ offset: Int) -> Int {
+    /// `intoMarks`: before hanging marks too (⌘⌫ deletes a marker).
+    func rowEdgeStart(_ offset: Int, intoMarks: Bool = false) -> Int {
         guard let m = model else { return offset }
         let li = m.lineOf(offset)
         let line = m.lineRange(li)
         let start = max(visualRowStart(offset), line.lowerBound)
-        if editor?.isReading != true, start == offset, isFirstRowOfLine(offset, lineStart: line.lowerBound),
+        // (Marks that hang in the margin are never stepped into: the text's
+        // start is the row's.)
+        if editor?.isReading != true, intoMarks || editor?.hangsMarks != true, start == offset, isFirstRowOfLine(offset, lineStart: line.lowerBound),
            let list = m.line(li).list {
             return max(list.prefix.lowerBound, line.lowerBound)
         }

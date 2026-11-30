@@ -34,7 +34,9 @@ to it across the vault.
 ### Notes and the editor
 
 Live Preview as in Obsidian: Markdown marks are hidden and show where the
-caret is; the file stays plain Markdown. View ▸ Reading View (⇧⌘E) shows
+caret is; the file stays plain Markdown. The text of paragraphs, headings,
+list items and quotes starts at one edge: bullets, numbers, checkboxes,
+quote bars and a heading's `#`s hang in the margin left of it. View ▸ Reading View (⇧⌘E) shows
 the note fully rendered. Konijn saves by itself as you type, and keeps up
 with changes made on disk: a change from elsewhere merges with yours;
 when both changed the same lines, yours is kept, theirs goes into a copy
@@ -70,7 +72,9 @@ next to the note, and a bar under the toolbar offers it.
   row); wide ones scroll sideways.
 - **Blocks**: code with syntax highlighting, quotes, callouts `> [!note]`,
   math `$…$` and `$$…$$`, horizontal rules, images and embeds
-  `![[image.png|300]]`. The front matter isn't shown in the note: the
+  `![[image.png|300]]`, and galleries: several paths in one image link,
+  `![](a.png, b.png, c.png)`, laid out as a mosaic that fills the column
+  (several images pasted or dropped at once become one). The front matter isn't shown in the note: the
   inspector's Properties tab shows and edits it (a checkbox for
   `true`/`false`, text, lists as `a, b`; its tab's menu has Show Front
   Matter in Note for the YAML itself).

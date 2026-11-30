@@ -136,6 +136,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         self.embedded = embedded
         super.init(nibName: nil, bundle: nil)
         session.hidesFrontmatter = !embedded
+        session.hangsMarks = !embedded
     }
 
     /// The front matter shows in the note as text (Properties ▸ Show Front
@@ -241,7 +242,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     func applySettings() {
         // The Mac's sizes scaled to iOS's body text (17 pt at the default size).
         let body = UIFont.preferredFont(forTextStyle: .body).pointSize
-        let scale = body / 13 * CGFloat(min(max(settings.textScale, 0.5), 2))
+        let scale = body / EditorStyle.baseBodySize * CGFloat(min(max(settings.textScale, 0.5), 2))
         style = EditorStyle(scale: scale, topInset: embedded ? 4 : Self.topInset, serifHeadings: settings.serifHeadings)
         textView.typingAttributes = EditorSession.baseAttributes(style)
         lastLayoutWidth = 0
@@ -255,11 +256,12 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         let width = textView.bounds.width
         guard width > 0, abs(width - lastLayoutWidth) > 0.5 else { return }
         lastLayoutWidth = width
-        let margin: CGFloat = embedded ? 16 : 20
-        var column = width - 2 * margin
+        // A note's column leaves the marks hanging room on the left.
+        let leading: CGFloat = embedded ? 16 : EditorStyle.hangMargin - 8, trailing: CGFloat = embedded ? 16 : 20
+        var column = width - leading - trailing
         if settings.readableLineLength, !embedded { column = min(column, style.readableWidth) }
         column = max(column, 100)
-        let left = ((width - column) / 2).rounded()
+        let left = max(((width - column) / 2).rounded(), min(leading, width - column))
         let top = embedded ? 4 : Self.topInset
         session.container.size = CGSize(width: column, height: .greatestFiniteMagnitude)
         textView.textContainerInset = UIEdgeInsets(top: top, left: left, bottom: embedded ? 8 : 80, right: max(width - column - left, 0))
@@ -421,6 +423,13 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     public func stylingDidChange() {
         textView?.setNeedsDisplay()
         reportHeight()
+    }
+
+    public func stylingMarginsChanged() {
+        // UITextView draws its text in a view of its own (TextKit 1's
+        // container view), which redraws only the restyled lines' rects.
+        guard let tv = textView else { return }
+        for v in tv.subviews where String(describing: type(of: v)).contains("TextContainerView") { v.setNeedsDisplay() }
     }
 
     // MARK: - Editing

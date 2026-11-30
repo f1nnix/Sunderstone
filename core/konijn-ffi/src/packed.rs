@@ -157,6 +157,13 @@ fn line(p: &mut Packer, l: &md::Line) {
             p.w(17);
             p.r(label);
         }
+        K::Gallery { targets } => {
+            p.w(18);
+            p.w(targets.len() as u32);
+            for t in targets {
+                p.s(t);
+            }
+        }
     }
     match &l.quote {
         Some(q) => {

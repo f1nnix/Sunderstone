@@ -115,6 +115,11 @@ enum PackedDocument {
             case 15: kind = .tableDelimiter
             case 16: kind = .embed(target: string(), width: optInt(), height: optInt(), wiki: bool())
             case 17: kind = .footnoteDef(label: self.range())
+            case 18:
+                let n = int()
+                var targets: [String] = []
+                for _ in 0..<n { targets.append(string()) }
+                kind = .gallery(targets: targets)
             default: bad = true; kind = .paragraph
             }
             var quote: QuotePrefix?
