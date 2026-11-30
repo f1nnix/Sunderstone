@@ -41,10 +41,14 @@ public protocol MobileEditorDelegate: AnyObject {
     func editor(_ editor: MobileEditorController, clicked edits: [TextEdit], clean: Bool)
     /// The user focused a block (`focusAnchor`), or the whole note again.
     func editorFocusChanged(_ editor: MobileEditorController)
+    /// The first edit since the text was loaded or handed over (also a
+    /// core edit being applied: the host checks `isDirty` a turn later).
+    func editorBecameDirty(_ editor: MobileEditorController)
 }
 
 extension MobileEditorDelegate {
     public func editorFocusChanged(_ editor: MobileEditorController) {}
+    public func editorBecameDirty(_ editor: MobileEditorController) {}
     public func editorSelectionChanged(_ editor: MobileEditorController) {}
     public func editor(_ editor: MobileEditorController, editing: Bool) {}
     /// A note's editor hands taps over with its typing (autosave).
@@ -399,6 +403,14 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
     /// The text changed since it was last loaded or handed over.
     public var isDirty: Bool { version != syncedVersion }
 
+    /// The text changed: the first change since it was synced tells the
+    /// delegate.
+    private func bumpVersion() {
+        let wasClean = !isDirty
+        version += 1
+        if wasClean { delegate?.editorBecameDirty(self) }
+    }
+
     /// The text was handed over (or agrees with the core's again).
     public func markSynced() {
         syncedVersion = version
@@ -449,7 +461,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
         textView.selectedRange = selection
         textView.undoManager?.removeAllActions()
         session.restyleForSelection(force: true)
-        version += 1
+        bumpVersion()
         scheduleSave()
     }
 
@@ -500,7 +512,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
 
     public func textViewDidChange(_ tv: UITextView) {
         if session.focusAnchor != nil, session.focusedItem == nil { setFocus(nil, notify: true) }
-        version += 1
+        bumpVersion()
         scheduleSave()
         updateBar()
         reportHeight()
@@ -580,7 +592,7 @@ public final class MobileEditorController: UIViewController, UITextViewDelegate,
             pendingSelection = nil
             applying = false
             select(sel, scroll: scroll)
-            version += 1
+            bumpVersion()
             if save { scheduleSave() }
             revealCaretInTable()
             updateBar()

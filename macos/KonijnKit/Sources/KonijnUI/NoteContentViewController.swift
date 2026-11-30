@@ -12,7 +12,7 @@
 // else the editor hands its text over with the version it derives from and
 // the core merges and answers with a new version. The text is handed over
 // on autosave (600 ms), before anything that may show another note, and on
-// quit. Pasted and dropped files go to the core (`Attach`), whose links
+// quit; the first edit after a load or a hand-over sends `Edited` at once. Pasted and dropped files go to the core (`Attach`), whose links
 // come back on the note to be inserted where they were pasted.
 
 public import AppKit
@@ -299,6 +299,18 @@ public final class NoteContentViewController: NSViewController, EditorController
 
     public func editorDidEdit(_ editor: EditorController) {
         if editor.focusAnchor != nil { updateFocusBar() }
+    }
+
+    /// The core hears at once that the editor has text it hasn't got (a
+    /// file deleted before the autosave then keeps the note open). A turn
+    /// later: a core edit being applied marks the editor synced by then.
+    public func editorBecameDirty(_ editor: EditorController) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let id = self.noteID, self.editor.isDirty else { return }
+                self.store.send(.editor(note: id, input: .edited))
+            }
+        }
     }
 
     /// The user focused a block (or the whole note): the core records it

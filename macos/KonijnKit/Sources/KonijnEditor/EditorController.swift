@@ -17,6 +17,9 @@ public protocol EditorControllerDelegate: AnyObject {
     /// changes). The delegate calls `markSynced()` once it has.
     func editorWantsSave(_ editor: EditorController)
     func editorDidEdit(_ editor: EditorController)
+    /// The first edit since the text was loaded or handed over (also a
+    /// core edit being applied: the host checks `isDirty` a turn later).
+    func editorBecameDirty(_ editor: EditorController)
     func editorSelectionChanged(_ editor: EditorController)
     /// Files or a picture pasted or dropped: the host puts them in the
     /// vault and answers with the links to insert (`attached(_:text:)`)
@@ -34,6 +37,7 @@ extension EditorControllerDelegate {
     /// A note's editor hands clicks over with its typing (autosave).
     public func editor(_ editor: EditorController, clicked edits: [TextEdit], clean: Bool) {}
     public func editorFocusChanged(_ editor: EditorController) {}
+    public func editorBecameDirty(_ editor: EditorController) {}
 }
 
 /// A pasted or dropped file or picture, for the host to put in the vault.
@@ -428,6 +432,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         replaceAll(text, caret: selection.location)
         syncedVersion = version - 1
         scheduleSave()
+        delegate?.editorBecameDirty(self)
         textView.undoManager?.removeAllActions()
         textView.setSelectedRange(selection)
         restyleForSelection(force: true)
@@ -1030,8 +1035,10 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
             // The focused item is gone (deleted, or no longer an item).
             setFocus(nil, notify: true)
         }
+        let wasClean = !isDirty
         version += 1
         scheduleSave()
+        if wasClean { delegate?.editorBecameDirty(self) }
         delegate?.editorDidEdit(self)
         if embedded { onHeightChange?() }
     }

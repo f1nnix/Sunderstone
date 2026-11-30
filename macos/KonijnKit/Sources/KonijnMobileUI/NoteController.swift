@@ -152,6 +152,18 @@ final class NoteController: MobileEditorDelegate {
         flush()
     }
 
+    /// The core hears at once that the editor has text it hasn't got (a
+    /// file deleted before the autosave then keeps the note open). A turn
+    /// later: a core edit being applied marks the editor synced by then.
+    func editorBecameDirty(_ editor: MobileEditorController) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let id = self.noteID, self.editor.isDirty else { return }
+                self.store.send(.editor(note: id, input: .edited))
+            }
+        }
+    }
+
     func editorSelectionChanged(_ editor: MobileEditorController) {
         if store.editing { store.updateFocus() }
         selectionTimer?.invalidate()

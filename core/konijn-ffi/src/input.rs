@@ -343,6 +343,11 @@ pub enum EditorInput {
     /// after typing stops on the Mac), before the window shows another
     /// note or closes, and on quit.
     TextChanged { text: String, seen: u64 },
+    /// The text changed since the editor last loaded, applied or handed
+    /// over: send it at the first such edit (the text follows on
+    /// autosave), so a file deleted on disk before then keeps the note open
+    /// with its banner instead of closing it.
+    Edited,
     /// The editor applied `version`'s edits.
     Applied { version: u64 },
     /// A banner button.
@@ -399,6 +404,7 @@ impl From<EditorInput> for app::EditorInput {
             EditorInput::Banner { action } => E::Banner(action.into()),
             EditorInput::Run { command, text, seen, anchor, head } => E::Run { command, text, seen, anchor, head },
             EditorInput::Select { anchor, head } => E::Select { anchor, head },
+            EditorInput::Edited => E::Edited,
             EditorInput::Attach { request, items } => {
                 E::Attach { request, items: items.into_iter().map(Into::into).collect() }
             }

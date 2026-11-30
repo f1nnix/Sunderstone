@@ -173,10 +173,10 @@ diskexpect:Locked/Delta.md|Delta more
 
 name:the open note deleted on disk with unsaved text: Save Again writes it back
 open:Projects/Gamma.md
-diskdelete:Projects/Gamma.md
 caret:0
 type:x
-run:file.save
+wait:100
+diskdelete:Projects/Gamma.md
 bannerexpect:trash|This note was deleted on disk|Save Again,Discard
 bannerclick:Save Again
 bannerexpect:-
@@ -184,9 +184,10 @@ diskexpect:Projects/Gamma.md|x# Gamma
 
 name:Discard drops the unsaved text and closes the note
 open:Projects/Omega.md
-diskdelete:Projects/Omega.md
 caret:0
 type:y
+wait:100
+diskdelete:Projects/Omega.md
 run:file.save
 bannerexpect:trash|This note was deleted on disk|Save Again,Discard
 bannerclick:Discard

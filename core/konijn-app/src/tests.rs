@@ -768,6 +768,39 @@ fn a_deleted_note_without_unsaved_text_closes() {
 }
 
 #[test]
+fn a_deleted_note_whose_editor_typed_since_the_last_hand_over_stays_open() {
+    let mut shell = Shell::new(&vault());
+    let id = shell.note().id;
+    let text = format!("x{}", shell.disk("Other.md"));
+    // Typed, not handed over yet (autosave comes 600 ms later).
+    shell.send(Event::Editor(id, EditorInput::Edited));
+    shell.files.remove("/v/Other.md");
+    shell.watch(true, &["Other.md"]);
+    let note = shell.note();
+    assert_eq!(note.id, id, "still open");
+    assert_eq!(note.banner.unwrap().message, "This note was deleted on disk. Your unsaved text is still here.");
+    // The shell hands the text over before the button.
+    shell.send(Event::Editor(id, EditorInput::TextChanged { text: text.clone(), seen: note.version }));
+    shell.send(Event::Editor(id, EditorInput::Banner(BannerAction::SaveAgain)));
+    assert_eq!(shell.disk("Other.md"), text);
+    assert!(shell.note().banner.is_none());
+}
+
+#[test]
+fn a_hand_over_clears_what_the_editor_said_it_typed() {
+    let mut shell = Shell::new(&vault());
+    let id = shell.note().id;
+    let version = shell.note().version;
+    shell.send(Event::Editor(id, EditorInput::Edited));
+    let text = shell.disk("Other.md");
+    // Typed and undone: the text handed over is the file's.
+    shell.send(Event::Editor(id, EditorInput::TextChanged { text, seen: version }));
+    shell.files.remove("/v/Other.md");
+    shell.watch(true, &["Other.md"]);
+    assert!(shell.window().note.is_none(), "closed: nothing unsaved");
+}
+
+#[test]
 fn a_note_moved_on_disk_is_followed_by_identity() {
     let mut shell = Shell::new(&vault());
     shell.send(Event::Window(shell.window().id, WindowInput::Open { path: "Projects/Old.md".into(), new_window: false }));

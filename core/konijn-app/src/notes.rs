@@ -237,6 +237,9 @@ pub struct Note {
     /// anchor and head, UTF-16 offsets of its text. For agents
     /// (`app.state`); the core decides nothing by it.
     pub selection: Option<(u32, u32)>,
+    /// The editor has text it hasn't handed over yet (`EditorInput::Edited`
+    /// came after the last hand-over or load).
+    pub typing: bool,
 }
 
 /// Looking for a missing note by its contents among notes of its name.
@@ -273,6 +276,7 @@ impl Note {
             discarded: false,
             trash_after_write: None,
             pending_copy: None,
+            typing: false,
             resolving: None,
             attached: Vec::new(),
             selection: None,
@@ -370,6 +374,7 @@ impl Note {
         self.outstanding.clear();
         self.edits_base = self.text.clone();
         self.synced = self.content.version;
+        self.typing = false;
     }
 
     fn fs(&mut self, op: FsOp, io: Io, out: &mut Out) {
@@ -512,6 +517,11 @@ pub enum EditorInput {
     /// Sent on autosave (the shell debounces typing, 600 ms on the Mac),
     /// before the window shows another note, and on quit.
     TextChanged { text: String, seen: u64 },
+    /// The editor's text changed since it last loaded, applied or handed
+    /// over: sent at the first such edit, the text follows on autosave. A
+    /// file deleted on disk in between keeps the note open with its banner
+    /// instead of closing it (the text the core has may look saved).
+    Edited,
     /// The editor applied `version`'s edits.
     Applied { version: u64 },
     /// A banner button.
@@ -564,6 +574,11 @@ pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
                 note.selection = Some((anchor, head));
             }
         }
+        EditorInput::Edited => {
+            if let Some(note) = find_mut(model, id) {
+                note.typing = true;
+            }
+        }
     }
 }
 
@@ -572,6 +587,7 @@ fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mu
     if note.read_only || note.discarded {
         return;
     }
+    note.typing = false;
     note.outstanding.retain(|(v, _)| *v > seen);
     // The core's text is the editor's now, derived from `seen`: the next
     // version's edits apply on top of that.
@@ -902,9 +918,11 @@ pub fn candidate(model: &mut Model, id: NoteId, path: String, answer: FsOutput, 
 }
 
 /// Gone for good: with unsaved text the banner asks; without, it closes.
+/// Text the editor hasn't handed over yet (`typing`) counts: it comes with
+/// Save Again (the shell hands it over before a banner button).
 fn deleted(model: &mut Model, id: NoteId, out: &mut Out) {
     let Some(note) = find_mut(model, id) else { return };
-    if note.dirty() && !note.discarded && !note.read_only {
+    if (note.dirty() || note.typing) && !note.discarded && !note.read_only {
         note.issue = Some(Issue::Deleted);
         note.missing = true;
         return;
