@@ -680,7 +680,7 @@ mod tests {
             while text.len() < 7000 {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 text.push_str(words[(seed >> 33) as usize % words.len()]);
-                text.push(if seed % 9 == 0 { '\n' } else { ' ' });
+                text.push(if seed.is_multiple_of(9) { '\n' } else { ' ' });
             }
             c.set(p, &Arc::new(text));
         }
