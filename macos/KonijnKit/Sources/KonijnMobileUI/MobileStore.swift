@@ -67,10 +67,18 @@ public final class MobileStore {
     @ObservationIgnored private(set) var sections: [UInt64: PaneSection] = [:]
 
     public enum Sheet: String, Identifiable {
-        case settings
+        case settings, customizeBar
         public var id: String { rawValue }
     }
     public var sheet: Sheet?
+    /// The bar under the notes, the user's own (kept per device; a
+    /// scripted run has the defaults and keeps nothing).
+    var bar: ActionBar {
+        didSet { if !scripted { bar.save() } }
+    }
+    /// The bar's Search was tapped under a note (iPhone): the list's
+    /// screen shows its search once it is back.
+    var searchAsked = false
     /// The inspector: the panes and the note's Contents (beside the note on
     /// iPad, a sheet on iPhone).
     public var showingPanes = false
@@ -163,6 +171,7 @@ public final class MobileStore {
     public init() {
         let scripted = CommandLine.arguments.contains("--script")
         self.scripted = scripted
+        bar = scripted ? ActionBar() : ActionBar.load()
         host = MobileHost()
         files = CoordinatedFiles()
         watcher = PresenterWatcher(files: files)
@@ -228,6 +237,16 @@ public final class MobileStore {
             return editor.run(id)
         }
         return true
+    }
+
+    /// The bar's Search under a note (iPhone): back to the list, searching
+    /// once the list has slid in.
+    func askSearch() {
+        compactColumn = .sidebar
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            searchAsked = true
+        }
     }
 
     /// A note is about to open (a new note from a folder's menu): show it

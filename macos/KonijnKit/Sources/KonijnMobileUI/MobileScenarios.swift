@@ -12,10 +12,11 @@
 // `--checks VAULT` then: the app on the core with VAULT open (a copy of
 // Tests/PanesVault): the list, a note opened and edited (saved to disk), a
 // change on disk reaching the editor, the panes and a tick in one, Quick
-// Open, Today's Note, a Shortcuts capture and the Trash; CHECK PASS / FAIL
-// and a CHECKS line. Then the app quits.
+// Open, Today's Note, the bar under the notes, a Shortcuts capture and the
+// Trash; CHECK PASS / FAIL and a CHECKS line. Then the app quits.
 
 import SwiftUI
+import UIKit
 import KonijnRust
 import KonijnCore
 import KonijnEditor
@@ -343,6 +344,22 @@ final class AppChecks {
         let day = store.note.notePath ?? name
         check("Today’s Note makes and opens the day's note", opened && FileManager.default.fileExists(atPath: root + "/" + day),
               "note \(store.note.notePath ?? "none")")
+
+        // The bar under the notes: the defaults in a scripted run, any
+        // command added shows after them, nothing is kept; every command
+        // it can hold has a symbol iOS has.
+        let stored = UserDefaults.standard.stringArray(forKey: ActionBar.defaultsKey)
+        let actions = store.barActions()
+        let before = store.bar.shown(actions, id: \.id).map(\.id)
+        store.bar.add("file.command-palette")
+        let after = store.bar.shown(actions, id: \.id).map(\.id)
+        store.bar.remove("file.command-palette")
+        check("the bar is the user's: Today’s Note, Search, New Note, and a command added",
+              before == ActionBar.defaults && after == ActionBar.defaults + ["file.command-palette"]
+                  && UserDefaults.standard.stringArray(forKey: ActionBar.defaultsKey) == stored,
+              "\(before) → \(after)")
+        let blank = actions.filter { UIImage(systemName: $0.icon) == nil }.map(\.id)
+        check("every command the bar can hold has a symbol", blank.isEmpty && actions.count > 40, "\(actions.count), no symbol: \(blank)")
 
         // A Shortcuts action (Add to Today), through the core's capture.
         if let host = KonijnIntents.host {

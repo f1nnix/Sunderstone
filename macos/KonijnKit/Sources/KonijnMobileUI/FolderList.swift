@@ -95,6 +95,12 @@ struct FolderList: View {
         // A search put away takes its words with it (no results left over
         // under a closed field).
         .onChange(of: searching) { if !searching { query = "" } }
+        // The bar's Search under a note (iPhone): the screen on top searches.
+        .onChange(of: store.searchAsked) {
+            guard store.searchAsked, (store.folderPath.last?.path ?? "") == folder else { return }
+            store.searchAsked = false
+            searching = true
+        }
         .navigationTitle(name)
         .toolbar { toolbar }
         .refreshable { store.send(.activated) }
@@ -172,20 +178,42 @@ struct FolderList: View {
                 Button("Daily Note…", systemImage: "calendar") { store.run("daily.pick") }
                 Button("Commands", systemImage: "command") { store.run("file.command-palette") }
                 Button("Settings…", systemImage: "gearshape") { store.sheet = .settings }
+                Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { store.sheet = .customizeBar }
                 Divider()
                 Button("Open Another Vault…", systemImage: "folder") { store.vaults.choose() }
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
         }
+        // The user's bar (Customize Toolbar…). On iPhone its Search is the
+        // system's search item, in its place; on iPad the field stays at
+        // the top of the list and Search puts the cursor in it.
+        let actions = store.bar.shown(store.barActions(), id: \.id)
+        let search = phone ? actions.firstIndex { $0.id == "list.search" } : nil
+        let before = search.map { Array(actions[..<$0]) } ?? actions
+        let after = search.map { Array(actions[($0 + 1)...]) } ?? []
         ToolbarItemGroup(placement: .bottomBar) {
-            Button("Today’s Note", systemImage: "calendar.badge.clock") { store.run("daily.today") }
+            ForEach(before) { barButton($0) }
         }
-        if phone {
+        if search != nil {
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         }
         ToolbarItemGroup(placement: .bottomBar) {
-            Button("New Note", systemImage: "square.and.pencil") { newNote() }
+            ForEach(after) { barButton($0) }
+        }
+    }
+
+    /// A bar button: Search, New Note and New Folder act on this screen
+    /// (its search; this folder), the rest as the palette runs them.
+    func barButton(_ action: BarAction) -> some View {
+        BarButton(store: store, action: action) {
+            switch action.id {
+            case "list.search": searching = true
+            case "file.new-note": newNote()
+            case "file.new-folder":
+                if top { store.run("file.new-folder") } else { store.send(.files(input: .newFolder(folder: folder))) }
+            default: store.runBarAction(action)
+            }
         }
     }
 

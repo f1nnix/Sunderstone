@@ -64,7 +64,7 @@ public struct RootView: View {
     }
 
     /// `--open NOTE` shows the note, `--edit` puts the caret in it,
-    /// `--panes` shows the panes, `--sheet palette|quickOpen|settings` a sheet.
+    /// `--panes` shows the panes, `--sheet palette|quickOpen|settings|toolbar` a sheet.
     static func showForScreenshots(_ store: MobileStore) async {
         guard store.snapshot.vault != nil else { return }
         if let note = argument("--open") { store.open(note) }
@@ -75,6 +75,7 @@ public struct RootView: View {
         case "palette": store.run("file.command-palette")
         case "quickOpen": store.run("file.open-note")
         case "settings": store.sheet = .settings
+        case "toolbar": store.sheet = .customizeBar
         default: break
         }
     }
@@ -103,6 +104,7 @@ struct NotesView: View {
         .sheet(item: $store.sheet) { kind in
             switch kind {
             case .settings: MobileSettingsView(store: store)
+            case .customizeBar: BarEditor(store: store)
             }
         }
         .alert(renameTitle, isPresented: Binding { store.renaming != nil } set: { if !$0 { cancelRename() } }) {
@@ -208,12 +210,28 @@ struct NotesView: View {
                             .buttonStyle(.glassProminent)
                     }
                 }
+                // On iPhone the note has the bar too, while the keyboard is
+                // down (the list is off screen); on iPad it is under the
+                // list beside the note.
+                if phone, !store.editing { noteBar }
             }
             .ignoresSafeArea(.container, edges: .bottom)
         } else if store.activeWindow?.loading == true {
             ProgressView()
         } else {
             ContentUnavailableView("No Note", systemImage: "doc.text", description: Text("Choose a note, or make one."))
+        }
+    }
+
+    /// The bar under a note (iPhone): its Search goes back to the list,
+    /// searching.
+    @ToolbarContentBuilder var noteBar: some ToolbarContent {
+        ToolbarItemGroup(placement: .bottomBar) {
+            ForEach(store.bar.shown(store.barActions(), id: \.id)) { action in
+                BarButton(store: store, action: action) {
+                    if action.id == "list.search" { store.askSearch() } else { store.runBarAction(action) }
+                }
+            }
         }
     }
 

@@ -232,9 +232,11 @@ The iOS app opens a vault from Files (an Obsidian vault in iCloud Drive, a
 File Provider) or one of its own (On My iPhone ▸ Konijn, iCloud Drive ▸
 Konijn), with the same editor, Quick Open, palette, daily notes, the
 inspector (panes, Contents and Properties as tabs beside the note on iPad,
-in a sheet on iPhone; Add to Panes too) and Shortcuts actions. On iPhone
-the formatting bar over the keyboard scrolls sideways when its buttons
-don't fit. Agents don't run on iOS; the panes they wrote on the Mac
+in a sheet on iPhone; Add to Panes too) and Shortcuts actions. The bar
+under the notes is yours: a long press on a button, or ⋯ ▸ Customize
+Toolbar…, puts any command there (or takes one off); on iPhone a note
+has it too. On iPhone the formatting bar over the keyboard scrolls
+sideways when its buttons don't fit. Agents don't run on iOS; the panes they wrote on the Mac
 show and edit there.
 
 ## Building
