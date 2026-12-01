@@ -1,10 +1,11 @@
-import AppKit
+import CoreText
+import KonijnPlatform
 import Testing
 @testable import KonijnEditor
 
 // Notes are set in the bundled Inter (issue #6): it registers, has the
 // weights the editor asks for, italics for *emphasis*, and the letters of
-// the languages notes are written in.
+// the languages notes are written in (on macOS and the iOS simulator).
 
 @Test func notesAreSetInInterWithSemiBoldHeadings() {
     let style = EditorStyle()
@@ -36,7 +37,7 @@ import Testing
 }
 
 @Test func interCoversAccentedLatinAndCyrillic() {
-    let covered = EditorStyle().bodyFont.coveredCharacterSet
+    let covered = CTFontCopyCharacterSet(EditorStyle().bodyFont as CTFont) as CharacterSet
     let text = "Ångström, café, Łódź, Straße, naïve, Ærø, Şişli — Привет, ёжик, Їжак, Ўзбек"
     let missing = text.unicodeScalars.filter { !$0.properties.isWhitespace && !covered.contains($0) }
     #expect(missing.isEmpty, "not in Inter: \(String(String.UnicodeScalarView(missing)))")
