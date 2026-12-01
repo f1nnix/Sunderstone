@@ -58,7 +58,6 @@ struct MobileSettingsView: View {
                         Text("Text size")
                     }
                     Toggle("Readable line length", isOn: binding(\.readableLineLength) { .readableLineLength(on: $0) })
-                    Toggle("Serif headings", isOn: binding(\.serifHeadings) { .serifHeadings(on: $0) })
                 } header: {
                     Text("Appearance")
                 } footer: {

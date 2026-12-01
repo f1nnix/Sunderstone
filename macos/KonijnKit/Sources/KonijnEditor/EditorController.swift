@@ -305,8 +305,7 @@ public final class EditorController: NSViewController, NSTextViewDelegate,
         guard let textView else { return }
         let scale = CGFloat(min(max(settings.textScale, 0.5), 2))
         let changed = old == nil || old!.textScale != settings.textScale || old!.readableLineLength != settings.readableLineLength
-            || old!.serifHeadings != settings.serifHeadings
-        textView.style = EditorStyle(scale: scale, topInset: textTop, serifHeadings: settings.serifHeadings)
+        textView.style = EditorStyle(scale: scale, topInset: textTop)
         textView.readable = settings.readableLineLength
         if changed {
             textView.updateContainerWidth()

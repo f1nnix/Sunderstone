@@ -701,7 +701,6 @@ pub enum SettingsEdit {
     /// "note" | "folder" | "subfolder"
     AttachmentLocation { location: String },
     AttachmentsFolder { folder: String },
-    SerifHeadings { on: bool },
     /// Daily notes: their folder (vault-relative).
     DailyFolder { folder: String },
     /// Daily notes: the name's date pattern (`YYYY-MM-DD/YYYY-MM-DD`).
@@ -737,7 +736,6 @@ impl From<SettingsEdit> for app::SettingsEdit {
             SettingsEdit::NewNoteLocation { location } => S::NewNoteLocation(location),
             SettingsEdit::AttachmentLocation { location } => S::AttachmentLocation(location),
             SettingsEdit::AttachmentsFolder { folder } => S::AttachmentsFolder(folder),
-            SettingsEdit::SerifHeadings { on } => S::SerifHeadings(on),
             SettingsEdit::DailyFolder { folder } => S::DailyFolder(folder),
             SettingsEdit::DailyFormat { format } => S::DailyFormat(format),
             SettingsEdit::DailyTemplate { template } => S::DailyTemplate(template),

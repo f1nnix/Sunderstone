@@ -122,7 +122,7 @@ enum ScriptRunner {
                     // A scripted run starts from the default settings already.
                     break
                 case "setting":
-                    // One setting for this run (nothing is saved): `setting:serif_headings=false`.
+                    // One setting for this run (nothing is saved): `setting:readable_line_length=false`.
                     let kv = arg.split(separator: "=", maxSplits: 1).map(String.init)
                     if kv.count == 2, let edit = settingsEdit(kv[0], kv[1]) {
                         store.edit(edit)
@@ -1498,7 +1498,6 @@ enum ScriptRunner {
         case "new_note_location": return .newNoteLocation(location: text)
         case "attachment_location": return .attachmentLocation(location: text)
         case "attachments_folder": return .attachmentsFolder(folder: text)
-        case "serif_headings": return .serifHeadings(on: bool)
         case "daily_folder": return .dailyFolder(folder: text)
         case "daily_format": return .dailyFormat(format: text)
         case "daily_template": return .dailyTemplate(template: text)

@@ -823,7 +823,7 @@ public struct Styler {
         } else {
             let iconFont = NSFont.systemFont(ofSize: st.bodySize, weight: .bold)
             let icon = NSAttributedString(string: calloutIcon(type), attributes: [.font: iconFont, .foregroundColor: tint])
-            let titleFont = NSFont.systemFont(ofSize: st.bodySize, weight: .bold)
+            let titleFont = NoteFont.font(st.bodySize, .bold)
             var defaultTitle: NSAttributedString?
             if title.isEmpty {
                 defaultTitle = NSAttributedString(string: defaultCalloutTitle(type), attributes: [.font: titleFont, .foregroundColor: tint])
@@ -1183,7 +1183,7 @@ public struct Styler {
     func styleTable(_ b: Block, into s: NSMutableAttributedString) {
         guard case let .table(aligns) = b.kind else { return }
         let cellFont = st.bodyFont
-        let headerFont = NSFont.systemFont(ofSize: st.bodySize, weight: .bold)
+        let headerFont = NoteFont.font(st.bodySize, .semibold)
         // Pass 1: each row styled, cells measured.
         var widths: [[CGFloat]] = []
         for li in b.lines {

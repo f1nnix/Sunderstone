@@ -49,8 +49,6 @@ public struct Settings: Equatable, Sendable {
     public var attachmentLocation = "note"
     /// The folder for "folder" and "subfolder".
     public var attachmentsFolder = "Attachments"
-    /// The note's headings 1–3 in New York (the system serif).
-    public var serifHeadings = true
 
     public init() {}
 

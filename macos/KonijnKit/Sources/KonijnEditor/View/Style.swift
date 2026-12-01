@@ -13,14 +13,10 @@ public struct EditorStyle: Sendable {
     /// From the top of the text view to the first line (the note's name is
     /// in the window's bar, not over the text).
     public var topInset: CGFloat = 30
-    /// Headings 1–3 in New York, the system serif (Settings ▸ Appearance ▸
-    /// Serif headings).
-    public var serifHeadings = true
 
-    public init(scale: CGFloat = 1, topInset: CGFloat = 30, serifHeadings: Bool = true) {
+    public init(scale: CGFloat = 1, topInset: CGFloat = 30) {
         self.scale = scale
         self.topInset = topInset
-        self.serifHeadings = serifHeadings
     }
 
     // MARK: Sizes
@@ -92,109 +88,49 @@ public struct EditorStyle: Sendable {
 
     // MARK: Fonts
 
-    public var bodyFont: NSFont {
-        FontOverride.body.flatMap { FontOverride.font($0, bodySize, .regular) } ?? .systemFont(ofSize: bodySize)
-    }
+    /// Inter at Regular: the text, callouts, footnotes, table cells.
+    public var bodyFont: NSFont { NoteFont.font(bodySize, .regular) }
     public var monoFont: NSFont { .monospacedSystemFont(ofSize: monoSize, weight: .regular) }
-    public var calloutFont: NSFont { .systemFont(ofSize: calloutSize) }
-    public var footnoteFont: NSFont { .systemFont(ofSize: footnoteSize) }
-    /// Headings 1–3 in New York semibold when serif headings are on; 4–6
-    /// stay in SF, where a small serif would get lost.
-    public func headingFont(_ level: Int) -> NSFont {
-        if let family = FontOverride.headings, let f = FontOverride.font(family, headingSize(level), .semibold) { return f }
-        return serifHeadings && level <= 3 ? Self.serif(headingSize(level)) : .systemFont(ofSize: headingSize(level), weight: .bold)
-    }
-    /// New York semibold (the system serif; a serif bold is too heavy at
-    /// these sizes).
-    static func serif(_ size: CGFloat) -> NSFont {
-        let sf = NSFont.systemFont(ofSize: size, weight: .semibold)
-        guard let descriptor = sf.fontDescriptor.withDesign(.serif) else { return sf }
-        return NSFont(descriptor: descriptor, size: size) ?? sf
-    }
+    public var calloutFont: NSFont { NoteFont.font(calloutSize, .regular) }
+    public var footnoteFont: NSFont { NoteFont.font(footnoteSize, .regular) }
+    /// Inter SemiBold at every level (a bold is too heavy at these sizes).
+    public func headingFont(_ level: Int) -> NSFont { NoteFont.font(headingSize(level), .semibold) }
 }
 
-/// Fonts other than the editor's for a run, to compare typefaces (the
-/// samples of issue #6): `--font-dir DIR` registers the fonts in DIR for the
-/// process, `--font-headings FAMILY` and `--font-body FAMILY` use them (or
-/// any installed family). Not a setting: nothing is saved.
-public enum FontOverride {
-    public static let headings: String? = { _ = registered; return argument("--font-headings") }()
-    public static let body: String? = { _ = registered; return argument("--font-body") }()
+/// Inter, the notes' typeface (issue #6): Latin with its accents and
+/// Cyrillic, upright and italic, every weight. Bundled (Resources/Fonts,
+/// SIL Open Font License 1.1 in OFL.txt there) and registered for the
+/// process the first time a note needs it. Its optical sizes follow the
+/// point size by themselves (the `opsz` axis), so headings get Inter
+/// Display's tighter shapes. Code stays in SF Mono, the app's chrome in SF.
+public enum NoteFont {
+    public static let family = "Inter"
 
-    private static let registered: Bool = { _ = registeredNames; return true }()
+    /// Inter at `size` and `weight` (Regular, SemiBold or Bold); the system
+    /// font if the bundled one couldn't be registered.
+    public static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        if let name = names[weight], let f = NSFont(name: name, size: size) { return f }
+        return .systemFont(ofSize: size, weight: weight)
+    }
 
-    /// The registered fonts' PostScript names (their named instances
-    /// too), by family.
-    private static let registeredNames: [String: [String]] = {
-        guard let dir = argument("--font-dir"),
-              let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return [:] }
-        var names: [String: [String]] = [:]
-        for f in files.sorted() where f.hasSuffix(".ttf") || f.hasSuffix(".otf") {
-            let url = URL(fileURLWithPath: dir).appendingPathComponent(f) as CFURL
-            CTFontManagerRegisterFontsForURL(url, .process, nil)
-            for d in (CTFontManagerCreateFontDescriptorsFromURL(url) as? [CTFontDescriptor]) ?? [] {
-                guard let family = CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute) as? String,
-                      let name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String else { continue }
-                names[family, default: []].append(name)
-            }
+    /// The PostScript names of the weights the editor uses, matched once
+    /// (by name a font comes from the cache; a descriptor is matched anew).
+    private static let names: [NSFont.Weight: String] = {
+        for url in Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? [] {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        var names: [NSFont.Weight: String] = [:]
+        for weight in [NSFont.Weight.regular, .semibold, .bold] {
+            let d = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
+            #if os(macOS)
+            let f = NSFont(descriptor: d, size: 12)
+            #else
+            let f: NSFont? = UIFont(descriptor: d, size: 12)
+            #endif
+            if let f, f.familyName == family { names[weight] = f.fontName }
         }
         return names
     }()
-
-    /// The members of `family`, by PostScript name.
-    static func members(_ family: String) -> [String] {
-        if let names = registeredNames[family] { return names }
-        #if os(macOS)
-        return (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? []).compactMap { $0.first as? String }
-        #else
-        return UIFont.fontNames(forFamilyName: family)
-        #endif
-    }
-
-    /// The member of `family` for `weight`, by its name (a static family's
-    /// fonts don't always say their weight): Regular or Roman for the text,
-    /// SemiBold, else Medium, else Bold for headings; never an italic.
-    static func member(_ family: String, _ weight: NSFont.Weight) -> String? {
-        let names = members(family).filter { !$0.lowercased().contains("italic") }
-        let wanted = weight == .regular ? ["regular", "roman", "book", "text"] : ["semibold", "medium", "bold"]
-        for w in wanted {
-            if let n = names.first(where: { $0.split(separator: "-").last.map { $0.lowercased() == w || $0.lowercased().hasSuffix("_" + w) } ?? false }) { return n }
-        }
-        return weight == .regular ? names.first { !$0.contains("-") } ?? names.first : nil
-    }
-
-    static func argument(_ name: String) -> String? {
-        let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
-        return args[i + 1]
-    }
-
-    /// `family` at `size` and `weight` (nil: no such family). `System`,
-    /// `System Mono` and `New York` are the system's own.
-    static func font(_ family: String, _ size: CGFloat, _ weight: NSFont.Weight) -> NSFont? {
-        switch family {
-        case "System": return .systemFont(ofSize: size, weight: weight)
-        case "System Mono": return .monospacedSystemFont(ofSize: size, weight: weight)
-        case "New York":
-            let sf = NSFont.systemFont(ofSize: size, weight: weight)
-            guard let d = sf.fontDescriptor.withDesign(.serif) else { return sf }
-            #if os(macOS)
-            return NSFont(descriptor: d, size: size) ?? sf
-            #else
-            return UIFont(descriptor: d, size: size)
-            #endif
-        default: break
-        }
-        if let name = member(family, weight), let f = NSFont(name: name, size: size) { return f }
-        let d = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]])
-        #if os(macOS)
-        guard let f = NSFont(descriptor: d, size: size), f.familyName == family else { return nil }
-        #else
-        let f = UIFont(descriptor: d, size: size)
-        guard f.familyName == family else { return nil }
-        #endif
-        return f
-    }
 }
 
 /// The editor's colours: AppKit's semantic colours, so they follow light and

@@ -44,8 +44,6 @@ pub struct Settings {
     pub attachment_location: String,
     /// The folder for "folder" and "subfolder".
     pub attachments_folder: String,
-    /// The note title and headings 1–3 in a serif.
-    pub serif_headings: bool,
     /// Daily notes: the folder they are kept in (vault-relative; slashes
     /// around it don't count).
     pub daily_folder: String,
@@ -145,7 +143,6 @@ impl Default for Settings {
             new_note_location: "current".into(),
             attachment_location: "note".into(),
             attachments_folder: "Attachments".into(),
-            serif_headings: true,
             daily_folder: DAILY_FOLDER.into(),
             daily_format: DAILY_FORMAT.into(),
             daily_template: DAILY_TEMPLATE.into(),
@@ -213,7 +210,6 @@ impl Settings {
         take_str(&mut map, "new_note_location", &mut s.new_note_location);
         take_str(&mut map, "attachment_location", &mut s.attachment_location);
         take_str(&mut map, "attachments_folder", &mut s.attachments_folder);
-        take_bool(&mut map, "serif_headings", &mut s.serif_headings);
         s.daily_saved = DAILY_KEYS.iter().any(|k| matches!(map.get(*k), Some(Value::String(_))));
         take_str(&mut map, "daily_folder", &mut s.daily_folder);
         take_str(&mut map, "daily_format", &mut s.daily_format);
@@ -253,7 +249,6 @@ impl Settings {
         fields.insert("new_note_location".into(), self.new_note_location.clone().into());
         fields.insert("attachment_location".into(), self.attachment_location.clone().into());
         fields.insert("attachments_folder".into(), self.attachments_folder.clone().into());
-        fields.insert("serif_headings".into(), self.serif_headings.into());
         if self.daily_saved {
             fields.insert("daily_folder".into(), self.daily_folder.clone().into());
             fields.insert("daily_format".into(), self.daily_format.clone().into());
@@ -485,7 +480,6 @@ pub enum SettingsEdit {
     NewNoteLocation(String),
     AttachmentLocation(String),
     AttachmentsFolder(String),
-    SerifHeadings(bool),
     /// Daily notes (trimmed).
     DailyFolder(String),
     DailyFormat(String),
@@ -519,7 +513,6 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         SettingsEdit::AttachmentLocation(l) => next.attachment_location = l,
         // Trimmed of whitespace and `/` (the settings window's rule).
         SettingsEdit::AttachmentsFolder(f) => next.attachments_folder = f.trim().trim_matches('/').to_string(),
-        SettingsEdit::SerifHeadings(b) => next.serif_headings = b,
         SettingsEdit::DailyFolder(f) => (next.daily_folder, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
         SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
@@ -676,6 +669,7 @@ mod tests {
           "new_note_location": "root",
           "attachments_folder": "Files",
           "reminders_sync": false,
+          "serif_headings": false,
           "planner_calendar": true
         }"#;
         let s = Settings::from_json(json).unwrap();
@@ -688,6 +682,7 @@ mod tests {
         assert_eq!(s.attachments_folder, "Files");
         // Removed features' keys are kept for the file, not used.
         assert_eq!(s.extra.get("reminders_sync"), Some(&Value::Bool(false)));
+        assert_eq!(s.extra.get("serif_headings"), Some(&Value::Bool(false)));
     }
 
     #[test]

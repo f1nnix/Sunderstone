@@ -680,7 +680,6 @@ pub struct SettingsSnapshot {
     /// "note" | "folder" | "subfolder"
     pub attachment_location: String,
     pub attachments_folder: String,
-    pub serif_headings: bool,
     /// Daily notes: their folder (vault-relative).
     pub daily_folder: String,
     /// Daily notes: the name's date pattern, which may include folders.
@@ -1062,7 +1061,6 @@ pub(crate) fn settings(view: &ViewModel) -> SettingsSnapshot {
         new_note_location: s.new_note_location.clone(),
         attachment_location: s.attachment_location.clone(),
         attachments_folder: s.attachments_folder.clone(),
-        serif_headings: s.serif_headings,
         daily_folder: s.daily_folder.clone(),
         daily_format: s.daily_format.clone(),
         daily_template: s.daily_template.clone(),

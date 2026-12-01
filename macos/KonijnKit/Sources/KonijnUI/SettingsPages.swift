@@ -153,7 +153,6 @@ struct AppearancePage: View {
                     Text("Text size")
                 }
                 Toggle("Readable line length", isOn: model.binding(\.readableLineLength) { .readableLineLength(on: $0) })
-                Toggle("Serif headings", isOn: model.binding(\.serifHeadings) { .serifHeadings(on: $0) })
             }
         }
         .formStyle(.grouped)

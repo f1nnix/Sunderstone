@@ -59,8 +59,14 @@ let package = Package(
         // Spacing, radii, opacities and motion shared by the macOS and iOS interfaces.
         .target(name: "KonijnDesign", swiftSettings: strict),
         // The TextKit 1 editor: Core/ on every platform, the AppKit view on
-        // macOS, the UIKit one on iOS.
-        .target(name: "KonijnEditor", dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnHighlight", "KonijnPlatform"], swiftSettings: strict),
+        // macOS, the UIKit one on iOS. Inter, the notes' typeface, comes
+        // with it (Resources/Fonts, with its licence).
+        .target(
+            name: "KonijnEditor",
+            dependencies: ["KonijnCore", "KonijnMarkdown", "KonijnHighlight", "KonijnPlatform"],
+            resources: [.copy("Resources/Fonts")],
+            swiftSettings: strict
+        ),
         // App Intents: Konijn's actions for Shortcuts, Spotlight and Siri (both apps).
         .target(name: "KonijnIntents", swiftSettings: strict),
         // The iOS app's shell over the Rust core: the vault picker, the

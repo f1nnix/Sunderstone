@@ -451,7 +451,6 @@ public final class AppStore {
         s.newNoteLocation = settings.newNoteLocation
         s.attachmentLocation = settings.attachmentLocation
         s.attachmentsFolder = settings.attachmentsFolder
-        s.serifHeadings = settings.serifHeadings
         return s
     }
 

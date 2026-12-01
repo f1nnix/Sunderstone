@@ -36,7 +36,9 @@ to it across the vault.
 Live Preview as in Obsidian: Markdown marks are hidden and show where the
 caret is; the file stays plain Markdown. The text of paragraphs, headings,
 list items and quotes starts at one edge: bullets, numbers, checkboxes,
-quote bars and a heading's `#`s hang in the margin left of it. View ▸ Reading View (⇧⌘E) shows
+quote bars and a heading's `#`s hang in the margin left of it. Notes are
+set in [Inter](https://rsms.me/inter/) (SIL Open Font License, shipped
+with the app), headings in its SemiBold. View ▸ Reading View (⇧⌘E) shows
 the note fully rendered. Konijn saves by itself as you type, and keeps up
 with changes made on disk: a change from elsewhere merges with yours;
 when both changed the same lines, yours is kept, theirs goes into a copy
@@ -209,8 +211,8 @@ into the vault run in the background without showing a window.
 ### Settings and files
 
 Konijn ▸ Settings… (⌘,): General (the vault, where new notes and
-attachments go), Appearance (theme, text size, readable line length, serif
-headings), Editor (the view notes open in, auto-pairing, indentation),
+attachments go), Appearance (theme, text size, readable line length),
+Editor (the view notes open in, auto-pairing, indentation),
 Daily Notes, Agents (the program agents run as, a copy of the setup
 that gives Claude Code in a terminal Konijn's tools, and remote access),
 Keyboard (every
