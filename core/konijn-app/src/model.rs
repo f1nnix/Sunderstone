@@ -9,7 +9,7 @@ use crate::attachments::{self, AttachReply, Attachments};
 use crate::bridge::{self, Bridge, BridgeReply};
 use crate::capabilities::*;
 use crate::commands::{self, Focus, Source};
-use crate::daily::{self, Daily, DailyReply};
+use crate::plugins::daily::{self, Daily, DailyReply};
 use crate::files::{self, Files, FilesReply, LinkReply};
 use crate::ids::{Ids, NoteId, NoticeId, WindowId};
 use crate::keys::KeyTable;

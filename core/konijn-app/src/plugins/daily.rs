@@ -1,47 +1,45 @@
-//! Daily notes (spec-app.md §8): what the Daily Notes plugin of earlier
-//! versions did, built into the core, with its commands, links and
-//! settings.
-//!
-//! A note for every day, made from a template: the day's page, where what
-//! is written down goes at its end, in order. The note name is a date
-//! pattern (`dates`) and may contain folders: by default every day has a
-//! folder, `daily/2026-11-13/`, with the day's page of the same name in it
-//! (`2026-11-13.md`) and the pages extracted from it (Extract to Page) next
-//! to it. With a plain pattern such as `YYYY-MM-DD`, daily notes are
-//! single files (`daily/2026-11-13.md`).
+//! Daily Notes, a plugin built into Konijn (spec-app.md §8): a note for
+//! every day, made from a template, where what is written down goes at its
+//! end, in order. Every day is one note, `daily/2026-11-13.md` by default
+//! (the note name is a date pattern, `dates`, which may put days in
+//! folders, `YYYY/MM/YYYY-MM-DD`); what is extracted from it goes next to it.
 //!
 //! | id | | keys |
 //! |---|---|---|
 //! | `daily.today` | Go ▸ Today’s Note: made from the template if missing | ⇧⌘↩ |
-//! | `daily.previous`, `daily.next` | Go ▸ the nearest day with notes before / after the open note's (or today) | ⌥⌘←, ⌥⌘→ |
+//! | `daily.previous`, `daily.next` | Go ▸ the nearest day with a note before / after the open note's (or today) | ⌥⌘←, ⌥⌘→ |
 //! | `daily.pick` | Go ▸ Daily Note…: the days, newest first | |
-//! | `daily.new-block` | File ▸ New Block: today's page, the caret on a fresh line at its end (after a blank line) | ⇧⌘M |
-//! | `daily.resume-block` | Go ▸ Resume Last Block: today's page, the caret at the end of its text | ⇧⌘J |
+//! | `daily.new-block` | File ▸ New Block: today's note, the caret on a fresh line at its end (after a blank line) | ⇧⌘M |
 //! | `daily.extract-block` | Edit ▸ Extract to Page: the selection, or the caret's block with what is under it, into a new page next to the note, a link in its place | ⌥⌘X |
-//! | `daily.schedule-today`, `daily.push-day` | Format ▸ ⏳ on the caret's line | |
 //!
-//! Links: `konijn://daily/today[?day=YYYY-MM-DD]`, `…/new-block`,
-//! `…/resume-block` (and the plugin's `konijn://plugin/daily-notes/…`).
+//! Links: `konijn://daily/today[?day=YYYY-MM-DD]`, `…/new-block` (and the
+//! old plugin's `konijn://plugin/daily-notes/…`).
 //!
-//! The three editor commands work on the editor's selection: they come as
+//! Settings (Settings ▸ Daily Notes): the folder, the name's date pattern
+//! and the template, kept in the vault
+//! (`.konijn/plugins/daily-notes/settings.json`, `folder` / `format` /
+//! `template`), so the Mac and the iPhone make the same notes. A vault
+//! without the file uses what an older Konijn, Larch or Safire kept there,
+//! else what this device's settings.json had (and writes it to the vault),
+//! else the defaults ([`Config::default`]).
+//!
+//! Extract to Page works on the editor's selection: it comes as
 //! `EditorInput::Run` with the editor's text (a menu or key that sends
-//! `Event::Command` for them gets a `run_request` back, as the palette does).
-//! New Block and Resume Last Block edit today's page; when it is open in an
-//! editor already, they ask for the editor's text the same way first.
+//! `Event::Command` gets a `run_request` back, as the palette does). New
+//! Block edits today's note; when it is open in an editor already, it asks
+//! for the editor's text the same way first.
 //!
 //! Commands run one at a time, in order (a job each). Today and now come
 //! from the clock (`TimeOp::Now`) when a command starts. A job's steps ask
 //! the runtime and wait; every answer is a fact the job keeps (the clock,
-//! the template's text, which paths exist, modification times), and the job
-//! then runs again from the top, skipping what it knows.
+//! the template's text, which paths exist), and the job then runs again
+//! from the top, skipping what it knows.
 //!
 //! Capture ([`capture`]): what the app's Shortcuts actions write into the
-//! vault (text or files added to a day, files saved in the day's folder, a
-//! voice note), Open Daily Note and Get Daily Note, as jobs
-//! of their own, each answered with a [`CaptureResult`] for its request.
-//!
-//! File times: "changed last" is the modification time (`Stamp::mtime_ns`,
-//! by `FsOp::Stat`).
+//! vault (text or files added to a day, a voice note), Open Daily Note and
+//! Get Daily Note, as jobs of their own, each answered with a
+//! [`CaptureResult`] for its request; the API's note writes
+//! (`note.append`, `note.write`) run as such jobs too.
 
 pub mod capture;
 
@@ -50,27 +48,60 @@ use std::sync::Arc;
 
 use konijn_markdown::LocalDate;
 use konijn_markdown::outline;
-use konijn_markdown::tasks::{DateField, TaskLine};
+use serde_json::{Map, Value};
 
+use super::{Plugin, PluginCommand};
 use crate::capabilities::*;
-use crate::commands;
+use crate::commands::{self, core, in_editor, m};
 use crate::dates::{self, Moment};
 use crate::ids::{NoteId, WindowId};
 use crate::index::VaultIndex;
 use crate::model::{Model, Reply};
 use crate::paths::{self, file_name, is_under, parent, stem, utf16_len};
-use crate::settings::{self, Settings};
 use crate::switcher::{self, SwitcherKind, SwitcherRow};
 use crate::windows::{self, OpenHow};
 use crate::{Out, attachments, notes, notices, vault};
 
 pub use self::capture::{CaptureAction, CaptureResult};
 
+/// Its id: its settings' folder (`.konijn/plugins/daily-notes/`).
+pub const ID: &str = "daily-notes";
+/// The category its commands are listed under.
+pub const CATEGORY: &str = "Daily Notes";
+
+pub static PLUGIN: Plugin = Plugin {
+    id: ID,
+    name: "Daily Notes",
+    description: "A note for every day: today's, the days before and after, a new block at the end of today's, a page extracted from it.",
+    link: "daily",
+    commands: COMMANDS,
+};
+
+static COMMANDS: &[PluginCommand] = &[
+    PluginCommand { spec: core("daily.new-block", "New Block", CATEGORY, &["cmd-shift-m"], m("File", "daily")), after: Some("file.move-to-trash") },
+    PluginCommand {
+        spec: in_editor(core("daily.extract-block", "Extract to Page", CATEGORY, &["alt-cmd-x"], m("Edit", "block"))),
+        after: Some("list.copy-link"),
+    },
+    PluginCommand { spec: core("daily.today", "Today’s Note", CATEGORY, &["cmd-shift-enter"], m("Go", "daily")), after: Some("go.forward") },
+    PluginCommand { spec: core("daily.previous", "Previous Daily Note", CATEGORY, &["alt-cmd-left"], m("Go", "daily")), after: Some("go.forward") },
+    PluginCommand { spec: core("daily.next", "Next Daily Note", CATEGORY, &["alt-cmd-right"], m("Go", "daily")), after: Some("go.forward") },
+    PluginCommand { spec: core("daily.pick", "Daily Note…", CATEGORY, &[], m("Go", "daily")), after: Some("go.forward") },
+];
+
 /// The picker's titles.
 pub const PICK_TITLE: &str = "dddd, D MMMM YYYY";
-/// The Daily Notes plugin's settings in a vault, under the app's names, newest first.
-pub const PLUGIN_SETTINGS: [&str; 3] =
+/// Its settings in a vault: its own, then the ones older versions kept
+/// (Larch, Safire), which it carries over.
+pub const SETTINGS_FILES: [&str; 3] =
     [".konijn/plugins/daily-notes/settings.json", ".larch/plugins/daily-notes/settings.json", ".safire/plugins/daily-notes/settings.json"];
+/// The defaults.
+pub const FOLDER: &str = "daily";
+pub const FORMAT: &str = "YYYY-MM-DD";
+pub const TEMPLATE: &str = "templates/Daily Note Template.md";
+/// The keys this device's settings.json had for them (Konijn before the
+/// plugin kept them per device).
+const DEVICE_KEYS: [(&str, &str); 3] = [("folder", "daily_folder"), ("format", "daily_format"), ("template", "daily_template")];
 
 // ----- the rules ------------------------------------------------------------------
 
@@ -79,83 +110,98 @@ pub const PLUGIN_SETTINGS: [&str; 3] =
 pub struct Config {
     /// Vault-relative, no slashes around it; `""`: the vault's root.
     pub folder: String,
-    /// The note name's date pattern (the default when the setting is empty).
+    /// The note name's date pattern.
     pub format: String,
     /// Vault-relative; `""`: none.
     pub template: String,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Config { folder: FOLDER.into(), format: FORMAT.into(), template: TEMPLATE.into() }
+    }
+}
+
 impl Config {
-    pub fn new(s: &Settings) -> Config {
-        let format = s.daily_format.trim();
-        Config {
-            folder: s.daily_folder.trim().trim_matches('/').to_string(),
-            format: if format.is_empty() { settings::DAILY_FORMAT } else { format }.to_string(),
-            template: s.daily_template.trim().trim_matches('/').to_string(),
-        }
+    /// From the plugin's settings (`folder`, `format`, `template`); `None`
+    /// if the text isn't a JSON object with one of them. One missing, or
+    /// a pattern left empty, is the default.
+    pub fn from_json(json: &str) -> Option<Config> {
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(json) else { return None };
+        Config::from_map(&map, |k| k.to_string())
     }
 
-    /// `daily/2026-11-13/2026-11-13.md` for a day.
+    /// From this device's settings.json (`daily_folder`…), if it had them.
+    pub fn from_device(extra: &Map<String, Value>) -> Option<Config> {
+        Config::from_map(extra, |k| DEVICE_KEYS.iter().find(|(p, _)| *p == k).map_or(k, |(_, d)| d).to_string())
+    }
+
+    fn from_map(map: &Map<String, Value>, key: impl Fn(&str) -> String) -> Option<Config> {
+        let mut c = Config::default();
+        let mut any = false;
+        for (k, into) in [("folder", &mut c.folder), ("format", &mut c.format), ("template", &mut c.template)] {
+            if let Some(Value::String(v)) = map.get(&key(k)) {
+                *into = v.trim().to_string();
+                any = true;
+            }
+        }
+        any.then(|| c.normalized())
+    }
+
+    /// Slashes around the folder and template gone; an empty pattern is
+    /// the default.
+    pub fn normalized(mut self) -> Config {
+        self.folder = self.folder.trim().trim_matches('/').to_string();
+        self.template = self.template.trim().trim_matches('/').to_string();
+        self.format = self.format.trim().to_string();
+        if self.format.is_empty() {
+            self.format = FORMAT.into();
+        }
+        self
+    }
+
+    /// The plugin's settings file's text.
+    pub fn to_json(&self) -> String {
+        let value = serde_json::json!({ "folder": self.folder, "format": self.format, "template": self.template });
+        serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
+    }
+
+    /// `daily/2026-11-13.md` for a day.
     pub fn path_for(&self, day: LocalDate) -> String {
         let name = dates::format(Moment::day(day), &self.format);
         if self.folder.is_empty() { format!("{name}.md") } else { format!("{}/{name}.md", self.folder) }
     }
 
-    /// The day a note belongs to: the day it is the daily note of, or, when
-    /// the pattern has folders, the day of the folders it is in (so a block
-    /// belongs to its folder's day). `this_year` for patterns without one.
+    /// The day `path` is the note of. `this_year` for patterns without one.
     pub fn day_of(&self, path: &str, this_year: i32) -> Option<LocalDate> {
         let rel = path.strip_suffix(".md")?;
         let rel = if self.folder.is_empty() { rel } else { rel.strip_prefix(self.folder.as_str())?.strip_prefix('/')? };
-        if let Some(day) = dates::parse(rel, &self.format, this_year) {
-            return Some(day);
-        }
-        let parts: Vec<&str> = self.format.split('/').collect();
-        if parts.len() < 2 {
-            return None;
-        }
-        let segments: Vec<&str> = rel.split('/').collect();
-        if segments.len() < parts.len() {
-            return None;
-        }
-        let n = parts.len() - 1;
-        dates::parse(&segments[..n].join("/"), &parts[..n].join("/"), this_year)
-    }
-
-    /// The folder of a day's notes, `daily/2026-11-13`; `None` when every day
-    /// is a single file.
-    pub fn day_folder(&self, day: LocalDate) -> Option<String> {
-        self.format.contains('/').then(|| parent(&self.path_for(day)).to_string())
+        dates::parse(rel, &self.format, this_year).filter(|d| self.path_for(*d) == path)
     }
 }
 
-/// A day with notes.
+/// The settings in effect: the vault's (the defaults without a vault).
+pub fn config(model: &Model) -> Config {
+    (*model.daily.config).clone()
+}
+
+/// A day with a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Day {
     pub day: LocalDate,
     /// Its daily note.
-    pub note: Option<String>,
-    /// Its other notes (blocks, and notes in folders inside its own), by path.
-    pub others: Vec<String>,
+    pub note: String,
 }
 
-/// Every day with notes, oldest first.
+/// Every day with a note, oldest first.
 pub fn days(cfg: &Config, index: &VaultIndex, this_year: i32) -> Vec<Day> {
     let mut by_day: BTreeMap<LocalDate, Day> = BTreeMap::new();
     for n in index.notes.iter().filter(|n| is_under(&n.path, &cfg.folder)) {
-        let Some(day) = cfg.day_of(&n.path, this_year) else { continue };
-        let entry = by_day.entry(day).or_insert_with(|| Day { day, note: None, others: Vec::new() });
-        if n.path == cfg.path_for(day) {
-            entry.note = Some(n.path.clone());
-        } else {
-            entry.others.push(n.path.clone());
+        if let Some(day) = cfg.day_of(&n.path, this_year) {
+            by_day.insert(day, Day { day, note: n.path.clone() });
         }
     }
-    let mut out: Vec<Day> = by_day.into_values().collect();
-    for d in &mut out {
-        d.others.sort();
-    }
-    out
+    by_day.into_values().collect()
 }
 
 /// A new daily note's text: the template with `{{date:FORMAT}}` (the day),
@@ -192,57 +238,6 @@ fn fill(text: &str, open: &str, f: impl Fn(&str) -> String) -> String {
     out
 }
 
-/// The caret's line with `⏳ day`: today (Schedule Today), or the day after
-/// the line's ⏳, else after today (Push One Day). A line that isn't a task
-/// becomes one; the scheduled date goes where the Tasks plugin puts it
-/// (replacing one there, else in its field order: before 📅, ✅…, with a
-/// block id last); 📅 is left alone. `None` for a blank line.
-pub fn schedule_line(line: &str, today: LocalDate, push: bool) -> Option<String> {
-    if line.trim().is_empty() {
-        return None;
-    }
-    let mut task = match TaskLine::parse(line) {
-        Some(t) => t,
-        None => TaskLine::parse(&as_task(line))?,
-    };
-    let day = if push { task.task().scheduled.unwrap_or(today).adding_days(1)? } else { today };
-    task.set_date(DateField::Scheduled, Some(day));
-    Some(task.into_text())
-}
-
-/// A line made a task as the plugin did:
-/// `^(\s*)(?:([-*+]|\d+[.)])\s+)?(?:\[(.)\]\s*)?(.*)$` →
-/// `<indent><marker or -> [<status or space>] <rest>`.
-fn as_task(line: &str) -> String {
-    let body = line.trim_start();
-    let indent = &line[..line.len() - body.len()];
-    let mut rest = body;
-    let mut marker = "-";
-    let len = if rest.starts_with(['-', '*', '+']) {
-        1
-    } else {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 && rest[digits..].starts_with(['.', ')']) { digits + 1 } else { 0 }
-    };
-    if len > 0 {
-        let after = rest[len..].trim_start();
-        if after.len() < rest.len() - len {
-            marker = &rest[..len];
-            rest = after;
-        }
-    }
-    let mut status = ' ';
-    let mut chars = rest.chars();
-    if chars.next() == Some('[')
-        && let Some(c) = chars.next()
-        && chars.next() == Some(']')
-    {
-        status = c;
-        rest = chars.as_str().trim_start();
-    }
-    format!("{indent}{marker} [{status}] {rest}")
-}
-
 /// Daily Note…'s rows, newest first (ids `YYYY-MM-DD`): the days with notes,
 /// and today first ("Today, new") when it has none; and where today is.
 pub fn pick_rows(days: &[Day], today: LocalDate) -> (Vec<SwitcherRow>, usize) {
@@ -254,36 +249,13 @@ pub fn pick_rows(days: &[Day], today: LocalDate) -> (Vec<SwitcherRow>, usize) {
         ..SwitcherRow::default()
     };
     let mut rows: Vec<SwitcherRow> =
-        days.iter().rev().map(|d| row(d.day, if d.day == today { "Today".into() } else { describe(d) })).collect();
+        days.iter().rev().map(|d| row(d.day, if d.day == today { "Today".into() } else { String::new() })).collect();
     if !days.iter().any(|d| d.day == today) {
         rows.insert(0, row(today, "Today, new".into()));
     }
     let today = today.to_string();
     let selected = rows.iter().position(|r| r.id == today).unwrap_or(0);
     (rows, selected)
-}
-
-/// "3 notes" for a day with blocks; nothing for a day that is just its note.
-fn describe(d: &Day) -> String {
-    match d.others.len() {
-        0 => String::new(),
-        1 => "1 note".into(),
-        n => format!("{n} notes"),
-    }
-}
-
-/// The byte offset of UTF-16 offset `at` (inside a character: its start;
-/// past the end: the end).
-fn byte_at(text: &str, at: u32) -> usize {
-    let mut units = 0u32;
-    for (i, c) in text.char_indices() {
-        let next = units + c.len_utf16() as u32;
-        if next > at {
-            return i;
-        }
-        units = next;
-    }
-    text.len()
 }
 
 // ----- jobs ----------------------------------------------------------------------
@@ -301,18 +273,13 @@ pub enum Action {
     Pick,
     /// The picker chose a day.
     Picked(LocalDate),
-    /// New Block; `synced` as Resume Last Block's.
+    /// New Block; `synced`: run from that note's editor, whose text the
+    /// core has just been given.
     NewBlock { synced: Option<NoteId> },
-    /// Resume Last Block; `synced`: run from that note's editor, whose text
-    /// the core has just been given.
-    ResumeBlock { synced: Option<NoteId> },
     /// Extract to Page from note `note` at `path`, whose text was `base`:
     /// the page `name` with `text`; bytes `cut` of `base` become `prefix`
     /// and the page's link.
     Extract { note: NoteId, path: String, base: Arc<String>, cut: std::ops::Range<usize>, prefix: String, name: String, text: String },
-    /// Schedule Today (`push`: Push One Day) on the line of byte `head` of
-    /// `note`, whose text was `base`.
-    Schedule { note: NoteId, base: Arc<String>, head: usize, push: bool },
     /// A capture (Shortcuts): answered with a [`CaptureResult`] for `request`.
     Capture { request: u64, action: CaptureAction },
 }
@@ -321,9 +288,11 @@ pub enum Action {
 pub struct Daily {
     queue: VecDeque<Job>,
     running: Option<Job>,
-    /// The vault's Daily Notes plugin settings are being looked for: jobs
-    /// wait for them (a capture right after launch must use them).
-    reading_plugin: bool,
+    /// The settings in effect (the vault's; the defaults without a vault).
+    pub config: Arc<Config>,
+    /// The vault's settings are being looked for: jobs wait for them (a
+    /// capture right after launch must use them).
+    reading_settings: bool,
     /// The captures' answers, oldest first (the last [`capture::KEPT`]).
     pub captures: Arc<Vec<CaptureResult>>,
 }
@@ -342,9 +311,6 @@ struct Job {
     absent: BTreeSet<String>,
     /// The block it made.
     block: Option<String>,
-    /// Modification times (ns; `i128::MIN`: unknown), and the paths asked.
-    times: BTreeMap<String, i128>,
-    asked: BTreeSet<String>,
     /// The note it asked a window to open, and whether a window showed it
     /// already (its editor may have text the core hasn't).
     opened: Option<String>,
@@ -372,8 +338,10 @@ pub struct DailyReply(Kind);
 #[derive(Debug)]
 enum Kind {
     Job { job: u64, what: What, answer: Answer },
-    /// The plugin's settings read from the vault (`n`: which of `PLUGIN_SETTINGS`).
-    Plugin { generation: u64, n: usize, out: FsOutput },
+    /// The settings read from the vault (`n`: which of `SETTINGS_FILES`).
+    Settings { generation: u64, n: usize, out: FsOutput },
+    /// The settings written to the vault.
+    Saved,
 }
 
 #[derive(Debug)]
@@ -385,7 +353,6 @@ enum What {
     MakeFolder(String),
     MakeNote(String),
     Block,
-    Time(String),
     /// A capture copying its `n`-th file in.
     Copy(usize),
     /// A capture reading the note it adds to, and writing it.
@@ -417,8 +384,6 @@ fn new_job(model: &mut Model, action: Action) -> Job {
         present: BTreeSet::new(),
         absent: BTreeSet::new(),
         block: None,
-        times: BTreeMap::new(),
-        asked: BTreeSet::new(),
         opened: None,
         was_shown: false,
         failed: false,
@@ -445,9 +410,8 @@ pub fn command(model: &mut Model, id: &str) {
         "daily.next" => push(model, Action::Step(1)),
         "daily.pick" => switcher::toggle(model, SwitcherKind::Days),
         "daily.new-block" => push(model, Action::NewBlock { synced: None }),
-        "daily.resume-block" => push(model, Action::ResumeBlock { synced: None }),
-        // They need the editor's selection: the shell sends them with it.
-        "daily.extract-block" | "daily.schedule-today" | "daily.push-day" | "list.copy-link" => {
+        // It needs the editor's selection: the shell sends it with it.
+        "daily.extract-block" => {
             let n = model.ids.serial();
             model.run_request = Some((id.to_string(), n));
         }
@@ -484,7 +448,6 @@ pub fn open_url(model: &mut Model, action: &str, day: Option<String>) {
             }
         }
         ("new-block", _) => push(model, Action::NewBlock { synced: None }),
-        ("resume-block", _) => push(model, Action::ResumeBlock { synced: None }),
         _ => {}
     }
 }
@@ -494,7 +457,7 @@ pub fn open_url(model: &mut Model, action: &str, day: Option<String>) {
 pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32, head: u32, out: &mut Out) {
     let Some(n) = notes::find(model, note) else { return };
     let (base, path) = (n.text.clone(), n.path.clone());
-    let (a, h) = (byte_at(&base, anchor), byte_at(&base, head));
+    let (a, h) = (paths::byte_at_utf16(&base, anchor), paths::byte_at_utf16(&base, head));
     match command {
         "daily.extract-block" => {
             commands::note_recent(model, command);
@@ -503,21 +466,9 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
                 None => notices::show(model, "Select text, or put the caret in a block, to extract it", out),
             }
         }
-        "daily.schedule-today" | "daily.push-day" => {
-            commands::note_recent(model, command);
-            push(model, Action::Schedule { note, base, head: h, push: command == "daily.push-day" });
-        }
-        "daily.resume-block" => {
-            commands::note_recent(model, command);
-            push(model, Action::ResumeBlock { synced: Some(note) });
-        }
         "daily.new-block" => {
             commands::note_recent(model, command);
             push(model, Action::NewBlock { synced: Some(note) });
-        }
-        "list.copy-link" => {
-            commands::note_recent(model, command);
-            crate::blocks::copy_link(model, note, &base, &path, h, out);
         }
         other => {
             commands::run(model, other, commands::Source::Api, out);
@@ -525,58 +476,100 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
     }
 }
 
-// ----- the plugin's settings --------------------------------------------------------
+// ----- the settings ------------------------------------------------------------------
 
-/// Another vault opened: what was under way is dropped, and until the daily
-/// settings are the user's, the Daily Notes plugin's are looked for in it.
-/// Captures that haven't started yet stay: they were for whichever vault
-/// is open (one sent at launch waits for the first). The running one fails.
+/// Another vault opened: what was under way is dropped, and its settings
+/// are looked for (jobs wait for them). Captures that haven't started yet
+/// stay: they were for whichever vault is open (one sent at launch waits
+/// for the first). The running one fails.
 pub fn vault_opened(model: &mut Model, out: &mut Out) {
     model.daily.queue.retain(|j| j.capture().is_some());
     if let Some(mut job) = model.daily.running.take() {
         capture::give_up(&mut job, "Another vault opened meanwhile.");
         finish(model, job);
     }
-    model.daily.reading_plugin = !model.settings.daily_saved;
-    if model.daily.reading_plugin {
-        read_plugin_settings(model, 0, out);
-    }
+    set(model, Config::default());
+    model.daily.reading_settings = true;
+    read_settings(model, 0, out);
 }
 
-fn read_plugin_settings(model: &mut Model, n: usize, out: &mut Out) {
-    let (Some(v), Some(rel)) = (model.vault.as_ref(), PLUGIN_SETTINGS.get(n)) else {
-        model.daily.reading_plugin = false;
+fn read_settings(model: &mut Model, n: usize, out: &mut Out) {
+    let Some(v) = model.vault.as_ref() else {
+        model.daily.reading_settings = false;
         return;
     };
     let generation = v.generation;
-    out.fs(FsOp::Read { path: v.abs(rel) }, move |o| Reply::Daily(DailyReply(Kind::Plugin { generation, n, out: o })));
+    let Some(rel) = SETTINGS_FILES.get(n) else {
+        // None in the vault: this device's, written there, or the defaults.
+        model.daily.reading_settings = false;
+        if let Some(c) = Config::from_device(&model.settings.extra) {
+            save(model, c, out);
+        }
+        return;
+    };
+    out.fs(FsOp::Read { path: v.abs(rel) }, move |o| Reply::Daily(DailyReply(Kind::Settings { generation, n, out: o })));
 }
 
-fn plugin_settings(model: &mut Model, generation: u64, n: usize, answer: FsOutput, out: &mut Out) {
-    if model.vault.as_ref().is_none_or(|v| v.generation != generation) {
-        return;
-    }
-    if model.settings.daily_saved {
-        model.daily.reading_plugin = false;
+fn settings_read(model: &mut Model, generation: u64, n: usize, answer: FsOutput, out: &mut Out) {
+    if model.vault.as_ref().is_none_or(|v| v.generation != generation) || !model.daily.reading_settings {
         return;
     }
     match answer {
         FsOutput::Read(file) => {
-            model.daily.reading_plugin = false;
-            let mut next = (*model.settings).clone();
-            if next.take_daily_plugin(&file.text) {
-                settings::set(model, next, out);
+            model.daily.reading_settings = false;
+            let c = Config::from_json(&file.text).unwrap_or_default();
+            if n == 0 {
+                set(model, c);
+            } else {
+                save(model, c, out);
             }
         }
-        _ => read_plugin_settings(model, n + 1, out),
+        _ => read_settings(model, n + 1, out),
     }
+}
+
+/// The settings in effect change (the settings window shows them).
+fn set(model: &mut Model, c: Config) {
+    if *model.daily.config != c {
+        model.daily.config = Arc::new(c);
+    }
+}
+
+/// The settings change and are written to the vault.
+fn save(model: &mut Model, c: Config, out: &mut Out) {
+    set(model, c);
+    let Some(v) = model.vault.as_ref() else { return };
+    let path = v.abs(SETTINGS_FILES[0]);
+    out.fs(FsOp::Put { path, text: model.daily.config.to_json() }, |_| Reply::Daily(DailyReply(Kind::Saved)));
+}
+
+/// Settings ▸ Daily Notes: one of them edited (trimmed; written to the
+/// vault). Without a vault there is nowhere to keep it.
+pub fn edit(model: &mut Model, folder: Option<String>, format: Option<String>, template: Option<String>, out: &mut Out) {
+    if model.vault.is_none() {
+        return;
+    }
+    // The user's edit wins over a read still under way.
+    model.daily.reading_settings = false;
+    let mut c = config(model);
+    if let Some(f) = folder {
+        c.folder = f;
+    }
+    if let Some(f) = format {
+        c.format = f;
+    }
+    if let Some(t) = template {
+        c.template = t;
+    }
+    save(model, c.normalized(), out);
 }
 
 // ----- running jobs -----------------------------------------------------------------
 
 pub fn reply(model: &mut Model, reply: DailyReply, out: &mut Out) {
     let (job, what, answer) = match reply.0 {
-        Kind::Plugin { generation, n, out: answer } => return plugin_settings(model, generation, n, answer, out),
+        Kind::Settings { generation, n, out: answer } => return settings_read(model, generation, n, answer, out),
+        Kind::Saved => return,
         Kind::Job { job, what, answer } => (job, what, answer),
     };
     let Some(mut j) = model.daily.running.take() else { return };
@@ -647,12 +640,6 @@ fn took(model: &mut Model, job: &mut Job, what: What, answer: Answer, out: &mut 
             let what = if job.capture().is_some() { "the note" } else { "the block" };
             fail(model, job, &format!("Couldn’t create {what}: {}", why(answer)), out)
         }
-        (What::Time(p), Answer::Fs(FsOutput::Stat(stamp))) => {
-            job.times.insert(p, stamp.mtime_ns);
-        }
-        (What::Time(p), _) => {
-            job.times.insert(p, i128::MIN);
-        }
         (What::Copy(n), Answer::Fs(answer)) => capture::copied(model, job, n, answer, out),
         (What::ReadTarget, Answer::Fs(answer)) => capture::read(job, answer),
         (What::WriteTarget, Answer::Fs(answer)) => capture::wrote(job, answer),
@@ -698,7 +685,7 @@ pub fn pump(model: &mut Model, out: &mut Out) {
         }
         return;
     }
-    if model.daily.reading_plugin {
+    if model.daily.reading_settings {
         return;
     }
     loop {
@@ -738,7 +725,7 @@ fn finish(model: &mut Model, job: Job) {
 /// The vault's Daily Notes settings are still being read (the days' paths
 /// may change).
 pub fn reading_settings(model: &Model) -> bool {
-    model.daily.reading_plugin
+    model.daily.reading_settings
 }
 
 fn fs(model: &Model, job: &mut Job, op: impl FnOnce(&vault::Vault) -> FsOp, what: What, out: &mut Out) -> Step<()> {
@@ -817,43 +804,15 @@ fn ensure_day(model: &Model, job: &mut Job, cfg: &Config, day: LocalDate, now: M
     fs(model, job, op, What::MakeNote(path.clone()), out).map(|_| String::new())
 }
 
-/// A new block in `dir` named `base` (else `base 1`, `base 2`…) with `text`.
-fn new_block_named(model: &Model, job: &mut Job, dir: &str, base: &str, text: &str, out: &mut Out) -> Step<String> {
+/// A new note in `dir` named `base` (else `base 1`, `base 2`…) with `text`
+/// (a page extracted, a note the API makes).
+fn new_note_named(model: &Model, job: &mut Job, dir: &str, base: &str, text: &str, out: &mut Out) -> Step<String> {
     if let Some(b) = &job.block {
         return Ok(b.clone());
     }
     folders(model, job, dir, out)?;
     let op = |v: &vault::Vault| FsOp::Create { dir: v.abs(dir), base: base.into(), ext: paths::NOTE_EXT.into(), text: text.into() };
     fs(model, job, op, What::Block, out).map(|_| String::new())
-}
-
-/// Of `paths`, the one changed last (ties: the first).
-fn latest(model: &Model, job: &mut Job, paths: &[String], out: &mut Out) -> Step<Option<String>> {
-    let missing: Vec<String> = paths.iter().filter(|p| !job.times.contains_key(*p)).cloned().collect();
-    if !missing.is_empty() {
-        for p in missing {
-            if job.asked.insert(p.clone()) {
-                let _ = fs(model, job, |v| FsOp::Stat { path: v.abs(&p) }, What::Time(p.clone()), out);
-            }
-        }
-        return Err(Halt::Wait);
-    }
-    let mut best: Option<(&String, i128)> = None;
-    for p in paths {
-        let t = job.times.get(p).copied().unwrap_or(i128::MIN);
-        if best.is_none_or(|(_, b)| t > b) {
-            best = Some((p, t));
-        }
-    }
-    Ok(best.map(|(p, _)| p.clone()))
-}
-
-/// What to open for a day: its note, else the note of it changed last.
-fn target(model: &Model, job: &mut Job, day: &Day, out: &mut Out) -> Step<Option<String>> {
-    match &day.note {
-        Some(n) => Ok(Some(n.clone())),
-        None => latest(model, job, &day.others, out),
-    }
 }
 
 /// Opens `path` in the active window (once), with the caret at `caret`;
@@ -888,7 +847,7 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
     let now = clock(job, out)?;
     let today = now.date;
     let year = today.year();
-    let cfg = Config::new(&model.settings);
+    let cfg = config(model);
     match job.action.clone() {
         Action::Today => open_day(model, job, &cfg, today, now, out),
         Action::Day(day) => open_day(model, job, &cfg, day, now, out),
@@ -896,11 +855,7 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
             let from = windows::active_path(model).and_then(|p| cfg.day_of(&p, year)).unwrap_or(today);
             let days = days(&cfg, &*index(model)?, year);
             let day = if d < 0 { days.iter().rev().find(|e| e.day < from) } else { days.iter().find(|e| e.day > from) };
-            let path = match day {
-                Some(day) => target(model, job, day, out)?,
-                None => None,
-            };
-            match path {
+            match day.map(|d| d.note.clone()) {
                 Some(p) => open(model, job, &p, None, false, out),
                 None => notices::show(model, if d < 0 { "No earlier daily note" } else { "No later daily note" }, out),
             }
@@ -912,27 +867,11 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
             switcher::show(model, SwitcherKind::Days, rows, selected);
             Ok(())
         }
-        Action::Picked(day) => {
-            let days = days(&cfg, &*index(model)?, year);
-            match days.iter().find(|e| e.day == day).filter(|e| e.note.is_none()) {
-                // A day without its note: its latest block.
-                Some(e) => {
-                    if let Some(p) = latest(model, job, &e.others, out)? {
-                        open(model, job, &p, None, false, out);
-                    }
-                    Ok(())
-                }
-                None => open_day(model, job, &cfg, day, now, out),
-            }
-        }
-        Action::NewBlock { synced } => today_page(model, job, &cfg, now, synced, true, out),
-        Action::ResumeBlock { synced } => today_page(model, job, &cfg, now, synced, false, out),
+        Action::Picked(day) => open_day(model, job, &cfg, day, now, out),
+        Action::NewBlock { synced } => new_block(model, job, &cfg, now, synced, out),
         Action::Extract { note, path, base, cut, prefix, name, text } => {
             let folder = parent(&path).to_string();
-            if let Some(day) = cfg.day_of(&path, year).filter(|d| cfg.day_folder(*d).as_deref() == Some(folder.as_str())) {
-                ensure_day(model, job, &cfg, day, now, out)?;
-            }
-            let page = new_block_named(model, job, &folder, &name, &text, out)?;
+            let page = new_note_named(model, job, &folder, &name, &text, out)?;
             let link = attachments::link_text(&*index(model)?, &page);
             let edited = format!("{}{prefix}{link}{}", &base[..cut.start], &base[cut.end..]);
             let caret = (utf16_len(&base[..cut.start]) + utf16_len(&prefix) + utf16_len(&link)) as u32;
@@ -940,18 +879,6 @@ fn advance(model: &mut Model, job: &mut Job, out: &mut Out) -> Step<()> {
                 notices::show(model, &format!("Extracted to {link}"), out);
             } else {
                 notices::show(model, &format!("The note changed meanwhile: the text was copied to {link}, not moved"), out);
-            }
-            Ok(())
-        }
-        Action::Schedule { note, base, head, push } => {
-            let head = head.min(base.len());
-            let start = base[..head].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            let end = base[head..].find('\n').map(|i| head + i).unwrap_or(base.len());
-            let Some(line) = schedule_line(&base[start..end], today, push) else { return Ok(()) };
-            let caret = (utf16_len(&base[..start]) + utf16_len(&line)) as u32;
-            let text = format!("{}{line}{}", &base[..start], &base[end..]);
-            if !notes::edit_from(model, note, &base, text, Some(caret), out) {
-                out.platform(PlatformOp::Beep);
             }
             Ok(())
         }
@@ -965,11 +892,9 @@ fn open_day(model: &mut Model, job: &mut Job, cfg: &Config, day: LocalDate, now:
     Ok(())
 }
 
-/// New Block (`new`) and Resume Last Block: today's page in editing, the
-/// caret on a fresh line at its end, after a blank line (nothing else is
-/// added), or at the end of its text (as New Block when it has none, or
-/// only its frontmatter).
-fn today_page(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: Option<NoteId>, new: bool, out: &mut Out) -> Step<()> {
+/// New Block: today's note in editing, the caret on a fresh line at its
+/// end, after a blank line (nothing else is added).
+fn new_block(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synced: Option<NoteId>, out: &mut Out) -> Step<()> {
     let path = ensure_day(model, job, cfg, now.date, now, out)?;
     open(model, job, &path, None, true, out);
     let (w, note) = shown(model, &path)?;
@@ -979,25 +904,13 @@ fn today_page(model: &mut Model, job: &mut Job, cfg: &Config, now: Moment, synce
     if job.was_shown && synced.is_none() {
         // Its editor may be ahead of the core: it runs this again with its text.
         let n = model.ids.serial();
-        let id = if new { "daily.new-block" } else { "daily.resume-block" };
-        model.run_request = Some((id.to_string(), n));
+        model.run_request = Some(("daily.new-block".to_string(), n));
         return Ok(());
     }
     let Some(text) = notes::find(model, note).map(|n| n.text.clone()) else { return Ok(()) };
-    let kept = text.trim_end();
-    let has_text = !kept.is_empty() && !kept.rsplit('\n').next().is_some_and(|l| is_fence(l, kept));
-    if new || !has_text {
-        let (edited, caret) = capture::appended(&text, "");
-        notes::edit(model, note, edited, Some(caret as u32), out);
-    } else {
-        notes::edit(model, note, (*text).clone(), Some(utf16_len(kept) as u32), out);
-    }
+    let (edited, caret) = capture::appended(&text, "");
+    notes::edit(model, note, edited, Some(caret as u32), out);
     Ok(())
-}
-
-/// Whether `last`, the last line of `text`, closes its frontmatter.
-fn is_fence(last: &str, text: &str) -> bool {
-    last.trim() == "---" && text.starts_with("---") && text.matches("\n---").count() == 1
 }
 
 /// What Extract to Page takes from a note.
@@ -1147,36 +1060,31 @@ mod tests {
     }
 
     fn cfg(folder: &str, format: &str, template: &str) -> Config {
-        let s = Settings { daily_folder: folder.into(), daily_format: format.into(), daily_template: template.into(), ..Settings::default() };
-        Config::new(&s)
+        Config { folder: folder.into(), format: format.into(), template: template.into() }.normalized()
     }
 
     #[test]
-    fn paths_and_days_like_the_plugin() {
-        let c = Config::new(&Settings::default());
-        assert_eq!(c, cfg("daily", "YYYY-MM-DD/YYYY-MM-DD", "templates/Daily Note Template.md"));
-        assert_eq!(c.path_for(day("2026-11-13")), "daily/2026-11-13/2026-11-13.md");
-        assert_eq!(c.day_folder(day("2026-11-13")).as_deref(), Some("daily/2026-11-13"));
-        assert_eq!(c.day_of("daily/2026-11-13/2026-11-13.md", 2000), Some(day("2026-11-13")));
-        // A block belongs to its folder's day, also in folders inside it.
-        assert_eq!(c.day_of("daily/2026-11-13/Untitled.md", 2000), Some(day("2026-11-13")));
-        assert_eq!(c.day_of("daily/2026-11-13/sub/deep.md", 2000), Some(day("2026-11-13")));
-        assert_eq!(c.day_of("daily/Untitled.md", 2000), None, "not in a day's folder");
-        assert_eq!(c.day_of("other/2026-11-13/2026-11-13.md", 2000), None, "not in the folder");
-        assert_eq!(c.day_of("daily/2026-11-13/2026-11-13.MD", 2000), None, "the plugin's .md");
-        assert_eq!(c.day_of("daily/2026-13-13/x.md", 2000), None);
+    fn a_day_is_one_note_in_the_folder() {
+        let c = Config::default();
+        assert_eq!(c, cfg("daily", "YYYY-MM-DD", "templates/Daily Note Template.md"));
+        assert_eq!(c.path_for(day("2026-11-13")), "daily/2026-11-13.md");
+        assert_eq!(c.day_of("daily/2026-11-13.md", 2000), Some(day("2026-11-13")));
+        assert_eq!(c.day_of("daily/2026-11-13/2026-11-13.md", 2000), None, "no folder a day");
+        assert_eq!(c.day_of("daily/2026-11-13/Untitled.md", 2000), None);
+        assert_eq!(c.day_of("daily/Untitled.md", 2000), None);
+        assert_eq!(c.day_of("other/2026-11-13.md", 2000), None, "not in the folder");
+        assert_eq!(c.day_of("daily/2026-11-13.MD", 2000), None, "the plugin's .md");
+        assert_eq!(c.day_of("daily/2026-13-13.md", 2000), None);
         // Slashes around the folder don't count; an empty pattern is the default.
         let c = cfg(" /journal/ ", "YYYY-MM-DD", "");
         assert_eq!(c.folder, "journal");
         assert_eq!(c.path_for(day("2026-01-05")), "journal/2026-01-05.md");
-        assert_eq!(c.day_folder(day("2026-01-05")), None, "one file a day: no blocks");
-        assert_eq!(c.day_of("journal/2026-01-05.md", 2000), Some(day("2026-01-05")));
-        assert_eq!(c.day_of("journal/2026-01-05/x.md", 2000), None);
-        assert_eq!(cfg("", "  ", "").format, settings::DAILY_FORMAT);
+        assert_eq!(cfg("", "  ", "").format, FORMAT);
         // At the vault's root, with a pattern of folders.
         let c = cfg("/", "YYYY/MM/YYYY-MM-DD", "");
         assert_eq!(c.path_for(day("2026-11-13")), "2026/11/2026-11-13.md");
-        assert_eq!(c.day_of("2026/11/Untitled.md", 2000), Some(day("2026-11-01")), "the folders name a month: its first");
+        assert_eq!(c.day_of("2026/11/2026-11-13.md", 2000), Some(day("2026-11-13")));
+        assert_eq!(c.day_of("2026/11/Untitled.md", 2000), None);
         assert_eq!(c.day_of("Welcome.md", 2000), None);
         // A pattern without a year: this year.
         let c = cfg("d", "MM-DD", "");
@@ -1184,30 +1092,36 @@ mod tests {
     }
 
     #[test]
-    fn days_group_notes_oldest_first() {
-        let c = Config::new(&Settings::default());
+    fn settings_come_from_the_vaults_file_or_this_devices() {
+        let c = Config::from_json("{\n  \"folder\": \"/journal/\",\n  \"format\": \"YYYY-MM-DD\",\n  \"template\": 7\n}").unwrap();
+        assert_eq!(c, cfg("journal", "YYYY-MM-DD", TEMPLATE), "a key that isn't text: the default");
+        assert_eq!(Config::from_json(r#"{"other": 1}"#), None);
+        assert_eq!(Config::from_json("not json"), None);
+        assert_eq!(Config::from_json(&c.to_json()), Some(c));
+        let device: Map<String, Value> = serde_json::from_str(r#"{"daily_folder": "Days", "daily_format": "", "theme": "dark"}"#).unwrap();
+        assert_eq!(Config::from_device(&device), Some(cfg("Days", FORMAT, TEMPLATE)));
+        assert_eq!(Config::from_device(&Map::new()), None);
+    }
+
+    #[test]
+    fn days_are_the_notes_of_days_oldest_first() {
+        let c = Config::default();
         let index = VaultIndex::build(&entries(&[
-            "daily/2026-11-13/2026-11-13.md",
+            "daily/2026-11-13.md",
             "daily/2026-11-13/b.md",
-            "daily/2026-11-13/A.md",
-            "daily/2020-01-01/2020-01-01.md",
-            "daily/2099-12-31/Some block.md",
+            "daily/2020-01-01.md",
+            "daily/2099-12-31/2099-12-31.md",
             "daily/notes.md",
             "Welcome.md",
         ]));
         let d = days(&c, &index, 2026);
-        assert_eq!(d.iter().map(|d| d.day.to_string()).collect::<Vec<_>>(), ["2020-01-01", "2026-11-13", "2099-12-31"]);
-        assert_eq!(d[1].note.as_deref(), Some("daily/2026-11-13/2026-11-13.md"));
-        assert_eq!(d[1].others, ["daily/2026-11-13/A.md", "daily/2026-11-13/b.md"]);
-        assert_eq!(d[2].note, None);
-        assert_eq!(describe(&d[0]), "");
-        assert_eq!(describe(&d[1]), "2 notes");
-        assert_eq!(describe(&d[2]), "1 note");
+        assert_eq!(d.iter().map(|d| d.day.to_string()).collect::<Vec<_>>(), ["2020-01-01", "2026-11-13"]);
+        assert_eq!(d[1].note, "daily/2026-11-13.md");
     }
 
     #[test]
     fn templates_fill_their_placeholders() {
-        let c = Config::new(&Settings::default());
+        let c = Config::default();
         let now = Moment { date: day("2026-11-23"), hour: 9, minute: 5, second: 0 };
         let t = "# {{title}}\n{{date:dddd}} {{date}} {{time:YYYY}}\n";
         assert_eq!(render(t, &c, day("2001-02-03"), now), "# 2001-02-03\nSaturday 2001-02-03 2026\n");
@@ -1222,66 +1136,29 @@ mod tests {
     }
 
     #[test]
-    fn scheduling_follows_the_tasks_plugin() {
-        let today = day("2026-11-23");
-        let s = |line: &str, push: bool| schedule_line(line, today, push);
-        // A new ⏳ goes before 📅, and the block id stays last.
-        assert_eq!(s("- [ ] Buy milk 📅 2026-12-01 ^abc", false).as_deref(), Some("- [ ] Buy milk ⏳ 2026-11-23 📅 2026-12-01 ^abc"));
-        assert_eq!(s("- [ ] Call ^k3x9qa", false).as_deref(), Some("- [ ] Call ⏳ 2026-11-23 ^k3x9qa"));
-        // In the Tasks field order: after 🔁 and ⏫, before ✅.
-        assert_eq!(s("- [x] Pay ⏫ 🔁 every month ✅ 2026-11-01", false).as_deref(), Some("- [x] Pay ⏫ 🔁 every month ⏳ 2026-11-23 ✅ 2026-11-01"));
-        // An existing ⏳ is replaced (⌛ too), 📅 is left alone.
-        assert_eq!(s("  * [/] going ⏳ 2026-01-31", false).as_deref(), Some("  * [/] going ⏳ 2026-11-23"));
-        assert_eq!(s("- [ ] x ⌛ 2026-01-31 📅 2026-02-01", false).as_deref(), Some("- [ ] x ⌛ 2026-11-23 📅 2026-02-01"));
-        // Push One Day: a day after the ⏳, else tomorrow.
-        assert_eq!(s("  * [/] going ⏳ 2026-01-31", true).as_deref(), Some("  * [/] going ⏳ 2026-02-01"));
-        assert_eq!(s("- [ ] x ⏳ 2026-12-31", true).as_deref(), Some("- [ ] x ⏳ 2027-01-01"));
-        assert_eq!(s("- [ ] Buy milk 📅 2026-12-01", true).as_deref(), Some("- [ ] Buy milk ⏳ 2026-11-24 📅 2026-12-01"));
-        // A line that isn't a task becomes one.
-        assert_eq!(s("plain line", false).as_deref(), Some("- [ ] plain line ⏳ 2026-11-23"));
-        assert_eq!(s("\t* bullet", false).as_deref(), Some("\t* [ ] bullet ⏳ 2026-11-23"));
-        assert_eq!(s("1. first", false).as_deref(), Some("1. [ ] first ⏳ 2026-11-23"));
-        assert_eq!(s("[x] done", false).as_deref(), Some("- [x] done ⏳ 2026-11-23"));
-        assert_eq!(s("-dash", false).as_deref(), Some("- [ ] -dash ⏳ 2026-11-23"));
-        assert_eq!(s("- ", false).as_deref(), Some("- [ ] ⏳ 2026-11-23"), "a bare marker, as the plugin did");
-        assert_eq!(s("> - [ ] quoted", false).as_deref(), Some("> - [ ] quoted ⏳ 2026-11-23"));
-        // A blank line stays as it is.
-        assert_eq!(s("   ", false), None);
-        assert_eq!(s("", true), None);
-    }
-
-    #[test]
     fn the_picker_lists_days_newest_first_with_today_selected() {
         let today = day("2026-11-23");
-        let d = |s: &str, note: bool, others: usize| Day {
-            day: day(s),
-            note: note.then(|| format!("daily/{s}/{s}.md")),
-            others: (0..others).map(|i| format!("daily/{s}/{i}.md")).collect(),
-        };
-        let (rows, selected) = pick_rows(&[d("2020-01-01", true, 0), d("2026-11-23", true, 3), d("2099-12-31", false, 1)], today);
+        let d = |s: &str| Day { day: day(s), note: format!("daily/{s}.md") };
+        let (rows, selected) = pick_rows(&[d("2020-01-01"), d("2026-11-23"), d("2099-12-31")], today);
         let shown: Vec<(&str, Option<&str>)> = rows.iter().map(|r| (r.title.as_str(), r.detail.as_deref())).collect();
-        assert_eq!(
-            shown,
-            [("Thursday, 31 December 2099", Some("1 note")), ("Monday, 23 November 2026", Some("Today")), ("Wednesday, 1 January 2020", None)]
-        );
+        assert_eq!(shown, [("Thursday, 31 December 2099", None), ("Monday, 23 November 2026", Some("Today")), ("Wednesday, 1 January 2020", None)]);
         assert_eq!(rows[2].id, "2020-01-01");
         assert_eq!(selected, 1);
-        // Today without notes goes first.
-        let (rows, selected) = pick_rows(&[d("2099-12-31", true, 2)], today);
+        // Today without a note goes first.
+        let (rows, selected) = pick_rows(&[d("2099-12-31")], today);
         assert_eq!(rows[0].title, "Monday, 23 November 2026");
         assert_eq!(rows[0].detail.as_deref(), Some("Today, new"));
-        assert_eq!(rows[1].detail.as_deref(), Some("2 notes"));
         assert_eq!(selected, 0);
     }
 
     #[test]
     fn utf16_offsets_become_byte_offsets() {
         let t = "a😀é\nb";
-        assert_eq!(byte_at(t, 0), 0);
-        assert_eq!(byte_at(t, 1), 1);
-        assert_eq!(byte_at(t, 2), 1, "inside the emoji: its start");
-        assert_eq!(byte_at(t, 3), 5);
-        assert_eq!(byte_at(t, 4), 7);
-        assert_eq!(byte_at(t, 99), t.len());
+        assert_eq!(paths::byte_at_utf16(t, 0), 0);
+        assert_eq!(paths::byte_at_utf16(t, 1), 1);
+        assert_eq!(paths::byte_at_utf16(t, 2), 1, "inside the emoji: its start");
+        assert_eq!(paths::byte_at_utf16(t, 3), 5);
+        assert_eq!(paths::byte_at_utf16(t, 4), 7);
+        assert_eq!(paths::byte_at_utf16(t, 99), t.len());
     }
 }

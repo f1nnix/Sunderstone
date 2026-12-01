@@ -44,20 +44,6 @@ pub struct Settings {
     pub attachment_location: String,
     /// The folder for "folder" and "subfolder".
     pub attachments_folder: String,
-    /// Daily notes: the folder they are kept in (vault-relative; slashes
-    /// around it don't count).
-    pub daily_folder: String,
-    /// Daily notes: a date pattern for the name, which may include folders
-    /// (`YYYY-MM-DD/YYYY-MM-DD`: a folder per day, with blocks; `YYYY-MM-DD`:
-    /// one file per day).
-    pub daily_format: String,
-    /// Daily notes: the note a new daily note copies (vault-relative; empty:
-    /// none).
-    pub daily_template: String,
-    /// The daily settings are the user's (from the file, an edit, or carried
-    /// over from the Daily Notes plugin's settings in the vault): written to
-    /// the file, and the plugin's are no longer looked for.
-    pub daily_saved: bool,
     /// The program agents run as and its arguments, with `{prompt}`,
     /// `{system}`, `{cwd}` (and `{vault}`, `{note}`, `{skill}`) filled in
     /// per run; `None`: Claude Code ([`crate::agents::DEFAULT_COMMAND`]).
@@ -143,10 +129,6 @@ impl Default for Settings {
             new_note_location: "current".into(),
             attachment_location: "note".into(),
             attachments_folder: "Attachments".into(),
-            daily_folder: DAILY_FOLDER.into(),
-            daily_format: DAILY_FORMAT.into(),
-            daily_template: DAILY_TEMPLATE.into(),
-            daily_saved: false,
             agent_command: None,
             agent_permission_mode: crate::agents::DEFAULT_PERMISSION_MODE.into(),
             remote_mcp: RemoteMcp::default(),
@@ -156,13 +138,6 @@ impl Default for Settings {
 }
 
 /// The Daily Notes plugin's defaults.
-pub const DAILY_FOLDER: &str = "daily";
-pub const DAILY_FORMAT: &str = "YYYY-MM-DD/YYYY-MM-DD";
-pub const DAILY_TEMPLATE: &str = "templates/Daily Note Template.md";
-
-/// The daily keys of settings.json.
-const DAILY_KEYS: [&str; 3] = ["daily_folder", "daily_format", "daily_template"];
-
 fn take_str(map: &mut Map<String, Value>, key: &str, into: &mut String) {
     if let Some(Value::String(s)) = map.remove(key) {
         *into = s;
@@ -210,10 +185,9 @@ impl Settings {
         take_str(&mut map, "new_note_location", &mut s.new_note_location);
         take_str(&mut map, "attachment_location", &mut s.attachment_location);
         take_str(&mut map, "attachments_folder", &mut s.attachments_folder);
-        s.daily_saved = DAILY_KEYS.iter().any(|k| matches!(map.get(*k), Some(Value::String(_))));
-        take_str(&mut map, "daily_folder", &mut s.daily_folder);
-        take_str(&mut map, "daily_format", &mut s.daily_format);
-        take_str(&mut map, "daily_template", &mut s.daily_template);
+        // Daily notes' (`daily_folder`, `daily_format`, `daily_template`)
+        // stay in `extra`: the Daily Notes plugin keeps its settings in the
+        // vault and carries these over once (`plugins::daily`).
         s.agent_command = match map.remove("agent_command") {
             Some(Value::Array(items)) => {
                 let list: Vec<String> = items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
@@ -249,35 +223,12 @@ impl Settings {
         fields.insert("new_note_location".into(), self.new_note_location.clone().into());
         fields.insert("attachment_location".into(), self.attachment_location.clone().into());
         fields.insert("attachments_folder".into(), self.attachments_folder.clone().into());
-        if self.daily_saved {
-            fields.insert("daily_folder".into(), self.daily_folder.clone().into());
-            fields.insert("daily_format".into(), self.daily_format.clone().into());
-            fields.insert("daily_template".into(), self.daily_template.clone().into());
-        }
         if let Some(command) = &self.agent_command {
             fields.insert("agent_command".into(), Value::Array(command.iter().cloned().map(Value::String).collect()));
         }
         fields.insert("agent_permission_mode".into(), self.agent_permission_mode.clone().into());
         fields.insert("remote_mcp".into(), self.remote_mcp.to_json());
         write(fields)
-    }
-
-    /// Takes the Daily Notes plugin's `settings.json` (in the vault's
-    /// `.konijn/plugins/daily-notes/`): its `folder`, `format` and
-    /// `template`, where they are text. False if it has none of them.
-    pub fn take_daily_plugin(&mut self, json: &str) -> bool {
-        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(json) else { return false };
-        let mut any = false;
-        for (key, into) in [("folder", &mut self.daily_folder), ("format", &mut self.daily_format), ("template", &mut self.daily_template)] {
-            if let Some(Value::String(v)) = map.get(key) {
-                *into = v.trim().to_string();
-                any = true;
-            }
-        }
-        if any {
-            self.daily_saved = true;
-        }
-        any
     }
 
     /// The text one level of indentation inserts.
@@ -513,9 +464,10 @@ pub fn edit(model: &mut Model, edit: SettingsEdit, out: &mut Out) {
         SettingsEdit::AttachmentLocation(l) => next.attachment_location = l,
         // Trimmed of whitespace and `/` (the settings window's rule).
         SettingsEdit::AttachmentsFolder(f) => next.attachments_folder = f.trim().trim_matches('/').to_string(),
-        SettingsEdit::DailyFolder(f) => (next.daily_folder, next.daily_saved) = (f.trim().to_string(), true),
-        SettingsEdit::DailyFormat(f) => (next.daily_format, next.daily_saved) = (f.trim().to_string(), true),
-        SettingsEdit::DailyTemplate(t) => (next.daily_template, next.daily_saved) = (t.trim().to_string(), true),
+        // The Daily Notes plugin's, kept in the vault.
+        SettingsEdit::DailyFolder(f) => return crate::plugins::daily::edit(model, Some(f), None, None, out),
+        SettingsEdit::DailyFormat(f) => return crate::plugins::daily::edit(model, None, Some(f), None, out),
+        SettingsEdit::DailyTemplate(t) => return crate::plugins::daily::edit(model, None, None, Some(t), out),
         SettingsEdit::AgentCommand(c) => next.agent_command = c.filter(|c| c.first().is_some_and(|p| !p.trim().is_empty())),
         SettingsEdit::AgentPermissionMode(m) => next.agent_permission_mode = permission_mode(&m),
         SettingsEdit::RemoteMcpEnabled(on) => next.remote_mcp.enabled = on,
@@ -716,30 +668,10 @@ mod tests {
     }
 
     #[test]
-    fn daily_settings_are_written_once_they_are_the_users() {
-        let s = Settings::default();
-        assert_eq!((s.daily_folder.as_str(), s.daily_format.as_str(), s.daily_template.as_str()), (DAILY_FOLDER, DAILY_FORMAT, DAILY_TEMPLATE));
-        assert!(!s.to_json().contains("daily_"), "defaults aren't written");
-        let s = Settings::from_json(r#"{"daily_format": "YYYY-MM-DD", "daily_folder": 3}"#).unwrap();
-        assert!(s.daily_saved);
-        assert_eq!(s.daily_format, "YYYY-MM-DD");
-        assert_eq!(s.daily_folder, DAILY_FOLDER, "mistyped");
-        let back = Settings::from_json(&s.to_json()).unwrap();
-        assert_eq!(back, s);
-        assert!(s.to_json().contains(r#""daily_template": "templates/Daily Note Template.md""#));
-    }
-
-    #[test]
-    fn the_daily_notes_plugins_settings_carry_over() {
-        let mut s = Settings::default();
-        assert!(!s.take_daily_plugin(r#"{"other": 1}"#));
-        assert!(!s.take_daily_plugin("not json"));
-        assert!(!s.daily_saved);
-        assert!(s.take_daily_plugin("{\n  \"folder\": \"/journal/\",\n  \"format\": \"YYYY-MM-DD\",\n  \"template\": 7\n}"));
-        assert!(s.daily_saved);
-        assert_eq!(s.daily_folder, "/journal/");
-        assert_eq!(s.daily_format, "YYYY-MM-DD");
-        assert_eq!(s.daily_template, DAILY_TEMPLATE);
+    fn daily_settings_are_the_plugins_now_and_stay_in_the_file() {
+        let s = Settings::from_json(r#"{"daily_format": "YYYY-MM-DD", "daily_folder": "journal"}"#).unwrap();
+        assert_eq!(s.extra.get("daily_folder"), Some(&Value::String("journal".into())));
+        assert!(s.to_json().contains(r#""daily_format": "YYYY-MM-DD""#), "kept for the file");
     }
 
     #[test]

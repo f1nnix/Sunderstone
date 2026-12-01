@@ -1,9 +1,9 @@
 //! `konijn://` links, and `larch://` and `safire://` ones from before the
 //! renames (Swift `URLRouter`; spec-app.md §1.5).
 //!
-//! Daily notes: `konijn://daily/today[?day=YYYY-MM-DD]`, `…/new-block`,
-//! `…/resume-block`, and the Daily Notes plugin's own links of before
-//! (`konijn://plugin/daily-notes/<action>`), which the core answers now.
+//! Daily notes (a built-in plugin): `konijn://daily/today[?day=YYYY-MM-DD]`,
+//! `…/new-block`, and the old plugin's links
+//! (`konijn://plugin/daily-notes/<action>`), which it answers too.
 //!
 //! Panes' action links: `konijn://open?path=<note>[&line=<n>]` opens a
 //! note (vault-relative or absolute, `.md` optional) with the caret at the
@@ -22,7 +22,7 @@ pub enum Route {
     Task(String),
     /// `konijn://plugin/<id>/<path>?<query>`.
     Plugin { id: String, path: String },
-    /// `konijn://daily/<action>?day=…`: `today`, `new-block`, `resume-block`.
+    /// `konijn://daily/<action>?day=…`: `today`, `new-block` (the Daily Notes plugin's).
     Daily { action: String, day: Option<String> },
     /// `konijn://open?path=…&line=…`: a note, at a line (1-based).
     Open { path: String, line: Option<u32> },
@@ -122,7 +122,7 @@ mod tests {
     fn daily_links_carry_an_action_and_a_day() {
         assert_eq!(parse("konijn://daily/today?day=2026-11-20"), Some(Route::Daily { action: "today".into(), day: Some("2026-11-20".into()) }));
         assert_eq!(parse("konijn://daily/new-block/"), Some(Route::Daily { action: "new-block".into(), day: None }));
-        assert_eq!(parse("larch://Daily/resume-block#x"), Some(Route::Daily { action: "resume-block".into(), day: None }));
+        assert_eq!(parse("larch://Daily/today#x"), Some(Route::Daily { action: "today".into(), day: None }));
         assert_eq!(parse("konijn://daily/"), None);
         assert_eq!(query("konijn://plugin/daily-notes/today?x=1&day=2001-02-03#top", "day").as_deref(), Some("2001-02-03"));
         assert_eq!(query("konijn://plugin/daily-notes/today", "day"), None);

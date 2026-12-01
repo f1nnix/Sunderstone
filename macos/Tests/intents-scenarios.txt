@@ -1,8 +1,9 @@
 # Konijn's Shortcuts actions (App Intents), each performed in-process as
 # Shortcuts would (macos/Intents/ScriptedIntents.swift constructs the intent
-# and calls perform()), on a copy of Tests/IntentsVault (a folder for each
-# day). Files come from Tests/Fixtures: a path is handed over as a file,
-# `data:PATH` as its data (as Shortcuts hands over what has no file). Agent
+# and calls perform()), on a copy of Tests/IntentsVault (a note for each
+# day, daily/YYYY-MM-DD.md: the Daily Notes plugin's defaults). Files come
+# from Tests/Fixtures: a path is handed over as a file, `data:PATH` as its
+# data (as Shortcuts hands over what has no file). Agent
 # runs use Tests/Fixtures/fake-agent.sh, never the real `claude`.
 #   Konijn <copy of macos/Tests/IntentsVault> --open Home.md --size 1000x640 --script @Tests/intents-scenarios.txt
 # intentexpect: VALUE (exactly; =VALUE if it starts with a mark), ^START, ~PART, - (none), error:MESSAGE (it failed
@@ -19,16 +20,16 @@ intentexpect:~IntentsVault
 name:New Block for Today adds to today's page as it is, gives the page's link, and shows nothing
 intent:NewBlock text=Hello\nworld|title=Call Anna
 intentexpect:[[{today}]]
-diskexpect:daily/{today}/{today}.md|# {today}\n\nCall Anna\nHello\nworld\n
+diskexpect:daily/{today}.md|# {today}\n\nCall Anna\nHello\nworld\n
 note:Home.md
 windowsexpect:1|1|Home|Home
 
 name:without a title the text alone; files (a file, and data) are copied in and linked after it, the data's folder removed
 intent:NewBlock text=see these|files=Tests/Fixtures/attachment.pdf,data:Tests/Fixtures/memo.txt
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n\nsee these\n![[attachment.pdf]]\n![[memo.txt]]\n
-diskexpect:daily/{today}/memo.txt|Remember the milk.
-diskexists:daily/{today}/attachment.pdf|yes
+diskcontains:daily/{today}.md|\n\nsee these\n![[attachment.pdf]]\n![[memo.txt]]\n
+diskexpect:daily/memo.txt|Remember the milk.
+diskexists:daily/attachment.pdf|yes
 stagedexpect:0
 
 name:a file that isn't there fails before Konijn writes anything
@@ -46,30 +47,30 @@ name:Add to Daily Note adds the text at the page's end, a blank line before it
 open:Home.md
 intent:AddToToday text=first thought
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n\nfirst thought\n
+diskcontains:daily/{today}.md|\n\nfirst thought\n
 note:Home.md
 
 name:… with a file (a name the vault has gets a suffix)
 intent:AddToToday text=paid|files=Tests/Fixtures/attachment.pdf
 intentexpect:[[{today}]]
-diskcontains:daily/{today}/{today}.md|\n\npaid\n![[attachment-
+diskcontains:daily/{today}.md|\n\npaid\n![[attachment-
 
 name:… or to another day's page, made from the template
 intent:AddToToday text=planned|day=2026-03-04
 intentexpect:[[2026-03-04]]
-diskexpect:daily/2026-03-04/2026-03-04.md|# 2026-03-04\n\nplanned\n
+diskexpect:daily/2026-03-04.md|# 2026-03-04\n\nplanned\n
 
 name:Add to Daily Note with nothing to add fails, asking nothing in a scripted run
 intent:AddToToday
 intentexpect:error:Give text or files to add.
 
 name:Add to Daily Note into a page open in an editor goes through the editor
-open:daily/{today}/{today}.md
+open:daily/{today}.md
 intent:AddToToday text=from my phone
 intentexpect:[[{today}]]
 notecontains:paid
 notecontains:\n\nfrom my phone\n
-diskcontains:daily/{today}/{today}.md|\n\nfrom my phone\n
+diskcontains:daily/{today}.md|\n\nfrom my phone\n
 
 name:Get Daily Note gives a day's page
 intent:GetDailyNote day=2026-03-04
@@ -79,31 +80,20 @@ name:… and fails for a day without one
 intent:GetDailyNote day=2001-01-01
 intentexpect:error:2001-01-01 has no daily note
 
-name:Save to Day Folder copies files and gives their links
-open:Home.md
-intent:SaveToDayFolder files=Tests/Fixtures/receipt.txt,data:Tests/Fixtures/attachment.pdf
-intentexpect:^![[receipt.txt]]\n![[attachment-
-diskexpect:daily/{today}/receipt.txt|Receipt: 4.20
-stagedexpect:0
-
-name:Save to Day Folder with no files fails
-intent:SaveToDayFolder
-intentexpect:error:Give files to save.
-
-name:Add Voice Note without a transcript: the recording in today's folder, its link on today's page
+name:Add Voice Note without a transcript: the recording next to today's note, its link on it
 open:Home.md
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no|title=Voice 14:32
 intentexpect:[[{today}]]
 intentexpect:dialog:Saved without a transcript.
-diskcontains:daily/{today}/{today}.md|\n\nVoice 14:32\n![[voice.m4a]]\n
-diskexists:daily/{today}/voice.m4a|yes
+diskcontains:daily/{today}.md|\n\nVoice 14:32\n![[voice.m4a]]\n
+diskexists:daily/voice.m4a|yes
 
 name:Add Voice Note transcribing, where Konijn may not use speech recognition: no transcript, and it says why
 skipunless:nospeech
 intent:AddVoiceNote audio=data:Tests/Fixtures/voice.m4a|title=Unheard
 intentexpect:[[{today}]]
 intentexpect:dialog:^No transcript: Konijn hasn’t been allowed to use speech recognition
-diskcontains:daily/{today}/{today}.md|\n\nUnheard\n![[voice-
+diskcontains:daily/{today}.md|\n\nUnheard\n![[voice-
 stagedexpect:0
 
 name:Add Voice Note transcribing on this Mac puts the transcript after the recording
@@ -111,7 +101,7 @@ skipunless:speech
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|title=Heard
 intentexpect:[[{today}]]
 intentexpect:dialog:~milk
-diskcontains:daily/{today}/{today}.md|milk
+diskcontains:daily/{today}.md|milk
 
 name:Open Daily Note opens today's note
 intent:OpenDailyNote
@@ -120,16 +110,7 @@ note:{today}.md
 name:… or another day's, made from the template
 intent:OpenDailyNote day=2026-01-02
 note:2026-01-02.md
-diskexpect:daily/2026-01-02/2026-01-02.md|# 2026-01-02\n
-
-name:Resume Last Block opens today's page at the end of its text
-open:Home.md
-intent:NewBlock text=the latest
-intentexpect:[[{today}]]
-intent:ResumeLastBlock
-note:{today}.md
-mode:editing
-notecontains:\n\nthe latest\n
+diskexpect:daily/2026-01-02.md|# 2026-01-02\n
 
 name:Run Command runs a command of the palette
 intent:RunCommand command=daily.today

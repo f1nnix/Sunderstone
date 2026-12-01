@@ -1,15 +1,16 @@
 //! Captures (the Shortcuts actions) end to end against the in-memory shell:
-//! text goes at the end of the day's page as it is, no window opens and nothing shows unless
-//! asked, every request is answered, notes open in an editor get the change
-//! as an edit. The clock says 2026-11-23.
+//! text goes at the end of the day's note as it is, files where the note's
+//! attachments go, no window opens and nothing shows unless asked, every
+//! request is answered, notes open in an editor get the change as an edit.
+//! The clock says 2026-11-23.
 
 use super::*;
 use crate::agents::RunState;
-use crate::daily::capture::{KEPT, NO_VAULT};
+use crate::plugins::daily::capture::{KEPT, NO_VAULT};
 
 const T: &str = "2026-11-23";
 const TEMPLATE: &str = "# {{title}}\n";
-const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+const DAY: &str = "daily/2026-11-23.md";
 
 fn capture_vault() -> Vec<(&'static str, &'static str)> {
     vec![("Welcome.md", "Hello\n"), ("templates/Daily Note Template.md", TEMPLATE)]
@@ -68,12 +69,12 @@ fn new_block_adds_to_todays_page_and_shows_nothing() {
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some(DAY));
     assert_eq!(r.link.as_deref(), Some(format!("[[{T}]]").as_str()));
-    assert_eq!(r.paths, [format!("daily/{T}/photo.jpg")]);
+    assert_eq!(r.paths, ["daily/photo.jpg"], "next to the note, as its attachments go");
     assert_eq!(r.message, None);
     // Made from the template first; the title on its own line, the text as
     // it is, the file's link after it.
     assert_eq!(shell.disk(DAY), format!("# {T}\n\nCall: Anna\nHello\n  world  \n\nnext\n![[photo.jpg]]\n"));
-    assert_eq!(shell.disk(&format!("daily/{T}/photo.jpg")), "JPG");
+    assert_eq!(shell.disk("daily/photo.jpg"), "JPG");
     // Nothing visible: no window, no notice, the same note, no beep.
     assert_eq!((shell.view().windows.len(), shell.note_path()), (windows, active));
     assert_eq!(shell.note().version, version);
@@ -138,14 +139,15 @@ fn new_block_opens_when_asked_and_answers_once_it_shows() {
     assert_eq!(*shell.note().text, format!("# {T}\n\nAn idea\n\nThen this\n"));
 }
 
-// ----- one file a day -----------------------------------------------------------------------
+// ----- where files go ------------------------------------------------------------------------
 
 #[test]
-fn one_file_a_day_is_added_to_too() {
+fn files_go_where_the_day_notes_attachments_go() {
+    // This device's old daily settings, carried over into the vault.
     let settings = r#"{"vault": "/v", "daily_format": "YYYY-MM-DD", "daily_folder": "journal"}"#;
     let mut shell = Shell::with(&capture_vault(), &[("settings.json", settings)]);
     shell.outside("/in/scan.pdf", "PDF");
-    // Files go where attachments of the day's note go (next to it).
+    // Next to the note (Settings ▸ General's default).
     shell.capture(1, add(Some("Bought milk"), &["/in/scan.pdf"]));
     let r = shell.capture_ok(1);
     assert_eq!(r.path.as_deref(), Some("journal/2026-11-23.md"));
@@ -154,13 +156,21 @@ fn one_file_a_day_is_added_to_too() {
     assert_eq!(shell.disk("journal/2026-11-23.md"), format!("# {T}\n\nBought milk\n![[scan.pdf]]\n"));
     shell.capture(2, new_block(Some("x"), &[], None, false));
     assert!(shell.disk("journal/2026-11-23.md").ends_with("![[scan.pdf]]\n\nx\n"));
-    // Save to Day Folder: the attachments' folder of the day note.
+    // The attachments folder; a file of that name in the vault: a suffix.
     shell.send(Event::Settings(SettingsEdit::AttachmentLocation("folder".into())));
-    shell.capture(6, CaptureAction::SaveToDayFolder { files: vec!["/in/scan.pdf".into()] });
-    let r = shell.capture_ok(6);
+    shell.capture(3, add(None, &["/in/scan.pdf"]));
+    let r = shell.capture_ok(3);
     assert_eq!(r.paths.len(), 1);
     assert!(r.paths[0].starts_with("Attachments/scan-"), "{:?}", r.paths);
     assert_eq!(shell.disk(&r.paths[0]), "PDF");
+    // A folder under the note's.
+    shell.send(Event::Settings(SettingsEdit::AttachmentLocation("subfolder".into())));
+    shell.outside("/in/plan.png", "PNG");
+    shell.capture(4, add(None, &["/in/plan.png"]));
+    assert_eq!(shell.capture_ok(4).paths, ["journal/Attachments/plan.png"]);
+    assert!(shell.disk("journal/2026-11-23.md").ends_with("![[plan.png]]\n"));
+    // Never into a folder of the day's.
+    assert!(shell.files.keys().all(|p| !p.contains("/2026-11-23/")), "{:?}", shell.files.keys().collect::<Vec<_>>());
 }
 
 // ----- Add to Today ----------------------------------------------------------------------------
@@ -179,12 +189,12 @@ fn add_to_today_adds_the_text_at_the_pages_end() {
     shell.capture_ok(2);
     assert_eq!(shell.disk(DAY), "- one\n- two\n\t- sub\n\nsecond\n\nthird\n");
 
-    // With a file: into the day's folder, its link after the text.
+    // With a file: next to the note, its link after the text.
     shell.outside("/in/receipt.png", "PNG");
     shell.capture(4, add(Some("paid"), &["/in/receipt.png"]));
     let r = shell.capture_ok(4);
     assert_eq!(r.path.as_deref(), Some(DAY));
-    assert_eq!(r.paths, [format!("daily/{T}/receipt.png")]);
+    assert_eq!(r.paths, ["daily/receipt.png"]);
     assert!(shell.disk(DAY).ends_with("\nthird\n\npaid\n![[receipt.png]]\n"), "{}", shell.disk(DAY));
     // Files alone.
     shell.capture(5, add(None, &["/in/receipt.png"]));
@@ -194,8 +204,8 @@ fn add_to_today_adds_the_text_at_the_pages_end() {
     // Another day's page.
     let action = CaptureAction::AddToToday { text: Some("planned".into()), files: vec![], day: Some("2026-11-30".into()) };
     shell.capture(6, action);
-    assert_eq!(shell.capture_ok(6).path.as_deref(), Some("daily/2026-11-30/2026-11-30.md"));
-    assert_eq!(shell.disk("daily/2026-11-30/2026-11-30.md"), "# 2026-11-30\n\nplanned\n");
+    assert_eq!(shell.capture_ok(6).path.as_deref(), Some("daily/2026-11-30.md"));
+    assert_eq!(shell.disk("daily/2026-11-30.md"), "# 2026-11-30\n\nplanned\n");
 
     // Nothing to add.
     shell.capture(7, add(Some(" \n "), &[" "]));
@@ -261,23 +271,13 @@ fn a_note_open_in_an_editor_gets_the_addition_as_an_edit() {
     assert_eq!(shell.disk(DAY), format!("# {T} typed\n\nfrom my phone\n\nsecond\n"));
 }
 
-// ----- Save to Day Folder, Add Voice Note, Open and Get Daily Note -----------------------------
+// ----- Add Voice Note, Open and Get Daily Note ---------------------------------------------------
 
 #[test]
-fn save_to_day_folder_and_voice_notes() {
+fn voice_notes_add_the_audio_and_the_transcript() {
     let mut shell = Shell::new(&capture_vault());
-    shell.outside("/in/a.pdf", "A");
-    shell.outside("/in/b.pdf", "B");
-    shell.capture(1, CaptureAction::SaveToDayFolder { files: vec!["/in/a.pdf".into(), "/in/b.pdf".into()] });
-    let r = shell.capture_ok(1);
-    assert_eq!(r.paths, [format!("daily/{T}/a.pdf"), format!("daily/{T}/b.pdf")]);
-    assert_eq!((r.path, r.link.as_deref()), (None, Some("![[a.pdf]]\n![[b.pdf]]")));
-    assert!(shell.exists(DAY), "today's note is made too");
-    shell.capture(2, CaptureAction::SaveToDayFolder { files: vec![] });
-    assert_eq!(shell.capture_failed(2), "No files to save");
-
-    // A voice note: the audio in the day's folder; the title, its link and
-    // the transcript at the page's end.
+    // The audio next to today's note (made from the template first); the
+    // title, its link and the transcript at the note's end.
     shell.outside("/tmp/Recording.m4a", "AUDIO");
     let voice = CaptureAction::VoiceNote {
         audio: "/tmp/Recording.m4a".into(),
@@ -287,9 +287,9 @@ fn save_to_day_folder_and_voice_notes() {
     shell.capture(3, voice);
     let r = shell.capture_ok(3);
     assert_eq!(r.path.as_deref(), Some(DAY));
-    assert_eq!(r.paths, [format!("daily/{T}/Recording.m4a")]);
+    assert_eq!(r.paths, ["daily/Recording.m4a"]);
     assert_eq!(shell.disk(DAY), format!("# {T}\n\nVoice 14:32\n![[Recording.m4a]]\nRemember to call Bob.\n"));
-    assert_eq!(shell.disk(&format!("daily/{T}/Recording.m4a")), "AUDIO");
+    assert_eq!(shell.disk("daily/Recording.m4a"), "AUDIO");
     // Without a transcript or a title.
     shell.capture(4, CaptureAction::VoiceNote { audio: "/tmp/Recording.m4a".into(), transcript: None, title: None });
     let r = shell.capture_ok(4);
@@ -309,10 +309,10 @@ fn open_daily_note_answers_once_the_note_shows() {
     assert_eq!(shell.captured(1), None, "still reading it");
     shell.release();
     let r = shell.capture_ok(1);
-    assert_eq!(r.path, Some("daily/2001-02-03/2001-02-03.md".into()));
+    assert_eq!(r.path, Some("daily/2001-02-03.md".into()));
     assert_eq!(r.link.as_deref(), Some("[[2001-02-03]]"));
     assert_eq!(shell.note_path(), r.path);
-    assert_eq!(shell.disk("daily/2001-02-03/2001-02-03.md"), "# 2001-02-03\n");
+    assert_eq!(shell.disk("daily/2001-02-03.md"), "# 2001-02-03\n");
     // Today, and a day that isn't one.
     shell.capture(2, CaptureAction::OpenDailyNote { day: None });
     assert_eq!(shell.capture_ok(2).path.as_deref(), Some(DAY));
@@ -324,11 +324,11 @@ fn open_daily_note_answers_once_the_note_shows() {
 #[test]
 fn get_daily_note_answers_its_text() {
     let mut shell = Shell::new(&capture_vault());
-    shell.put(&format!("{ROOT}/daily/2026-11-20/2026-11-20.md"), "- friday\n");
-    shell.watch(true, &["daily/2026-11-20/2026-11-20.md"]);
+    shell.put(&format!("{ROOT}/daily/2026-11-20.md"), "- friday\n");
+    shell.watch(true, &["daily/2026-11-20.md"]);
     shell.capture(1, CaptureAction::GetDailyNote { day: Some("2026-11-20".into()) });
     let r = shell.capture_ok(1);
-    assert_eq!((r.path.as_deref(), r.text.as_deref()), (Some("daily/2026-11-20/2026-11-20.md"), Some("- friday\n")));
+    assert_eq!((r.path.as_deref(), r.text.as_deref()), (Some("daily/2026-11-20.md"), Some("- friday\n")));
     // Open in an editor: the core's text, nothing read.
     shell.cmd("daily.today");
     shell.type_text("- typed\n");
@@ -339,7 +339,7 @@ fn get_daily_note_answers_its_text() {
     // A day without its note isn't made.
     shell.capture(3, CaptureAction::GetDailyNote { day: Some("2026-10-01".into()) });
     assert_eq!(shell.capture_failed(3), "2026-10-01 has no daily note");
-    assert!(!shell.exists("daily/2026-10-01/2026-10-01.md"));
+    assert!(!shell.exists("daily/2026-10-01.md"));
 }
 
 // ----- no vault, no window ---------------------------------------------------------------------

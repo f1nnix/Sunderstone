@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::agents::{self, AgentContext, Run, RunState};
 use crate::attachments::Attached;
-use crate::daily::CaptureResult;
+use crate::plugins::daily::CaptureResult;
 use crate::commands::{self, CommandSpec, MenuPlace, Owner};
 use crate::ids::{ApprovalId, NoteId, PaneId, RunId, WindowId};
 use crate::index::VaultIndex;
@@ -53,7 +53,7 @@ pub struct ViewModel {
     pub settings: Arc<Settings>,
     /// A command for the shell to run now: (id, request number). One of its
     /// own (the palette chose it), or a core command that needs the active
-    /// editor's state (`daily.extract-block`, `daily.resume-block`…), which
+    /// editor's state (`daily.extract-block`, `daily.new-block`…), which
     /// the shell sends back as `EditorInput::Run` with the editor's text and
     /// selection.
     pub run_request: Option<(String, u64)>,
@@ -79,6 +79,8 @@ pub struct ViewModel {
     /// The answers to the last captures (`Event::Capture`), oldest first;
     /// a new `Arc` whenever one comes.
     pub captures: Arc<Vec<CaptureResult>>,
+    /// The Daily Notes plugin's settings in effect (the vault's).
+    pub daily: Arc<crate::plugins::daily::Config>,
     /// Remote access as the runtime says it is (Settings ▸ Agents; its
     /// settings are `settings.remote_mcp`); a new `Arc` when it changes.
     pub remote_mcp: Arc<crate::bridge::RemoteStatus>,
@@ -497,7 +499,7 @@ fn window_views(model: &Model) -> Vec<WindowView> {
                 loading: w.pending.is_some(),
                 can_go_back: windows::can_step(model, w.id, -1),
                 can_go_forward: windows::can_step(model, w.id, 1),
-                reading: w.reading,
+                reading: w.shows_reading(),
                 rename_requests: w.rename_requests,
                 focus_requests: w.focus_requests,
                 pane_requests: w.pane_requests,
@@ -560,9 +562,9 @@ pub fn command_views(model: &Model) -> Vec<CommandView> {
         checked: false,
         customized: false,
     });
-    commands::COMMANDS
+    crate::plugins::all_commands()
         .iter()
-        .map(|c: &CommandSpec| {
+        .map(|c: &&CommandSpec| {
             let keys: Vec<String> = model.keys.hotkeys(c.id).into_iter().map(str::to_string).collect();
             CommandView {
                 id: c.id.to_string(),
@@ -629,6 +631,7 @@ pub fn view(model: &Model) -> ViewModel {
         scripts: if model.shell.agents { model.scripts.list.clone() } else { Arc::default() },
         approvals: model.derived.approvals.clone(),
         captures: model.daily.captures.clone(),
+        daily: model.daily.config.clone(),
         remote_mcp: model.bridge.remote.status.clone(),
     }
 }

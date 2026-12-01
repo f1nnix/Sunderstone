@@ -22,12 +22,6 @@ intentexpect:[[{today}]]
 diskcontains:journal/{today}.md|\n\nx\n\ny\n\n![[voice.m4a]]\n
 stagedexpect:0
 
-name:Save to Day Folder puts files where today's note's attachments go
-intent:SaveToDayFolder files=data:Tests/Fixtures/receipt.txt
-intentexpect:=![[receipt.txt]]
-diskexpect:journal/receipt.txt|Receipt: 4.20
-stagedexpect:0
-
 name:Open Daily Note opens a day's note, made from the template
 intent:OpenDailyNote day=2026-01-02
 note:2026-01-02.md

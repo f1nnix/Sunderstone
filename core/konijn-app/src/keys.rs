@@ -554,7 +554,7 @@ mod tests {
         assert!(!keymap_json(&user).contains("outline."));
         // Every new id is a command.
         for (_, new) in RENAMED {
-            assert!(crate::commands::COMMANDS.iter().any(|c| c.id == *new), "{new}");
+            assert!(crate::plugins::all_commands().iter().any(|c| c.id == *new), "{new}");
         }
     }
 

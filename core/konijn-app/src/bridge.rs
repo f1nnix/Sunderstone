@@ -87,7 +87,7 @@ use crate::model::{Model, Reply};
 use crate::panes::{self, PaneInput};
 use crate::paths::{self, file_name, has_hidden_component, is_hidden, parent, stem};
 use crate::windows::{self, OpenHow};
-use crate::daily::CaptureResult;
+use crate::plugins::daily::CaptureResult;
 use crate::{Out, files, notices, sidebar};
 
 pub use self::remote::RemoteStatus;
@@ -347,7 +347,7 @@ fn vault_coming(model: &mut Model) -> bool {
     if !model.ready || model.opening.is_some() || model.pending_vault.is_some() {
         return true;
     }
-    model.vault.is_some() && (!model.panes.settled() || !crate::scripts::settled(model) || crate::daily::reading_settings(model))
+    model.vault.is_some() && (!model.panes.settled() || !crate::scripts::settled(model) || crate::plugins::daily::reading_settings(model))
 }
 
 fn request(model: &mut Model, r: BridgeRequest, out: &mut Out) {

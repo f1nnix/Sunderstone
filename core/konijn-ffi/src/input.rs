@@ -90,17 +90,16 @@ pub struct EditorState {
 }
 
 /// What a Shortcuts action asks (`Input::Capture`). Files are absolute
-/// paths outside or inside the vault; they are copied into today's folder
-/// (with one file a day: where Settings ▸ Attachments puts a file pasted
-/// into today's note), keeping their names unless another file of the
-/// vault has one (then `name-k3x9qa.ext`). Every action makes today's
+/// paths outside or inside the vault; they are copied where a file pasted
+/// into today's note goes (Settings ▸ General), keeping their names unless
+/// another file of the vault has one (then `name-k3x9qa.ext`). Every action makes today's
 /// note from the template if it is missing. Text: `\n` line breaks, blank
 /// lines at its ends dropped.
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
     /// Added at the end of today's page, a paragraph of its own (a blank
     /// line before it): `title` on its own line, the text as it is, then
-    /// the files' links (`![[photo.jpg]]`, copied into today's folder), one
+    /// the files' links (`![[photo.jpg]]`, copied where today's attachments go), one
     /// a line. `open`: the page opens in the active window, in editing, the
     /// caret at the end of what was added (on a fresh line when there is
     /// nothing), and the answer comes once it shows; otherwise nothing
@@ -113,10 +112,7 @@ pub enum CaptureAction {
     /// is written only if unchanged since it was read (read again on a
     /// change). Answers the page and its link.
     AddToToday { text: Option<String>, files: Vec<String>, day: Option<String> },
-    /// The files copied into today's folder. Answers their paths (and, in
-    /// `link`, their links, one per line).
-    SaveToDayFolder { files: Vec<String> },
-    /// The audio copied into today's folder, then added at the end of
+    /// The audio copied where today's attachments go, then added at the end of
     /// today's page as `NewBlock` adds: `title` on its own line,
     /// `![[audio.m4a]]`, the transcript. Answers the page, its link, and
     /// the audio's path.
@@ -136,7 +132,6 @@ impl From<CaptureAction> for app::CaptureAction {
         match a {
             CaptureAction::NewBlock { text, files, title, open } => C::NewBlock { text, files, title, open },
             CaptureAction::AddToToday { text, files, day } => C::AddToToday { text, files, day },
-            CaptureAction::SaveToDayFolder { files } => C::SaveToDayFolder { files },
             CaptureAction::VoiceNote { audio, transcript, title } => C::VoiceNote { audio, transcript, title },
             CaptureAction::OpenDailyNote { day } => C::OpenDailyNote { day },
             CaptureAction::GetDailyNote { day } => C::GetDailyNote { day },
@@ -703,7 +698,7 @@ pub enum SettingsEdit {
     AttachmentsFolder { folder: String },
     /// Daily notes: their folder (vault-relative).
     DailyFolder { folder: String },
-    /// Daily notes: the name's date pattern (`YYYY-MM-DD/YYYY-MM-DD`).
+    /// Daily notes: the name's date pattern (`YYYY-MM-DD`).
     DailyFormat { format: String },
     /// Daily notes: the note a new one copies (empty: none).
     DailyTemplate { template: String },

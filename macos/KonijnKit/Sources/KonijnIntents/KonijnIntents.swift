@@ -53,13 +53,12 @@ extension KonijnIntentHost {
 }
 
 /// What a Shortcuts action asks the core to write (or open, or read).
-/// Files are absolute paths, copied into the day's folder. What is added
-/// goes at the end of the day's page, as it is.
+/// Files are absolute paths, copied where the day's note's attachments go.
+/// What is added goes at the end of the day's note, as it is.
 public enum KonijnCapture: Sendable, Equatable {
     case newBlock(text: String?, files: [String], title: String?, open: Bool)
     /// `day`: `YYYY-MM-DD`, `nil` for today.
     case addToToday(text: String?, files: [String], day: String?)
-    case saveToDayFolder(files: [String])
     case voiceNote(audio: String, transcript: String?, title: String?)
     /// `day`: `YYYY-MM-DD`, `nil` for today.
     case openDailyNote(day: String?)
@@ -72,7 +71,7 @@ public struct KonijnCaptureAnswer: Sendable, Equatable {
     public var ok: Bool
     /// The note written or opened, vault-relative.
     public var path: String?
-    /// Its wiki link (`[[Untitled 2]]`); Save to Day Folder: the files' links, one per line.
+    /// Its wiki link (`[[Untitled 2]]`).
     public var link: String?
     /// The files copied in, vault-relative.
     public var paths: [String]

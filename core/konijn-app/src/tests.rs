@@ -1563,6 +1563,27 @@ fn reading_view_is_per_window_and_starts_from_the_settings() {
     assert!(shell.window().reading, "a new window opens as the settings say");
 }
 
+#[test]
+fn a_new_or_empty_note_opens_in_editing_whatever_the_settings_say() {
+    let mut files = vault();
+    files.push(("Empty.md", " \n\n"));
+    let mut shell = Shell::with(&files, &[("settings.json", r#"{"vault": "/v", "default_view": "reading"}"#)]);
+    shell.send(Event::Window(shell.window().id, WindowInput::Open { path: "Welcome.md".into(), new_window: false }));
+    assert!(shell.window().reading, "a note with text: as the settings say");
+    shell.cmd("file.new-note");
+    assert_eq!(shell.note_path().as_deref(), Some("Untitled.md"));
+    assert!(!shell.window().reading, "a new note has no text to click into");
+    assert!(!shell.command_view("view.reading").checked);
+    shell.send(Event::Window(shell.window().id, WindowInput::Open { path: "Welcome.md".into(), new_window: false }));
+    assert!(shell.window().reading, "the next note: as the window was");
+    shell.send(Event::Window(shell.window().id, WindowInput::Open { path: "Empty.md".into(), new_window: false }));
+    assert!(!shell.window().reading, "a note with only blank lines: editing");
+    shell.cmd("view.reading");
+    assert!(shell.window().reading, "Reading View still shows it as it is");
+    shell.cmd("view.reading");
+    assert!(!shell.window().reading);
+}
+
 mod agents;
 mod api;
 mod attachments;

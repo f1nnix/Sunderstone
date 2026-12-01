@@ -9,7 +9,7 @@ use crate::agents::{AgentContext, RunState, claude_url};
 use crate::switcher::{SwitcherInput, SwitcherKind};
 use crate::view::RunView;
 
-const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+const DAY: &str = "daily/2026-11-23.md";
 const SESSION: &str = "0b6c2f1e-1d2a-4c55-9a43-7f3e2c1d9b10";
 
 fn skill(name: &str, description: &str) -> String {
@@ -616,7 +616,7 @@ fn new_skill_makes_its_file_and_opens_it() {
     assert_eq!(shell.note().caret, Some("---\nname: razbor-dnya\ndescription: ".encode_utf16().count() as u32));
     // Discovery hears of it from the watcher; then the folder has it.
     shell.watch(true, &[path]);
-    shell.go("daily/2026-11-23/2026-11-23.md");
+    shell.go("daily/2026-11-23.md");
     assert!(shell.skill_names().iter().any(|(n, _)| n == "razbor-dnya"), "{:?}", shell.skill_names());
     // Its name again: it opens.
     shell.go("job/Spec.md");

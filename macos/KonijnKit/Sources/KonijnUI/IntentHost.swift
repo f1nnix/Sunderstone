@@ -96,8 +96,6 @@ final class AppIntentHost: KonijnIntentHost {
             action = .newBlock(text: text, files: files, title: title, open: open)
         case let .addToToday(text, files, day):
             action = .addToToday(text: text, files: files, day: day)
-        case let .saveToDayFolder(files):
-            action = .saveToDayFolder(files: files)
         case let .voiceNote(audio, transcript, title):
             action = .voiceNote(audio: audio, transcript: transcript, title: title)
         case let .openDailyNote(day):

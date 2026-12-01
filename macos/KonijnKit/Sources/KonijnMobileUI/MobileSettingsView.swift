@@ -80,7 +80,7 @@ struct MobileSettingsView: View {
                 } header: {
                     Text("Daily Notes")
                 } footer: {
-                    Text("Today’s Note opens the note of the day in the folder, named with the format (moment.js tokens; a “/” makes folders), and a new one starts as a copy of the template note.")
+                    Text("A built-in plugin: Today’s Note opens the day’s note in the folder, named with the format (moment.js tokens), and a new one starts as a copy of the template note. Kept in the vault, so every device makes the same notes.")
                 }
                 Section {
                     LabeledContent("Version", value: Self.version)

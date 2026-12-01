@@ -166,22 +166,24 @@ fn a_hand_over_that_crossed_a_change_merges_and_applies_on_top() {
 
 #[test]
 fn a_commands_caret_rides_along_through_a_later_change() {
-    let tasks = "- [ ] a\nb\n";
-    let mut shell = Shell::new(&[("Tasks.md", tasks)]);
+    let list = "- [ ] a\n- b\n";
+    let mut shell = Shell::new(&[("List.md", list)]);
     let mut ed = Editor::default();
     ed.look(&mut shell, true);
     let n = shell.note();
-    shell.send(Event::Editor(n.id, EditorInput::Run { command: "daily.schedule-today".into(), text: tasks.into(), seen: n.version, anchor: 0, head: 0 }));
-    let line = "- [ ] a ⏳ 2026-11-23";
+    // Extract to Page: the caret goes after the link that takes the item's place.
+    shell.send(Event::Editor(n.id, EditorInput::Run { command: "daily.extract-block".into(), text: list.into(), seen: n.version, anchor: 0, head: 0 }));
+    let line = "- [ ] [[a]]";
+    assert_eq!(*shell.note().text, format!("{line}\n- b\n"));
     assert_eq!(shell.note().caret, Some(utf16_len(line) as u32));
     // Before the editor looks, an agent adds a line on top.
-    shell.put("/v/Tasks.md", &format!("top\n{line}\nb\n"));
+    shell.put("/v/List.md", &format!("top\n{line}\n- b\n"));
     shell.advance(1000);
     let n = shell.note();
     assert_eq!(n.edits_from, ed.seen);
     assert_eq!(n.caret, Some(utf16_len(line) as u32 + 4), "after the new line");
     ed.look(&mut shell, true);
-    assert_eq!(ed.text, format!("top\n{line}\nb\n"));
+    assert_eq!(ed.text, format!("top\n{line}\n- b\n"));
     assert_eq!((ed.caret, ed.handovers), (n.caret, 0));
 }
 

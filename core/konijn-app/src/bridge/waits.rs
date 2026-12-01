@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::{Answer, BridgeReply, Call, error, reply};
 use crate::Out;
 use crate::capabilities::*;
-use crate::daily::{self, CaptureResult};
+use crate::plugins::daily::{self, CaptureResult};
 use crate::ids::{JobId, NoteId, RunId, WindowId};
 use crate::model::{Model, Reply};
 use crate::notes;
@@ -325,7 +325,7 @@ pub(super) fn clock(model: &mut Model, pending: u64, now: TimeOutput, out: &mut 
     };
     let Some(day) = day.or(today) else { return reply(out, p.conn, p.request, Err(error(FAILED, "Konijn doesn’t know what day it is"))) };
     let Some(vault) = model.vault.as_ref() else { return reply(out, p.conn, p.request, Err(error(super::NO_VAULT, "Konijn has no vault open"))) };
-    let path = daily::Config::new(&model.settings).path_for(day);
+    let path = daily::config(model).path_for(day);
     let open = model.notes.iter().any(|n| n.root == vault.root && n.path == path && !n.discarded && !n.missing);
     let exists = open || vault.index.has_file(&path);
     let link = crate::attachments::link_text(&vault.index, &path);

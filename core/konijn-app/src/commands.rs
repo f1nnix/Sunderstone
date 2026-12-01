@@ -6,9 +6,8 @@
 //! shell's (text editing, clipboard, AppKit's window and app actions): the
 //! core lists them for menus, the palette and the key table, and when the
 //! palette picks one it asks the shell to run it (`ViewModel::run_request`).
-//! Daily notes' (`daily.*`) were the Daily Notes plugin's; they keep its
-//! names, keys and menu places (the end of the File, Edit, Format and Go
-//! menus).
+//! The plugins' commands ([`crate::plugins`]; Daily Notes' `daily.*`) join
+//! the list after the core commands they follow ([`plugins::all_commands`]).
 //!
 //! Agents: Ask Agent… (`agent.ask`, ⌘J), Run Skill… (`agent.run-skill`)
 //! and New Skill… (`agent.new-skill`), at the end of the Go menu (three
@@ -26,7 +25,8 @@ use crate::keys::{self, CommandKeys, KeyTable};
 use crate::model::Model;
 use crate::paths;
 use crate::settings::{self, SettingsEdit};
-use crate::{Out, agents, daily, files, notes, sidebar, switcher, windows};
+use crate::plugins;
+use crate::{Out, agents, files, notes, sidebar, switcher, windows};
 
 /// Who carries a command out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,7 +73,7 @@ impl CommandSpec {
 const ED: Option<&str> = Some("Editor");
 const FIND: Option<&str> = Some("Editor || FindBar");
 
-const fn m(menu: &'static str, group: &'static str) -> Option<MenuPlace> {
+pub(crate) const fn m(menu: &'static str, group: &'static str) -> Option<MenuPlace> {
     Some(MenuPlace { menu, group, submenu: None })
 }
 
@@ -81,7 +81,7 @@ const fn sub(menu: &'static str, group: &'static str, submenu: &'static str) -> 
     Some(MenuPlace { menu, group, submenu: Some(submenu) })
 }
 
-const fn core(id: &'static str, name: &'static str, category: &'static str, defaults: &'static [&'static str], menu: Option<MenuPlace>) -> CommandSpec {
+pub(crate) const fn core(id: &'static str, name: &'static str, category: &'static str, defaults: &'static [&'static str], menu: Option<MenuPlace>) -> CommandSpec {
     CommandSpec { id, name, category, defaults, context: None, palette: true, owner: Owner::Core, menu }
 }
 
@@ -97,13 +97,11 @@ const fn shell(
 }
 
 /// A core command on the editor's selection (`EditorInput::Run`).
-const fn in_editor(mut c: CommandSpec) -> CommandSpec {
+pub(crate) const fn in_editor(mut c: CommandSpec) -> CommandSpec {
     c.context = ED;
     c
 }
 
-/// The category daily notes' commands are listed under.
-const DAILY: &str = "Daily Notes";
 /// Ask Agent… and the skills.
 pub const AGENTS: &str = "Agents";
 /// List items: folding, focus, stepping.
@@ -140,7 +138,6 @@ pub static COMMANDS: &[CommandSpec] = &[
     core("file.reveal-in-sidebar", "Reveal in Sidebar", "File", &["alt-cmd-j"], m("File", "note")),
     core("file.add-to-panes", "Add to Panes", "File", &[], m("File", "note")),
     core("file.move-to-trash", "Move to Trash", "File", &[], m("File", "note")),
-    core("daily.new-block", "New Block", DAILY, &["cmd-shift-m"], m("File", "daily")),
     shell("edit.undo", "Undo", "Edit", &["cmd-z"], ED, m("Edit", "undo")),
     shell("edit.redo", "Redo", "Edit", &["cmd-shift-z"], ED, m("Edit", "undo")),
     shell("edit.cut", "Cut", "Edit", &["cmd-x"], ED, m("Edit", "clipboard")),
@@ -169,8 +166,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("edit.delete-line", "Delete Line", "Edit", &["cmd-shift-k"], ED, m("Edit", "lines")),
     // AppKit adds Emoji & Symbols to the Edit menu itself.
     shell("edit.emoji", "Emoji & Symbols", "Edit", &["ctrl-cmd-space"], ED, None),
-    in_editor(core("list.copy-link", "Copy Block Link", "Edit", &["alt-cmd-c"], m("Edit", "daily"))),
-    in_editor(core("daily.extract-block", "Extract to Page", DAILY, &["alt-cmd-x"], m("Edit", "daily"))),
+    in_editor(core("list.copy-link", "Copy Block Link", "Edit", &["alt-cmd-c"], m("Edit", "block"))),
     shell("format.bold", "Bold", "Format", &["cmd-b"], ED, m("Format", "inline")),
     shell("format.italic", "Italic", "Format", &["cmd-i"], ED, m("Format", "inline")),
     shell("format.strikethrough", "Strikethrough", "Format", &["cmd-shift-x"], ED, m("Format", "inline")),
@@ -187,8 +183,6 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("format.heading-4", "Heading 4", "Format", &["cmd-4"], ED, m("Format", "headings")),
     shell("format.heading-5", "Heading 5", "Format", &["cmd-5"], ED, m("Format", "headings")),
     shell("format.heading-6", "Heading 6", "Format", &["cmd-6"], ED, m("Format", "headings")),
-    in_editor(core("daily.schedule-today", "Schedule Today", DAILY, &[], m("Format", "schedule"))),
-    in_editor(core("daily.push-day", "Push One Day", DAILY, &[], m("Format", "schedule"))),
     shell("table.add-row", "Add Row Below", "Table", &[], ED, None),
     shell("table.delete-row", "Delete Row", "Table", &[], ED, None),
     shell("table.add-column", "Add Column After", "Table", &[], ED, None),
@@ -208,11 +202,6 @@ pub static COMMANDS: &[CommandSpec] = &[
     shell("view.full-screen", "Enter Full Screen", "View", &["ctrl-cmd-f"], None, None),
     core("go.back", "Back", "Go", &["cmd-["], m("Go", "history")),
     core("go.forward", "Forward", "Go", &["cmd-]"], m("Go", "history")),
-    core("daily.today", "Today’s Note", DAILY, &["cmd-shift-enter"], m("Go", "daily")),
-    core("daily.previous", "Previous Daily Note", DAILY, &["alt-cmd-left"], m("Go", "daily")),
-    core("daily.next", "Next Daily Note", DAILY, &["alt-cmd-right"], m("Go", "daily")),
-    core("daily.pick", "Daily Note…", DAILY, &[], m("Go", "daily")),
-    core("daily.resume-block", "Resume Last Block", DAILY, &["cmd-shift-j"], m("Go", "blocks")),
     shell("list.previous-item", "Previous Item", LIST, &[], ED, m("Go", "blocks")),
     shell("list.next-item", "Next Item", LIST, &[], ED, m("Go", "blocks")),
     core("agent.ask", "Ask Agent…", AGENTS, &["cmd-j"], m("Go", "agents")),
@@ -271,7 +260,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 ];
 
 pub fn spec(id: &str) -> Option<&'static CommandSpec> {
-    COMMANDS.iter().find(|c| c.id == id)
+    plugins::all_commands().iter().copied().find(|c| c.id == id)
 }
 
 // ----- where the keyboard is ---------------------------------------------------------
@@ -316,7 +305,7 @@ impl Focus {
 
 /// Resolves the shortcuts: Konijn's defaults under the user's keymap.json.
 pub fn rebuild_keys(model: &mut Model) {
-    let commands: Vec<(CommandKeys, bool)> = COMMANDS
+    let commands: Vec<(CommandKeys, bool)> = plugins::all_commands()
         .iter()
         .map(|c| {
             (
@@ -383,7 +372,8 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
         }
         "view.reading" | "file.rename" | "file.reveal-in-finder" | "file.reveal-in-sidebar" | "file.add-to-panes" | "file.move-to-trash" | "file.save" => note,
         "file.new-note" | "file.new-folder" | "file.open-note" | "file.find-in-notes" | "file.new-tab" => vault,
-        "daily.today" | "daily.previous" | "daily.next" | "daily.pick" | "daily.new-block" | "daily.resume-block" => vault,
+        // A plugin's that the editor doesn't run: with a vault.
+        id if c.context.is_none() && plugins::owner(id).is_some() => vault,
         "agent.ask" | "agent.run-skill" | "agent.new-skill" => vault && model.shell.agents,
         id if id.starts_with("table.") => note && focus.area == FocusArea::Editor && focus.in_table,
         _ => match c.context {
@@ -396,7 +386,7 @@ pub fn enabled(model: &Model, c: &CommandSpec, focus: Focus) -> bool {
 
 pub fn checked(model: &Model, id: &str) -> bool {
     match id {
-        "view.reading" => windows::active_window(model).is_some_and(|w| w.reading && w.note.is_some()),
+        "view.reading" => windows::active_window(model).is_some_and(|w| w.shows_reading() && w.note.is_some()),
         _ => false,
     }
 }
@@ -498,7 +488,8 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
         }
         "view.reading" => {
             if let Some(w) = window.and_then(|w| windows::get_mut(model, w)) {
-                w.reading = !w.reading;
+                let now = w.shows_reading();
+                (w.reading, w.fresh) = (!now, false);
             }
         }
         "view.actual-size" => settings::edit(model, SettingsEdit::TextScale(1.0), out),
@@ -515,7 +506,14 @@ pub fn run(model: &mut Model, id: &str, source: Source, out: &mut Out) -> bool {
             let n = id["window.tab-".len()..].parse().unwrap_or(0);
             windows::select_number(model, n, out);
         }
-        id if id.starts_with("daily.") || id == "list.copy-link" => daily::command(model, id),
+        // It needs the editor's selection: the shell sends it with it.
+        "list.copy-link" => {
+            let n = model.ids.serial();
+            model.run_request = Some((id.to_string(), n));
+        }
+        id if plugins::owner(id).is_some() => {
+            plugins::command(model, id);
+        }
         "agent.ask" => agents::ask(model, window.or(model.active), None, None, None, out),
         "agent.run-skill" => switcher::toggle(model, switcher::SwitcherKind::Skills),
         "agent.new-skill" => switcher::toggle(model, switcher::SwitcherKind::NewSkill),
@@ -563,7 +561,7 @@ pub fn palette(model: &Model, origin: Focus, query: &str) -> Vec<&'static Comman
 
 /// The commands the palette offers, in registry order.
 pub fn palette_commands(model: &Model, origin: Focus) -> Vec<&'static CommandSpec> {
-    COMMANDS.iter().filter(|c| c.palette && c.id != "file.command-palette" && enabled(model, c, origin)).collect()
+    plugins::all_commands().iter().copied().filter(|c| c.palette && c.id != "file.command-palette" && enabled(model, c, origin)).collect()
 }
 
 #[cfg(test)]
@@ -572,12 +570,12 @@ mod tests {
 
     #[test]
     fn ids_are_unique_and_keys_parse() {
-        let mut ids: Vec<&str> = COMMANDS.iter().map(|c| c.id).collect();
+        let mut ids: Vec<&str> = plugins::all_commands().iter().map(|c| c.id).collect();
         ids.sort();
         let n = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), n);
-        for c in COMMANDS {
+        for c in plugins::all_commands() {
             for k in c.defaults {
                 assert!(keys::normalize(k).is_some(), "{} {k}", c.id);
             }
@@ -588,7 +586,7 @@ mod tests {
     #[test]
     fn no_two_defaults_share_a_key_where_both_apply() {
         let mut seen: Vec<(String, &CommandSpec)> = Vec::new();
-        for c in COMMANDS {
+        for c in plugins::all_commands() {
             for k in c.defaults {
                 let k = keys::normalize(k).unwrap();
                 if let Some((_, other)) = seen.iter().find(|(x, o)| *x == k && keys::overlap(o.context, c.context)) {

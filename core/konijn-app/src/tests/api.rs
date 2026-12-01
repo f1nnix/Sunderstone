@@ -227,9 +227,10 @@ fn app_run_hands_the_shells_commands_to_the_shell_and_waits_for_it() {
     let text = shell.note().text.clone();
     let line = paths::utf16_len(&text[..text.find("call Bob").unwrap()]) as u32;
     shell.fake().sel = (line, line);
-    shell.ok("app.run", json!({ "command": "daily.schedule-today" }));
-    assert_eq!(shell.fake().ran, ["format.bold", "daily.schedule-today"]);
-    assert!(shell.disk(DAY_PAGE).contains("call Bob ⏳"), "{}", shell.disk(DAY_PAGE));
+    shell.ok("app.run", json!({ "command": "daily.extract-block" }));
+    assert_eq!(shell.fake().ran, ["format.bold", "daily.extract-block"]);
+    assert!(shell.disk(DAY_PAGE).contains("- [ ] [[call Bob]]\n"), "{}", shell.disk(DAY_PAGE));
+    assert_eq!(shell.disk("daily/call Bob.md"), "");
 
     // A shell that doesn't say it ran it: an error after a while.
     let mut shell = silent();
@@ -564,19 +565,19 @@ fn daily_ops_find_open_and_add_to_the_days_note() {
     let path = shell.ok("daily.path", json!({}));
     assert_eq!(path, json!({ "path": DAY_PAGE, "abs_path": format!("/v/{DAY_PAGE}"), "link": "[[2026-11-23]]", "day": "2026-11-23", "exists": true }));
     let later = shell.ok("daily.path", json!({ "day": "2026-12-01" }));
-    assert_eq!((later["path"].clone(), later["exists"].clone()), (json!("daily/2026-12-01/2026-12-01.md"), json!(false)));
+    assert_eq!((later["path"].clone(), later["exists"].clone()), (json!("daily/2026-12-01.md"), json!(false)));
     assert_eq!(shell.code("daily.path", json!({ "day": "tomorrow" })), bridge::INVALID_PARAMS);
     // Added as it is, a paragraph of its own.
     let added = shell.ok("daily.add", json!({ "text": "Called Bob.\nAll good." }));
     assert_eq!((added["path"].clone(), added["link"].clone()), (json!(DAY_PAGE), json!("[[2026-11-23]]")));
     assert!(shell.disk(DAY_PAGE).ends_with("more\n\nCalled Bob.\nAll good.\n"), "{}", shell.disk(DAY_PAGE));
     shell.ok("daily.add", json!({ "text": "notes", "title": "  Call  with Ann ", "day": "2026-12-01" }));
-    assert!(shell.disk("daily/2026-12-01/2026-12-01.md").ends_with("Call with Ann\nnotes\n"), "{}", shell.disk("daily/2026-12-01/2026-12-01.md"));
+    assert!(shell.disk("daily/2026-12-01.md").ends_with("Call with Ann\nnotes\n"), "{}", shell.disk("daily/2026-12-01.md"));
     assert_eq!(shell.code("daily.add", json!({ "text": "  " })), bridge::INVALID_PARAMS);
     // Opened: once it shows.
     let opened = shell.ok("daily.open", json!({ "day": "2026-12-01" }));
-    assert_eq!(opened["path"], "daily/2026-12-01/2026-12-01.md");
-    assert_eq!(shell.note_path().as_deref(), Some("daily/2026-12-01/2026-12-01.md"));
+    assert_eq!(opened["path"], "daily/2026-12-01.md");
+    assert_eq!(shell.note_path().as_deref(), Some("daily/2026-12-01.md"));
     assert!(shell.view().captures.is_empty(), "the bridge's captures aren't the shell's");
 }
 

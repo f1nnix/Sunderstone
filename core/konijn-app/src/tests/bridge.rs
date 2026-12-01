@@ -10,7 +10,7 @@ use super::*;
 use crate::bridge::{self, BridgeEvent, BridgeInfo, BridgeRequest};
 use crate::view::ApprovalView;
 
-pub(super) const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+pub(super) const DAY: &str = "daily/2026-11-23.md";
 
 pub(super) fn bridge_vault() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -93,7 +93,7 @@ fn app_state_says_the_note_the_selection_and_the_panes() {
     assert_eq!(state["note"]["path"], DAY);
     assert_eq!(state["note"]["abs_path"], format!("/v/{DAY}"));
     assert_eq!(state["note"]["title"], "2026-11-23");
-    assert_eq!(state["note"]["folder"], "daily/2026-11-23");
+    assert_eq!(state["note"]["folder"], "daily");
     assert_eq!(state["selection"], json!({ "start": start, "end": start + 8, "line": 3, "text": "write 😀", "truncated": false }));
     // The vault's pane shows in every window; the job's only with a job note.
     let titles = |s: &Value| s["panes"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();

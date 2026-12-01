@@ -112,6 +112,20 @@ pub fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// The byte offset of UTF-16 offset `at` (inside a character: its start;
+/// past the end: the end).
+pub fn byte_at_utf16(text: &str, at: u32) -> usize {
+    let mut units = 0u32;
+    for (i, c) in text.char_indices() {
+        let next = units + c.len_utf16() as u32;
+        if next > at {
+            return i;
+        }
+        units = next;
+    }
+    text.len()
+}
+
 /// A `file://` URL for an absolute path (what `PlatformOp::OpenUrl` opens
 /// in the file's default app).
 pub fn file_url(path: &str) -> String {

@@ -7,7 +7,7 @@
 //! * Palette: the commands that can run where the keyboard was when it
 //!   opened, recently run ones first; it doesn't list itself.
 //! * Daily Note… (Days): the days with notes, newest first, today selected
-//!   (rows from [`crate::daily`]); typing filters them by title (+10) or
+//!   (rows from [`crate::plugins::daily`]); typing filters them by title (+10) or
 //!   detail, best first.
 //! * The palette lists the skills of the active note's folder too, as
 //!   "Skill: <name>" ([`crate::agents`]), and its scripts, as "Script:
@@ -31,7 +31,8 @@ use crate::index::fuzzy_score;
 use crate::keys;
 use crate::model::Model;
 use crate::windows::OpenHow;
-use crate::{Out, agents, daily, files, notices, scripts, search, windows};
+use crate::plugins::daily;
+use crate::{Out, agents, files, notices, scripts, search, windows};
 
 /// How many notes Search Notes lists.
 pub const NOTE_LIMIT: usize = 30;

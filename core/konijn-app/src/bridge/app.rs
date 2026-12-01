@@ -134,7 +134,7 @@ fn editor_window(model: &Model, params: &Value) -> Result<WindowId, BridgeError>
     if w.pending.is_some() {
         return Err(error(FAILED, format!("Window {} is opening a note: ask again in a moment", w.id.0)));
     }
-    if w.reading {
+    if w.shows_reading() {
         return Err(error(FAILED, format!("Window {} shows its note in Reading view, which has no editor (View ▸ Reading View turns it off)", w.id.0)));
     }
     Ok(w.id)
@@ -248,7 +248,7 @@ fn window_json(model: &Model, w: &windows::Window) -> Value {
         "note": note.map(|n| n.path.clone()),
         "active": model.active == Some(w.id),
         "group": w.group,
-        "reading": w.reading,
+        "reading": w.shows_reading(),
     })
 }
 

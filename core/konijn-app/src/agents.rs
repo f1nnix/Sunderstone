@@ -1064,7 +1064,7 @@ enum Refusal {
 fn refuse(model: &mut Model, request: Option<u64>, skill: Option<String>, prompt: Option<String>, why: Refusal, out: &mut Out) {
     let message = match &why {
         Refusal::Unavailable => UNAVAILABLE.to_string(),
-        Refusal::NoVault => crate::daily::capture::NO_VAULT.to_string(),
+        Refusal::NoVault => crate::plugins::daily::capture::NO_VAULT.to_string(),
         Refusal::NothingAsked => "Say what the agent should do: a prompt or a skill".to_string(),
         Refusal::NoFolder(f) => format!("There’s no folder “{f}” in the vault"),
     };

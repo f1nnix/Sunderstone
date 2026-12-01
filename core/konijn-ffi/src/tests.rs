@@ -777,13 +777,14 @@ fn captures_answer_by_request_without_a_window() {
     });
     let r = capture_answer(&f.core, 1);
     assert!(r.ok, "{r:?}");
+    // One note a day, `daily/YYYY-MM-DD.md`; the file next to it.
     let path = r.path.clone().unwrap();
-    let day = Path::new(&path).parent().unwrap().to_str().unwrap().to_string();
-    let name = Path::new(&day).file_name().unwrap().to_str().unwrap().to_string();
-    assert!(day.starts_with("daily/") && path.ends_with(&format!("/{name}.md")), "{path}");
-    assert_eq!((r.link.clone(), r.paths.clone()), (Some(format!("[[{name}]]")), vec![format!("{day}/photo.jpg")]));
+    let name = Path::new(&path).file_stem().unwrap().to_str().unwrap().to_string();
+    assert_eq!(path, format!("daily/{name}.md"));
+    assert!(name.len() == 10 && name.chars().filter(|c| *c == '-').count() == 2, "{path}");
+    assert_eq!((r.link.clone(), r.paths.clone()), (Some(format!("[[{name}]]")), vec!["daily/photo.jpg".to_string()]));
     assert_eq!(f.disk(&path), "From: Shortcuts\nHello\n![[photo.jpg]]\n");
-    assert_eq!(f.disk(&format!("{day}/photo.jpg")), "JPG");
+    assert_eq!(f.disk("daily/photo.jpg"), "JPG");
     let s1 = f.core.snapshot();
     assert_ne!(s1.capture_version, s0.capture_version);
     assert_eq!(note_of(&s1).map(|n| n.path.as_str()), Some("Other.md"), "nothing opened");
@@ -793,7 +794,7 @@ fn captures_answer_by_request_without_a_window() {
     f.send(Input::Capture { request: 2, action: CaptureAction::OpenDailyNote { day: None } });
     let r = capture_answer(&f.core, 2);
     let note_path = r.path.clone().unwrap();
-    assert_eq!(Path::new(&note_path).parent().unwrap().to_str(), Some(day.as_str()));
+    assert_eq!(note_path, path, "the same note");
     let s = f.wait("today's note", |s| note_of(s).is_some_and(|n| n.path == note_path));
     let before = note_of(&s).unwrap().clone();
     f.send(Input::Capture {
@@ -810,9 +811,33 @@ fn captures_answer_by_request_without_a_window() {
     assert_eq!(f.disk(&note_path), old, "saved before the answer");
 
     // A failure answers too.
-    f.send(Input::Capture { request: 4, action: CaptureAction::SaveToDayFolder { files: vec!["/nonexistent/x.pdf".into()] } });
+    f.send(Input::Capture { request: 4, action: CaptureAction::AddToToday { text: None, files: vec!["/nonexistent/x.pdf".into()], day: None } });
     let r = capture_answer(&f.core, 4);
     assert_eq!((r.ok, r.message.as_deref()), (false, Some("Couldn’t copy “x.pdf”: no such file")));
+}
+
+#[test]
+fn daily_notes_settings_are_the_vaults_and_an_edit_writes_them_there() {
+    let f = Fixture::start(None);
+    let file = ".konijn/plugins/daily-notes/settings.json";
+    // None in the vault: the defaults, not written.
+    let s = f.core.settings();
+    assert_eq!(
+        (s.daily_folder.as_str(), s.daily_format.as_str(), s.daily_template.as_str()),
+        ("daily", "YYYY-MM-DD", "templates/Daily Note Template.md")
+    );
+    assert!(!f.vault.join(file).exists());
+    // Settings ▸ Daily Notes: the settings change, and the vault's file.
+    let s0 = f.core.snapshot();
+    f.send(Input::Settings { edit: SettingsEdit::DailyFolder { folder: " /journal/ ".into() } });
+    let s1 = f.wait("the folder", |s| s.settings_version != s0.settings_version);
+    assert_eq!(f.core.settings().daily_folder, "journal");
+    assert_eq!((s1.keys_version, s1.sidebar.rows_version), (s0.keys_version, s0.sidebar.rows_version));
+    f.wait("the vault's file", |_| f.disk(file).contains(r#""folder": "journal""#));
+    assert!(f.disk(file).contains(r#""format": "YYYY-MM-DD""#), "{}", f.disk(file));
+    f.send(Input::Settings { edit: SettingsEdit::DailyFormat { format: "YYYY/MM/YYYY-MM-DD".into() } });
+    f.wait("the pattern", |_| f.core.settings().daily_format == "YYYY/MM/YYYY-MM-DD");
+    f.wait("the vault's file again", |_| f.disk(file).contains(r#""format": "YYYY/MM/YYYY-MM-DD""#));
 }
 
 #[test]

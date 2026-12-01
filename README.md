@@ -95,26 +95,24 @@ next to the note, and a bar under the toolbar offers it.
 
 ### Daily notes
 
-A page for every day — by default `daily/2026-11-23/2026-11-23.md` — where
-whatever you write down goes, in order. Pages extracted from it live in its
-folder.
+Daily Notes is a plugin built into Konijn (always on): a note for every
+day, `daily/2026-11-23.md` by default, where whatever you write down
+goes, in order. Pages extracted from it go next to it.
 
 - Go ▸ Today's Note (⇧⌘↩) opens today's note, made from the template if it
   doesn't exist yet (`{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`,
   `{{time:HH:mm}}`, `{{title}}`).
-- Go ▸ Previous / Next Daily Note (⌥⌘← / ⌥⌘→): the nearest day with notes;
-  Go ▸ Daily Note…: pick a day.
-- File ▸ New Block (⇧⌘M): a fresh line at the end of today's page, after a
-  blank line; Go ▸ Resume Last Block (⇧⌘J): the caret at the end of
-  today's page; Go ▸ Previous / Next Item: between sibling list items.
+- Go ▸ Previous / Next Daily Note (⌥⌘← / ⌥⌘→): the nearest day with a
+  note; Go ▸ Daily Note…: pick a day.
+- File ▸ New Block (⇧⌘M): a fresh line at the end of today's note, after a
+  blank line.
 - Edit ▸ Extract to Page (⌥⌘X): the caret's block (or the selection) into a
   page of its own named for its first line, a link in its place.
-- Format ▸ Schedule Today / Push One Day: ⏳ on the caret's line (a line
-  that isn't a task becomes one).
-- Settings ▸ Daily Notes: the folder, the name format (moment.js tokens; a
-  `/` makes folders) and the template.
-- Links: `konijn://daily/today` (`?day=YYYY-MM-DD`), `konijn://daily/new-block`,
-  `konijn://daily/resume-block`.
+- Settings ▸ Daily Notes: the folder, the name format (moment.js tokens)
+  and the template. They are kept in the vault
+  (`.konijn/plugins/daily-notes/settings.json`), so the Mac and the iPhone
+  make the same notes.
+- Links: `konijn://daily/today` (`?day=YYYY-MM-DD`), `konijn://daily/new-block`.
 
 ### Panes and agents
 
@@ -202,8 +200,8 @@ remote access and scripts in full:
 
 Konijn's actions in Shortcuts, Spotlight and Siri, also when Konijn isn't
 running: Open Daily Note, New Block for Today, Add to Daily Note (any day;
-the text goes at the end of its page as it is), Get Daily Note, Save to Day Folder,
-Resume Last Block, Run Command (any palette command), Get Current Vault,
+the text goes at the end of its note as it is), Get Daily Note, Run
+Command (any palette command), Get Current Vault,
 and on the Mac Add Voice Note (transcribed on the device) and Ask Agent
 (a prompt or a skill; gives the agent's answer). The ones that only write
 into the vault run in the background without showing a window.

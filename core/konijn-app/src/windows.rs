@@ -161,6 +161,10 @@ pub struct Window {
     pub pending: Option<PendingOpen>,
     /// Reading view (View ▸ Reading View).
     pub reading: bool,
+    /// The note shown is new or empty: it shows in editing whatever
+    /// `reading` says (a blank note in Reading view has nothing to click
+    /// into). Set as each note shows, cleared by Reading View.
+    pub fresh: bool,
     /// Bumped to ask the shell to start editing the note's name (F2, a new note).
     pub rename_requests: u64,
     /// Bumped to ask the shell to put the keyboard in the editor.
@@ -173,6 +177,13 @@ pub struct Window {
     pub focus: Option<FocusAnchor>,
     /// Bumped when the core sets `focus` (an open, Back, Forward, a link).
     pub focus_serial: u64,
+}
+
+impl Window {
+    /// What the shell shows: Reading view, unless the note is new or empty.
+    pub fn shows_reading(&self) -> bool {
+        self.reading && !self.fresh
+    }
 }
 
 #[derive(Debug)]
@@ -332,6 +343,7 @@ pub fn create(model: &mut Model, after: Option<WindowId>) -> WindowId {
         history: History::new(),
         pending: None,
         reading: model.settings.opens_in_reading(),
+        fresh: false,
         rename_requests: 0,
         focus_requests: 0,
         pane_requests: 0,
@@ -726,7 +738,9 @@ fn shown_here(model: &mut Model, window: WindowId, path: &str, how: &OpenHow, ou
         }
         _ => None,
     };
+    let fresh = how.rename || text.as_ref().is_some_and(|t| t.trim().is_empty());
     if let Some(w) = get_mut(model, window) {
+        w.fresh = fresh;
         if how.record {
             w.history.record_focus(path, focus.clone());
         }

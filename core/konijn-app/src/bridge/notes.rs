@@ -15,11 +15,12 @@ use serde_json::{Value, json};
 use super::waits::{self, Captured, Filed, ShellRequest, Then, Wait};
 use super::{BridgeError, BridgeReply, Call, FAILED, OWN, error, flag, folder_rel, invalid, required, text, vault_root};
 use crate::capabilities::TimeOp;
-use crate::daily::CaptureAction;
+use crate::plugins::daily::CaptureAction;
 use crate::model::{Model, Reply};
 use crate::paths::{self, file_name, has_hidden_component};
 use crate::search::{self, Options};
-use crate::{Out, daily, dates, files, windows};
+use crate::plugins::daily;
+use crate::{Out, dates, files, windows};
 
 /// The most `note.search` answers.
 pub const SEARCH_LIMIT: usize = 30;

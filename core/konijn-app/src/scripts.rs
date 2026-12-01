@@ -468,7 +468,7 @@ impl Refusal {
         let place = |f: &str| if f.is_empty() { "the vault".to_string() } else { format!("“{f}”") };
         match self {
             Refusal::Unavailable => UNAVAILABLE.into(),
-            Refusal::NoVault => crate::daily::capture::NO_VAULT.into(),
+            Refusal::NoVault => crate::plugins::daily::capture::NO_VAULT.into(),
             Refusal::NoFolder(f) => format!("There’s no folder “{f}” in the vault"),
             Refusal::NoScript { folder, name, has } => {
                 let has = if has.is_empty() { "none".to_string() } else { has.join(", ") };
@@ -587,7 +587,7 @@ fn source_read(model: &mut Model, id: RunId, answer: FsOutput, out: &mut Out) {
         return ended(model, id, ScriptState::Cancelled, out);
     }
     let Some(vault) = model.vault.as_ref() else {
-        return ended(model, id, ScriptState::Failed(crate::daily::capture::NO_VAULT.into()), out);
+        return ended(model, id, ScriptState::Failed(crate::plugins::daily::capture::NO_VAULT.into()), out);
     };
     let (root, abs, cwd) = (vault.root.clone(), vault.abs(&r.path), vault.abs(&r.folder));
     let note_abs = r.note.as_deref().map(|n| vault.abs(n));

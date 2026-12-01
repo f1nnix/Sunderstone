@@ -277,7 +277,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     windows::reset(model, out);
     sidebar::reset(model);
     model.switcher = None;
-    crate::daily::vault_opened(model, out);
+    crate::plugins::daily::vault_opened(model, out);
     let mut next = (*model.settings).clone();
     next.vault = Some(root.clone());
     crate::settings::set(model, next, out);

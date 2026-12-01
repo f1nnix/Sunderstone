@@ -1,11 +1,11 @@
 // The actions that write into the vault (the core's captures, see
 // core/README.md "Shortcuts (App Intents)"): New Block for Today, Add to
-// Daily Note, Save to Day Folder, Add Voice Note (the Mac's: it transcribes
-// there); Get Daily Note; and Resume Last Block. What they add goes at the
-// end of the day's page, as it is. Both apps have them. They need no window (only
-// an open vault, which a capture at launch waits for), so they run in the
-// background, except New Block with Open and Resume Last Block, which show
-// Konijn.
+// Daily Note, Add Voice Note (the Mac's: it transcribes there) and Get
+// Daily Note, the Daily Notes plugin's. What they add goes at the end of
+// the day's note, as it is; files go where its attachments go. Both apps
+// have them. They need no window (only an open vault, which a capture at
+// launch waits for), so they run in the background, except New Block with
+// Open, which shows Konijn.
 //
 // Files from Shortcuts are handed to the core as paths: a file's own (with
 // its security scope) when Shortcuts gives one, else its data written to a
@@ -133,36 +133,6 @@ struct GetDailyNoteIntent: AppIntent {
     }
 }
 
-// MARK: - Save to Day Folder
-
-struct SaveToDayFolderIntent: AppIntent {
-    static let title: LocalizedStringResource = "Save to Day Folder"
-    static let description = IntentDescription(
-        "Copies files into today’s folder in Konijn’s vault, keeping their names, and gives their links (![[name]]).")
-    static let supportedModes: IntentModes = .background
-
-    @Parameter(title: "Files", description: "The files to save.", inputConnectionBehavior: .connectToPreviousIntentResult)
-    var files: [IntentFile]
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("Save \(\.$files) to today’s folder")
-    }
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-        let files = files
-        guard !files.isEmpty else { throw KonijnIntentError("Give files to save.") }
-        let links = try await KonijnIntents.performing("SaveToDayFolder", foreground: false) { host in
-            let staged = try StagedFiles(files)
-            defer { staged.cleanUp() }
-            let answer = await host.capture(.saveToDayFolder(files: staged.paths))
-            let lines = try answer.link(or: "Konijn couldn’t save the files.")
-            return lines.split(separator: "\n").map(String.init)
-        }
-        return .result(value: links)
-    }
-}
-
 // MARK: - Add Voice Note
 
 #if os(macOS)
@@ -218,25 +188,6 @@ struct AddVoiceNoteIntent: AppIntent {
     }
 }
 #endif
-
-// MARK: - Resume Last Block
-
-struct ResumeLastBlockIntent: AppIntent {
-    static let title: LocalizedStringResource = "Resume Last Block"
-    static let description = IntentDescription(
-        "Opens today’s page in Konijn, the caret at the end of its text.")
-    static let supportedModes: IntentModes = .foreground(.immediate)
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        let id = "daily.resume-block"
-        try await KonijnIntents.performing("ResumeLastBlock", foreground: true) { host in
-            try await KonijnIntents.ready(host, command: id, "ResumeLastBlock")
-            guard host.run(command: id) else { throw KonijnIntentError("Konijn can’t resume the last block now.") }
-        }
-        return .result()
-    }
-}
 
 // MARK: - Files from Shortcuts
 

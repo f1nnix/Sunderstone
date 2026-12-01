@@ -8,12 +8,12 @@ use crate::panes::PaneInput;
 use crate::paths::utf16_len;
 use crate::view::PaneView;
 
-const DAY: &str = "daily/2026-11-23/2026-11-23.md";
+const DAY: &str = "daily/2026-11-23.md";
 const DAY_TEXT: &str = "---\ntags: daily\n---\n# 2026-11-23\n- [ ] call Bob ^a1b2\n- [ ] write\n\n## Log\nmorning\n";
 const PROJECT: &str = "job/Project X.md";
 const PROJECT_TEXT: &str = "# Project X\n\n## Tasks\n- [ ] ship it ^c3d4\n- [x] plan\n\n## Notes\nfree text\n";
 const DAY_PANE: &str = ".konijn/panes/day.md";
-const DAY_PANE_TEXT: &str = "---\ntitle: Картина дня\npinned: true\norder: 1\nicon: sun.max\n---\n**10:00** stand-up\n\n## Today\n![[daily/2026-11-23/2026-11-23#^a1b2]]\n![[job/Project X#^c3d4]]\n\n[Rebuild](konijn://agent?skill=day-picture)\n";
+const DAY_PANE_TEXT: &str = "---\ntitle: Картина дня\npinned: true\norder: 1\nicon: sun.max\n---\n**10:00** stand-up\n\n## Today\n![[daily/2026-11-23#^a1b2]]\n![[job/Project X#^c3d4]]\n\n[Rebuild](konijn://agent?skill=day-picture)\n";
 const RUN_PANE: &str = ".konijn/panes/run.md";
 const JOB_PANE: &str = "job/.konijn/panes/job.md";
 
@@ -144,7 +144,7 @@ fn embeds_show_blocks_sections_and_notes_as_they_are() {
     let bob = at(&text, "- [ ] call");
     assert_eq!((embeds[0].start, embeds[0].end), (bob, bob + utf16_len("- [ ] call Bob ^a1b2") as u32));
     assert_eq!(embeds[0].source.as_deref(), Some(DAY));
-    assert_eq!((embeds[0].title.as_str(), embeds[0].link.as_str()), ("2026-11-23", "daily/2026-11-23/2026-11-23#^a1b2"));
+    assert_eq!((embeds[0].title.as_str(), embeds[0].link.as_str()), ("2026-11-23", "daily/2026-11-23#^a1b2"));
     assert_eq!((embeds[1].source.as_deref(), embeds[1].missing), (Some(PROJECT), false));
     assert_eq!((embeds[0].source_line, embeds[1].source_line), (Some(5), Some(4)), "where to open them");
 

@@ -32,8 +32,8 @@
 //! newest text, so an editor that missed a version in between still
 //! applies, and a caret asked for rides along through the later edits.
 //!
-//! The core edits a note itself for some commands (daily notes: Schedule
-//! Today, Extract to Block, Resume Last Block): such a version may carry a
+//! The core edits a note itself for some commands (the Daily Notes
+//! plugin's Extract to Page and New Block): such a version may carry a
 //! caret ([`Content::caret`]) for the editor to put once it has applied the
 //! edits. The commands that need the editor's selection come as
 //! [`EditorInput::Run`], with the editor's text.
@@ -527,10 +527,10 @@ pub enum EditorInput {
     /// A banner button.
     Banner(BannerAction),
     /// Run a core command on the editor's text and selection: the core
-    /// commands whose context is `Editor` (`daily.extract-block`,
-    /// `daily.schedule-today`, `daily.push-day`) from menus and keys, and any
-    /// core command a `run_request` names (the palette's; Resume Last Block's
-    /// when the block is open in this editor). With the editor's whole text
+    /// commands whose context is `Editor` (`list.copy-link`, the Daily Notes
+    /// plugin's `daily.extract-block`) from menus and keys, and any core
+    /// command a `run_request` names (the palette's; New Block's when today's
+    /// note is open in this editor). With the editor's whole text
     /// (derived from version `seen`, as `TextChanged`) and its selection
     /// (UTF-16 offsets; `anchor == head` for a caret). The text is taken
     /// first; the command's change comes back as an `Edit` version.
@@ -560,7 +560,17 @@ pub fn input(model: &mut Model, id: NoteId, input: EditorInput, out: &mut Out) {
             if !synced || windows::window_of(model, id).is_none() {
                 return out.platform(PlatformOp::Beep);
             }
-            crate::daily::run_in_editor(model, id, &command, anchor, head, out);
+            if command == "list.copy-link" {
+                crate::commands::note_recent(model, &command);
+                let (base, path) = match find(model, id) {
+                    Some(n) => (n.text.clone(), n.path.clone()),
+                    None => return,
+                };
+                let at = crate::paths::byte_at_utf16(&base, head);
+                crate::blocks::copy_link(model, id, &base, &path, at, out);
+            } else if !crate::plugins::run_in_editor(model, id, &command, anchor, head, out) {
+                crate::commands::run(model, &command, crate::commands::Source::Api, out);
+            }
         }
         EditorInput::Applied { version } => {
             if let Some(note) = find_mut(model, id) {

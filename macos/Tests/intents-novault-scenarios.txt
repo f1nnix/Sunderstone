@@ -9,16 +9,12 @@ intent:NewBlock text=x
 intentexpect:error:Open a vault in Konijn first.
 intent:AddToToday text=x
 intentexpect:error:Open a vault in Konijn first.
-intent:SaveToDayFolder files=Tests/Fixtures/receipt.txt
-intentexpect:error:Open a vault in Konijn first.
 intent:AddVoiceNote audio=Tests/Fixtures/voice.m4a|transcribe=no
 intentexpect:error:Open a vault in Konijn first.
 stagedexpect:0
 
 name:so do the actions that show a note
 intent:OpenDailyNote
-intentexpect:error:Open a vault in Konijn first.
-intent:ResumeLastBlock
 intentexpect:error:Open a vault in Konijn first.
 
 name:an agent can't start without a vault

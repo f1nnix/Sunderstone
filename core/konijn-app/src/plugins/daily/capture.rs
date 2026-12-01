@@ -10,9 +10,8 @@
 //!
 //! | action | does | answers |
 //! |---|---|---|
-//! | `NewBlock { text, files, title, open }` | added at the end of today's page ([`appended`]): `title` on its own line, the text as it is, then the files' links (the files copied into the day's folder, or where today's attachments go), one a line; with `open`, the page opens in the active window (in editing, the caret at the end of what was added; on a fresh line when there is nothing), and the answer comes once it shows | the page, its `[[link]]`, the files |
+//! | `NewBlock { text, files, title, open }` | added at the end of today's page ([`appended`]): `title` on its own line, the text as it is, then the files' links (the files copied where today's attachments go), one a line; with `open`, the page opens in the active window (in editing, the caret at the end of what was added; on a fresh line when there is nothing), and the answer comes once it shows | the page, its `[[link]]`, the files |
 //! | `AddToToday { text, files, day }` | the text and the files' links (as above) added at the end of `day`'s page (`YYYY-MM-DD`; today without one) | the page, its link, the files |
-//! | `SaveToDayFolder { files }` | the files copied into today's folder | `paths`; `link`: their links, one per line |
 //! | `VoiceNote { audio, transcript, title }` | the audio copied in, then added at the end of today's page: `title` on its own line, the audio's `![[link]]`, the transcript | the page, its link, the audio |
 //! | `OpenDailyNote { day }` | the day's note (`YYYY-MM-DD`; today without one), made from the template if missing, opened; the answer comes once it shows | the note, its link |
 //! | `GetDailyNote { day }` | nothing: the day's note's text (the editor's, if it is open) | the note, its link, `text` |
@@ -20,9 +19,8 @@
 //! Rules:
 //! * Every capture that writes first makes the day's note from the
 //!   template if it is missing, as New Block does (Open Daily Note: the day's).
-//! * Files (absolute paths) are copied into the day's folder; with
-//!   single-file daily notes, where Settings ▸ Attachments puts a file
-//!   pasted into the day's note. A file keeps its name unless another file
+//! * Files (absolute paths) are copied where Settings ▸ General puts a
+//!   file pasted into the day's note. A file keeps its name unless another file
 //!   of the vault has it: then it gets a random suffix (`photo-k3x9qa.jpg`),
 //!   as attachments do, so `![[photo-k3x9qa.jpg]]` finds it and no other.
 //!   A file that can't be copied fails the capture before any note is
@@ -42,7 +40,7 @@
 //!   a failure's `message` says why.
 //! * Without a vault: a capture waits while one is on its way (the
 //!   settings being read at launch, a vault being scanned), else fails
-//!   with [`NO_VAULT`]. Captures wait for the vault's Daily Notes plugin
+//!   with [`NO_VAULT`]. Captures wait for the vault's Daily Notes
 //!   settings, like the other daily commands.
 
 use std::sync::Arc;
@@ -77,7 +75,6 @@ pub enum CaptureAction {
     NewBlock { text: Option<String>, files: Vec<String>, title: Option<String>, open: bool },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     AddToToday { text: Option<String>, files: Vec<String>, day: Option<String> },
-    SaveToDayFolder { files: Vec<String> },
     VoiceNote { audio: String, transcript: Option<String>, title: Option<String> },
     /// `day`: `YYYY-MM-DD`; `None`: today.
     OpenDailyNote { day: Option<String> },
@@ -100,8 +97,7 @@ pub struct CaptureResult {
     pub ok: bool,
     /// The note written or opened (vault-relative).
     pub path: Option<String>,
-    /// Its wiki link (`[[Untitled 2]]`); Save to Day Folder: the files'
-    /// links, one per line.
+    /// Its wiki link (`[[Untitled 2]]`).
     pub link: Option<String>,
     /// The files copied in (vault-relative), in order.
     pub paths: Vec<String>,
@@ -296,7 +292,7 @@ pub(super) fn wrote(job: &mut Job, answer: FsOutput) {
 /// The files a capture copies in (blank ones left out).
 fn files_of(action: &CaptureAction) -> Vec<String> {
     let files: &[String] = match action {
-        CaptureAction::NewBlock { files, .. } | CaptureAction::AddToToday { files, .. } | CaptureAction::SaveToDayFolder { files } => files,
+        CaptureAction::NewBlock { files, .. } | CaptureAction::AddToToday { files, .. } => files,
         CaptureAction::VoiceNote { audio, .. } => std::slice::from_ref(audio),
         CaptureAction::OpenDailyNote { .. }
         | CaptureAction::GetDailyNote { .. }
@@ -306,16 +302,11 @@ fn files_of(action: &CaptureAction) -> Vec<String> {
     files.iter().filter(|f| !f.trim().is_empty()).cloned().collect()
 }
 
-/// Where a day's files go: its folder, else (one file a day) where
-/// attachments of its note go.
+/// Where a day's files go: where attachments of its note go (Settings ▸
+/// General).
 fn files_folder(model: &Model, cfg: &Config, day: LocalDate) -> String {
-    match cfg.day_folder(day) {
-        Some(f) => f,
-        None => {
-            let s = &model.settings;
-            attachments_dir(Some(&cfg.path_for(day)), &s.attachment_location, &s.attachments_folder)
-        }
-    }
+    let s = &model.settings;
+    attachments_dir(Some(&cfg.path_for(day)), &s.attachment_location, &s.attachments_folder)
 }
 
 /// A title on one line: its runs of spaces and line breaks made one space.
@@ -473,15 +464,6 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             add(model, job, &path, |t| appended(t, &addition), false, out)?;
             let link = attachments::link_text(&*index(model)?, &path);
             done(job, Some(path), Some(link))
-        }
-        CaptureAction::SaveToDayFolder { .. } => {
-            if files.is_empty() {
-                return Err(fail(job, "No files to save"));
-            }
-            ensure_day(model, job, cfg, today, now, out)?;
-            let dir = files_folder(model, cfg, today);
-            let links = copy_all(model, job, &files, &dir, out)?;
-            done(job, None, Some(links.join("\n")))
         }
         CaptureAction::AddToToday { text, day, .. } => {
             let text = clean_text(text.as_deref().unwrap_or(""));

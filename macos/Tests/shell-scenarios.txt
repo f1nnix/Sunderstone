@@ -303,5 +303,18 @@ windowsexpect:3|1|Latin|Alpha,Beta,Latin
 barexpect:tabs|Alpha,Beta,Latin|3
 note:Latin.md
 
+name:in Reading view a blank note opens for typing all the same, the next note as the window was
+open:Alpha.md
+run:view.reading
+mode:reading
+diskwrite:Blank.md|
+wait:300
+open:Blank.md
+mode:editing
+open:Alpha.md
+mode:reading
+run:view.reading
+mode:editing
+
 summary
 quit

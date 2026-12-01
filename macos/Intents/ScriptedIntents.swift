@@ -40,10 +40,6 @@ enum ScriptedIntents {
             let i = GetDailyNoteIntent()
             i.day = try p["day"].map(date)
             return KonijnScriptedIntent(value: try await i.perform().value)
-        case "SaveToDayFolder":
-            let i = SaveToDayFolderIntent()
-            i.files = try files(p["files"] ?? "")
-            return KonijnScriptedIntent(value: try await i.perform().value?.joined(separator: "\n"))
         case "AddVoiceNote":
             let i = AddVoiceNoteIntent()
             guard let audio = try files(p["audio"] ?? "").first else { throw KonijnIntentError("no audio") }
@@ -53,9 +49,6 @@ enum ScriptedIntents {
             AddVoiceNoteIntent.lastDialog = nil
             let value = try await i.perform().value
             return KonijnScriptedIntent(value: value, dialog: AddVoiceNoteIntent.lastDialog)
-        case "ResumeLastBlock":
-            _ = try await ResumeLastBlockIntent().perform()
-            return KonijnScriptedIntent(value: nil)
         case "RunCommand":
             let i = RunCommandIntent()
             let id = p["command"] ?? ""
