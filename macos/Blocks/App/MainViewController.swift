@@ -195,7 +195,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         }
         if what.contains(.window) {
             view.setNeedsLayout()
-            view.window?.windowScene?.title = store.base.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? store.note?.title ?? store.root.map { ($0 as NSString).lastPathComponent } ?? "Konijn"
+            view.window?.windowScene?.title = store.base.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? store.note?.title ?? store.root.map { ($0 as NSString).lastPathComponent } ?? "Astrolith"
             panel.refresh()
         }
         if what.contains(.files), panel.tab == .links { panel.later() }
@@ -429,7 +429,7 @@ final class WelcomeView: UIView {
     var onChoose: () -> Void = {}
     private let stack = UIStackView()
     private let recents = UIStackView()
-    private let name = Kit.label(.systemFont(ofSize: 26, weight: .semibold), .label, "Konijn")
+    private let name = Kit.label(.systemFont(ofSize: 26, weight: .semibold), .label, "Astrolith")
     private let about = Kit.label(.systemFont(ofSize: Kit.phone ? 16 : 14), .label, "Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian.")
     private let error = Kit.label(.row, .systemRed)
     private let wait = UIActivityIndicatorView(style: .medium)

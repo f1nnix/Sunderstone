@@ -57,6 +57,8 @@ public struct Theme: Codable, Equatable, Sendable {
         let d = Theme.standard
         func get<T: Decodable>(_ k: CodingKeys, _ or: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? or }
         name = get(.name, "Своя")
+        // The standard one, saved before the app was renamed.
+        if name == "Konijn" { name = d.name }
         font = get(.font, d.font)
         codeFont = get(.codeFont, d.codeFont)
         size = min(max(get(.size, d.size), 9), 32)
@@ -67,7 +69,7 @@ public struct Theme: Codable, Equatable, Sendable {
     }
 
     public static let standard = Theme(
-        name: "Konijn",
+        name: "Astrolith",
         light: Colors("#FFFFFE", "#1F2123", "#1F86B8", selection: "#DCECF4", window: "#EFEEEC", highlight: "#FBEFB4"),
         dark: Colors("#222425", "#ECECEC", "#5FB3DC", selection: "#23343B", window: "#1C2023", highlight: "#5C5226"))
 

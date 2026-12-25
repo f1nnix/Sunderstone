@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
         store.flush()
         store.send(.openVault(path: root, note: nil))
         guard await store.wait(for: root) else {
-            error = "Папку «\(new.folder.lastPathComponent)» не удалось прочитать. Проверьте, что у Konijn есть к ней доступ."
+            error = "Папку «\(new.folder.lastPathComponent)» не удалось прочитать. Проверьте, что у Astrolith есть к ней доступ."
             return false
         }
         before = access
@@ -113,7 +113,7 @@ import UniformTypeIdentifiers
     /// A folder with a few notes in the app's own place, to look around.
     func openSample() async {
         #if targetEnvironment(macCatalyst)
-            let dir = URL.documentsDirectory.appending(path: "Заметки Konijn")
+            let dir = URL.documentsDirectory.appending(path: "Заметки Astrolith")
         #else
             let dir = URL.documentsDirectory.appending(path: "Заметки")
         #endif

@@ -1,4 +1,4 @@
-# Konijn
+# Astrolith
 
 A native, quiet Markdown notes app for the Mac and the iPhone. It works on a plain folder of `.md` files and understands Obsidian's syntax, so an Obsidian vault opens as it is, and `.obsidian` is never written to. The look and the two-mode block editor follow Craft, the window's layout Apple Notes. The interface is in Russian.
 
@@ -24,7 +24,7 @@ cd macos/Blocks
 xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/blocks build
 ```
 
-The first builds the Rust core for the apps (an xcframework and its Swift bindings, both generated, not in git): run it after checking out and after changing Rust code. It needs rustup with the targets `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, and Xcode 27. The app is then `macos/build/blocks/Build/Products/Release-maccatalyst/Konijn Blocks.app`. [macos/README.md](macos/README.md) has the iPhone and the checks.
+The first builds the Rust core for the apps (an xcframework and its Swift bindings, both generated, not in git): run it after checking out and after changing Rust code. It needs rustup with the targets `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, and Xcode 27. The app is then `macos/build/blocks/Build/Products/Release-maccatalyst/Astrolith.app`. [macos/README.md](macos/README.md) has the iPhone and the checks.
 
 ## Layout
 
@@ -36,4 +36,4 @@ The first builds the Rust core for the apps (an xcframework and its Swift bindin
 | `macos/docs/` | the spec and its mock-up |
 | `SampleVault/` | sample notes the tests parse |
 
-The earlier Konijn (AppKit and SwiftUI, with agents and panes) is in git history up to `8a9e559`.
+The app was called Konijn at first, and its insides still are: the packages, the crates, the `KONIJN_…` variables, the identifier `app.konijn.Blocks` and the folder of its settings, which an update has to find. The earlier Konijn (AppKit and SwiftUI, with agents and panes) is in git history up to `8a9e559`.

@@ -551,6 +551,9 @@ final class NotesFolder {
         own.name = "Снаружи"
         put(".konijn/theme.json", String(data: try! JSONEncoder().encode(own), encoding: .utf8)!)
         check("a theme changed outside is taken", await until(5) { self.store.style.theme.size == 19 && self.editor.style.theme.size == 19 })
+        own.name = "Konijn"
+        put(".konijn/theme.json", String(data: try! JSONEncoder().encode(own), encoding: .utf8)!)
+        check("the standard theme from before the new name", await until(5) { self.store.style.theme.name == Theme.standard.name })
         store.themes.save(old)
         let size = editor.style.bodySize
         store.edit(.textScale(scale: 1.5))

@@ -194,7 +194,8 @@ enum Source: Codable, Hashable {
 }
 
 /// Where the app keeps its own things. A test run (KONIJN_SUPPORT) has its
-/// own place and touches nothing of the user's.
+/// own place and touches nothing of the user's. The folder and the app's
+/// identifier have the name the app had at first, so an update finds them.
 enum Keeps {
     private static let test = path("KONIJN_SUPPORT")
 
