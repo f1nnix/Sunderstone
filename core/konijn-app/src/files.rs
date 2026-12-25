@@ -578,6 +578,9 @@ fn renamed(model: &mut Model, from: &str, to: &str, folder: bool, links: bool, o
     if let Some(v) = model.vault.as_mut() {
         v.moved(from, to);
     }
+    for job in &mut model.files.links {
+        job.follow(from, to);
+    }
     windows::follow(model, from, to, out);
     thaw(model, to, out);
     let (old, new) = (stem(file_name(from)).to_string(), stem(file_name(to)).to_string());
@@ -605,13 +608,48 @@ fn trashed(model: &mut Model, path: &str, out: &mut Out) {
 struct LinkJob {
     id: JobId,
     root: String,
-    old: String,
+    /// The names it had; more than one when it was renamed again before the
+    /// links of the time before were done.
+    olds: Vec<String>,
     new: String,
     /// Notes to read, and whether this is a second try.
     queue: VecDeque<(String, bool)>,
     /// How many at the front of the queue are known to have the name.
     first: usize,
     in_flight: usize,
+    /// What it wrote: these have the new name now.
+    written: Vec<String>,
+    /// What moved since it began (from, to): an answer may be about a path
+    /// that is another one by now.
+    moves: Vec<(String, String)>,
+}
+
+impl LinkJob {
+    /// Something was renamed or moved: its paths go with it.
+    fn follow(&mut self, from: &str, to: &str) {
+        for path in self.queue.iter_mut().map(|(p, _)| p).chain(&mut self.written) {
+            if let Some(moved) = paths::remap(path, from, to) {
+                *path = moved;
+            }
+        }
+        self.moves.push((from.into(), to.into()));
+    }
+
+    /// Where the note that was at `path` is now, if it moved.
+    fn moved(&self, path: &str) -> Option<String> {
+        self.moves.iter().fold(None, |now, (from, to)| paths::remap(now.as_deref().unwrap_or(path), from, to).or(now))
+    }
+
+    /// `path` is read before those that may not have the name.
+    fn hurry(&mut self, path: &str) {
+        let Some(at) = self.queue.iter().position(|(p, _)| p == path) else { return };
+        if at >= self.first {
+            let item = self.queue.remove(at);
+            self.queue.extend(item);
+            self.queue.rotate_right(1);
+            self.first += 1;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -630,26 +668,37 @@ pub struct LinkReply {
 }
 
 /// Rewrites `[[old]]` to `[[new]]` in every note and every pane file
-/// (non-UTF-8 files skipped).
+/// (non-UTF-8 files skipped). Renames in a row wait for each other: links to
+/// a name that is itself still being written would be missed. The same note's
+/// share the reading: what the last one hasn't read is left to the new one.
 fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
     let Some(vault) = model.vault.as_ref() else { return };
     let notes = vault.index.notes.iter().map(|n| n.path.clone());
     let panes = model.panes.pane_files().map(str::to_string);
+    let mut olds = Vec::new();
+    if let Some(last) = model.files.links.last_mut().filter(|j| j.root == vault.root && j.new == old) {
+        olds.clone_from(&last.olds);
+        olds.retain(|o| o != new);
+        last.queue.clear();
+        last.first = 0;
+    }
+    olds.push(old.into());
     // The notes known to have the name first: on a phone every read is
     // coordinated, and a large vault takes many seconds.
-    let name = old.to_lowercase();
+    let names: Vec<String> = olds.iter().map(|o| o.to_lowercase()).collect();
     let corpus = &model.corpus;
-    let (known, others): (Vec<String>, Vec<String>) = notes.chain(panes).partition(|p| corpus.text(p).is_some_and(|t| t.to_lowercase().contains(&name)));
+    let known = |p: &String| corpus.text(p).is_some_and(|t| { let t = t.to_lowercase(); names.iter().any(|n| t.contains(n)) });
+    let (known, others): (Vec<String>, Vec<String>) = notes.chain(panes).partition(known);
     let first = known.len();
     let queue = known.into_iter().chain(others).map(|p| (p, false)).collect();
-    let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), old: old.into(), new: new.into(), queue, first, in_flight: 0 };
+    let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), olds, new: new.into(), queue, first, in_flight: 0, written: Vec::new(), moves: Vec::new() };
     model.files.links.push(job);
     pump_links(model, out);
 }
 
 fn pump_links(model: &mut Model, out: &mut Out) {
     let mut done = false;
-    model.files.links.retain_mut(|job| {
+    while let Some(job) = model.files.links.first_mut() {
         // The rest leave room for saving and whatever else is asked for.
         while job.in_flight < if job.first > 0 { LINK_READS } else { 2 } {
             let Some((path, retry)) = job.queue.pop_front() else { break };
@@ -661,10 +710,18 @@ fn pump_links(model: &mut Model, out: &mut Out) {
                 Reply::Links(LinkReply { job: id, path, retry, step: LinkStep::Read, out: o })
             });
         }
-        let finished = job.queue.is_empty() && job.in_flight == 0;
-        done |= finished;
-        !finished
-    });
+        if !job.queue.is_empty() || job.in_flight > 0 {
+            break;
+        }
+        done = true;
+        let over = model.files.links.remove(0);
+        // The next one likely looks for the name this one wrote.
+        if let Some(next) = model.files.links.first_mut().filter(|n| n.root == over.root) {
+            for path in &over.written {
+                next.hurry(path);
+            }
+        }
+    }
     if done {
         // The open notes merge what was rewritten in them.
         notes::check_all(model, out);
@@ -676,7 +733,8 @@ pub fn link_reply(model: &mut Model, reply: LinkReply, out: &mut Out) {
     job.in_flight = job.in_flight.saturating_sub(1);
     match (reply.step, reply.out) {
         (LinkStep::Read, FsOutput::Read(file)) if !file.lossy => {
-            if let Some(text) = rewrite_links(&file.text, &job.old, &job.new) {
+            let text = job.olds.iter().fold(None, |now: Option<String>, old| rewrite_links(now.as_deref().unwrap_or(&file.text), old, &job.new).or(now));
+            if let Some(text) = text {
                 job.in_flight += 1;
                 let (id, path, retry) = (job.id, reply.path, reply.retry);
                 let op = FsOp::Write { path: paths::join(&job.root, &path), text: text.clone(), format: file.format, expect: Some(file.stamp) };
@@ -685,7 +743,16 @@ pub fn link_reply(model: &mut Model, reply: LinkReply, out: &mut Out) {
         }
         // An open note shows its new links without waiting for the rest.
         (LinkStep::Write { .. }, FsOutput::Written { .. }) => {
-            notes::check_paths(model, &[reply.path], out);
+            let path = job.moved(&reply.path).unwrap_or(reply.path);
+            job.written.push(path.clone());
+            notes::check_paths(model, &[path], out);
+        }
+        // Renamed itself meanwhile: once more, where it is now.
+        (_, FsOutput::NotFound | FsOutput::Changed(None)) if !reply.retry => {
+            if let Some(path) = job.moved(&reply.path) {
+                job.queue.push_front((path, true));
+                job.first += 1;
+            }
         }
         // Changed between the read and the write: once more.
         (LinkStep::Write { .. }, FsOutput::Changed(Some(_))) if !reply.retry => job.queue.push_back((reply.path, true)),

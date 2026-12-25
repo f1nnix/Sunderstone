@@ -1072,6 +1072,33 @@ fn rename_follows_the_window_and_updates_links() {
     assert_eq!(shell.note_path().as_deref(), Some("Projects/New- name.md"));
 }
 
+/// The second rename comes before the links of the first one are written:
+/// they must end at the last name, not at the one between.
+#[test]
+fn links_follow_renames_in_a_row() {
+    for held in [(|op| matches!(op, FsOp::Read { .. })) as fn(&FsOp) -> bool, |op| matches!(op, FsOp::Write { .. })] {
+        let mut shell = Shell::new(&vault());
+        let w = shell.window().id;
+        shell.send(Event::Window(w, WindowInput::Open { path: "Projects/Old.md".into(), new_window: false }));
+        shell.type_text("Me: [[Old]]\n");
+        shell.send(Event::Files(FileInput::Rename { path: "Projects/Old.md".into(), name: "Two".into() }));
+        assert_eq!(shell.disk("Projects/Two.md"), "Me: [[Two]]\n");
+        shell.hold = held;
+        shell.send(Event::Files(FileInput::Rename { path: "Projects/Two.md".into(), name: "Three".into() }));
+        shell.send(Event::Files(FileInput::Rename { path: "Projects/Three.md".into(), name: "Four".into() }));
+        shell.release();
+        assert_eq!(shell.disk("Projects/Four.md"), "Me: [[Four]]\n");
+        assert_eq!(shell.disk("Other.md"), "See [[Four]] and [[Four#Head|alias]] and ![[Four]] but not [[Older]].\n");
+        // And back at once, as undo does.
+        shell.hold = held;
+        shell.send(Event::Files(FileInput::Rename { path: "Projects/Four.md".into(), name: "Five".into() }));
+        shell.send(Event::Files(FileInput::Rename { path: "Projects/Five.md".into(), name: "Four".into() }));
+        shell.release();
+        assert_eq!(shell.disk("Projects/Four.md"), "Me: [[Four]]\n");
+        assert_eq!(shell.disk("Other.md"), "See [[Four]] and [[Four#Head|alias]] and ![[Four]] but not [[Older]].\n");
+    }
+}
+
 #[test]
 fn rename_refuses_a_taken_name() {
     let mut shell = Shell::new(&vault());
