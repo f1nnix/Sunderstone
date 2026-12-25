@@ -18,11 +18,7 @@
 - **Plain files** — a folder of `.md`. An Obsidian vault opens as it is.
 - **Block editor** — no Markdown marks on screen; ⌘/ shows the source.
 - **Everything linked** — `[[links]]` follow a renamed note.
-- **Fast search** — ⌘O for a note, ⇧⌘F for text, ⇧⌘P for a command.
-- **The rest of Markdown** — tasks, tables, callouts, code, images, daily notes, templates, bases.
-- **Six languages** — English, Russian, Ukrainian, German, French and Dutch.
-
-No plugins, no account, no sync of its own: put the folder in iCloud Drive.
+- **Extended Markdown** — tasks, tables, callouts, code, images, templates, Obsidian bases.
 
 <p align="center">
   <img src="docs/iphone.png" width="760" alt="Astrolith on the iPhone: folders, the list of notes, and a note.">
