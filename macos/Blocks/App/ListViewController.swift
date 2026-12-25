@@ -63,7 +63,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             side.frame.origin = CGPoint(x: 8 + leading, y: Kit.barTop)
             sort.frame.origin = CGPoint(x: b.width - 36, y: Kit.barTop)
             name.frame = CGRect(x: side.frame.maxX + 6, y: Kit.barTop, width: sort.frame.minX - side.frame.maxX - 12, height: 26)
-            table.frame = CGRect(x: 0, y: 38, width: b.width, height: b.height - 38)
+            table.frame = CGRect(x: 0, y: Kit.bar, width: b.width, height: b.height - Kit.bar)
             table.contentInset.bottom = 8
         }
         empty.frame = CGRect(x: 16, y: Kit.phone ? b.midY - 40 : 90, width: b.width - 32, height: 24)

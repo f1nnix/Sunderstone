@@ -44,6 +44,9 @@ enum Source: Codable, Hashable {
     var showsFolders: Bool { didSet { defaults.set(showsFolders, forKey: "showsFolders") } }
     var showsList: Bool { didSet { defaults.set(showsList, forKey: "showsList") } }
     var showsInspector: Bool { didSet { defaults.set(showsInspector, forKey: "showsInspector") } }
+    /// The note's properties over its text, too; they are always in the
+    /// panel on the right.
+    var showsProperties: Bool { didSet { defaults.set(showsProperties, forKey: "showsProperties") } }
     var inspectorTab: Int { didSet { defaults.set(inspectorTab, forKey: "inspectorTab") } }
     var foldersWidth: CGFloat { didSet { defaults.set(foldersWidth, forKey: "foldersWidth") } }
     var listWidth: CGFloat { didSet { defaults.set(listWidth, forKey: "listWidth") } }
@@ -67,6 +70,7 @@ enum Source: Codable, Hashable {
         showsFolders = defaults.bool(forKey: "showsFolders")
         showsList = defaults.bool(forKey: "showsList")
         showsInspector = defaults.bool(forKey: "showsInspector")
+        showsProperties = defaults.bool(forKey: "showsProperties")
         inspectorTab = defaults.integer(forKey: "inspectorTab")
         foldersWidth = defaults.double(forKey: "foldersWidth")
         listWidth = defaults.double(forKey: "listWidth")

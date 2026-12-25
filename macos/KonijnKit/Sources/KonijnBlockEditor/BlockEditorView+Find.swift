@@ -69,7 +69,7 @@ extension BlockEditorView {
             blocks[n] = b
         }
         show(document.replace(lo..<(hi + 1), with: blocks, before: nil, after: nil), animated: true)
-        onChange()
+        changed()
         let next = finding.current
         search()
         finding.current = finding.places.isEmpty ? 0 : min(next, finding.places.count - 1)
@@ -91,7 +91,7 @@ extension BlockEditorView {
                 from = r.location + r.length
             }
         }
-        for b in document.blocks {
+        for b in document.blocks.dropFirst(document.bodyStart) {
             if b.type == .table, let t = b.table {
                 for r in 0..<t.rows { for c in 0..<t.columns { look(NoteBlock.parsedCell(t.cell(CellIndex(r, c))).text.string, b.id, CellIndex(r, c)) } }
             } else if b.type.isEditable {

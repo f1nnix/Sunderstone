@@ -98,6 +98,8 @@ final class Thumbs: @unchecked Sendable {
 
 final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     private let store = Store.shared!
+    /// What the file is called; on a phone it's in the bar.
+    private let title = Kit.label(.row, .label)
     private let strip = UIScrollView()
     private var pills: [UIButton] = []
     private let number = Kit.label(.rowSmall, .label)
@@ -153,7 +155,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         cards.allowsFocus = false
         cards.register(CardCell.self, forCellWithReuseIdentifier: "c")
         cards.register(GroupHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "h")
-        for v in [side, cards, strip, number, message] as [UIView] { addSubview(v) }
+        for v in [side, cards, title, strip, number, message] as [UIView] { addSubview(v) }
         store.observe(self)
         colors()
     }
@@ -165,6 +167,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     func open(_ path: String) {
         guard path != self.path else { return }
         self.path = path
+        title.text = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         chosen = store.prefs.local.baseViews?[path]
         again = nil
         picked = nil
@@ -258,6 +261,9 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     private func colors() {
         style = store.style
         backgroundColor = style.background
+        title.isHidden = Kit.phone
+        title.font = style.titleFont
+        title.textColor = style.titleColor
         number.textColor = style.faint
         message.textColor = style.dim
         head.backgroundColor = style.background
@@ -327,8 +333,10 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         let b = bounds, pad: CGFloat = Kit.phone ? 10 : 12
         guard b.width > 0 else { return }
         let nw = number.intrinsicContentSize.width + pad + 8
-        strip.frame = CGRect(x: 0, y: 0, width: b.width - nw, height: stripHeight)
-        number.frame = CGRect(x: b.width - nw, y: 0, width: nw - pad - 4, height: stripHeight)
+        let under = Kit.phone ? 0 : (title.font.lineHeight + 16).rounded()
+        title.frame = CGRect(x: pad + 9, y: 6, width: b.width - 2 * (pad + 9), height: under - 12)
+        strip.frame = CGRect(x: 0, y: under, width: b.width - nw, height: stripHeight)
+        number.frame = CGRect(x: b.width - nw, y: under, width: nw - pad - 4, height: stripHeight)
         var x = pad
         for p in pills {
             let w = p.intrinsicContentSize.width + 18
@@ -337,8 +345,8 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         }
         strip.contentSize = CGSize(width: x + pad, height: stripHeight)
         if let i = answer?.view, pills.indices.contains(i), !strip.isDragging, !strip.isDecelerating, !strip.bounds.contains(pills[i].frame) { strip.scrollRectToVisible(pills[i].frame.insetBy(dx: -20, dy: 0), animated: false) }
-        let body = CGRect(x: 0, y: stripHeight, width: b.width, height: b.height - stripHeight)
-        message.frame = CGRect(x: 24, y: stripHeight + 60, width: b.width - 48, height: 60)
+        let body = CGRect(x: 0, y: under + stripHeight, width: b.width, height: b.height - under - stripHeight)
+        message.frame = CGRect(x: 24, y: under + stripHeight + 60, width: b.width - 48, height: 60)
         cards.frame = body
         side.frame = body
         // What is left over goes to the names.

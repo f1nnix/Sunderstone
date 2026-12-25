@@ -116,7 +116,8 @@ final class NotesFolder {
         return open
     }
 
-    private func caret(_ block: Int, _ at: Int = 0) { editor.go(to: .text(editor.document.blocks[block].id, at..<at)) }
+    /// `block`: from the first one under the name.
+    private func caret(_ block: Int, _ at: Int = 0) { editor.go(to: .text(editor.document.blocks[editor.document.bodyStart + block].id, at..<at)) }
 
     private func type(_ s: String) {
         for c in s {
@@ -139,16 +140,35 @@ final class NotesFolder {
         check("notes written by another program are seen", await until { self.store.core.notesIn(folder: "проверка", nested: false, order: .name).count == 2 })
         await opening()
         await writing()
+        await naming()
         await outside()
         await files()
         await places()
         await looking()
         await bases()
         await looks()
+        await leaving()
         lines.append(failed == 0 ? "ALL OK" : "\(failed) FAILED")
         write()
-        store.quit()
         exit(0)
+    }
+
+    /// The app quits while a name and a text are being written.
+    private func leaving() async {
+        for (n, t) in [("Уход", "Текст."), ("Память", "Ссылка на [[Уход]].\n")] { put("проверка/уход/\(n).md", t) }
+        store.send(.activated)
+        await until { self.store.core.backlinks(path: "проверка/уход/Уход.md").count == 1 }
+        guard await open("проверка/уход/Уход.md") else { return check("a note to leave", false) }
+        await rest(Kit.phone ? 700 : 50)
+        caret(0, 6)
+        type(" Дописано.")
+        Commands.run("file.rename")
+        await rest(50)
+        type("Ушёл")
+        store.quit()
+        check("quitting keeps the name being written", has("проверка/уход/Ушёл.md") && !has("проверка/уход/Уход.md"))
+        check("and the text", read("проверка/уход/Ушёл.md") == "Текст. Дописано.", read("проверка/уход/Ушёл.md") ?? read("проверка/уход/Уход.md") ?? "none")
+        check("and the links", read("проверка/уход/Память.md") == "Ссылка на [[Ушёл]].\n", read("проверка/уход/Память.md") ?? "none")
     }
 
     /// A base: found, shown, followed as notes change, and left again.
@@ -279,6 +299,74 @@ final class NotesFolder {
         check("forward", await until { self.main.note.shown?.path == "проверка/Вторая.md" })
     }
 
+    /// The name is the first block of the text, and the file follows it.
+    private func naming() async {
+        for (n, t) in [("Имя", "Текст.\n\nЕщё.\n"), ("Занято", "---\ntags: [два]\n---\nСсылка на [[Имя]].\n")] { put("проверка/имена/\(n).md", t) }
+        store.send(.activated)
+        await until { self.store.core.backlinks(path: "проверка/имена/Имя.md").count == 1 }
+        func at(_ name: String) -> String { "проверка/имена/\(name).md" }
+        func shown(_ name: String) async -> Bool { await until { self.main.note.shown?.path == at(name) && self.editor.title == name && self.has(at(name)) } }
+        guard await open(at("Имя")) else { return check("a note to rename", false) }
+        await rest(Kit.phone ? 700 : 50)
+        check("the name is the first block", editor.document.blocks[0].type == .title && editor.title == "Имя" && editor.showsTitle)
+        Commands.run("file.rename")
+        await rest(50)
+        check("renaming puts the caret there", main.note.isNaming && editor.place == .text(editor.document.blocks[0].id, 0..<3), "\(String(describing: editor.place))")
+        type("Новое имя")
+        await rest(700)
+        check("nothing is renamed while it's written", has(at("Имя")) && !has(at("Новое имя")))
+        type("\n")
+        check("Return leaves for the text", !main.note.isNaming && editor.isActive && editor.document.blocks.count == 4, "\(editor.document.blocks.count) \(String(describing: editor.place))")
+        check("and the file is renamed", await shown("Новое имя") && !has(at("Имя")), main.note.shown?.path ?? "none")
+        check("links follow", await until(6) { self.read(at("Занято"))?.contains("[[Новое имя]]") == true }, read(at("Занято")) ?? "none")
+        editor.run(.undo)
+        editor.run(.undo)
+        check("undo brings the old name", editor.title != "Новое имя", editor.title)
+        while editor.title != "Имя", editor.can(.undo) { editor.run(.undo) }
+        caret(0)
+        check("for the file, too", await shown("Имя"))
+        // Names a file can't have.
+        editor.editTitle()
+        type("Занято")
+        caret(0)
+        check("a name that is taken isn't given", await until { self.editor.title == "Имя" } && has(at("Имя")) && read(at("Занято"))?.contains("tags") == true, editor.title)
+        editor.editTitle()
+        type(" ")
+        caret(0)
+        check("nor is an empty one", await until { self.editor.title == "Имя" }, editor.title)
+        editor.editTitle()
+        type("Имя: а/б")
+        caret(1, 2)
+        check("what a file's name can't have is written another way", await shown("Имя- а-б"), "\(editor.title) \(main.note.shown?.path ?? "")")
+        check("the caret stays in the text", editor.position.block == 1 && editor.position.caret == [2, 2], "\(editor.position)")
+        check("the text is as it was", read(at("Имя- а-б")) == "Текст.\n\nЕщё.\n", read(at("Имя- а-б")) ?? "none")
+        // Another note comes while the name is being written.
+        editor.editTitle()
+        type("Имя")
+        store.open(at("Занято"))
+        check("another note opens", await shown("Занято"))
+        check("the first one gets its name", await until { self.has(at("Имя")) && !self.has(at("Имя- а-б")) })
+        _ = await open(at("Имя"))
+        check("and comes back with its undo", editor.title == "Имя" && editor.can(.undo))
+        // Renamed by somebody else.
+        Commands.rename(at("Имя"), to: "Чужое")
+        check("a rename from outside is seen", await shown("Чужое"))
+        // The properties are over the text only when asked for.
+        _ = await open(at("Занято"))
+        // The link in it follows that rename, a little later.
+        check("the link follows it into the open note", await until(6) { self.read(at("Занято"))?.contains("[[Чужое]]") == true && self.editor.document.text == self.read(at("Занято")) }, read(at("Занято")) ?? "none")
+        let text = read(at("Занято"))
+        check("no properties in the text", !editor.document.blocks.contains { $0.type == .frontmatter } && editor.properties.count == 1)
+        store.prefs.showsProperties = true
+        store.tell(.settings)
+        check("properties in the text", editor.document.blocks[1].type == .frontmatter && editor.document.text == text)
+        store.prefs.showsProperties = false
+        store.tell(.settings)
+        check("and gone again", editor.document.blocks.count == 2 && editor.document.text == text && editor.properties.count == 1)
+        await rest(700)
+        check("the file isn't touched", read(at("Занято")) == text, read(at("Занято")) ?? "none")
+    }
+
     private func outside() async {
         _ = await open("проверка/Первая.md")
         await rest(900)
@@ -317,18 +405,8 @@ final class NotesFolder {
         Commands.run("file.new-note")
         check("a new note in the picked folder", await until { self.main.note.shown?.path == "проверка/Без названия.md" }, main.note.shown?.path ?? "none")
         await rest(Kit.phone ? 1200 : 150)
-        if Kit.phone {
-            // An alert's button can't be pressed from here.
-            let a = main.presentedViewController as? UIAlertController ?? main.note.presentedViewController as? UIAlertController, f = a?.textFields?.first
-            check("its name is being written", f?.isFirstResponder == true && f?.selectedTextRange == f?.textRange(from: f!.beginningOfDocument, to: f!.endOfDocument), "\(String(describing: a)) \(String(describing: f?.selectedTextRange))")
-            await withCheckedContinuation { c in if let a { a.dismiss(animated: false) { c.resume() } } else { c.resume() } }
-            store.send(.window(window: store.window!.id, input: .renameNote(name: "Третья")))
-            editor.focus()
-        } else {
-            check("its name is being written", main.note.isNaming)
-            type("Третья")
-            _ = (main.view.window?.firstKeyInput as? UITextField).map { $0.delegate?.textFieldShouldReturn?($0) }
-        }
+        check("its name is being written", main.note.isNaming && editor.place == .text(editor.document.blocks[0].id, 0..<12), "\(String(describing: editor.place))")
+        type("Третья\n")
         check("named", await until { self.main.note.shown?.path == "проверка/Третья.md" }, main.note.shown?.path ?? "none")
         await rest(100)
         check("then the caret is in the text", editor.isActive)
@@ -380,6 +458,9 @@ final class NotesFolder {
         #endif
         // The disk has what the tree has.
         put("проверка/a.png", "")
+        // The next note comes a moment after this one is gone.
+        lines.append("     after the bin: \(main.note.shown?.path ?? "no note")")
+        check("another note comes in its place", await until { self.main.note.shown != nil && self.main.note.shown?.id == self.store.note?.id })
         let n = editor.document.blocks.count
         editor.focus()
         editor.onAttach([.image(UIImage(systemName: "star")!.pngData()!, ext: "png")])
@@ -523,6 +604,12 @@ final class NotesFolder {
             main.showNote()
         }
         await shot("note", 900)
+        if Kit.phone {
+            let e = main.note.editor, y = e.contentOffset.y
+            e.setContentOffset(CGPoint(x: 0, y: y + 260), animated: false)
+            await shot("name in the bar", 500)
+            e.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        }
         if let t = main.note.editor.document.blocks.first(where: { $0.type == .table }), let table = t.table {
             main.note.editor.go(to: .cell(t.id, CellIndex(1, table.columns - 1), 0..<0))
             await shot("last cell", 500)
@@ -539,8 +626,22 @@ final class NotesFolder {
         await shot("properties", 700)
         main.dismiss(animated: false)
         if !Kit.phone { main.toggleInspector() }
+        store.prefs.showsProperties = true
+        store.tell(.settings)
+        await shot("properties in the note", 700)
+        store.prefs.showsProperties = false
+        store.tell(.settings)
+        main.note.startRenaming()
+        await shot("naming", 500)
+        main.view.firstKeyInput?.deleteBackward()
+        await shot("no name", 500)
+        main.note.editor.finishTitle()
         Commands.run("view.source")
         await shot("source")
+        if Kit.phone {
+            (main.view.firstKeyInput as? SourceView)?.contentOffset.y += 200
+            await shot("source, the name in the bar", 500)
+        }
         Commands.run("view.source")
         main.palette(.notes)
         await shot("palette")

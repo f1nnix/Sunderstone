@@ -102,7 +102,7 @@ extension BlockEditorView: UIKeyInput {
         guard let s else { return }
         show(s.change, animated: true)
         if let p = s.place { go(to: p) } else if let id = editedID, document.index(of: id) == nil { stopEditing() }
-        onChange()
+        changed()
     }
 
     // MARK: Navigating
@@ -135,7 +135,7 @@ extension BlockEditorView: UIKeyInput {
         case .tab, .backtab:
             guard let change = document.nest(range, by: c == .tab ? 1 : -1, place: place) else { return }
             show(change, animated: true)
-            onChange()
+            changed()
         case .moveUp, .moveDown: moveBlocks(range, up: c == .moveUp)
         case .delete, .deleteForward: show(document.remove(range, before: place))
         case .duplicate: show(document.duplicate(range, before: place))
@@ -156,7 +156,7 @@ extension BlockEditorView: UIKeyInput {
         guard let change = document.move(range, up: up, place: place) else { return }
         show(change, animated: true)
         if editedID != nil { revealCaret() } else if case .blocks(_, let head) = place, let i = document.index(of: head) { reveal(frame(i)) }
-        onChange()
+        changed()
     }
 
     func toggleTasks(_ range: Range<Int>) {
@@ -169,7 +169,7 @@ extension BlockEditorView: UIKeyInput {
         guard new != Array(document.blocks[range]) else { return }
         show(document.replace(range, with: new, before: place, after: place), animated: true)
         if let p = place, editedID != nil { go(to: p, reveal: false) }
-        onChange()
+        changed()
     }
 
     // MARK: Typing while navigating

@@ -66,6 +66,8 @@ import SwiftUI
 }
 
 struct InspectorView: View {
+    /// The width of the panel's buttons, from its edge.
+    static let tabs: CGFloat = 10 + 3 * 30 + 2 * 2 + 4
     @Bindable var model: InspectorModel
     private var s: EditorStyle { model.style }
 

@@ -58,6 +58,7 @@ extension BlockEditorView: UITextViewDelegate {
         let field = field(i), type = field.type
         let before = place, storage = textView.stack.storage
         var rich = type.isRich ? BlockText.rich(storage) : RichText(storage.string)
+        if type == .title, rich.string.contains("\n") { rich = RichText(rich.string.replacingOccurrences(of: "\n", with: " ")) }
         var at = caret.upperBound
         let grew = rich.length == field.parsed.text.length + 1
 
@@ -74,14 +75,16 @@ extension BlockEditorView: UITextViewDelegate {
             place = after
             edit(i, at..<at, cell: editedCell)
             typing([], nil, i)
-            return onChange()
+            return changed()
         }
 
         b = putting(rich, b)
         let now = placed(b.id, caret)
         if b != document.blocks[i] {
+            let hint = type == .title && document.title.isEmpty != b.text.isEmpty
             document.replace(i..<(i + 1), with: [b], before: before, after: now, typing: b.id)
-            onChange()
+            if hint { views[b.id]?.show(b, style, images, size: frame(i).size) }
+            changed()
         }
         place = now
         // `## `, `- `, `[] ` at the start turn the block into another kind.
@@ -89,6 +92,7 @@ extension BlockEditorView: UITextViewDelegate {
             document.endTyping()
             if let e = document.shortcut(i, typed: rich.slice(0..<at).string, before: now) { return show(e) }
         }
+        if type == .title, storage.string != rich.string { return edit(i, at..<at) }
         restyle(rich, i)
     }
 
@@ -175,13 +179,13 @@ extension BlockEditorView: UITextViewDelegate {
         switch c {
         case .escape: go(to: .blocks(anchor: b.id, head: b.id), reveal: false)
         case .enter: show(document.breakBlock(i, caret, before: place))
-        case .lineBreak: if case .heading = b.type { show(document.breakBlock(i, caret, before: place)) } else { textView.insertText("\n", plain: true) }
+        case .lineBreak: if b.type.isOneLine { show(document.breakBlock(i, caret, before: place)) } else { textView.insertText("\n", plain: true) }
         case .tab, .backtab:
             if case .code = b.type, c == .tab { return textView.insertText("\t") }
             guard let change = document.nest(i..<(i + 1), by: c == .tab ? 1 : -1, place: place) else { return }
             show(change, animated: true)
             if let p = place { go(to: p, reveal: false) }
-            onChange()
+            changed()
         case .up, .down: leave(i, up: c == .up)
         case .left:
             guard i > 0 else { return }
@@ -300,7 +304,7 @@ extension BlockEditorView: UITextViewDelegate {
         show(document.replace(i..<(i + 1), with: [b], before: place, after: place), animated: true)
         if let p = place { go(to: p, reveal: false) }
         updateBar()
-        onChange()
+        changed()
     }
 
     // MARK: Clipboard

@@ -13,6 +13,10 @@ struct DragState {
     var depth: Int
 }
 
+extension BlockChange {
+    var isEmpty: Bool { old.isEmpty && new.isEmpty }
+}
+
 extension BlockEditorView: UIGestureRecognizerDelegate {
     func setUpPointer() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -48,6 +52,8 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         guard g.name == "drag" else { return super.gestureRecognizerShouldBegin(g) }
         let p = g.location(in: self)
         guard let i = block(at: p.y, near: false) else { return false }
+        // The name stays where it is; a mouse selects its text.
+        if i < document.bodyStart { return !readOnly && document.blocks[i].id != editedID && g is UIPanGestureRecognizer && textFrame(i).insetBy(dx: -20, dy: -style.topMargin).contains(p) }
         // In the block being edited the same movement selects text.
         return document.blocks[i].id != editedID || !textView.frame.insetBy(dx: -4, dy: 0).contains(p)
     }
@@ -156,19 +162,37 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         case .began:
             var start = p
             if let pan = g as? UIPanGestureRecognizer { start.y -= pan.translation(in: self).y }
+            if let pan = g as? UIPanGestureRecognizer { start.x -= pan.translation(in: self).x }
             guard let i = hovered.flatMap({ handle.isUnder(p) ? document.index(of: $0) : nil }) ?? block(at: start.y) else { return }
-            beginDrag(i, at: p)
-        case .changed: moveDrag(p)
-        case .ended: endDrag(drop: true)
-        default: endDrag(drop: false)
+            if i < document.bodyStart {
+                nameAnchor = character(at: start, in: i)
+                selectName(to: p)
+            } else {
+                beginDrag(i, at: p)
+            }
+        case .changed: if nameAnchor == nil { moveDrag(p) } else { selectName(to: p) }
+        case .ended:
+            nameAnchor = nil
+            endDrag(drop: true)
+        default:
+            nameAnchor = nil
+            endDrag(drop: false)
         }
+    }
+
+    /// A drag over the name selects in it, as it would in any text.
+    private func selectName(to p: CGPoint) {
+        guard let from = nameAnchor, let i = document.blocks.indices.first else { return }
+        let to = character(at: p, in: i)
+        go(to: .text(document.blocks[i].id, min(from, to)..<max(from, to)), reveal: false)
     }
 
     func beginDrag(_ i: Int, at p: CGPoint) {
         guard !readOnly else { return }
         var range = i..<(i + 1)
         if let s = selection, s.contains(i) { range = s.lowerBound..<(s.upperBound + 1) } else { go(to: .blocks(anchor: document.blocks[i].id, head: document.blocks[i].id), reveal: false) }
-        range = document.withSubtrees(range)
+        guard let body = document.body(range) else { return }
+        range = document.withSubtrees(body)
         // A picture of the blocks follows the pointer.
         let shown = range.filter { views[document.blocks[$0].id] != nil }
         guard let first = shown.first, let last = shown.last else { return }
@@ -205,7 +229,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         let i = block(at: p.y) ?? 0, f = frame(i)
         var target = p.y > f.midY ? i + 1 : i
         if target > d.range.lowerBound, target < d.range.upperBound { target = d.range.lowerBound }
-        if target == 0, document.blocks[0].type == .frontmatter { target = 1 }
+        target = max(target, document.textStart)
         // How deep: between what is under and what can be over it.
         let moved = document.blocks[d.range.lowerBound]
         var depth = 0
@@ -258,7 +282,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         for id in ids { views[id]?.alpha = 1 }
         guard drop, let change = document.move(d.range, to: d.target, depth: d.depth, place: place) else { return }
         show(change, animated: true)
-        onChange()
+        changed()
     }
 
     // MARK: Hover
@@ -276,6 +300,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
     func hover(_ p: CGPoint) {
         guard let i = block(at: p.y, near: false), abs(p.x - frame(i).midX) < frame(i).width / 2 + 40 else { return handle.hide() }
         hovered = document.blocks[i].id
+        guard i >= document.bodyStart else { return handle.hide() }
         handle.show(beside: frame(i), line: style.text(document.blocks[i].type).lineHeight, count: selection.map { $0.contains(i) ? $0.count : 1 } ?? 1)
     }
 
@@ -288,6 +313,10 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             UIAction(title: title, image: UIImage(systemName: icon)) { [weak self] _ in if let self { body(self, range) } }
         }
         func to(_ title: String, _ icon: String, _ type: BlockType) -> UIAction { action(title, icon) { e, r in e.show(e.document.convert(r, to: type, before: e.place)) } }
+        // The name is only words.
+        if range.upperBound <= document.bodyStart {
+            return UIMenu(children: [action("Скопировать", "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) }])
+        }
         let kinds = UIMenu(title: "Превратить в", image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: [
             to("Текст", "text.alignleft", .paragraph), to("Заголовок 1", "textformat.size.larger", .heading(1)), to("Заголовок 2", "textformat.size", .heading(2)), to("Заголовок 3", "textformat.size.smaller", .heading(3)),
             to("Список", "list.bullet", .bullet), to("Нумерованный список", "list.number", .ordered), to("Задача", "checkmark.circle", .task(" ")), to("Цитата", "text.quote", .quote),

@@ -60,6 +60,11 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         for v in [note.view, list.view, inspector.view, panelLine, listLine] as [UIView] { clip.addSubview(v) }
         view.addSubview(sideLine)
         for c in [folders, list, note, inspector] as [UIViewController] { c.didMove(toParent: self) }
+        #if targetEnvironment(macCatalyst)
+            let grip = WindowGrip()
+            grip.isFree = { [weak self] in self?.isFree($0) ?? false }
+            view.addGestureRecognizer(grip)
+        #endif
         let prefs = store.prefs
         folders.onPick = { [weak self] in self?.list.focus() }
         list.onRight = { [weak self] in self?.note.takeFocus() }
@@ -85,6 +90,19 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
     #if targetEnvironment(macCatalyst)
         private var buttons: WindowButtons?
     #endif
+
+    /// A place of the bars with nothing to press: the window is dragged by it.
+    private func isFree(_ p: CGPoint) -> Bool {
+        guard p.y < card.frame.minY + Kit.bar, palette == nil, presentedViewController == nil else { return false }
+        // The panel's buttons aren't views of their own.
+        if panel.isShown, inspector.view.convert(p, from: view).x > 0, inspector.view.convert(p, from: view).x < InspectorView.tabs { return false }
+        var v = view.hitTest(p, with: nil)
+        while let now = v, now !== view {
+            if now is UIControl || now is UIScrollView || now is UITextInput { return false }
+            v = now.superview
+        }
+        return true
+    }
 
     private func placeButtons() {
         #if targetEnvironment(macCatalyst)

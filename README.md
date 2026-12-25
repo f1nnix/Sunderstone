@@ -8,6 +8,7 @@ What it is meant to be, and what is left out on purpose, is in the spec: [macos/
 
 - **The window**: folders, the list of notes, the note; on the iPhone the same three as screens. Folders (⌘\\), the list (⇧⌘\\) and the right panel (⌥⌘I: contents, links here, properties) can be hidden. Tabs show when there is more than one (⌘T).
 - **The editor**: a note is blocks. Escape selects the block, the arrows walk from block to block, Return edits. Markdown's marks are never shown; ⌘/ shows the file's own text. Changing modes moves no line, and nothing scrolls by itself.
+- **The name** is the first line of the text, larger than any heading: change it there and the file is renamed, with the links to it. The window is dragged by any free place of its bars. Properties are in the panel on the right, and over the text if the settings say so.
 - **Finding**: notes by name (⌘O or ⌘P), text in all notes (⇧⌘F), in the note (⌘F, ⌥⌘F to replace), every command (⇧⌘P).
 - **Daily notes** (⇧⌘↩, ⌃⌘← and ⌃⌘→), templates, `[[links]]` that follow a renamed note, tasks, tables, callouts, code, images.
 - **Bases** (`.base`) are shown, not edited.

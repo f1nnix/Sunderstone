@@ -16,6 +16,8 @@ extension UIFont {
     /// Buttons 26 high start here in a pane's bar: with the card's margin
     /// their middle is that of the window's own buttons.
     static let barTop: CGFloat = 5
+    /// The height of a pane's bar on a Mac.
+    static let bar: CGFloat = 38
 
     static func symbol(_ name: String, _ size: CGFloat = 13, _ weight: UIImage.SymbolWeight = .regular) -> UIImage? {
         UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
@@ -258,6 +260,8 @@ final class Splitter: UIView {
 
     func colors(_ s: EditorStyle) { line.backgroundColor = s.line }
     override func layoutSubviews() { line.frame = CGRect(x: (bounds.width / 2).rounded(.down), y: 0, width: 1, height: bounds.height) }
+    /// The height of the bars is for dragging the window.
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { p.y >= Kit.bar && super.point(inside: p, with: event) }
 
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         if g.state == .began { from = width() }

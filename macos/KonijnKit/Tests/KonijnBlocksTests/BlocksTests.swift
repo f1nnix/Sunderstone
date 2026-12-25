@@ -7,6 +7,7 @@ import Testing
 private func shape(_ d: BlockDocument) -> [String] {
     d.blocks.map { b in
         let t = switch b.type {
+        case .title: "T"
         case .paragraph: "p"
         case .heading(let n): "h\(n)"
         case .bullet: "-"

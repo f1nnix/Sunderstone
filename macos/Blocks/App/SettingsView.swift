@@ -14,6 +14,12 @@ import SwiftUI
     private(set) var count = 0
     var theme: Theme { didSet { if theme != oldValue { save() } } }
     var motion = Store.shared.prefs.motion { didSet { Store.shared.prefs.motion = motion } }
+    var showsProperties = Store.shared.prefs.showsProperties {
+        didSet {
+            Store.shared.prefs.showsProperties = showsProperties
+            Store.shared.tell(.settings)
+        }
+    }
     var templates = Keeps.defaults.string(forKey: "templates") ?? "" { didSet { Keeps.defaults.set(templates, forKey: "templates") } }
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -343,6 +349,11 @@ private struct NotesPage: View {
     var body: some View {
         Form {
             Group {
+            Section {
+                Toggle("Показывать свойства в заметке", isOn: $model.showsProperties)
+            } footer: {
+                Text("Свойства всегда есть в правой панели. Если включить, они будут и над текстом заметки, под её названием.").foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
             Section("Новые заметки") {
                 Picker("Создавать", selection: Binding(get: { model.core.newNoteLocation }, set: { model.edit(.newNoteLocation(location: $0)) })) {
                     Text("Рядом с открытой").tag("current")

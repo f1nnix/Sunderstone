@@ -4,6 +4,8 @@
 import KonijnMarkdown
 
 public enum BlockType: Hashable, Sendable {
+    /// The note's name, above its text. It isn't in the file.
+    case title
     case paragraph
     case heading(Int)
     case bullet
@@ -37,7 +39,15 @@ public enum BlockType: Hashable, Sendable {
     public var isRich: Bool {
         switch self {
         case .paragraph, .heading, .bullet, .ordered, .task, .quote, .callout: true
-        case .code, .image, .embed, .rule, .table, .math, .comment, .frontmatter, .other: false
+        case .title, .code, .image, .embed, .rule, .table, .math, .comment, .frontmatter, .other: false
+        }
+    }
+
+    /// Whether Return never makes a second line in it.
+    public var isOneLine: Bool {
+        switch self {
+        case .title, .heading: true
+        default: false
         }
     }
 
@@ -208,6 +218,8 @@ public struct NoteBlock: Identifiable, Hashable, Sendable {
             lines.enumerated().map { make($0.offset, $0.element) }.joined(separator: "\n")
         }
         switch type {
+        case .title:
+            return "# " + text
         case .paragraph:
             return join { indent + guarded($1) }
         case .heading(let level):

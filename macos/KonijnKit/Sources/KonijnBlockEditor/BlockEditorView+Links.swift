@@ -100,7 +100,8 @@ extension BlockEditorView {
         guard let i = document.index(of: id) else { return }
         prepare(around: i)
         let from = contentOffset.y
-        scroll(to: min(max(tops[i] - adjustedContentInset.top - 24, scrollRange.lowerBound), scrollRange.upperBound), .user)
+        // The start of the text is shown with the name over it.
+        scroll(to: i <= document.textStart ? scrollRange.lowerBound : min(max(tops[i] - adjustedContentInset.top - 24, scrollRange.lowerBound), scrollRange.upperBound), .user)
         glideNote(by: contentOffset.y - from)
         layoutIfNeeded()
         if flash { light(frame(i)) }
@@ -113,7 +114,7 @@ extension BlockEditorView {
         let want = name.split(separator: "#").last.map { Self.plainHeading(String($0)) } ?? ""
         guard !want.isEmpty else { return false }
         if want.hasPrefix("^") {
-            guard let b = document.blocks.first(where: { $0.text.lowercased().hasSuffix(want) }) else { return false }
+            guard let b = document.blocks.dropFirst(document.bodyStart).first(where: { $0.text.lowercased().hasSuffix(want) }) else { return false }
             bring(b.id)
             return true
         }
@@ -154,17 +155,8 @@ extension BlockEditorView {
     public func merge(_ text: String) {
         guard text != document.text else { return }
         let was = place, caretText = edited.map { field($0).parsed.text.string }
-        let top = topBlock
-        let anchors = Array(document.blocks[top..<min(document.blocks.count, top + 60)].enumerated()).map { ($0.element.id, tops[top + $0.offset] - contentOffset.y) }
         panel.close()
-        guard let change = document.merge(text) else { return }
-        // A change above what is on screen moves nothing there.
-        let kept = anchors.first { document.index(of: $0.0) != nil }
-        show(change, animated: change.at >= top)
-        if let kept, let i = document.index(of: kept.0), change.at < top {
-            scroll(to: tops[i] - kept.1, .keeping)
-            tile()
-        }
+        guard let change = keepingPlace({ document.merge(text) }) else { return }
         switch was {
         case .text(let id, let r):
             guard let i = document.index(of: id), document.blocks[i].type.isEditable else { return settle(near: change) }
@@ -177,6 +169,23 @@ extension BlockEditorView {
             if document.index(of: a) == nil || document.index(of: h) == nil { settle(near: change) } else { paintSelection() }
         case nil: break
         }
+    }
+
+    /// Shows a change that isn't the user's: above what is on screen it
+    /// moves nothing there.
+    private func keepingPlace(_ body: () -> BlockChange?) -> BlockChange? {
+        let top = topBlock
+        let anchors = Array(document.blocks[top..<min(document.blocks.count, top + 60)].enumerated()).map { ($0.element.id, tops[top + $0.offset] - contentOffset.y) }
+        guard let change = body() else { return nil }
+        knownText = document.textVersion
+        guard !change.isEmpty else { return change }
+        let kept = anchors.first { document.index(of: $0.0) != nil }
+        show(change, animated: change.at >= top)
+        if let kept, let i = document.index(of: kept.0), change.at < top {
+            scroll(to: tops[i] - kept.1, .keeping)
+            tile()
+        }
+        return change
     }
 
     /// The block the user was in is gone.
@@ -200,6 +209,8 @@ extension BlockEditorView {
     /// Markdown where the user is: links to attached files, a template.
     public func insert(_ markdown: String) {
         guard !markdown.isEmpty else { return }
+        // Not into the note's name, but right under it.
+        if let p = place, let i = document.index(of: p.id), i < document.bodyStart, selection.map({ $0.count == 1 }) ?? true { return show(document.paste(markdown, after: 0..<1, before: place)) }
         switch place {
         case .text(let id, _):
             guard let i = document.index(of: id) else { return }
@@ -237,9 +248,20 @@ extension BlockEditorView {
 
     private func setFrontmatter(_ text: String) {
         guard let change = document.setFrontmatter(text, place: place) else { return }
-        show(change, animated: true)
+        if !change.isEmpty { show(change, animated: true) }
         if let p = place, document.index(of: p.id) != nil { go(to: p, reveal: false) }
-        onChange()
+        changed()
+    }
+
+    /// Whether the properties are shown over the text, too.
+    public func showProperties(_ on: Bool) {
+        let was = place
+        guard on != document.showsFrontmatter, keepingPlace({ document.showFrontmatter(on) }) != nil else { return }
+        if let was, document.index(of: was.id) == nil {
+            stopEditing()
+            place = nil
+        }
+        paintSelection()
     }
 
     // MARK: Attachments
@@ -277,8 +299,8 @@ extension BlockEditorView: UIDropInteractionDelegate {
     }
 
     public func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
-        let p = session.location(in: self), i = block(at: p.y) ?? 0, f = frame(i)
-        let y = p.y > f.midY ? f.maxY + 3 : f.minY - 3
+        let p = session.location(in: self), i = max(block(at: p.y) ?? 0, document.textStart - 1), f = frame(i)
+        let y = p.y > f.midY || i < document.textStart ? f.maxY + 3 : f.minY - 3
         let line = CGRect(x: frame(0).minX + style.padX, y: y - 1, width: column, height: 2)
         if dropLine.isHidden {
             dropLine.frame = line

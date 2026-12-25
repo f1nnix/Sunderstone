@@ -64,11 +64,40 @@ extension BlockDocument {
         }
     }
 
+    /// Only the user goes somewhere else.
+    private func go(_ place: Place) -> Edit { Edit(change: BlockChange(at: bodyStart, old: [], new: []), place: place) }
+
+    /// Where the first words after the name are written.
+    private var firstText: Place {
+        let b = blocks[min(textStart, blocks.count - 1)]
+        return b.type.isEditable ? caret(b, 0) : .blocks(anchor: b.id, head: b.id)
+    }
+
     // MARK: Return
+
+    /// Return in the name: what is after the caret starts the text.
+    private func breakTitle(_ selection: Range<Int>, before: Place?) -> Edit {
+        var b = blocks[0]
+        let t = RichText(b.text), at = textStart
+        let left = t.slice(0..<selection.lowerBound).string, right = t.slice(selection.upperBound..<t.length).string
+        // A name isn't pushed away from its place.
+        if left.isEmpty, selection.isEmpty, !right.isEmpty { return go(firstText) }
+        let empty = at < blocks.count && blocks[at].type == .paragraph && blocks[at].text.isEmpty
+        b.setText(left)
+        if right.isEmpty, empty {
+            let next = caret(blocks[at], 0)
+            return selection.isEmpty ? go(next) : edit(0..<1, [b], before: before, after: next)
+        }
+        var new = empty ? blocks[at] : NoteBlock(.paragraph)
+        new.setRich(RichText(right))
+        if selection.isEmpty, right.isEmpty { return edit(at..<at, [new], before: before, after: caret(new, 0)) }
+        return edit(0..<(empty ? at + 1 : at), [b] + blocks[1..<at] + [new], before: before, after: caret(new, 0))
+    }
 
     /// Return with `selection` in block `i`.
     public func breakBlock(_ i: Int, _ selection: Range<Int>, before: Place?) -> Edit {
         var b = blocks[i]
+        if b.type == .title { return breakTitle(selection, before: before) }
         let rich = b.type.isRich ? b.parsed.text : RichText(b.text)
         switch b.type {
         case .quote, .callout, .code, .math, .comment, .frontmatter, .other:
@@ -120,6 +149,7 @@ extension BlockDocument {
     /// Backspace at the start of block `i`. nil: nothing to do.
     public func deleteAtStart(_ i: Int, before: Place?) -> Edit? {
         var b = blocks[i]
+        if b.type == .title { return nil }
         if b.type.isList || b.depth > 0 {
             if b.depth > 0, let change = nest(i..<(i + 1), by: -1, place: before) { return Edit(change: change, place: caret(b, 0)) }
             b.setType(.paragraph)
@@ -148,6 +178,19 @@ extension BlockDocument {
     private func join(_ i: Int, before: Place?) -> Edit? {
         var a = blocks[i]
         let b = blocks[i + 1]
+        if a.type == .title {
+            let end = caret(a, a.text.utf16.count)
+            // The note's only line stays where it is.
+            if b.text.isEmpty, b.type.isEditable, blocks.count == 2 { return go(end) }
+            // Words go up into the name, as long as it's still one for a file.
+            if b.type == .paragraph, !b.text.isEmpty {
+                let words = b.parsed.text
+                guard words.runs.allSatisfy({ $0.span == nil && $0.marks.formatting.isEmpty }), !words.string.contains("\n"), (a.text + words.string).utf8.count <= Self.longestTitle else { return go(end) }
+                a.setText(a.text + words.string)
+                return edit(0..<2, [a], before: before, after: end)
+            }
+            guard b.type.isEditable, b.text.isEmpty else { return go(end) }
+        }
         if b.type.isEditable, b.text.isEmpty {
             let place = a.type.isEditable ? caret(a, a.parsed.text.length) : .blocks(anchor: a.id, head: a.id)
             return edit((i + 1)..<(i + 2), [], before: before, after: place)
@@ -161,20 +204,26 @@ extension BlockDocument {
         return edit(i..<(i + 2), [a], before: before, after: caret(a, at))
     }
 
+    /// A file's name has 255 bytes; an extension and a number go there too.
+    public static let longestTitle = 240
+
     /// Removes whole blocks; the one before them (or after) is selected.
-    public func remove(_ range: Range<Int>, before: Place?) -> Edit {
-        let after: NoteBlock? = range.lowerBound > 0 ? blocks[range.lowerBound - 1] : (range.upperBound < blocks.count ? blocks[range.upperBound] : nil)
+    public func remove(_ range: Range<Int>, before: Place?) -> Edit? {
+        guard let range = body(range) else { return nil }
+        let after: NoteBlock? = range.lowerBound > bodyStart ? blocks[range.lowerBound - 1] : (range.upperBound < blocks.count ? blocks[range.upperBound] : nil)
         if let after { return edit(range, [], before: before, after: .blocks(anchor: after.id, head: after.id)) }
         let new = NoteBlock(.paragraph)
         return edit(range, [new], before: before, after: caret(new, 0))
     }
 
-    public func duplicate(_ range: Range<Int>, before: Place?) -> Edit {
+    public func duplicate(_ range: Range<Int>, before: Place?) -> Edit? {
+        guard let range = body(range) else { return nil }
         let copies = blocks[range].map { $0.copy() }
         return edit(range.upperBound..<range.upperBound, copies, before: before, after: .blocks(anchor: copies[0].id, head: copies[copies.count - 1].id))
     }
 
-    public func convert(_ range: Range<Int>, to type: BlockType, before: Place?) -> Edit {
+    public func convert(_ range: Range<Int>, to type: BlockType, before: Place?) -> Edit? {
+        guard let range = body(range) else { return nil }
         let new = blocks[range].map { b in
             var b = b
             guard b.type.isEditable else { return b }
@@ -191,6 +240,7 @@ extension BlockDocument {
     public func paste(_ markdown: String, _ i: Int, _ selection: Range<Int>, before: Place?) -> Edit {
         var b = blocks[i]
         let text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        if b.type == .title { return pasteTitle(text, selection, before: before) }
         guard b.type.isRich else {
             let new = RichText(b.text).replacing(selection, with: RichText(text)).string
             b.setText(new)
@@ -218,12 +268,33 @@ extension BlockDocument {
         return edit(i..<(i + 1), [b] + new, before: before, after: place)
     }
 
+    /// The first line goes into the name, the rest starts the text.
+    private func pasteTitle(_ text: String, _ selection: Range<Int>, before: Place?) -> Edit {
+        var b = blocks[0], new = pasted(text, depth: 0, at: textStart), words = ""
+        let line = text.trimmingCharacters(in: .newlines)
+        if !line.contains("\n") {
+            // `2026. Plans` is a name, not a list.
+            if case .heading = new.first?.type { words = new[0].parsed.text.string } else { words = InlineParser.parse(line).text.string }
+            new = []
+        } else if let first = new.first, first.type.isRich {
+            let lines = first.parsed.text.string.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            words = String(lines[0])
+            if lines.count == 1 { new.removeFirst() } else { new[0].setRich(first.parsed.text.slice((words.utf16.count + 1)..<first.parsed.text.length)) }
+        }
+        words = words.replacingOccurrences(of: "\t", with: " ")
+        b.setText(RichText(b.text).replacing(selection, with: RichText(words)).string)
+        let at = textStart
+        guard let last = new.last else { return edit(0..<1, [b], before: before, after: caret(b, selection.lowerBound + words.utf16.count)) }
+        let place: Place = last.type.isEditable ? caret(last, last.parsed.text.length) : .blocks(anchor: last.id, head: last.id)
+        return edit(0..<at, [b] + blocks[1..<at] + new, before: before, after: place)
+    }
+
     /// Markdown pasted after whole blocks.
     public func paste(_ markdown: String, after range: Range<Int>, before: Place?) -> Edit? {
-        let last = blocks[range.upperBound - 1]
-        let new = pasted(markdown, depth: last.type.isList ? last.depth : 0, at: range.upperBound)
+        let last = blocks[range.upperBound - 1], at = max(range.upperBound, textStart)
+        let new = pasted(markdown, depth: last.type.isList ? last.depth : 0, at: at)
         guard !new.isEmpty else { return nil }
-        return edit(range.upperBound..<range.upperBound, new, before: before, after: .blocks(anchor: new[0].id, head: new[new.count - 1].id))
+        return edit(at..<at, new, before: before, after: .blocks(anchor: new[0].id, head: new[new.count - 1].id))
     }
 
     // MARK: Typing

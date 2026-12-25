@@ -16,8 +16,13 @@ public final class BlockEditorView: UIScrollView {
     public private(set) var images = ImageStore { _ in nil }
     /// Names of notes for `[[`.
     public var noteNames: (String) -> [String] = { _ in [] }
-    /// The note changed.
+    /// The note's text changed.
     public var onChange: () -> Void = {}
+    /// The user wrote another name for the note and is somewhere else now.
+    public var onTitle: (String) -> Void = { _ in }
+    /// The name came on the screen or left it.
+    public var onTitleShown: () -> Void = {}
+    private var titleShown = false
     /// A click on a link; `true`: in a new tab.
     public var onOpen: (EditorLink, Bool) -> Void = { _, _ in }
     /// Files to put beside the note; the answer comes through `insert`.
@@ -35,7 +40,16 @@ public final class BlockEditorView: UIScrollView {
     var foundViews: [UIView] = []
 
     /// Where the user is; nil before the first click.
-    public internal(set) var place: Place? { didSet { if place != oldValue { onMove() } } }
+    public internal(set) var place: Place? {
+        didSet {
+            guard place != oldValue else { return }
+            onMove()
+            nameMayBeLeft()
+        }
+    }
+    /// The versions of the text and the name the others know of.
+    var knownText = 0
+    var knownTitle = ""
 
     struct Row {
         var height: CGFloat
@@ -59,6 +73,8 @@ public final class BlockEditorView: UIScrollView {
     private(set) var editedCell: CellIndex?
     /// Where the caret wants to be while it goes up and down over blocks.
     var goalX: CGFloat?
+    /// Where a drag over the name began.
+    var nameAnchor: Int?
     /// The last click on a drawn block: the next one in the same place is
     /// already in the text view, which counts it as its first.
     var lastClick = (time: CFTimeInterval(0), at: CGPoint.zero, count: 0)
@@ -122,7 +138,10 @@ public final class BlockEditorView: UIScrollView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func keyWindowChanged() { placeCaret(.glide) }
+    @objc private func keyWindowChanged() {
+        placeCaret(.glide)
+        if window?.isKeyWindow != true { nameMayBeLeft() }
+    }
 
     /// The colours of everything that isn't a block.
     private func paint() {
@@ -156,6 +175,8 @@ public final class BlockEditorView: UIScrollView {
         bar.hide()
         finding = Finding()
         self.document = document
+        knownText = document.textVersion
+        knownTitle = document.title
         self.images = images
         measurer = Measurer(style: style, images: images)
         for (_, v) in views { recycle(v) }
@@ -184,16 +205,30 @@ public final class BlockEditorView: UIScrollView {
         case .blocks(let a, let h): p.block = index(a); p.head = index(h)
         case nil: break
         }
+        // The next time there's no need to be in the name again.
+        if let b = p.block, b < document.bodyStart { (p.block, p.head, p.caret) = (nil, nil, nil) }
+        // Counted as the file has them, whatever is shown over the text.
+        let over = document.fileOffset
+        p.top -= over
+        p.block = p.block.map { $0 - over }
+        p.head = p.head.map { $0 - over }
+        p.named = document.hasTitle ? true : nil
         return p
     }
 
     private func restore(_ p: EditorPosition) {
         guard !rows.isEmpty else { return }
-        let top = min(max(p.top, 0), rows.count - 1)
+        var p = p
+        // It was left at its very start before the name stood there.
+        let start = document.hasTitle && p.named == nil && p.top == 0 && p.offset < 0
+        p.top += document.fileOffset
+        p.block = p.block.map { $0 + document.fileOffset }
+        p.head = p.head.map { $0 + document.fileOffset }
+        let top = start ? 0 : min(max(p.top, 0), rows.count - 1)
         // Exact heights on screen first, so that the place is exact too.
         measure(top..<min(rows.count, top + 40))
-        scroll(to: tops[top] + CGFloat(p.offset), .opening)
-        guard let b = p.block, b < document.blocks.count else { return }
+        scroll(to: start ? -adjustedContentInset.top : tops[top] + CGFloat(p.offset), .opening)
+        guard let b = p.block, document.blocks.indices.contains(b) else { return }
         let block = document.blocks[b]
         if let c = p.caret, c.count == 2, let at = p.cell, at.count == 2, block.type == .table {
             go(to: .cell(block.id, CellIndex(at[0], at[1]), min(c[0], c[1])..<max(c[0], c[1])), reveal: false)
@@ -201,7 +236,7 @@ public final class BlockEditorView: UIScrollView {
             let n = block.parsed.text.length
             go(to: .text(block.id, min(c[0], n)..<min(max(c[0], c[1]), n)), reveal: false)
         } else {
-            let head = p.head.flatMap { $0 < document.blocks.count ? document.blocks[$0].id : nil } ?? block.id
+            let head = p.head.flatMap { document.blocks.indices.contains($0) ? document.blocks[$0].id : nil } ?? block.id
             go(to: .blocks(anchor: block.id, head: head), reveal: false)
         }
     }
@@ -359,6 +394,10 @@ public final class BlockEditorView: UIScrollView {
         noteScroll()
         if wantedColumn != column || contentSize.width != bounds.width { layOutAll() }
         tile()
+        if titleShown != showsTitle {
+            titleShown.toggle()
+            onTitleShown()
+        }
     }
 
     /// Views for the blocks on screen. `refresh`: the blocks changed too.
@@ -473,9 +512,9 @@ public final class BlockEditorView: UIScrollView {
     /// Shows an edit and goes where it leads.
     func show(_ e: Edit?, animated: Bool = true) {
         guard let e, !readOnly else { return }
-        show(e.change, animated: animated)
+        if !e.change.isEmpty { show(e.change, animated: animated) }
         go(to: e.place)
-        onChange()
+        changed()
     }
 
     // MARK: Modes
@@ -634,7 +673,7 @@ public final class BlockEditorView: UIScrollView {
         textView.isHidden = false
         textView.autocorrectionType = type.isRich ? .default : .no
         textView.spellCheckingType = type.isRich ? .default : .no
-        textView.autocapitalizationType = type.isRich ? .sentences : .none
+        textView.autocapitalizationType = type.isRich || type == .title ? .sentences : .none
         if window != nil, !isQuiet, !textView.isFirstResponder {
             isResting = false
             _ = textView.becomeFirstResponder()
@@ -766,5 +805,7 @@ public struct EditorPosition: Codable, Sendable, Equatable {
     public var caret: [Int]?
     /// The cell of a table the caret is in.
     public var cell: [Int]?
+    /// The note's name was over its text.
+    var named: Bool?
 }
 #endif

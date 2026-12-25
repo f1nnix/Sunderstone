@@ -71,9 +71,8 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
             table.frame = b
             return
         }
-        let bar: CGFloat = 38
         foot.frame = CGRect(x: 0, y: b.height - 34, width: b.width, height: 34)
-        table.frame = CGRect(x: 0, y: bar + 8, width: b.width, height: b.height - bar - 8 - 34)
+        table.frame = CGRect(x: 0, y: Kit.bar + 8, width: b.width, height: b.height - Kit.bar - 8 - 34)
         settings.frame.origin = CGPoint(x: 6, y: 4)
         add.frame.origin = CGPoint(x: 36, y: 4)
         status.frame = CGRect(x: 72, y: 4, width: b.width - 84, height: 26)

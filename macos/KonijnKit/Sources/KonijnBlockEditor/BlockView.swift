@@ -344,6 +344,11 @@ private final class Tile: UIView {
         let x = style.padX, y = style.padY, line = style.lineHeight
         let box = full.insetBy(dx: x, dy: y)
         switch b.type {
+        case .title:
+            guard b.text.isEmpty else { return }
+            let t = style.text(.title), font = style.font(size: t.size, weight: t.weight)
+            let base = ((t.lineHeight - font.ascender + font.descender) / 2 + font.ascender).rounded()
+            NSAttributedString(string: "Без названия", attributes: [.font: font, .foregroundColor: style.faint]).draw(at: CGPoint(x: x, y: y + base - font.ascender))
         case .bullet:
             let dot = CGRect(x: x + 3, y: y + line / 2 - 3, width: 6, height: 6)
             if b.depth % 2 == 0 {

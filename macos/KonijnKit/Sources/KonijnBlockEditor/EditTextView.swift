@@ -53,6 +53,7 @@ final class EditTextView: UITextView {
         let left = super.resignFirstResponder()
         editor?.placeCaret(.glide)
         editor?.updateBar()
+        editor?.nameMayBeLeft()
         return left
     }
 

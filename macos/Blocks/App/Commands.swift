@@ -2,6 +2,7 @@
 // (the user's own too) and the buttons.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import KonijnRust
 import UIKit
 
@@ -182,12 +183,26 @@ struct AppCommand {
         if store.tabs.count > 1, let w = store.window { store.close(tab: w.id) } else { main?.closeWindow() }
     }
 
-    static func rename(_ path: String, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), old = (path as NSString).lastPathComponent
-        let ext = (old as NSString).pathExtension
-        guard !name.isEmpty, name != (old as NSString).deletingPathExtension else { return }
+    /// A name a file can have, the way the core makes it.
+    static func fileName(_ s: String) -> String {
+        var s = String(s.trimmingCharacters(in: .whitespacesAndNewlines).map { "/\\:".contains($0) ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        while s.utf8.count > BlockDocument.longestTitle { s.removeLast() }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns where the note or folder is going to be; nil when it stays
+    /// what it was: no name, the same one, or one that is taken (then the
+    /// core says so).
+    @discardableResult
+    static func rename(_ path: String, to name: String) -> String? {
+        let name = fileName(name), old = (path as NSString).lastPathComponent, ext = (old as NSString).pathExtension
+        guard !name.isEmpty, name != (old as NSString).deletingPathExtension else { return nil }
         store.files(.rename(path: path, name: name))
-        store.prefs.moved(path, to: path.dropLast(old.count) + name + (ext.isEmpty ? "" : "." + ext))
+        let to = String(path.dropLast(old.count)) + name + (ext.isEmpty ? "" : "." + ext)
+        let taken = store.root.map { FileManager.default.fileExists(atPath: URL(filePath: $0).appending(path: to).path(percentEncoded: false)) } ?? false
+        guard !taken || to.lowercased() == path.lowercased() else { return nil }
+        store.prefs.moved(path, to: to)
+        return to
     }
 
     static func move(_ from: String, into folder: String) {

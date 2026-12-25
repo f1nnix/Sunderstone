@@ -7,7 +7,7 @@ import KonijnBlocks
 import KonijnRust
 import UIKit
 
-final class NoteViewController: UIViewController, StoreObserver, UITextFieldDelegate {
+final class NoteViewController: UIViewController, StoreObserver {
     let editor = BlockEditorView(style: Store.shared.style)
     private let store = Store.shared!
     private let page = UIView()
@@ -19,7 +19,6 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         view.insertSubview(b, aboveSubview: page)
         return b
     }()
-    private let name = Field("Название заметки", plain: true)
     private let tabs = TabStrip()
     private let banner = BannerView()
     private let find = FindBar()
@@ -54,6 +53,12 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
     var onPlace: () -> Void = {}
     /// How long opening took (for measurements).
     private(set) var openTime = 0.0
+    /// What the note in the editor is called, as far as the editor was told.
+    private var called = ""
+    /// Its next name, asked of the core.
+    private var renaming: (to: String, until: Task<Void, Never>)?
+    /// On a phone: the name in the bar, when the one in the text is out of sight.
+    private let barName = Kit.label(.systemFont(ofSize: 17, weight: .semibold), .label)
     /// The note that is on its way gets the caret.
     private var takesFocus = false
 
@@ -78,18 +83,6 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         page.clipsToBounds = true
         source.isHidden = true
         page.addSubview(source)
-        name.delegate = self
-        name.font = .rowSmall
-        name.textAlignment = .center
-        name.returnKeyType = .done
-        name.autocorrectionType = .no
-        name.focusEffect = nil
-        name.onEscape = { [weak self] in
-            guard let self else { return }
-            name.text = store.note?.title
-            editor.focus()
-        }
-        name.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
         empty.axis = .vertical
         empty.alignment = .center
         empty.spacing = 12
@@ -103,7 +96,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             setUpPhone()
         } else {
             view.addSubview(top)
-            for v in [side, back, forward, name, search, new, more] as [UIView] { top.addSubview(v) }
+            for v in [side, back, forward, search, new, more] as [UIView] { top.addSubview(v) }
         }
         find.editor = editor
         find.onClose = { [weak self] in
@@ -116,6 +109,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             store.send(.editor(note: shown.id, input: .banner(action: action)))
         }
         source.onChange = { [weak self] in self?.changed() }
+        source.onName = { [weak self] in self?.startRenaming() }
         setUpEditor()
         store.flush = { [weak self] in self?.flush() }
         store.observe(self)
@@ -128,6 +122,9 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         editor.noteNames = { core.completeLinks(query: $0, limit: 8).map(\.name) }
         editor.onChange = { [weak self] in self?.changed() }
         editor.onMove = { [weak self] in self?.onPlace() }
+        editor.onTitle = { [weak self] in self?.rename(to: $0) }
+        editor.onTitleShown = { [weak self] in self?.showBarName() }
+        source.onNameShown = { [weak self] in self?.showBarName() }
         editor.onProperties = { Commands.show(inspector: .properties) }
         editor.onOpen = { [weak self] link, newTab in
             guard let self else { return }
@@ -175,7 +172,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         if Kit.phone {
             y = view.safeAreaInsets.top
         } else {
-            top.frame = CGRect(x: 0, y: 0, width: b.width, height: 38)
+            top.frame = CGRect(x: 0, y: 0, width: b.width, height: Kit.bar)
             var x: CGFloat = 8 + leading
             for v in [side, back, forward] where !v.isHidden {
                 v.frame.origin = CGPoint(x: x, y: Kit.barTop)
@@ -184,10 +181,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             more.frame.origin = CGPoint(x: b.width - 36, y: Kit.barTop)
             new.frame.origin = CGPoint(x: b.width - 66, y: Kit.barTop)
             search.frame.origin = CGPoint(x: b.width - 96, y: Kit.barTop)
-            // In the middle, unless that leaves too little of it.
-            let half = min(b.width / 2 - x - 8, search.frame.minX - b.width / 2 - 8)
-            name.frame = half > 90 ? CGRect(x: b.width / 2 - half, y: Kit.barTop + 1, width: 2 * half, height: 24) : CGRect(x: x + 2, y: Kit.barTop + 1, width: max(30, search.frame.minX - x - 10), height: 24)
-            y = 38
+            y = Kit.bar
         }
         let many = store.tabs.count > 1 && !Kit.phone
         tabs.isHidden = !many
@@ -209,7 +203,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         if page.frame != f { page.frame = f }
         if editor.frame != page.bounds { editor.frame = page.bounds }
         source.frame = page.bounds
-        if store.base != nil { base.frame = CGRect(x: 0, y: many ? 70 : 38, width: b.width, height: b.height - (many ? 70 : 38)) }
+        if store.base != nil { base.frame = CGRect(x: 0, y: Kit.bar + (many ? 32 : 0), width: b.width, height: b.height - Kit.bar - (many ? 32 : 0)) }
         let size = empty.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         empty.frame = CGRect(x: (b.width - size.width) / 2, y: b.height * 0.4 - size.height / 2, width: size.width, height: size.height)
     }
@@ -223,13 +217,16 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             page.backgroundColor = s.background
             if editor.style.theme != s.theme || editor.style.bodySize != s.bodySize { editor.style = s }
             for b in [side, back, forward, search, new, more] { b.colors(s) }
-            name.textColor = s.dim
-            name.tintColor = s.accent
+            barName.textColor = s.text
             emptyText.textColor = s.faint
             tabs.colors(s)
             banner.colors(s)
             find.colors(s)
             source.colors(s)
+        }
+        if what.contains(.settings), editor.document.showsFrontmatter != store.prefs.showsProperties {
+            editor.showProperties(store.prefs.showsProperties)
+            for d in kept.values { _ = d.showFrontmatter(store.prefs.showsProperties) }
         }
         if !what.isDisjoint(with: [.window, .vault]) { apply() }
         if what.contains(.files) { editor.lookAgain() }
@@ -257,8 +254,6 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             empty.isHidden = true
             base.isHidden = false
             base.open(path)
-            name.text = baseName
-            name.isEnabled = false
             title = baseName
             if writing { base.focus() }
             return
@@ -278,8 +273,6 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             }
             page.isHidden = true
             banner.show(nil)
-            name.text = ""
-            name.isEnabled = false
             emptyText.text = store.root == nil ? "" : "Выберите заметку или создайте новую"
             empty.isHidden = false
             title = ""
@@ -287,9 +280,8 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         }
         empty.isHidden = true
         page.isHidden = false
-        name.isEnabled = !note.readOnly
-        if !name.isFirstResponder { name.text = note.title }
         title = note.title
+        barName.text = note.title
         editor.readOnly = note.readOnly
         if note.id != shown?.id {
             keep()
@@ -299,6 +291,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
                 store.prefs.moved(old, to: note.path)
                 shown?.path = note.path
             }
+            take(name: note.title)
             if note.version != observed { moved(note) }
         }
         banner.show(note.banner)
@@ -332,11 +325,13 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         if let k = kept.removeValue(forKey: note.path) {
             document = k
             if document.text != text { _ = document.merge(text) }
+            _ = document.setTitle(note.title)
             order.removeAll { $0 == note.path }
         } else {
-            document = BlockDocument(text: text)
+            document = BlockDocument(text: text, title: note.title, showsFrontmatter: store.prefs.showsProperties)
         }
         shown = (note.id, note.path)
+        called = note.title
         seen = note.version
         observed = note.version
         dirty = false
@@ -345,7 +340,7 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         let active = editor.isActive || takesFocus || openTime == 0 && position?.caret != nil
         takesFocus = false
         editor.open(document, images: images(note), at: position)
-        if isSource { source.show(text) }
+        if isSource { source.show(text, name: note.title) }
         openTime = CACurrentMediaTime() - start
         if active, !Kit.phone { editor.focus() }
         if !find.isHidden { find.again() }
@@ -356,10 +351,15 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
     private func keep() {
         guard let shown else { return }
         if dirty { handOver() }
-        store.prefs.leave(shown.path, at: editor.position)
-        kept[shown.path] = editor.document
-        order.removeAll { $0 == shown.path }
-        order.append(shown.path)
+        editor.finishTitle()
+        // The file may be called otherwise by the time it's shown again.
+        let path = renaming?.to ?? shown.path
+        renaming?.until.cancel()
+        renaming = nil
+        store.prefs.leave(path, at: editor.position)
+        kept[path] = editor.document
+        order.removeAll { $0 == path }
+        order.append(path)
         if order.count > 12 { kept[order.removeFirst()] = nil }
     }
 
@@ -425,7 +425,9 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
 
     func flush() {
         handOver()
-        if let shown { store.prefs.leave(shown.path, at: editor.position) }
+        // Nobody wants a note without a name because of a look at another app.
+        if !editor.isNaming || !Commands.fileName(editor.title).isEmpty { editor.finishTitle() }
+        if let shown { store.prefs.leave(renaming?.to ?? shown.path, at: editor.position) }
     }
 
     // MARK: The file as it is
@@ -440,15 +442,17 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
             editor.merge(text)
             editor.focus()
         } else {
+            editor.finishTitle()
             editor.rest()
             isSource = true
-            source.show(editor.document.text)
+            source.show(editor.document.text, name: editor.title)
             source.isHidden = false
             editor.isHidden = true
             source.becomeFirstResponder()
         }
         find.isHidden = true
         view.setNeedsLayout()
+        showBarName()
         onText()
     }
 
@@ -465,50 +469,42 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
 
     // MARK: The name
 
-    var isNaming: Bool { name.isFirstResponder }
+    var isNaming: Bool { !isSource && editor.isNaming }
 
+    /// The name is the first block of the text: the caret goes there.
     func startRenaming() {
-        guard shown != nil else { return }
-        if Kit.phone { return askName() }
-        name.becomeFirstResponder()
-        name.selectAll(nil)
+        guard shown != nil, store.base == nil || Kit.phone else { return }
+        if isSource { toggleSource() }
+        editor.editTitle()
     }
 
-    private func askName() {
-        let a = UIAlertController(title: "Название заметки", message: nil, preferredStyle: .alert)
-        a.addTextField { $0.text = self.store.note?.title; $0.clearButtonMode = .whileEditing; $0.autocapitalizationType = .sentences }
-        // A new note: after its name, its text.
-        let writes = editor.document.blocks.count == 1 && editor.document.blocks[0].text.isEmpty
-        a.addAction(UIAlertAction(title: "Отмена", style: .cancel) { [weak self] _ in if writes { self?.editor.focus() } })
-        a.addAction(UIAlertAction(title: "Готово", style: .default) { [weak self, weak a] _ in
-            guard let self, let w = store.window else { return }
-            let new = (a?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !new.isEmpty, new != store.note?.title {
-                flush()
-                store.send(.window(window: w.id, input: .renameNote(name: new)))
-            }
-            if writes { editor.focus() }
+    /// The user is done with the name. The file is renamed by its path, so
+    /// another note coming meanwhile changes nothing.
+    private func rename(to new: String) {
+        guard let shown else { return }
+        if dirty { handOver() }
+        // Renamed again before the first time is done: from there on.
+        let from = renaming?.to ?? shown.path
+        renaming?.until.cancel()
+        renaming = nil
+        guard let to = Commands.rename(from, to: new) else { return editor.setTitle(called) }
+        renaming = (to, Task { [weak self] in
+            // The core said why it couldn't.
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self else { return }
+            renaming = nil
+            if !editor.isNaming { editor.setTitle(called) }
         })
-        present(a, animated: true) { [weak a] in a?.textFields?.first?.selectAll(nil) }
     }
 
-    @objc private func nameChanged() {}
-
-    func textFieldShouldReturn(_ f: UITextField) -> Bool {
-        f.resignFirstResponder()
-        editor.focus()
-        return true
-    }
-
-    func textFieldDidEndEditing(_ f: UITextField) {
-        guard let w = store.window, let note = store.note else { return }
-        let new = (f.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.isEmpty, new != note.title else {
-            f.text = note.title
-            return
-        }
-        flush()
-        store.send(.window(window: w.id, input: .renameNote(name: new)))
+    /// What the file is called now goes over the text.
+    private func take(name new: String) {
+        guard new != called else { return }
+        called = new
+        renaming?.until.cancel()
+        renaming = nil
+        source.name = new
+        editor.setTitle(new)
     }
 
     // MARK: On a phone
@@ -517,6 +513,17 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
         let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.phoneMenu() ?? []) }])
         navigationItem.rightBarButtonItems = [UIBarButtonItem(title: "Действия с заметкой", image: UIImage(systemName: "ellipsis"), menu: menu)]
         navigationItem.largeTitleDisplayMode = .never
+        barName.alpha = 0
+        barName.lineBreakMode = .byTruncatingTail
+        // In a box: the bar sets the opacity of the view it's given itself.
+        navigationItem.titleView = UIStackView(arrangedSubviews: [barName])
+    }
+
+    private func showBarName() {
+        guard Kit.phone else { return }
+        let on = isSource ? !source.showsName : !editor.showsTitle
+        barName.isAccessibilityElement = on
+        Kit.fade(0.15) { self.barName.alpha = on ? 1 : 0 }
     }
 
     private func phoneMenu() -> [UIMenuElement] {
@@ -533,8 +540,15 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
     }
 
     private func share() {
-        guard let note = store.note else { return }
+        guard store.note != nil else { return }
         flush()
+        // A file that is being renamed is shared by its new name.
+        guard renaming == nil else { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.shareFile() } }
+        shareFile()
+    }
+
+    private func shareFile() {
+        guard let note = store.note else { return }
         let s = UIActivityViewController(activityItems: [URL(filePath: note.absPath)], applicationActivities: nil)
         s.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
         present(s, animated: true)
@@ -553,6 +567,13 @@ final class NoteViewController: UIViewController, StoreObserver, UITextFieldDele
 /// The note as it is in the file, with its marks.
 final class SourceView: UITextView, UITextViewDelegate {
     var onChange: () -> Void = {}
+    /// The note's name was clicked: it's written among the blocks.
+    var onName: () -> Void = {}
+    /// The name went out of sight, or came back.
+    var onNameShown: () -> Void = {}
+    private(set) var showsName = true
+    private let title = Kit.label(.row, .label)
+    var name = "" { didSet { title.text = name; setNeedsLayout() } }
 
     init() {
         super.init(frame: .zero, textContainer: nil)
@@ -563,18 +584,27 @@ final class SourceView: UITextView, UITextViewDelegate {
         smartDashesType = .no
         autocapitalizationType = .none
         focusEffect = nil
+        title.numberOfLines = 0
+        title.isUserInteractionEnabled = true
+        title.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addSubview(title)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    @objc private func tapped() { onName() }
+
     func colors(_ s: EditorStyle) {
+        title.font = s.titleFont
+        title.textColor = s.titleColor
         font = .monospacedSystemFont(ofSize: s.codeSize, weight: .regular)
         textColor = s.text
         tintColor = s.accent
         backgroundColor = s.background
     }
 
-    func show(_ t: String) {
+    func show(_ t: String, name: String) {
+        self.name = name
         text = t
         setContentOffset(CGPoint(x: 0, y: -adjustedContentInset.top), animated: false)
         selectedRange = NSRange(location: 0, length: 0)
@@ -594,8 +624,20 @@ final class SourceView: UITextView, UITextViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let side = max(20, (bounds.width - 720) / 2)
-        let i = UIEdgeInsets(top: 24, left: side, bottom: 120, right: side)
+        let w = bounds.width - 2 * side - 10, h = title.sizeThatFits(CGSize(width: w, height: 1000)).height.rounded(.up)
+        title.frame = CGRect(x: side + 5, y: Kit.phone ? 20 : 40, width: w, height: h)
+        let i = UIEdgeInsets(top: title.frame.maxY + 16, left: side, bottom: 120, right: side)
         if textContainerInset != i { textContainerInset = i }
+        lookAtName()
+    }
+
+    func scrollViewDidScroll(_ v: UIScrollView) { lookAtName() }
+
+    private func lookAtName() {
+        let on = title.frame.maxY - 4 > contentOffset.y + adjustedContentInset.top
+        guard on != showsName else { return }
+        showsName = on
+        onNameShown()
     }
 }
 

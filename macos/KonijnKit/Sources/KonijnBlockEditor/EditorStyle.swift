@@ -100,6 +100,10 @@ public struct EditorStyle: Sendable {
         }
     }
 
+    /// The note's name, for what shows one outside the editor.
+    public var titleFont: UIFont { font(size: text(.title).size, weight: .bold) }
+    public var titleColor: UIColor { headings }
+
     /// The card of an embedded note or file; a line of the properties.
     var cardHeight: CGFloat { lineHeight + smallLine + 22 }
     var smallLine: CGFloat { (bodySize * 1.35).rounded() }
@@ -120,6 +124,7 @@ public struct EditorStyle: Sendable {
 
     func text(_ type: BlockType) -> Text {
         switch type {
+        case .title: Text(size: (bodySize * 2).rounded(), weight: .bold, lineHeight: (bodySize * 2 * 1.26).rounded())
         case .heading(1): Text(size: (bodySize * 1.6).rounded(), weight: .bold, lineHeight: (bodySize * 1.6 * 1.34).rounded())
         case .heading(2): Text(size: (bodySize * 1.2).rounded(), weight: .semibold, lineHeight: max(lineHeight, (bodySize * 1.2 * 1.44).rounded()))
         case .heading(3): Text(size: bodySize + 1, weight: .semibold, lineHeight: lineHeight)
@@ -131,7 +136,7 @@ public struct EditorStyle: Sendable {
 
     func textColor(_ type: BlockType) -> UIColor {
         switch type {
-        case .heading: headings
+        case .title, .heading: headings
         case .comment, .frontmatter, .other: dim
         case .task(let state) where state != " ": dim
         default: text
@@ -179,6 +184,7 @@ public struct EditorStyle: Sendable {
     /// Empty space over a block.
     func space(above type: BlockType, after previous: BlockType?) -> CGFloat {
         guard let previous else { return 0 }
+        if previous == .title { return 14 }
         switch type {
         case .heading(1): return 30
         case .heading(2): return 26

@@ -117,8 +117,10 @@ extension BlockEditorView {
         switch c {
         case .undo: return document.canUndo
         case .redo: return document.canRedo
-        case .bold, .italic, .strike, .highlight, .code, .link: return editedID != nil
-        default: return place != nil
+        case .bold, .italic, .strike, .highlight, .code, .link: return edited.map { field($0).type.isRich } ?? false
+        case .table, .rule: return place != nil
+        // The name isn't a block to be changed whole.
+        default: return place.flatMap { p in selection?.upperBound ?? document.index(of: p.id) }.map { $0 >= document.bodyStart } ?? false
         }
     }
 
@@ -141,13 +143,15 @@ extension BlockEditorView {
     func insertTable(at i: Int) {
         let table = NoteBlock(TableText(rows: 3, columns: 3)), empty = document.blocks[i].type.isRich && document.blocks[i].text.isEmpty
         let p = Place.cell(table.id, CellIndex(0, 0), 0..<0)
-        show(Edit(change: document.replace((empty ? i : i + 1)..<(i + 1), with: [table], before: place, after: p), place: p))
+        let at = max(i + 1, document.textStart)
+        show(Edit(change: document.replace((empty ? i : at)..<at, with: [table], before: place, after: p), place: p))
     }
 
     func insertRule(at i: Int) {
         let next = NoteBlock(.paragraph), empty = document.blocks[i].type.isRich && document.blocks[i].text.isEmpty
         let p = Place.text(next.id, 0..<0)
-        show(Edit(change: document.replace((empty ? i : i + 1)..<(i + 1), with: [NoteBlock(.rule), next], before: place, after: p), place: p))
+        let at = max(i + 1, document.textStart)
+        show(Edit(change: document.replace((empty ? i : at)..<at, with: [NoteBlock(.rule), next], before: place, after: p), place: p))
     }
 
     /// The commands' keys, the user's own or these.
@@ -183,7 +187,7 @@ extension BlockEditorView {
         // Without a caret yet, it goes to what is on the screen: the note
         // stays where it is.
         let low = contentOffset.y + bounds.height
-        guard let i = document.blocks.indices.dropFirst(topBlock).first(where: { tops[$0] >= contentOffset.y - 1 && document.blocks[$0].type.isEditable && document.blocks[$0].type != .table }), tops[i] < low else { return startWriting() }
+        guard let i = document.blocks.indices.dropFirst(max(topBlock, document.bodyStart)).first(where: { tops[$0] >= contentOffset.y - 1 && document.blocks[$0].type.isEditable && document.blocks[$0].type != .table }), tops[i] < low else { return startWriting() }
         go(to: .text(document.blocks[i].id, 0..<0), reveal: false)
     }
 
