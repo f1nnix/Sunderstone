@@ -15,6 +15,17 @@ One UIKit app; on the Mac it runs through Mac Catalyst (macOS 26, iOS 26 and lat
 | `Icon/AppIcon.icon` | the earlier Konijn's icon, not used |
 | `docs/` | the spec, [tz-v1.md](docs/tz-v1.md), and its mock-up |
 
+## Building
+
+`../core/build-apple.sh --release` builds the Rust core for the apps: an xcframework and its Swift bindings, both generated, not in git. Run it after checking out and after changing Rust code. It needs rustup with the targets `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`. Then, for the Mac:
+
+```sh
+cd Blocks
+xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/blocks build
+```
+
+The app is `build/blocks/Build/Products/Release-maccatalyst/Astrolith.app`. Its identifier is `md.astrolith.app`; what it kept as `app.konijn.Blocks` comes along at the first start. The earlier Konijn (AppKit and SwiftUI, with agents and panes) is in git history up to `8a9e559`.
+
 ## On an iPhone
 
 The project signs nothing by itself; give xcodebuild your team:
