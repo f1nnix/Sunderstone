@@ -54,7 +54,7 @@ jobs:
       - name: The tag is the app's version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' macos/Blocks/Blocks.xcodeproj/project.pbxproj | sort -u)
+          version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' macos/Astrolith/Astrolith.xcodeproj/project.pbxproj | sort -u)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::the tag is $GITHUB_REF_NAME, MARKETING_VERSION is $version"; exit 1; }
 
       - name: Which secrets are here
@@ -98,13 +98,13 @@ jobs:
         run: core/build-apple.sh --release
 
       - name: Swift tests
-        working-directory: macos/KonijnKit
+        working-directory: macos/AstrolithKit
         run: swift test
 
       - name: Build for an iPhone
-        working-directory: macos/Blocks
+        working-directory: macos/Astrolith
         run: >
-          xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Debug
+          xcodebuild -project Astrolith.xcodeproj -scheme Astrolith -configuration Debug
           -destination 'generic/platform=iOS Simulator' ARCHS=arm64
           -derivedDataPath "$RUNNER_TEMP/ios" -quiet build
 

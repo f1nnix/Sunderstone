@@ -1,6 +1,6 @@
 ---
 tags:
-  - safire
+  - astrolith
   - getting-started
 aliases:
   - Start here
@@ -8,9 +8,9 @@ created: 2026-11-11
 status: draft
 rating: 5
 ---
-# Welcome to Safire
+# Welcome to Astrolith
 
-Safire is a **native macOS** knowledge base that reads plain *Markdown* files. Everything you see here is ==live preview==: the markup hides itself when the caret leaves the element.
+Astrolith is a **native macOS** knowledge base that reads plain *Markdown* files. Everything you see here is ==live preview==: the markup hides itself when the caret leaves the element.
 
 ## Links and tags
 
@@ -18,7 +18,7 @@ Safire is a **native macOS** knowledge base that reads plain *Markdown* files. E
 - Link to a heading: [[Formatting#Inline code]]
 - Unresolved link to a note that doesn't exist yet: [[Ideas backlog]]
 - External link: [Obsidian help](https://help.obsidian.md) and a bare URL https://www.apple.com
-- Tags: #safire #project/active #2026plan
+- Tags: #astrolith #project/active #2026plan
 
 ## Tasks
 
@@ -55,7 +55,7 @@ Safire is a **native macOS** knowledge base that reads plain *Markdown* files. E
 
 ## Embedded image
 
-![[safire-logo.png|160]]
+![[astrolith-logo.png|160]]
 
 ## Code
 

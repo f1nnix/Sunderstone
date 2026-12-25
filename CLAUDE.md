@@ -5,28 +5,26 @@ Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plai
 ## Where things are
 
 - `core/`: the Rust core, Crux pattern: files, merging with the disk, links, search, tabs, settings. Its rules are in [core/README.md](core/README.md).
-- `macos/Blocks/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
-- `macos/KonijnKit/`: the Swift package: the block editor (`KonijnBlockEditor`), its model and the interface's texts (`KonijnBlocks`), files (`KonijnFiles`, `KonijnCore`), Markdown.
-- Generated, not in git, never edited: `macos/KonijnKit/Frameworks/`, `macos/KonijnKit/Sources/KonijnRust/`.
-
-`Konijn` in the names of packages, crates, variables and `.konijn/` is the app's first name. It stays.
+- `macos/Astrolith/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
+- `macos/AstrolithKit/`: the Swift package: the block editor (`AstrolithBlockEditor`), its model and the interface's texts (`AstrolithBlocks`), files (`AstrolithFiles`, `AstrolithCore`), Markdown.
+- Generated, not in git, never edited: `macos/AstrolithKit/Frameworks/`, `macos/AstrolithKit/Sources/AstrolithRust/`.
 
 ## Building and checking
 
 ```sh
 core/build-apple.sh --release                        # after a checkout and after any change in core/
 (cd core && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings)
-(cd macos/KonijnKit && swift test)
-(cd macos/Blocks && xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/blocks build)
+(cd macos/AstrolithKit && swift test)
+(cd macos/Astrolith && xcodebuild -project Astrolith.xcodeproj -scheme Astrolith -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/mac build)
 ```
 
 Use rustup's cargo; Homebrew's has no iOS targets. `swift test` doesn't compile UIKit code, so also build the app for the Mac and for an iPhone.
 
-A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `KONIJN_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`). For a change in how things look, take pictures with `KONIJN_SHOTS` and look at them, light and dark.
+A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `ASTROLITH_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`). For a change in how things look, take pictures with `ASTROLITH_SHOTS` and look at them, light and dark.
 
 ## Rules
 
-- **Never test on the user's notes.** Give the app a copy of a folder in `KONIJN_VAULT` and a place of its own in `KONIJN_SUPPORT`: the scenario writes and deletes notes. Nothing from a real vault goes into the repository.
+- **Never test on the user's notes.** Give the app a copy of a folder in `ASTROLITH_VAULT` and a place of its own in `ASTROLITH_SUPPORT`: the scenario writes and deletes notes. Nothing from a real vault goes into the repository.
 - `.obsidian` is never written to. A block that wasn't edited is written back byte for byte.
 - Nothing scrolls by itself; changing modes moves no line.
 - Every change on screen is animated, and very fast (`Kit.move`, `Kit.fade`, `Motion`).

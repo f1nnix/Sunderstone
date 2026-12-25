@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust core (core/konijn-ffi) for the Apple apps:
+# Builds the Rust core (core/astrolith-ffi) for the Apple apps:
 #   core/build-apple.sh                      debug
 #   core/build-apple.sh --release            release
 #   core/build-apple.sh --offline            either, without the network
@@ -9,10 +9,10 @@
 #    when their targets exist, iOS devices (aarch64-apple-ios) and the iOS
 #    simulator (aarch64-apple-ios-sim, plus x86_64-apple-ios if present);
 # 2. the Swift bindings, generated from that library by uniffi's own
-#    generator (konijn-ffi/src/bin/uniffi-bindgen-swift.rs), so they always
-#    match it: macos/KonijnKit/Sources/KonijnRust/KonijnRust.swift plus the
-#    C header and module map of KonijnRustFFI;
-# 3. macos/KonijnKit/Frameworks/KonijnRustFFI.xcframework, the binary target
+#    generator (astrolith-ffi/src/bin/uniffi-bindgen-swift.rs), so they always
+#    match it: macos/AstrolithKit/Sources/AstrolithRust/AstrolithRust.swift plus the
+#    C header and module map of AstrolithRustFFI;
+# 3. macos/AstrolithKit/Frameworks/AstrolithRustFFI.xcframework, the binary target
 #    Package.swift links, with a slice per platform built and one for Mac Catalyst
 #    (catalyst-slice.sh).
 #
@@ -65,29 +65,29 @@ targets="$mac $ios $sim"
 target_flags=
 for t in $targets; do target_flags="$target_flags --target $t"; done
 # shellcheck disable=SC2086  # the flags are words
-cargo build $offline_flag -p konijn-ffi --lib $release_flag $target_flags
+cargo build $offline_flag -p astrolith-ffi --lib $release_flag $target_flags
 
 out=target/apple/$profile
 rm -rf "$out"
 mkdir -p "$out/macos" "$out/include"
-lib() { echo "target/$1/$profile/libkonijn_ffi.a"; }
+lib() { echo "target/$1/$profile/libastrolith_ffi.a"; }
 
-lipo -create -output "$out/macos/libkonijn_ffi.a" $(for t in $mac; do lib "$t"; done)
-slices="-library $out/macos/libkonijn_ffi.a -headers $out/include"
+lipo -create -output "$out/macos/libastrolith_ffi.a" $(for t in $mac; do lib "$t"; done)
+slices="-library $out/macos/libastrolith_ffi.a -headers $out/include"
 if [ -n "$ios" ]; then
   mkdir -p "$out/ios"
-  cp "$(lib "$ios")" "$out/ios/libkonijn_ffi.a"
-  slices="$slices -library $out/ios/libkonijn_ffi.a -headers $out/include"
+  cp "$(lib "$ios")" "$out/ios/libastrolith_ffi.a"
+  slices="$slices -library $out/ios/libastrolith_ffi.a -headers $out/include"
 fi
 if [ -n "$sim" ]; then
   mkdir -p "$out/ios-sim"
   # shellcheck disable=SC2046
-  lipo -create -output "$out/ios-sim/libkonijn_ffi.a" $(for t in $sim; do lib "$t"; done)
-  slices="$slices -library $out/ios-sim/libkonijn_ffi.a -headers $out/include"
+  lipo -create -output "$out/ios-sim/libastrolith_ffi.a" $(for t in $sim; do lib "$t"; done)
+  slices="$slices -library $out/ios-sim/libastrolith_ffi.a -headers $out/include"
 fi
 
 # Bindings from the library's own objects: uniffi reads the interface out of
-# the konijn_ffi members, and handing it only those (not the whole archive
+# the astrolith_ffi members, and handing it only those (not the whole archive
 # with every dependency) takes seconds instead of minutes.
 meta="$out/meta"
 mkdir -p "$meta"
@@ -95,20 +95,20 @@ arm="$PWD/$(lib aarch64-apple-darwin)"
 cp "$arm" "$meta/full.a"
 (
   cd "$meta"
-  ar t full.a | grep '^konijn_ffi-' | xargs ar x full.a
-  ar rcs libkonijn_ffi_meta.a konijn_ffi-*.o
+  ar t full.a | grep '^astrolith_ffi-' | xargs ar x full.a
+  ar rcs libastrolith_ffi_meta.a astrolith_ffi-*.o
 )
 bindings="$out/bindings"
 # A plain (not "framework") module map: the xcframework holds a library.
-cargo run -q $offline_flag -p konijn-ffi --target aarch64-apple-darwin --features cli --bin uniffi-bindgen-swift -- \
-  "$meta/libkonijn_ffi_meta.a" "$bindings" \
+cargo run -q $offline_flag -p astrolith-ffi --target aarch64-apple-darwin --features cli --bin uniffi-bindgen-swift -- \
+  "$meta/libastrolith_ffi_meta.a" "$bindings" \
   --swift-sources --headers --modulemap \
-  --module-name KonijnRustFFI --modulemap-filename module.modulemap
+  --module-name AstrolithRustFFI --modulemap-filename module.modulemap
 rm -rf "$meta"
-cp "$bindings/KonijnRustFFI.h" "$bindings/module.modulemap" "$out/include/"
+cp "$bindings/AstrolithRustFFI.h" "$bindings/module.modulemap" "$out/include/"
 
-kit=../macos/KonijnKit
-xcf="$kit/Frameworks/KonijnRustFFI.xcframework"
+kit=../macos/AstrolithKit
+xcf="$kit/Frameworks/AstrolithRustFFI.xcframework"
 rm -rf "$xcf"
 mkdir -p "$kit/Frameworks"
 # shellcheck disable=SC2086
@@ -117,14 +117,14 @@ xcodebuild -create-xcframework $slices -output "$xcf" > /dev/null
 ./catalyst-slice.sh
 
 # Rewritten only when it changed, so Swift doesn't recompile for nothing.
-swift_out="$kit/Sources/KonijnRust/KonijnRust.swift"
+swift_out="$kit/Sources/AstrolithRust/AstrolithRust.swift"
 mkdir -p "$(dirname "$swift_out")"
-cmp -s "$bindings/KonijnRust.swift" "$swift_out" || cp "$bindings/KonijnRust.swift" "$swift_out"
+cmp -s "$bindings/AstrolithRust.swift" "$swift_out" || cp "$bindings/AstrolithRust.swift" "$swift_out"
 
 built="macOS, Mac Catalyst"
 [ -n "$ios" ] && built="$built, iOS"
 [ -n "$sim" ] && built="$built, iOS Simulator"
-echo "macos/KonijnKit/Frameworks/KonijnRustFFI.xcframework ($profile: $built)"
+echo "macos/AstrolithKit/Frameworks/AstrolithRustFFI.xcframework ($profile: $built)"
 if [ -z "$ios" ] || [ -z "$sim" ]; then
   echo "note: no iOS slices (the iOS app won't link); to build them: rustup target add aarch64-apple-ios aarch64-apple-ios-sim"
 fi

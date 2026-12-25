@@ -16,11 +16,11 @@
 set -eu
 cd "$(dirname "$0")"
 
-project=Blocks/Blocks.xcodeproj
+project=Astrolith/Astrolith.xcodeproj
 version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' $project/project.pbxproj | sort -u)
 [ "$(echo "$version" | wc -l)" -eq 1 ] || { echo "error: the configurations have different versions" >&2; exit 1; }
 
-xcodebuild -project $project -scheme Blocks -configuration Release \
+xcodebuild -project $project -scheme Astrolith -configuration Release \
   -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build/package \
   CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}" -quiet build
 app=build/package/Build/Products/Release-maccatalyst/Astrolith.app

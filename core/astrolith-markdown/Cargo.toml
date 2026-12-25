@@ -1,0 +1,9 @@
+[package]
+name = "astrolith-markdown"
+description = "Astrolith's Markdown model: the Obsidian-flavoured parser, Tasks lines, properties, code highlighting and TeX, with UTF-16 offsets"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
