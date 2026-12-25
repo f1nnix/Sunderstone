@@ -2,6 +2,7 @@
 // starts.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import KonijnRust
 import UIKit
 
@@ -9,8 +10,8 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
     private let store = Store.shared!
     fileprivate let table = RowTable()
     private let name = Kit.label(.rowBold, .label)
-    private lazy var side = IconButton("sidebar.left", "Папки") { Commands.run("view.folders") }
-    private lazy var sort = IconButton("arrow.up.arrow.down", "Порядок", 12)
+    private lazy var side = IconButton("sidebar.left", tr("Папки")) { Commands.run("view.folders") }
+    private lazy var sort = IconButton("arrow.up.arrow.down", tr("Порядок"), 12)
     private let empty = Kit.label(.row, .label)
     private(set) var rows: [NoteRow] = []
     private var pinned = 0
@@ -40,11 +41,11 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         empty.textAlignment = .center
         for v in [table, empty] as [UIView] { view.addSubview(v) }
         if Kit.phone {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Порядок", image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] in $0(self?.sortMenu().children ?? []) }]))
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: tr("Порядок"), image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] in $0(self?.sortMenu().children ?? []) }]))
             toolbarItems = [
-                UIBarButtonItem(title: "Поиск", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { _ in Commands.run("go.search") }),
+                UIBarButtonItem(title: tr("Поиск"), image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { _ in Commands.run("go.search") }),
                 .flexibleSpace(),
-                UIBarButtonItem(title: "Новая заметка", image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { _ in Commands.run("file.new-note") }),
+                UIBarButtonItem(title: tr("Новая заметка"), image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { _ in Commands.run("file.new-note") }),
             ]
         } else {
             for v in [side, name, sort] as [UIView] { view.addSubview(v) }
@@ -113,7 +114,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             if case .folder(let path) = shown {
                 list = store.root == nil ? [] : store.core.notesIn(folder: path, nested: p.isNested(path), order: order)
                 addBases(to: &list, path, nested: p.isNested(path), order: order)
-                name.text = path.isEmpty ? "Все заметки" : (path as NSString).lastPathComponent
+                name.text = path.isEmpty ? tr("Все заметки") : (path as NSString).lastPathComponent
             }
         case .tag(let t):
             list = store.core.taggedNotes(tag: t, order: order)
@@ -127,7 +128,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             list = pins + list.filter { !set.contains($0.path) }
         }
         let count = pins.count
-        empty.text = list.isEmpty && store.root != nil ? "Здесь пока пусто" : ""
+        empty.text = list.isEmpty && store.root != nil ? tr("Здесь пока пусто") : ""
         let old = rows, same = shown == source && pinned == count
         source = shown
         rows = list
@@ -193,7 +194,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         c.recolor()
         c.isPicked = r.path == shownPath && !Kit.phone
         let date = store.prefs.local.order == .created ? r.createdMs : r.modifiedMs
-        c.set(r.name, Dates.short(date), Store.isBase(r.path) ? "База" : store.core.noteStart(path: r.path, limit: 140) ?? "", pinned: i < pinned)
+        c.set(r.name, Dates.short(date), Store.isBase(r.path) ? tr("База") : store.core.noteStart(path: r.path, limit: 140) ?? "", pinned: i < pinned)
     }
 
     private func sortMenu() -> UIMenu {
@@ -206,7 +207,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         }
         if case .folder(let path) = p.local.source {
             items.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: "С вложенными папками", state: p.isNested(path) ? .on : .off) { [weak self] _ in
+                UIAction(title: tr("С вложенными папками"), state: p.isNested(path) ? .on : .off) { [weak self] _ in
                     p.local.nested[path] = !p.isNested(path)
                     self?.store.tell(.list)
                 },
@@ -282,28 +283,28 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         let p = store.prefs, isPinned = p.local.pinned.contains(r.path)
         if Store.isBase(r.path) {
             return UIMenu(children: [
-                UIAction(title: "Открыть", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.store.openBase(r.path) },
-                UIAction(title: isPinned ? "Открепить" : "Закрепить", image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
-                UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\((r.path as NSString).lastPathComponent)]]" },
-                UIAction(title: Kit.phone ? "Показать в «Файлах»" : "Показать в Finder", image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in
+                UIAction(title: tr("Открыть"), image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.store.openBase(r.path) },
+                UIAction(title: isPinned ? tr("Открепить") : tr("Закрепить"), image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
+                UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\((r.path as NSString).lastPathComponent)]]" },
+                UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in
                     if let root = self?.store.root { Files.reveal(URL(filePath: root).appending(path: r.path)) }
                 },
             ])
         }
         return UIMenu(children: [
-            UIAction(title: "Открыть в новой вкладке", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+            UIAction(title: tr("Открыть в новой вкладке"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                 self?.store.open(r.path, newTab: true)
                 self?.onOpen()
             },
-            UIAction(title: isPinned ? "Открепить" : "Закрепить", image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
+            UIAction(title: isPinned ? tr("Открепить") : tr("Закрепить"), image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "Переименовать", image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(r.path) } },
-                UIAction(title: "Переместить…", image: UIImage(systemName: "folder")) { _ in Commands.chooseFolder(for: r.path) },
-                UIAction(title: "Дублировать", image: UIImage(systemName: "doc.on.doc")) { _ in Commands.duplicate(r.path) },
-                UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(r.name)]]" },
-                UIAction(title: Kit.phone ? "Показать в «Файлах»" : "Показать в Finder", image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: r.path)) },
+                UIAction(title: tr("Переименовать"), image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(r.path) } },
+                UIAction(title: tr("Переместить…"), image: UIImage(systemName: "folder")) { _ in Commands.chooseFolder(for: r.path) },
+                UIAction(title: tr("Дублировать"), image: UIImage(systemName: "doc.on.doc")) { _ in Commands.duplicate(r.path) },
+                UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(r.name)]]" },
+                UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: r.path)) },
             ]),
-            UIAction(title: "Убрать в корзину", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.trash(r.path) },
+            UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.trash(r.path) },
         ])
     }
 

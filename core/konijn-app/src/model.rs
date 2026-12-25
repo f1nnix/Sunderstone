@@ -156,6 +156,10 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Start { seed, now } => start(model, seed, now, out),
         Event::Quitting => quit(model, out),
         Event::Configure(shell) => model.shell = shell,
+        Event::Names { note, folder } => {
+            model.shell.new_note = note;
+            model.shell.new_folder = folder;
+        }
         Event::OpenVault { path, note } => vault::open(model, path, note, out),
         Event::Activated => vault::activated(model, out),
         Event::Focus(focus) => model.focus = focus,

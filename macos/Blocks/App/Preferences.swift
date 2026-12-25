@@ -1,15 +1,16 @@
 // What the app remembers itself; the core has its own settings.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import UIKit
 
 enum SortOrder: String, Codable, CaseIterable {
     case modified, created, name
     var title: String {
         switch self {
-        case .modified: "По изменению"
-        case .created: "По созданию"
-        case .name: "По имени"
+        case .modified: tr("По изменению")
+        case .created: tr("По созданию")
+        case .name: tr("По имени")
         }
     }
 }
@@ -194,8 +195,7 @@ enum Source: Codable, Hashable {
 }
 
 /// Where the app keeps its own things. A test run (KONIJN_SUPPORT) has its
-/// own place and touches nothing of the user's. The folder and the app's
-/// identifier have the name the app had at first, so an update finds them.
+/// own place and touches nothing of the user's.
 enum Keeps {
     private static let test = path("KONIJN_SUPPORT")
 
@@ -204,6 +204,49 @@ enum Keeps {
         ProcessInfo.processInfo.environment[name].map { ($0 as NSString).expandingTildeInPath }
     }
 
-    static let support = test.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.applicationSupportDirectory.appending(path: "Konijn Blocks", directoryHint: .isDirectory)
-    nonisolated(unsafe) static let defaults = test == nil ? UserDefaults.standard : UserDefaults(suiteName: "app.konijn.Blocks.test")!
+    static let support = test.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.applicationSupportDirectory.appending(path: "Astrolith", directoryHint: .isDirectory)
+    private static let domain = test == nil ? Bundle.main.bundleIdentifier ?? "" : "md.astrolith.app.test"
+    nonisolated(unsafe) static let defaults = test == nil ? UserDefaults.standard : UserDefaults(suiteName: domain)!
+
+    // MARK: From before
+
+    /// Until 25 December 2026 the app was Konijn Blocks, with an identifier
+    /// of its own: what it kept on this Mac comes along, once. It was in
+    /// Russian only, so Russian it stays.
+    static func takeOver() {
+        #if targetEnvironment(macCatalyst)
+            guard test == nil else { return }
+            takeOver(files: .applicationSupportDirectory.appending(path: "Konijn Blocks", directoryHint: .isDirectory), settings: defaults.persistentDomain(forName: "app.konijn.Blocks") ?? [:], to: support, defaults)
+        #endif
+    }
+
+    static func takeOver(files old: URL, settings: [String: Any], to new: URL, _ defaults: UserDefaults) {
+        let disk = FileManager.default
+        guard !disk.fileExists(atPath: new.path(percentEncoded: false)), disk.fileExists(atPath: old.path(percentEncoded: false)) else { return }
+        try? disk.copyItem(at: old, to: new)
+        for (k, v) in settings { defaults.set(v, forKey: k) }
+        if settings[languages] == nil { defaults.set([Language.ru.rawValue], forKey: languages) }
+    }
+
+    // MARK: The language
+
+    /// The system's own key: a language chosen for the app in the system's
+    /// settings and one chosen in the app are the same thing.
+    private static let languages = "AppleLanguages"
+
+    /// The one the user chose; none: as the system has it.
+    static var language: Language? {
+        get { (defaults.persistentDomain(forName: domain)?[languages] as? [String])?.first.flatMap { Language(rawValue: String($0.prefix(2))) } }
+        set { if let newValue { defaults.set([newValue.rawValue], forKey: languages) } else { defaults.removeObject(forKey: languages) } }
+    }
+
+    /// The one the app started in: the menus the system makes keep it.
+    @MainActor static var begun = Language.ru
+
+    /// The first of the system's languages the app has, or English.
+    static var systemLanguage: Language {
+        if test != nil { return ProcessInfo.processInfo.environment["KONIJN_LANGUAGE"].flatMap(Language.init) ?? .ru }
+        let wanted = defaults.persistentDomain(forName: UserDefaults.globalDomain)?[languages] as? [String] ?? Locale.preferredLanguages
+        return wanted.lazy.compactMap { Language(rawValue: String($0.prefix(2))) }.first ?? .en
+    }
 }

@@ -140,7 +140,7 @@ final class BlockView: UIView {
         if b.type != .table { shift = 0 }
         clipsToBounds = wide > size.width
         place()
-        accessibilityLabel = b.type == .table ? "Таблица" : content.stack.storage.string
+        accessibilityLabel = b.type == .table ? tr("Таблица") : content.stack.storage.string
         showPicture(b, images)
         if recolored { recolor() }
     }
@@ -222,17 +222,11 @@ private final class Tile: UIView {
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
-    private static let read: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .none
-        return f
-    }()
 
     static func shown(_ s: String) -> String {
         guard let d = written.date(from: String(s.prefix(10))) else { return s }
         let time = s.dropFirst(10).trimmingCharacters(in: CharacterSet(charactersIn: "T "))
-        return read.string(from: d) + (time.isEmpty ? "" : ", " + time.prefix(5))
+        return Language.dates("dMMMyyyy").string(from: d) + (time.isEmpty ? "" : ", " + time.prefix(5))
     }
 }
 
@@ -348,7 +342,7 @@ private final class Tile: UIView {
             guard b.text.isEmpty else { return }
             let t = style.text(.title), font = style.font(size: t.size, weight: t.weight)
             let base = ((t.lineHeight - font.ascender + font.descender) / 2 + font.ascender).rounded()
-            NSAttributedString(string: "Без названия", attributes: [.font: font, .foregroundColor: style.faint]).draw(at: CGPoint(x: x, y: y + base - font.ascender))
+            NSAttributedString(string: tr("Без названия"), attributes: [.font: font, .foregroundColor: style.faint]).draw(at: CGPoint(x: x, y: y + base - font.ascender))
         case .bullet:
             let dot = CGRect(x: x + 3, y: y + line / 2 - 3, width: 6, height: 6)
             if b.depth % 2 == 0 {
@@ -437,8 +431,8 @@ private final class Tile: UIView {
                 .draw(with: CGRect(x: x, y: y + (line - font.lineHeight) / 2, width: w, height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
         put((name as NSString).lastPathComponent.replacingOccurrences(of: ".md", with: ""), title, missing ? style.dim : style.text, top, style.lineHeight)
-        let below = start ?? (missing ? "Нет такого файла" : target.contains("://") ? target : (name as NSString).pathExtension.uppercased())
-        put(below.isEmpty ? "Пустая заметка" : below, small, style.dim, top + style.lineHeight, style.smallLine)
+        let below = start ?? (missing ? tr("Нет такого файла") : target.contains("://") ? target : (name as NSString).pathExtension.uppercased())
+        put(below.isEmpty ? tr("Пустая заметка") : below, small, style.dim, top + style.lineHeight, style.smallLine)
     }
 
     /// The note's properties: a name and a value on a line.
@@ -452,9 +446,9 @@ private final class Tile: UIView {
             NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
                 .draw(with: CGRect(x: x, y: y + (h - font.lineHeight) / 2, width: w, height: font.lineHeight + 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
-        if list.isEmpty { put("Свойства", style.dim, box.minX + 14, box.minY + 6, box.width - 28) }
+        if list.isEmpty { put(tr("Свойства"), style.dim, box.minX + 14, box.minY + 6, box.width - 28) }
         let shown = EditorStyle.propertyRows(list.count).shown
-        if shown < list.count { put("Ещё \(list.count - shown)", style.faint, box.minX + 14, box.minY + 6 + CGFloat(shown) * h, box.width - 28) }
+        if shown < list.count { put(tr("Ещё \(list.count - shown)"), style.faint, box.minX + 14, box.minY + 6 + CGFloat(shown) * h, box.width - 28) }
         for (n, p) in list.prefix(shown).enumerated() {
             let y = box.minY + 6 + CGFloat(n) * h
             var x = box.minX + 14 + names

@@ -122,6 +122,9 @@ pub enum Event {
     /// What the shell can do, when it isn't the Mac's (iOS): sent once,
     /// right after `Start` ([`ShellInfo`]).
     Configure(ShellInfo),
+    /// The user chose another language: what New Note and New Folder call
+    /// what they make from now on.
+    Names { note: String, folder: String },
     /// Open the vault at `path` (and `note`), e.g. from the command line
     /// (before `Start`'s settings arrive, it replaces the settings' vault)
     /// or File ▸ Open Folder….

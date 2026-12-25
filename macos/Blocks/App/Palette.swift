@@ -2,6 +2,7 @@
 // to, templates.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import KonijnRust
 import UIKit
 
@@ -10,11 +11,11 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         case notes, commands, text, folders(String), templates
         var hint: String {
             switch self {
-            case .notes: "Название заметки, > для команд"
-            case .commands: "Команда"
-            case .text: "Искать во всех заметках"
-            case .folders: "Куда переместить"
-            case .templates: "Шаблон"
+            case .notes: tr("Название заметки, > для команд")
+            case .commands: tr("Команда")
+            case .text: tr("Искать во всех заметках")
+            case .folders: tr("Куда переместить")
+            case .templates: tr("Шаблон")
             }
         }
     }
@@ -41,7 +42,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
     private var items: [Item] = []
     private var picked = 0
     private var asked = 0
-    private static let queue = DispatchQueue(label: "app.konijn.search", qos: .userInteractive)
+    private static let queue = DispatchQueue(label: "md.astrolith.search", qos: .userInteractive)
     var onClose: () -> Void = {}
     /// The lowest place free of the keyboard.
     var bottom: CGFloat = 0 { didSet { setNeedsLayout() } }
@@ -146,9 +147,9 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         asked += 1
         let n = asked
         switch mode {
-        case .commands: show(commands(q), "Нет такой команды")
-        case .folders(let path): show(folders(q, path), "Нет такой папки")
-        case .templates: show(templates(q), "В папке «\(Commands.templatesFolder)» нет шаблонов")
+        case .commands: show(commands(q), tr("Нет такой команды"))
+        case .folders(let path): show(folders(q, path), tr("Нет такой папки"))
+        case .templates: show(templates(q), tr("В папке «\(Commands.templatesFolder)» нет шаблонов"))
         case .notes, .text:
             let core = store.core, full = mode == .text
             guard !q.isEmpty || !full else { return show([], "") }
@@ -157,7 +158,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, self.asked == n else { return }
-                        self.show(self.notes(hits, q, full: full), full ? "Ничего не найдено" : "")
+                        self.show(self.notes(hits, q, full: full), full ? tr("Ничего не найдено") : "")
                     }
                 }
             }
@@ -193,7 +194,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
             }
         }
         if !full, !q.isEmpty, !hits.contains(where: { $0.name.lowercased() == q.lowercased() }) {
-            list.append(Item(title: "Создать «\(q)»", icon: "plus") { [store] newTab in
+            list.append(Item(title: tr("Создать «\(q)»"), icon: "plus") { [store] newTab in
                 store.openLink(q, newTab: newTab)
                 Commands.main?.note.focus(on: nil)
                 Commands.main?.showNote()
@@ -219,9 +220,9 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         func add(_ f: [Folder]) { for x in f { list.append(x.path); add(x.children) } }
         add(store.tree)
         let here = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? "", low = q.lowercased()
-        return list.filter { $0 != here && (low.isEmpty || ($0.isEmpty ? "в самый верх" : $0).lowercased().contains(low)) }.map { f in
+        return list.filter { $0 != here && (low.isEmpty || ($0.isEmpty ? tr("В самый верх") : $0).lowercased().contains(low)) }.map { f in
             let up = f.lastIndex(of: "/").map { String(f[..<$0]) } ?? ""
-            return Item(title: f.isEmpty ? "В самый верх" : (f as NSString).lastPathComponent, detail: up, icon: f.isEmpty ? "tray" : "folder") { _ in Commands.move(path, into: f) }
+            return Item(title: f.isEmpty ? tr("В самый верх") : (f as NSString).lastPathComponent, detail: up, icon: f.isEmpty ? "tray" : "folder") { _ in Commands.move(path, into: f) }
         }
     }
 

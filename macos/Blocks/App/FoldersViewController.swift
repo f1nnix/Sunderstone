@@ -1,6 +1,7 @@
 // The folders on the left, as they are on the disk, and the tags.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import KonijnRust
 import UIKit
 
@@ -24,8 +25,8 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
     private let store = Store.shared!
     private let table = RowTable()
     private let foot = UIView()
-    private lazy var settings = IconButton("gearshape", "Настройки") { Commands.run("app.settings") }
-    private lazy var add = IconButton("folder.badge.plus", "Новая папка") { [weak self] in self?.newFolder() }
+    private lazy var settings = IconButton("gearshape", tr("Настройки")) { Commands.run("app.settings") }
+    private lazy var add = IconButton("folder.badge.plus", tr("Новая папка")) { [weak self] in self?.newFolder() }
     private let status = Kit.label(.rowSmall, .label)
     private var rows: [Row] = []
     private var tags: [TagCount] = []
@@ -59,7 +60,7 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         storeChanged([.files, .look])
         if Kit.phone {
             title = store.root.map { ($0 as NSString).lastPathComponent }
-            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Настройки", image: UIImage(systemName: "gearshape"), primaryAction: UIAction { _ in Commands.run("app.settings") })
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: tr("Настройки"), image: UIImage(systemName: "gearshape"), primaryAction: UIAction { _ in Commands.run("app.settings") })
             foot.isHidden = true
         }
     }
@@ -90,7 +91,7 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         }
         if what.contains(.notices) {
             let n = store.vault.missing
-            status.text = n > 0 ? "Из iCloud: ещё \(n)" : ""
+            status.text = n > 0 ? tr("Из iCloud: ещё \(n)") : ""
         }
         if what.contains(.vault), Kit.phone { title = store.root.map { ($0 as NSString).lastPathComponent } }
         if !what.isDisjoint(with: [.files, .vault]) {
@@ -194,9 +195,9 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         c.isPicked = r.source == store.prefs.local.source && !Kit.phone
         c.toggle = { [weak self] in self?.toggle(r) }
         switch r {
-        case .all: c.set("Все заметки", "tray.full", total, depth: 0, open: nil)
+        case .all: c.set(tr("Все заметки"), "tray.full", total, depth: 0, open: nil)
         case .folder(let f): c.set(f.name, "folder", f.count, depth: f.depth, open: f.children.isEmpty ? nil : isOpen(f))
-        case .tags: c.set("Теги", "tag", nil, depth: 0, open: store.prefs.local.tagsOpen)
+        case .tags: c.set(tr("Теги"), "tag", nil, depth: 0, open: store.prefs.local.tagsOpen)
         case .tag(let t, let n): c.set(t, "number", n, depth: 1, open: nil)
         }
     }
@@ -271,9 +272,9 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
 
     private func trash(_ path: String) {
         let f = Folder.find(path, in: store.tree), n = f?.count ?? 0
-        let a = UIAlertController(title: "Убрать папку «\((path as NSString).lastPathComponent)» в корзину?", message: n == 0 ? nil : "Вместе с заметками внутри: \(n).", preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        a.addAction(UIAlertAction(title: "В корзину", style: .destructive) { [weak self] _ in
+        let a = UIAlertController(title: tr("Убрать папку «\((path as NSString).lastPathComponent)» в корзину?"), message: n == 0 ? nil : tr("Вместе с заметками внутри: \(n)."), preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: tr("Отмена"), style: .cancel))
+        a.addAction(UIAlertAction(title: tr("В корзину"), style: .destructive) { [weak self] _ in
             guard let self else { return }
             if case .folder(let p) = store.prefs.local.source, p == path || p.hasPrefix(path + "/") { store.prefs.local.source = .folder("") }
             store.files(.trash(path: path))
@@ -310,22 +311,22 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
             guard let self else { return nil }
             var items: [UIMenuElement] = [
-                UIAction(title: "Новая заметка", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.store.files(.newNote(folder: path)) },
-                UIAction(title: "Новая папка", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in self?.newFolder(in: path) },
-                UIAction(title: "С вложенными папками", image: UIImage(systemName: "list.bullet.indent"), state: store.prefs.isNested(path) ? .on : .off) { [weak self] _ in
+                UIAction(title: tr("Новая заметка"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.store.files(.newNote(folder: path)) },
+                UIAction(title: tr("Новая папка"), image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in self?.newFolder(in: path) },
+                UIAction(title: tr("С вложенными папками"), image: UIImage(systemName: "list.bullet.indent"), state: store.prefs.isNested(path) ? .on : .off) { [weak self] _ in
                     guard let self else { return }
                     store.prefs.local.nested[path] = !store.prefs.isNested(path)
                     store.tell(.list)
                 },
             ]
-            let place = UIAction(title: Kit.phone ? "Показать в «Файлах»" : "Показать в Finder", image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: path)) }
+            let place = UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: path)) }
             if path.isEmpty {
-                items.append(UIMenu(options: .displayInline, children: [UIAction(title: "Открыть другую папку…", image: UIImage(systemName: "folder")) { _ in Commands.run("file.open-folder") }]))
+                items.append(UIMenu(options: .displayInline, children: [UIAction(title: tr("Открыть другую папку…"), image: UIImage(systemName: "folder")) { _ in Commands.run("file.open-folder") }]))
             } else {
                 items.append(UIMenu(options: .displayInline, children: [
-                    UIAction(title: "Переименовать", image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(path) } },
+                    UIAction(title: tr("Переименовать"), image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(path) } },
                     place,
-                    UIAction(title: "Убрать в корзину", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.trash(path) },
+                    UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.trash(path) },
                 ]))
             }
             return UIMenu(children: items)
@@ -397,7 +398,7 @@ final class FolderCell: RowCell {
         icon.contentMode = .center
         count.textAlignment = .right
         arrow.setImage(Kit.symbol("chevron.right", Kit.phone ? 12 : 9, .semibold), for: .normal)
-        arrow.accessibilityLabel = "Вложенные папки"
+        arrow.accessibilityLabel = tr("Вложенные папки")
         arrow.addAction(UIAction { [weak self] _ in self?.toggle() }, for: .touchUpInside)
         for v in [icon, count, arrow] { contentView.addSubview(v) }
     }

@@ -2,6 +2,7 @@
 // on the Mac, the same code on the iPhone.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import UIKit
 
 @main
@@ -10,6 +11,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = Self.started
+        Keeps.takeOver()
+        Language.now = Keeps.language ?? Keeps.systemLanguage
+        Keeps.begun = Language.now
         return true
     }
 
@@ -31,10 +35,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         builder.replaceChildren(ofMenu: .file) { _ in items(.file) }
         builder.replaceChildren(ofMenu: .undoRedo) { _ in ["format.undo", "format.redo"].compactMap(Commands.find).map(self.item) }
         builder.remove(menu: .find)
-        builder.insertChild(UIMenu(title: "Поиск", image: UIImage(systemName: "magnifyingglass"), children: items(.edit)), atEndOfMenu: .edit)
+        builder.insertChild(UIMenu(title: tr("Поиск · меню"), image: UIImage(systemName: "magnifyingglass"), children: items(.edit)), atEndOfMenu: .edit)
         builder.replaceChildren(ofMenu: .view) { old in items(.view) + old.filter { ($0 as? UIMenu)?.identifier == .fullscreen } }
-        builder.insertSibling(UIMenu(title: "Формат", identifier: UIMenu.Identifier("app.konijn.format"), children: items(.format)), afterMenu: .edit)
-        builder.insertSibling(UIMenu(title: "Переход", identifier: UIMenu.Identifier("app.konijn.go"), children: items(.go)), afterMenu: .view)
+        builder.insertSibling(UIMenu(title: tr("Формат"), identifier: UIMenu.Identifier("md.astrolith.format"), children: items(.format)), afterMenu: .edit)
+        builder.insertSibling(UIMenu(title: tr("Переход"), identifier: UIMenu.Identifier("md.astrolith.go"), children: items(.go)), afterMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: items(.window)), atEndOfMenu: .window)
         // Keys without a line in a menu.
         builder.insertChild(UIMenu(options: .displayInline, children: Commands.all.filter { $0.menu == .window && $0.isHidden }.map { c in
@@ -104,7 +108,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { for c in contexts { open(c.url) } }
 
     private func open(_ url: URL) {
-        guard url.scheme == "konijn-blocks", let store = Store.shared else { return }
+        guard url.scheme == "astrolith", let store = Store.shared else { return }
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
         c?.scheme = "konijn"
         if let s = c?.string {

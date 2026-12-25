@@ -147,6 +147,8 @@ final class NotesFolder {
         await looking()
         await bases()
         await looks()
+        await languages()
+        takesOver()
         await leaving()
         lines.append(failed == 0 ? "ALL OK" : "\(failed) FAILED")
         write()
@@ -551,9 +553,13 @@ final class NotesFolder {
         own.name = "Снаружи"
         put(".konijn/theme.json", String(data: try! JSONEncoder().encode(own), encoding: .utf8)!)
         check("a theme changed outside is taken", await until(5) { self.store.style.theme.size == 19 && self.editor.style.theme.size == 19 })
-        own.name = "Konijn"
+        let was = Theme.ready.first { $0.name == "Astrolith" }!
+        (own.name, own.light, own.dark) = ("Konijn", was.light, was.dark)
         put(".konijn/theme.json", String(data: try! JSONEncoder().encode(own), encoding: .utf8)!)
-        check("the standard theme from before the new name", await until(5) { self.store.style.theme.name == Theme.standard.name })
+        check("the standard theme of before gives way to the one of now", await until(5) { self.store.style.theme.name == Theme.standard.name } && store.style.theme.light == Theme.standard.light && store.style.theme.dark == Theme.standard.dark && store.style.theme.size == 19)
+        own.light.accent = "#AA0000"
+        put(".konijn/theme.json", String(data: try! JSONEncoder().encode(own), encoding: .utf8)!)
+        check("unless its colours are the user's own", await until(5) { self.store.style.theme.light.accent == "#AA0000" })
         store.themes.save(old)
         let size = editor.style.bodySize
         store.edit(.textScale(scale: 1.5))
@@ -567,6 +573,57 @@ final class NotesFolder {
         var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
         lines.append(String(format: "     memory: %.0f MB", Double(info.phys_footprint) / 1_048_576))
+    }
+
+    /// Every language in turn, with the settings open and without.
+    private func languages() async {
+        let path = main.note.shown?.path
+        func speaks(_ l: Language?, _ what: String, _ more: () -> Bool = { true }) async {
+            let before = main
+            Commands.speak(l)
+            let fresh = await until(5) { self.main !== before && self.main.view.window != nil }
+            check(what, fresh && Keeps.language == l && tr("Папки") == names[Language.now] && Commands.all.contains { $0.title == names[Language.now] } && more())
+        }
+        for l in Language.allCases + [.ru] where l != Language.now { await speaks(l, "speaks \(l.name)") { Language.now == l } }
+        check("the same note", await until(5) { self.main.note.shown?.path == path }, main.note.shown?.path ?? "none")
+        main.showSettings(.look)
+        await until { self.main.presentedViewController != nil }
+        await rest(400)
+        let sheet = main.presentedViewController
+        await speaks(.nl, "the settings stay open") { sheet != nil && self.main.presentedViewController === sheet }
+        await rest(400)
+        main.dismiss(animated: false)
+        await until { self.main.presentedViewController == nil }
+        let before = Set(store.core.notesIn(folder: "", nested: false, order: .name).map(\.path))
+        Commands.run("file.new-note")
+        check("new notes in the language too", await until(5) { self.main.note.shown?.path.contains("Naamloos") == true }, main.note.shown?.path ?? "none")
+        if let made = main.note.shown?.path, !before.contains(made) { try? FileManager.default.removeItem(at: root.appending(path: made)) }
+        await speaks(nil, "as the system does") { Language.now == .ru }
+        await rest(400)
+    }
+
+    private let names: [Language: String] = [.en: "Folders", .ru: "Папки", .uk: "Папки", .de: "Ordner", .fr: "Dossiers", .nl: "Mappen"]
+
+    /// What the app kept under its old name comes along, once.
+    private func takesOver() {
+        let disk = FileManager.default, at = Keeps.support.appending(path: "takeover", directoryHint: .isDirectory)
+        let old = at.appending(path: "Konijn Blocks", directoryHint: .isDirectory), new = at.appending(path: "Astrolith", directoryHint: .isDirectory), suite = "md.astrolith.app.test.takeover"
+        try? disk.removeItem(at: at)
+        guard let d = UserDefaults(suiteName: suite) else { return check("a place for settings", false) }
+        d.removePersistentDomain(forName: suite)
+        Keeps.takeOver(files: old, settings: ["zoom": 2], to: new, d)
+        check("nothing to take over", !disk.fileExists(atPath: new.path(percentEncoded: false)) && d.object(forKey: "zoom") == nil)
+        try? disk.createDirectory(at: old.appending(path: "Core"), withIntermediateDirectories: true)
+        try? Data("{}".utf8).write(to: old.appending(path: "Core/settings.json"))
+        Keeps.takeOver(files: old, settings: ["zoom": 2, "folder": Data([1])], to: new, d)
+        check("files and settings come along", disk.fileExists(atPath: new.appending(path: "Core/settings.json").path(percentEncoded: false)) && d.integer(forKey: "zoom") == 2 && d.data(forKey: "folder") == Data([1]))
+        check("in Russian, as they were", (d.persistentDomain(forName: suite)?["AppleLanguages"] as? [String]) == ["ru"])
+        check("the old ones stay", disk.fileExists(atPath: old.appending(path: "Core/settings.json").path(percentEncoded: false)))
+        d.set(3, forKey: "zoom")
+        Keeps.takeOver(files: old, settings: ["zoom": 2], to: new, d)
+        check("only once", d.integer(forKey: "zoom") == 3)
+        d.removePersistentDomain(forName: suite)
+        try? disk.removeItem(at: at)
     }
 }
 

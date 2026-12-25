@@ -74,9 +74,9 @@ struct InspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                tab(.outline, "list.bullet.indent", "Содержание")
-                tab(.links, "link", "Ссылки сюда")
-                tab(.properties, "tag", "Свойства")
+                tab(.outline, "list.bullet.indent", tr("Содержание"))
+                tab(.links, "link", tr("Ссылки сюда"))
+                tab(.properties, "tag", tr("Свойства"))
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -116,7 +116,7 @@ struct InspectorView: View {
 
     @ViewBuilder private var outline: some View {
         if model.headings.isEmpty {
-            nothing("Заголовков нет")
+            nothing(tr("Заголовков нет"))
         } else {
             let low = model.headings.map(\.level).min() ?? 1
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -126,7 +126,7 @@ struct InspectorView: View {
                         model.note?.editor.bring(h.id)
                         model.moved()
                     } label: {
-                        Text(h.title.isEmpty ? "Без названия" : h.title)
+                        Text(h.title.isEmpty ? tr("Без названия") : h.title)
                             .lineLimit(1)
                             .foregroundStyle(Color(model.current == h.id ? s.accent : h.level == low ? s.text : s.dim))
                             .padding(.leading, CGFloat(h.level - low) * 14 + 10)
@@ -144,7 +144,7 @@ struct InspectorView: View {
 
     @ViewBuilder private var links: some View {
         if model.links.isEmpty {
-            if model.looked { nothing("На эту заметку никто не ссылается") }
+            if model.looked { nothing(tr("На эту заметку никто не ссылается")) }
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(model.links.enumerated()), id: \.offset) { n, l in
@@ -195,10 +195,10 @@ private struct PropertiesView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "plus").foregroundStyle(Color(s.faint)).font(.system(size: 11))
-                TextField("Новое свойство", text: $adding)
+                TextField(tr("Новое свойство"), text: $adding)
                     .textFieldStyle(.plain)
                     .onSubmit(add)
-                if !adding.isEmpty { Button("Добавить", action: add).buttonStyle(.plain).foregroundStyle(Color(s.accent)) }
+                if !adding.isEmpty { Button(tr("Добавить"), action: add).buttonStyle(.plain).foregroundStyle(Color(s.accent)) }
             }
             .padding(.top, 2)
         }
@@ -229,12 +229,12 @@ private struct PropertyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Menu {
-                Section("Тип") {
+                Section(tr("Тип")) {
                     ForEach(PropertyKind.allCases, id: \.self) { k in
                         Button { set(k.convert(property.value)) } label: { Label(k.title, systemImage: PropertyKind(property.value) == k ? "checkmark" : k.icon) }
                     }
                 }
-                Button("Удалить свойство", systemImage: "trash", role: .destructive) { set(nil) }
+                Button(tr("Удалить свойство"), systemImage: "trash", role: .destructive) { set(nil) }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: PropertyKind(property.value).icon).font(.system(size: Kit.phone ? 12 : 10)).frame(width: 14)
@@ -254,7 +254,7 @@ private struct PropertyRow: View {
     @ViewBuilder private var value: some View {
         switch property.value {
         case .check(let on):
-            Toggle(isOn: Binding(get: { on }, set: { set(.check($0)) })) { Text(on ? "Да" : "Нет") }
+            Toggle(isOn: Binding(get: { on }, set: { set(.check($0)) })) { Text(on ? tr("Да") : tr("Нет")) }
                 .toggleStyle(CheckStyle(accent: Color(style.accent), dim: Color(style.dim)))
         case .date(let s):
             HStack(spacing: 6) {
@@ -269,13 +269,13 @@ private struct PropertyRow: View {
                         Button { set(.list(all.enumerated().filter { $0.offset != n }.map(\.element))) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color(style.dim))
-                            .accessibilityLabel("Убрать \(x)")
+                            .accessibilityLabel(tr("Убрать \(x)"))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Color(style.picked), in: .capsule)
                 }
-                TextField("Добавить", text: $item)
+                TextField(tr("Добавить"), text: $item)
                     .textFieldStyle(.plain)
                     .frame(width: 80)
                     .onSubmit {
@@ -285,7 +285,7 @@ private struct PropertyRow: View {
                     }
             }
         case .text, .number, .empty:
-            TextField("Пусто", text: $text, axis: .vertical)
+            TextField(tr("Пусто"), text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...6)
                 .focused($writing)
@@ -356,11 +356,11 @@ private enum PropertyKind: CaseIterable {
 
     var title: String {
         switch self {
-        case .text: "Текст"
-        case .number: "Число"
-        case .check: "Флажок"
-        case .date: "Дата"
-        case .list: "Список"
+        case .text: tr("Текст")
+        case .number: tr("Число")
+        case .check: tr("Флажок")
+        case .date: tr("Дата")
+        case .list: tr("Список")
         }
     }
 
@@ -384,7 +384,7 @@ private enum PropertyKind: CaseIterable {
         switch self {
         case .text: return text.isEmpty ? .empty : .text(text)
         case .number: return .number(Double(text.replacing(",", with: ".")) != nil ? text.replacing(",", with: ".") : "0")
-        case .check: return .check(["true", "да", "yes", "1"].contains(text.lowercased()))
+        case .check: return .check(["true", "да", "yes", "1", tr("да")].contains(text.lowercased()))
         case .date: return .date(PropertyRow.date(text).map { PropertyRow.write($0, like: text) } ?? PropertyRow.write(Date(), like: ""))
         case .list: return .list(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
         }

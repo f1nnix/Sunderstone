@@ -19,6 +19,7 @@ let strict: [SwiftSetting] = [
 
 let package = Package(
     name: "KonijnKit",
+    defaultLocalization: "ru",
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         // What the app is made of.
@@ -49,8 +50,9 @@ let package = Package(
         .target(name: "KonijnCore", dependencies: ["KonijnMarkdown"], swiftSettings: strict),
         // The block editor's model (docs/tz-v1.md): a note as blocks, each
         // with its piece of the file; formatted text to and from Markdown;
-        // Obsidian's bases.
-        .target(name: "KonijnBlocks", dependencies: ["KonijnMarkdown"], swiftSettings: strict),
+        // Obsidian's bases. Also the texts of the whole interface, in the
+        // languages it has.
+        .target(name: "KonijnBlocks", dependencies: ["KonijnMarkdown"], resources: [.process("Localizable.xcstrings")], swiftSettings: strict),
         // The block editor's view (UIKit).
         .target(name: "KonijnBlockEditor", dependencies: ["KonijnBlocks", "KonijnHighlight"], swiftSettings: strict),
         // The core's file system and watcher where it can't have its own:

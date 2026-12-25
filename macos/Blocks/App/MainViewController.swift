@@ -2,6 +2,7 @@
 // the note. On a phone the three are screens, one after another.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import SwiftUI
 import UIKit
 
@@ -296,9 +297,9 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
 
     func showSettings(_ page: SettingsView.Page? = nil) {
         guard presentedViewController == nil else { return }
-        let h = UIHostingController(rootView: SettingsView(page: page ?? .folder, path: page.map { [$0] } ?? [], close: { [weak self] in self?.dismiss(animated: true) }, choose: { [weak self] in
-            guard let self else { return }
-            store.vault.choose(over: presentedViewController ?? self)
+        let h = UIHostingController(rootView: SettingsView(page: page ?? .folder, path: page.map { [$0] } ?? [], close: { Commands.main?.dismiss(animated: true) }, choose: {
+            guard let main = Commands.main else { return }
+            main.store.vault.choose(over: main.presentedViewController ?? main)
         }))
         if !Kit.phone {
             h.modalPresentationStyle = .formSheet
@@ -306,6 +307,27 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         }
         h.overrideUserInterfaceStyle = store.look
         present(h, animated: true)
+    }
+
+    /// The screens made anew, in another language; the settings stay open
+    /// over them.
+    func renew() {
+        guard let window = view.window else { return }
+        let next = MainViewController(), sheet = presentedViewController, depth = nav?.viewControllers.count
+        let before = window.snapshotView(afterScreenUpdates: false)
+        if let before { window.addSubview(before) }
+        func change() {
+            window.rootViewController = next
+            if let depth, let n = next.nav, depth < n.viewControllers.count { n.popToViewController(n.viewControllers[depth - 1], animated: false) }
+            next.view.frame = window.bounds
+            next.view.layoutIfNeeded()
+            if let sheet { next.present(sheet, animated: false) }
+            guard let before else { return }
+            window.bringSubviewToFront(before)
+            // The settings draw their new texts first.
+            DispatchQueue.main.async { Kit.fade(0.2) { before.alpha = 0 } done: { before.removeFromSuperview() } }
+        }
+        if sheet == nil { change() } else { dismiss(animated: false, completion: change) }
     }
 
     func closeWindow() {
@@ -430,7 +452,7 @@ final class WelcomeView: UIView {
     private let stack = UIStackView()
     private let recents = UIStackView()
     private let name = Kit.label(.systemFont(ofSize: 26, weight: .semibold), .label, "Astrolith")
-    private let about = Kit.label(.systemFont(ofSize: Kit.phone ? 16 : 14), .label, "Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian.")
+    private let about = Kit.label(.systemFont(ofSize: Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."))
     private let error = Kit.label(.row, .systemRed)
     private let wait = UIActivityIndicatorView(style: .medium)
     private var choose = UIButton(), sample = UIButton(type: .system)
@@ -445,7 +467,7 @@ final class WelcomeView: UIView {
         choose.preferredBehavioralStyle = .pad
         choose.addAction(UIAction { [weak self] _ in self?.onChoose() }, for: .touchUpInside)
         sample.preferredBehavioralStyle = .pad
-        sample.setTitle("Посмотреть на примере", for: .normal)
+        sample.setTitle(tr("Посмотреть на примере"), for: .normal)
         sample.titleLabel?.font = .row
         sample.addAction(UIAction { _ in Task { await Store.shared.vault.openSample() } }, for: .touchUpInside)
         recents.axis = .vertical
@@ -468,7 +490,7 @@ final class WelcomeView: UIView {
         about.textColor = s.dim
         sample.tintColor = s.dim
         var c = UIButton.Configuration.filled()
-        c.title = "Выбрать папку…"
+        c.title = tr("Выбрать папку…")
         c.baseBackgroundColor = s.accent
         c.baseForegroundColor = s.background
         c.cornerStyle = .fixed

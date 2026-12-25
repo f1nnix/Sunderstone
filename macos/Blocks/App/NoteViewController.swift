@@ -25,12 +25,12 @@ final class NoteViewController: UIViewController, StoreObserver {
     private let top = UIView()
     private let empty = UIStackView()
     private let emptyText = Kit.label(.row, .label)
-    private lazy var back = IconButton("chevron.left", "Назад") { Commands.run("go.back") }
-    private lazy var forward = IconButton("chevron.right", "Вперёд") { Commands.run("go.forward") }
-    private lazy var side = IconButton("sidebar.left", "Папки и список") { Commands.run("view.list") }
-    private lazy var search = IconButton("magnifyingglass", "Поиск") { Commands.run("go.search") }
-    private lazy var new = IconButton("square.and.pencil", "Новая заметка") { Commands.run("file.new-note") }
-    private lazy var more = IconButton("sidebar.right", "Содержание, ссылки, свойства") { Commands.run("view.inspector") }
+    private lazy var back = IconButton("chevron.left", tr("Назад")) { Commands.run("go.back") }
+    private lazy var forward = IconButton("chevron.right", tr("Вперёд")) { Commands.run("go.forward") }
+    private lazy var side = IconButton("sidebar.left", tr("Папки и список")) { Commands.run("view.list") }
+    private lazy var search = IconButton("magnifyingglass", tr("Поиск")) { Commands.run("go.search") }
+    private lazy var new = IconButton("square.and.pencil", tr("Новая заметка")) { Commands.run("file.new-note") }
+    private lazy var more = IconButton("sidebar.right", tr("Содержание, ссылки, свойства")) { Commands.run("view.inspector") }
 
     /// The note in the editor, and the versions of the core's text: the one
     /// the editor's text comes from, and the last one looked at.
@@ -239,7 +239,7 @@ final class NoteViewController: UIViewController, StoreObserver {
         forward.isEnabled = store.base == nil && w?.canGoForward ?? false
         more.isOn = store.prefs.showsInspector && !Kit.phone
         let baseName = store.base.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
-        tabs.show(store.tabs.map { ($0.id, $0.id == w?.id && baseName != nil ? baseName! : $0.note?.title ?? "Новая вкладка") }, active: w?.id)
+        tabs.show(store.tabs.map { ($0.id, $0.id == w?.id && baseName != nil ? baseName! : $0.note?.title ?? tr("Новая вкладка")) }, active: w?.id)
         view.setNeedsLayout()
         if let path = store.base {
             // The note stays under it as it was.
@@ -273,7 +273,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             }
             page.isHidden = true
             banner.show(nil)
-            emptyText.text = store.root == nil ? "" : "Выберите заметку или создайте новую"
+            emptyText.text = store.root == nil ? "" : tr("Выберите заметку или создайте новую")
             empty.isHidden = false
             title = ""
             return
@@ -511,7 +511,7 @@ final class NoteViewController: UIViewController, StoreObserver {
 
     private func setUpPhone() {
         let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.phoneMenu() ?? []) }])
-        navigationItem.rightBarButtonItems = [UIBarButtonItem(title: "Действия с заметкой", image: UIImage(systemName: "ellipsis"), menu: menu)]
+        navigationItem.rightBarButtonItems = [UIBarButtonItem(title: tr("Действия с заметкой"), image: UIImage(systemName: "ellipsis"), menu: menu)]
         navigationItem.largeTitleDisplayMode = .never
         barName.alpha = 0
         barName.lineBreakMode = .byTruncatingTail
@@ -529,12 +529,12 @@ final class NoteViewController: UIViewController, StoreObserver {
     private func phoneMenu() -> [UIMenuElement] {
         func a(_ title: String, _ icon: String, _ id: String) -> UIAction { UIAction(title: title, image: UIImage(systemName: icon)) { _ in Commands.run(id) } }
         return [
-            UIMenu(options: .displayInline, children: [a("Содержание", "list.bullet.indent", "view.outline"), a("Ссылки сюда", "link", "view.backlinks"), a("Свойства", "tag", "view.properties")]),
-            UIMenu(options: .displayInline, children: [a("Найти в заметке", "magnifyingglass", "edit.find"), a(isSource ? "Блоки" : "Исходный Markdown", "curlybraces", "view.source")]),
+            UIMenu(options: .displayInline, children: [a(tr("Содержание"), "list.bullet.indent", "view.outline"), a(tr("Ссылки сюда"), "link", "view.backlinks"), a(tr("Свойства"), "tag", "view.properties")]),
+            UIMenu(options: .displayInline, children: [a(tr("Найти в заметке"), "magnifyingglass", "edit.find"), a(isSource ? tr("Блоки") : tr("Исходный Markdown"), "curlybraces", "view.source")]),
             UIMenu(options: .displayInline, children: [
-                a("Переименовать", "pencil", "file.rename"), a("Переместить…", "folder", "file.move"),
-                UIAction(title: "Поделиться…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
-                UIAction(title: "Убрать в корзину", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.run("file.trash") },
+                a(tr("Переименовать"), "pencil", "file.rename"), a(tr("Переместить…"), "folder", "file.move"),
+                UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
+                UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.run("file.trash") },
             ]),
         ]
     }
@@ -706,7 +706,7 @@ final class TabView: UIView {
     let title = Kit.label(.rowSmall, .label)
     private let id: UInt64
     private var style = Store.shared.style
-    private lazy var close = IconButton("xmark", "Закрыть вкладку", 9) { [id] in Store.shared.close(tab: id) }
+    private lazy var close = IconButton("xmark", tr("Закрыть вкладку"), 9) { [id] in Store.shared.close(tab: id) }
     var isActive = false { didSet { shade() } }
     private var over = false { didSet { shade() } }
 
@@ -823,14 +823,14 @@ final class BannerView: UIView {
 final class FindBar: UIView, UITextFieldDelegate {
     weak var editor: BlockEditorView?
     var onClose: () -> Void = {}
-    private let field = Field("Найти в заметке")
-    private let other = Field("Заменить на")
+    private let field = Field(tr("Найти в заметке"))
+    private let other = Field(tr("Заменить на"))
     private let number = Kit.label(.rowSmall, .label)
-    private lazy var up = IconButton("chevron.up", "Предыдущее", 11) { [weak self] in self?.step(-1) }
-    private lazy var down = IconButton("chevron.down", "Следующее", 11) { [weak self] in self?.step(1) }
-    private lazy var shut = IconButton("xmark", "Закрыть", 11) { [weak self] in self?.close() }
-    private lazy var one = Self.text("Заменить") { [weak self] in self?.replace(all: false) }
-    private lazy var all = Self.text("Заменить все") { [weak self] in self?.replace(all: true) }
+    private lazy var up = IconButton("chevron.up", tr("Предыдущее"), 11) { [weak self] in self?.step(-1) }
+    private lazy var down = IconButton("chevron.down", tr("Следующее"), 11) { [weak self] in self?.step(1) }
+    private lazy var shut = IconButton("xmark", tr("Закрыть"), 11) { [weak self] in self?.close() }
+    private lazy var one = Self.text(tr("Заменить")) { [weak self] in self?.replace(all: false) }
+    private lazy var all = Self.text(tr("Заменить все")) { [weak self] in self?.replace(all: true) }
     private let line = UIView()
     private var replacing = false
     var wanted: CGFloat { replacing ? 72 : 38 }
@@ -884,7 +884,7 @@ final class FindBar: UIView, UITextFieldDelegate {
             number.text = ""
             return
         }
-        number.text = e.foundCount == 0 ? "нет" : "\(e.foundNumber) из \(e.foundCount)"
+        number.text = e.foundCount == 0 ? tr("нет · найдено") : tr("\(e.foundNumber) из \(e.foundCount)")
     }
 
     private func step(_ by: Int) {

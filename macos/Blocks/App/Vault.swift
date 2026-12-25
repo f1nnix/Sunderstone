@@ -1,6 +1,7 @@
 // Which folder of notes is open, the app's right to read it, and the ones
 // opened before.
 
+import KonijnBlocks
 import KonijnCore
 import KonijnFiles
 import KonijnRust
@@ -47,14 +48,14 @@ import UniformTypeIdentifiers
         do {
             new = try await Task.detached(priority: .userInitiated) { try location.open() }.value
         } catch {
-            self.error = "Папка недоступна: \(error.localizedDescription)"
+            self.error = tr("Папка недоступна: \(Strings.why(error))")
             return false
         }
         let root = Self.path(new.folder)
         store.flush()
         store.send(.openVault(path: root, note: nil))
         guard await store.wait(for: root) else {
-            error = "Папку «\(new.folder.lastPathComponent)» не удалось прочитать. Проверьте, что у Astrolith есть к ней доступ."
+            error = tr("Папку «\(new.folder.lastPathComponent)» не удалось прочитать. Проверьте, что у Astrolith есть к ней доступ.")
             return false
         }
         before = access
@@ -77,7 +78,7 @@ import UniformTypeIdentifiers
                 await open(try VaultLocation.remember(url))
             #endif
         } catch {
-            self.error = "Папка недоступна: \(error.localizedDescription)"
+            self.error = tr("Папка недоступна: \(Strings.why(error))")
             store?.tell(.vault)
         }
     }
@@ -113,9 +114,9 @@ import UniformTypeIdentifiers
     /// A folder with a few notes in the app's own place, to look around.
     func openSample() async {
         #if targetEnvironment(macCatalyst)
-            let dir = URL.documentsDirectory.appending(path: "Заметки Astrolith")
+            let dir = URL.documentsDirectory.appending(path: tr("Заметки Astrolith"))
         #else
-            let dir = URL.documentsDirectory.appending(path: "Заметки")
+            let dir = URL.documentsDirectory.appending(path: tr("Заметки"))
         #endif
         if !FileManager.default.fileExists(atPath: dir.path(percentEncoded: false)) {
             for (name, text) in Sample.notes {
@@ -127,7 +128,7 @@ import UniformTypeIdentifiers
         #if targetEnvironment(macCatalyst)
             await open(.path(Self.path(dir)))
         #else
-            await open(.local("Заметки"))
+            await open(.local(tr("Заметки")))
         #endif
     }
 
@@ -161,44 +162,7 @@ import UniformTypeIdentifiers
 }
 
 enum Sample {
-    static let notes: [(String, String)] = [
-        ("Начало.md", """
-        # Начало
-
-        Каждая заметка здесь — обычный файл Markdown в папке. Их можно открывать и в Obsidian, и в любом редакторе.
-
-        ## Два режима
-
-        - Клик по тексту ставит курсор, **Esc** выделяет блок целиком
-        - Стрелки ходят по блокам, Return или любая буква возвращает к правке
-        - Tab вкладывает пункт, ⌥⌘↑ и ⌥⌘↓ перемещают
-
-        ## Попробуйте
-
-        - [ ] Набрать `/` в пустой строке
-        - [ ] Перетащить блок за ручку слева
-        - [ ] Открыть [[Поездка]]
-        """),
-        ("Проекты/Поездка.md", """
-        ---
-        tags:
-          - поездки
-        когда: 2026-12-27
-        билеты: true
-        ---
-        # Поездка
-
-        Выезжаем в пятницу после работы, возвращаемся в воскресенье вечером.
-
-        | Что | Сколько | Кто |
-        | --- | ---: | --- |
-        | Хлеб | 2 | Аня |
-        | Сыр | 400 г | Олег |
-
-        > [!tip] Не забыть
-        > Написать хозяйке за час до приезда.
-
-        Назад: [[Начало]]
-        """),
-    ]
+    static var notes: [(String, String)] {
+        [(tr("Начало") + ".md", tr("Пример · начало") + "\n"), (tr("Проекты") + "/" + tr("Поездка") + ".md", tr("Пример · поездка") + "\n")]
+    }
 }

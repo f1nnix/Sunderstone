@@ -315,11 +315,11 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         func to(_ title: String, _ icon: String, _ type: BlockType) -> UIAction { action(title, icon) { e, r in e.show(e.document.convert(r, to: type, before: e.place)) } }
         // The name is only words.
         if range.upperBound <= document.bodyStart {
-            return UIMenu(children: [action("Скопировать", "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) }])
+            return UIMenu(children: [action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) }])
         }
-        let kinds = UIMenu(title: "Превратить в", image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: [
-            to("Текст", "text.alignleft", .paragraph), to("Заголовок 1", "textformat.size.larger", .heading(1)), to("Заголовок 2", "textformat.size", .heading(2)), to("Заголовок 3", "textformat.size.smaller", .heading(3)),
-            to("Список", "list.bullet", .bullet), to("Нумерованный список", "list.number", .ordered), to("Задача", "checkmark.circle", .task(" ")), to("Цитата", "text.quote", .quote),
+        let kinds = UIMenu(title: tr("Превратить в"), image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: [
+            to(tr("Текст"), "text.alignleft", .paragraph), to(tr("Заголовок 1"), "textformat.size.larger", .heading(1)), to(tr("Заголовок 2"), "textformat.size", .heading(2)), to(tr("Заголовок 3"), "textformat.size.smaller", .heading(3)),
+            to(tr("Список"), "list.bullet", .bullet), to(tr("Нумерованный список"), "list.number", .ordered), to(tr("Задача"), "checkmark.circle", .task(" ")), to(tr("Цитата"), "text.quote", .quote),
         ])
         if document.blocks[i].type == .table, range.count == 1 {
             let here = editedID == id ? editedCell : nil
@@ -327,12 +327,12 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return UIMenu(children: [
                 UIMenu(options: .displayInline, children: [item(.rowBelow), item(.rowAbove), item(.columnRight), item(.columnLeft)]),
                 UIMenu(options: .displayInline, children: [item(.rowUp), item(.rowDown), item(.columnBack), item(.columnForward)]),
-                UIMenu(title: "Выравнивание столбца", image: UIImage(systemName: "text.aligncenter"), children: [item(.left), item(.center), item(.right)]),
+                UIMenu(title: tr("Выравнивание столбца"), image: UIImage(systemName: "text.aligncenter"), children: [item(.left), item(.center), item(.right)]),
                 UIMenu(options: .displayInline, children: [
-                    action("Скопировать", "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) },
-                    action("Дублировать", "plus.square.on.square") { e, r in e.show(e.document.duplicate(r, before: e.place)) },
+                    action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) },
+                    action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(r, before: e.place)) },
                     item(.removeRow), item(.removeColumn),
-                    UIAction(title: "Удалить таблицу", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    UIAction(title: tr("Удалить таблицу"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                         guard let self else { return }
                         show(document.remove(range, before: place))
                     },
@@ -341,11 +341,11 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         }
         return UIMenu(children: [
             kinds,
-            action("Скопировать", "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(e.document.withSubtrees(r)) },
-            action("Дублировать", "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },
-            action("Переместить выше", "arrow.up") { e, r in e.moveBlocks(r, up: true) },
-            action("Переместить ниже", "arrow.down") { e, r in e.moveBlocks(r, up: false) },
-            UIAction(title: "Удалить", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(e.document.withSubtrees(r)) },
+            action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },
+            action(tr("Переместить выше"), "arrow.up") { e, r in e.moveBlocks(r, up: true) },
+            action(tr("Переместить ниже"), "arrow.down") { e, r in e.moveBlocks(r, up: false) },
+            UIAction(title: tr("Удалить"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                 guard let self else { return }
                 show(document.remove(range, before: place))
             },

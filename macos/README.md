@@ -6,7 +6,7 @@ One UIKit app; on the Mac it runs through Mac Catalyst (macOS 26, iOS 26 and lat
 | --- | --- |
 | `Blocks/App/` | the app: window, folders, list, note, right panel, palette, settings, bases |
 | `KonijnKit/Sources/KonijnBlockEditor` | the block editor's view: blocks, caret, selection, drag, undo, motion |
-| `KonijnKit/Sources/KonijnBlocks` | its model: a note as blocks, each with its piece of the file; tables; bases; merging |
+| `KonijnKit/Sources/KonijnBlocks` | its model: a note as blocks, each with its piece of the file; tables; bases; merging. Also the texts of the whole interface: `Localizable.xcstrings` |
 | `KonijnKit/Sources/KonijnFiles` | the core's file system and watcher on iOS and Catalyst |
 | `KonijnKit/Sources/KonijnCore` | vault locations and folders, disk helpers |
 | `KonijnKit/Sources/KonijnMarkdown`, `KonijnHighlight` | Markdown, code colours and TeX, over the core |
@@ -44,7 +44,18 @@ The app checks itself when it is started with these set. Always give it a **copy
 | `KONIJN_REPORT`, `KONIJN_NOTES` | run the editor's checks on this folder of notes and write the result to this file |
 | `KONIJN_ONLY` | only these of the editor's checks |
 | `KONIJN_SHOTS` | a folder for pictures |
+| `KONIJN_LANGUAGE` | `en`, `ru`, `uk`, `de`, `fr` or `nl`; Russian if not given, which the scenario needs |
 
 ```sh
 KONIJN_VAULT=/tmp/copy KONIJN_SUPPORT=/tmp/support KONIJN_APP_REPORT=/tmp/report.txt "build/blocks/Build/Products/Release-maccatalyst/Astrolith.app/Contents/MacOS/Astrolith"
 ```
+
+## Texts and languages
+
+Every text the user sees is `tr("…")`, written in Russian, and has its translations in `KonijnKit/Sources/KonijnBlocks/Localizable.xcstrings` under that wording. What stands after a ` · ` in a key only tells two meanings of a word apart. `swift test` fails when a text isn't in the catalog or misses a language.
+
+## Releases
+
+`package.sh` builds the app and packs it into `build/dist/Astrolith-<version>.dmg`; its first lines say how to have it signed and notarized. GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) does the same after the tests: a signed image from every push to `main`, and a notarized one, with a GitHub release, from a tag. Its first lines name the five secrets this needs.
+
+To release: set `MARKETING_VERSION` (both configurations) in the Xcode project, commit, then `git tag v<version> && git push astrolith v<version>`.

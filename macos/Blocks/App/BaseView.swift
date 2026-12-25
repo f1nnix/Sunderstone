@@ -17,7 +17,7 @@ final class BaseReader: @unchecked Sendable {
         var error: String?
     }
 
-    private let queue = DispatchQueue(label: "app.konijn.base", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "md.astrolith.base", qos: .userInitiated)
     /// Notes as they were read; one that didn't change isn't read again.
     private var notes: [String: (NoteHead, BaseNote)] = [:]
     static let shared = BaseReader()
@@ -203,13 +203,13 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
             guard let self, asked == n else { return }
             guard let a else {
                 answer = nil
-                message.text = "Файл не удалось прочитать."
+                message.text = tr("Файл не удалось прочитать.")
                 return show()
             }
             let old = answer
             guard old?.base != a.base || old?.view != a.view || old?.groups != a.groups || old?.error != a.error else { return }
             answer = a
-            message.text = a.error ?? (a.count == 0 ? "Под условия этого вида ничего не подходит" : "")
+            message.text = a.error ?? (a.count == 0 ? tr("Под условия этого вида ничего не подходит") : "")
             show(new: old?.view != a.view || old?.base != a.base)
         }
     }
@@ -449,9 +449,9 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         guard let r = row(i) else { return nil }
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
             UIMenu(children: [
-                UIAction(title: "Открыть", image: UIImage(systemName: "doc.text")) { _ in self?.open(i, newTab: false) },
-                UIAction(title: "Открыть в новой вкладке", image: UIImage(systemName: "plus.square.on.square")) { _ in self?.open(i, newTab: true) },
-                UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(r.name)]]" },
+                UIAction(title: tr("Открыть"), image: UIImage(systemName: "doc.text")) { _ in self?.open(i, newTab: false) },
+                UIAction(title: tr("Открыть в новой вкладке"), image: UIImage(systemName: "plus.square.on.square")) { _ in self?.open(i, newTab: true) },
+                UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(r.name)]]" },
             ])
         })
     }
@@ -558,7 +558,7 @@ private final class BaseCell: RowCell {
                 t.image = Kit.symbol(on ? "checkmark.square.fill" : "square", Kit.phone ? 16 : 13)
                 t.tintColor = on ? style.accent : style.faint
                 l.text = ""
-                l.accessibilityLabel = on ? "Да" : "Нет"
+                l.accessibilityLabel = on ? tr("Да") : tr("Нет")
                 continue
             }
             l.text = values[i].shown.replacing("\n", with: " ")
@@ -669,7 +669,7 @@ private final class CardCell: UICollectionViewCell {
             guard i + 1 < r.values.count else { continue }
             let v = r.values[i + 1]
             var text = v.shown
-            if case .check(let on) = v { text = on ? "да" : "нет" }
+            if case .check(let on) = v { text = on ? tr("да") : tr("нет") }
             let a = NSMutableAttributedString(string: names[i + 1] + "  ", attributes: [.foregroundColor: s.faint])
             a.append(NSAttributedString(string: text.isEmpty ? "—" : text, attributes: [.foregroundColor: s.dim]))
             l.attributedText = a

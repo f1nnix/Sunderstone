@@ -385,21 +385,21 @@ extension BlockEditorView: UITextViewDelegate {
         }
         func to(_ type: BlockType) -> (BlockEditorView, Int) -> Void { { e, i in e.show(e.document.convert(i..<(i + 1), to: type, before: e.place)) } }
         return [
-            item("Текст", "text.alignleft", "text абзац", to(.paragraph)),
-            item("Заголовок 1", "textformat.size.larger", "h1 heading", to(.heading(1))),
-            item("Заголовок 2", "textformat.size", "h2 heading", to(.heading(2))),
-            item("Заголовок 3", "textformat.size.smaller", "h3 heading", to(.heading(3))),
-            item("Список", "list.bullet", "list bullet", to(.bullet)),
-            item("Нумерованный список", "list.number", "number ordered", to(.ordered)),
-            item("Задача", "checkmark.circle", "task todo", to(.task(" "))),
-            item("Цитата", "text.quote", "quote", to(.quote)),
-            item("Код", "chevron.left.forwardslash.chevron.right", "code", to(.code(info: ""))),
-            item("Таблица", "tablecells", "table") { e, i in e.insertTable(at: i) },
-            item("Линия", "minus", "line hr divider") { e, i in e.insertRule(at: i) },
-            item("Переместить выше", "arrow.up", "move up") { e, i in e.moveBlocks(i..<(i + 1), up: true) },
-            item("Переместить ниже", "arrow.down", "move down") { e, i in e.moveBlocks(i..<(i + 1), up: false) },
-            item("Дублировать", "plus.square.on.square", "duplicate copy") { e, i in e.show(e.document.duplicate(e.document.subtree(i), before: e.place)) },
-            item("Удалить", "trash", "delete remove") { e, i in e.show(e.document.remove(i..<(i + 1), before: e.place)) },
+            item(tr("Текст"), "text.alignleft", "text абзац", to(.paragraph)),
+            item(tr("Заголовок 1"), "textformat.size.larger", "h1 heading", to(.heading(1))),
+            item(tr("Заголовок 2"), "textformat.size", "h2 heading", to(.heading(2))),
+            item(tr("Заголовок 3"), "textformat.size.smaller", "h3 heading", to(.heading(3))),
+            item(tr("Список"), "list.bullet", "list bullet", to(.bullet)),
+            item(tr("Нумерованный список"), "list.number", "number ordered", to(.ordered)),
+            item(tr("Задача"), "checkmark.circle", "task todo", to(.task(" "))),
+            item(tr("Цитата"), "text.quote", "quote", to(.quote)),
+            item(tr("Код"), "chevron.left.forwardslash.chevron.right", "code", to(.code(info: ""))),
+            item(tr("Таблица"), "tablecells", "table") { e, i in e.insertTable(at: i) },
+            item(tr("Линия"), "minus", "line hr divider") { e, i in e.insertRule(at: i) },
+            item(tr("Переместить выше"), "arrow.up", "move up") { e, i in e.moveBlocks(i..<(i + 1), up: true) },
+            item(tr("Переместить ниже"), "arrow.down", "move down") { e, i in e.moveBlocks(i..<(i + 1), up: false) },
+            item(tr("Дублировать"), "plus.square.on.square", "duplicate copy") { e, i in e.show(e.document.duplicate(e.document.subtree(i), before: e.place)) },
+            item(tr("Удалить"), "trash", "delete remove") { e, i in e.show(e.document.remove(i..<(i + 1), before: e.place)) },
         ]
     }
 

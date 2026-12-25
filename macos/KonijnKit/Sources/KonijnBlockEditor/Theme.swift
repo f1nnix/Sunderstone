@@ -57,8 +57,6 @@ public struct Theme: Codable, Equatable, Sendable {
         let d = Theme.standard
         func get<T: Decodable>(_ k: CodingKeys, _ or: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? or }
         name = get(.name, "Своя")
-        // The standard one, saved before the app was renamed.
-        if name == "Konijn" { name = d.name }
         font = get(.font, d.font)
         codeFont = get(.codeFont, d.codeFont)
         size = min(max(get(.size, d.size), 9), 32)
@@ -66,25 +64,27 @@ public struct Theme: Codable, Equatable, Sendable {
         columnWidth = min(max(get(.columnWidth, d.columnWidth), 320), 1600)
         light = get(.light, d.light)
         dark = get(.dark, d.dark)
+        // The standard one of before, as it was: nobody chose it.
+        if name == "Konijn", let was = Theme.ready.first(where: { $0.name == "Astrolith" }), light == was.light, dark == was.dark { (name, light, dark) = (d.name, d.light, d.dark) }
     }
 
     public static let standard = Theme(
-        name: "Astrolith",
-        light: Colors("#FFFFFE", "#1F2123", "#1F86B8", selection: "#DCECF4", window: "#EFEEEC", highlight: "#FBEFB4"),
-        dark: Colors("#222425", "#ECECEC", "#5FB3DC", selection: "#23343B", window: "#1C2023", highlight: "#5C5226"))
+        name: "Сосна",
+        light: Colors("#FCFDFB", "#1E2A24", "#2E7D5B", window: "#EBF0EC"),
+        dark: Colors("#1D2522", "#DDE7E1", "#6FC29B", window: "#161D1A"))
 
     /// Ready ones to start from.
     public static let ready: [Theme] = [
         standard,
+        Theme(name: "Astrolith",
+              light: Colors("#FFFFFE", "#1F2123", "#1F86B8", selection: "#DCECF4", window: "#EFEEEC", highlight: "#FBEFB4"),
+              dark: Colors("#222425", "#ECECEC", "#5FB3DC", selection: "#23343B", window: "#1C2023", highlight: "#5C5226")),
         Theme(name: "Бумага", font: "serif", size: 16, lineHeight: 1.65, columnWidth: 600,
               light: Colors("#FBF8F1", "#33302A", "#A0522D", window: "#EFEAE0"),
               dark: Colors("#262320", "#E6DFD3", "#D89B6A", window: "#1E1B19")),
         Theme(name: "Графит",
               light: Colors("#FFFFFF", "#1C1C1E", "#3A3A3C", selection: "#E8E8EA", window: "#F2F2F3"),
               dark: Colors("#1C1C1E", "#E8E8EA", "#C7C7CC", selection: "#33343A", window: "#141416")),
-        Theme(name: "Сосна",
-              light: Colors("#FCFDFB", "#1E2A24", "#2E7D5B", window: "#EBF0EC"),
-              dark: Colors("#1D2522", "#DDE7E1", "#6FC29B", window: "#161D1A")),
         Theme(name: "Ночь",
               light: Colors("#FAFBFF", "#24283B", "#4C5FD5", window: "#E9ECF6"),
               dark: Colors("#1A1B26", "#C8D0F0", "#8AA0F8", window: "#14151E")),

@@ -2,13 +2,14 @@
 // what those keys do, in both modes.
 
 #if canImport(UIKit)
+import KonijnBlocks
 import UIKit
 
 final class KeyBar: UIInputView {
     weak var editor: BlockEditorView?
     private let keys: [(String, String, Command?)] = [
-        ("Выделить блок", "square.dashed", .escape), ("Вынести", "decrease.indent", .backtab), ("Вложить", "increase.indent", .tab),
-        ("Выше", "arrow.up", .moveUp), ("Ниже", "arrow.down", .moveDown), ("Жирный", "bold", .bold), ("Отменить", "arrow.uturn.backward", .undo), ("Убрать", "keyboard.chevron.compact.down", nil),
+        (tr("Выделить блок"), "square.dashed", .escape), (tr("Вынести"), "decrease.indent", .backtab), (tr("Вложить"), "increase.indent", .tab),
+        (tr("Выше"), "arrow.up", .moveUp), (tr("Ниже"), "arrow.down", .moveDown), (tr("Жирный"), "bold", .bold), (tr("Отменить"), "arrow.uturn.backward", .undo), (tr("Убрать"), "keyboard.chevron.compact.down", nil),
     ]
 
     private var row = UIStackView()
@@ -36,7 +37,7 @@ final class KeyBar: UIInputView {
         let more = UIButton(type: .system)
         more.setImage(UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16)), for: .normal)
         more.tintColor = editor.style.text
-        more.accessibilityLabel = "Действия с блоком"
+        more.accessibilityLabel = tr("Действия с блоком")
         more.showsMenuAsPrimaryAction = true
         more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak editor] done in
             guard let editor else { return done([]) }

@@ -20,6 +20,9 @@ pub enum Input {
     /// dropped folder. (A vault from the command line goes in
     /// `StartOptions`.)
     OpenVault { path: String, note: Option<String> },
+    /// The user chose another language: what New Note and New Folder call
+    /// what they make from now on (`StartOptions` has the first names).
+    Names { note: String, folder: String },
     /// The app or a window became active: the core checks the open notes
     /// and rescans.
     Activated,
@@ -210,6 +213,7 @@ impl From<Input> for app::Event {
         match input {
             Input::Quitting => E::Quitting,
             Input::OpenVault { path, note } => E::OpenVault { path, note },
+            Input::Names { note, folder } => E::Names { note, folder },
             Input::Activated => E::Activated,
             Input::Focus { focus } => E::Focus(focus.into()),
             Input::Command { id } => E::Command(id),

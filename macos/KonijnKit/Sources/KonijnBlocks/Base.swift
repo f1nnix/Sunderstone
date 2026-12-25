@@ -79,6 +79,8 @@ public struct Base: Hashable, Sendable {
         public var widths: [String: Double]
         /// What in it couldn't be read.
         public var error: String?
+        /// It's of a type there isn't here; a table stands in for it.
+        public var isStandIn = false
     }
 
     public struct Row: Hashable, Sendable {
@@ -121,7 +123,7 @@ public struct Base: Hashable, Sendable {
                     case "or": return inside.isEmpty ? nil : .or(inside)
                     case "not": return .not(inside)
                     default:
-                        problem = problem ?? "Непонятное условие: \(e.key)"
+                        problem = problem ?? tr("Непонятное условие: \(e.key)")
                         return nil
                     }
                 }
@@ -150,14 +152,15 @@ public struct Base: Hashable, Sendable {
             let type = v["type"]?.string ?? "table"
             let kind: View.Kind = type == "cards" ? .cards : type == "list" ? .list : .table
             let own = filter(v["filters"])
-            if !["table", "cards", "list"].contains(type) { problem = problem ?? "Вид «\(type)» показан таблицей." }
+            let standIn = problem == nil && !["table", "cards", "list"].contains(type)
+            if standIn { problem = tr("Вид «\(type)» показан таблицей.") }
             views.append(
                 View(
-                    kind: kind, name: v["name"]?.string ?? "Вид \(views.count + 1)", filter: own, order: (v["order"]?.items ?? []).compactMap { $0.string.map(Self.plain) }, sort: (v["sort"]?.items ?? []).compactMap(sort), group: sort(v["groupBy"]),
+                    kind: kind, name: v["name"]?.string ?? tr("Вид \(views.count + 1)"), filter: own, order: (v["order"]?.items ?? []).compactMap { $0.string.map(Self.plain) }, sort: (v["sort"]?.items ?? []).compactMap(sort), group: sort(v["groupBy"]),
                     limit: v["limit"]?.number.flatMap { $0 > 0 && $0 < 1e9 ? Int($0) : nil }, image: v["image"]?.string.map(Self.plain), imageRatio: min(max(v["imageAspectRatio"]?.number ?? 1, 0.1), 4), imageFits: v["imageFit"]?.string == "contain",
-                    cardSize: min(max(v["cardSize"]?.number ?? 200, 80), 800), widths: Dictionary((v["columnSize"]?.entries ?? []).compactMap { e in e.value.number.map { (Self.plain(e.key), $0) } }, uniquingKeysWith: { a, _ in a }), error: problem))
+                    cardSize: min(max(v["cardSize"]?.number ?? 200, 80), 800), widths: Dictionary((v["columnSize"]?.entries ?? []).compactMap { e in e.value.number.map { (Self.plain(e.key), $0) } }, uniquingKeysWith: { a, _ in a }), error: problem, isStandIn: standIn))
         }
-        if views.isEmpty { views = [View(kind: .table, name: "Таблица", filter: nil, order: [], sort: [], group: nil, limit: nil, image: nil, imageRatio: 1, imageFits: false, cardSize: 200, widths: [:], error: nil)] }
+        if views.isEmpty { views = [View(kind: .table, name: tr("Таблица"), filter: nil, order: [], sort: [], group: nil, limit: nil, image: nil, imageRatio: 1, imageFits: false, cardSize: 200, widths: [:], error: nil)] }
         for i in views.indices where views[i].order.isEmpty { views[i].order = ["file.name"] }
     }
 
@@ -168,14 +171,14 @@ public struct Base: Hashable, Sendable {
     public func title(_ property: String) -> String {
         if let n = names[property] { return n }
         switch property {
-        case "file.name", "file.basename": return "Название"
-        case "file.folder": return "Папка"
-        case "file.path": return "Путь"
-        case "file.mtime": return "Изменена"
-        case "file.ctime": return "Создана"
-        case "file.size": return "Размер"
-        case "file.tags": return "Теги"
-        case "file.ext": return "Расширение"
+        case "file.name", "file.basename": return tr("Название")
+        case "file.folder": return tr("Папка")
+        case "file.path": return tr("Путь")
+        case "file.mtime": return tr("Изменена")
+        case "file.ctime": return tr("Создана")
+        case "file.size": return tr("Размер")
+        case "file.tags": return tr("Теги")
+        case "file.ext": return tr("Расширение")
         default: return property.hasPrefix("formula.") ? String(property.dropFirst(8)) : property
         }
     }
@@ -188,7 +191,7 @@ public struct Base: Hashable, Sendable {
         let v = views[n]
         var problem: String? = error ?? v.error
         // A condition that can't be read would show notes it should hide.
-        if let problem, v.error?.hasPrefix("Вид «") != true { return ([], 0, problem) }
+        if let problem, !v.isStandIn { return ([], 0, problem) }
         var kept: [Asker] = []
         for note in notes {
             let a = Asker(base: self, note: note, now: now)
@@ -227,7 +230,7 @@ public struct Base: Hashable, Sendable {
             }
         }
         let sorted = groups.indices.sorted { Self.order(groups[$0].value, groups[$1].value, down: g.down) ?? ($0 < $1) }
-        return (sorted.map { Group(title: groups[$0].value.isEmpty ? "Без значения" : groups[$0].value.shown, rows: groups[$0].rows) }, list.count, problem)
+        return (sorted.map { Group(title: groups[$0].value.isEmpty ? tr("Без значения") : groups[$0].value.shown, rows: groups[$0].rows) }, list.count, problem)
     }
 
     /// Nothing goes last either way.
@@ -282,8 +285,8 @@ struct Asker {
     }
 
     private func formula(_ n: String) throws(BaseError) -> BaseValue {
-        guard let f = base.formulas[n] else { throw BaseError("Нет формулы «\(n)»") }
-        guard !asked.contains(n) else { throw BaseError("Формула «\(n)» ссылается на себя") }
+        guard let f = base.formulas[n] else { throw BaseError(tr("Нет формулы «\(n)»")) }
+        guard !asked.contains(n) else { throw BaseError(tr("Формула «\(n)» ссылается на себя")) }
         var a = self
         a.asked.insert(n)
         return try a.ask(f)
@@ -302,7 +305,7 @@ struct Asker {
         case "file": return .link(note.path, note.name)
         case "links", "backlinks", "embeds": return .list(note.properties.values.flatMap(Self.links))
         case "properties": return .list(note.properties.keys.sorted().map { .text($0) })
-        default: throw BaseError("Неизвестное свойство file.\(n)")
+        default: throw BaseError(tr("Неизвестное свойство file.\(n)"))
         }
     }
 
@@ -384,7 +387,7 @@ struct Asker {
 
     private func call(_ n: String, _ args: [BaseFormula]) throws(BaseError) -> BaseValue {
         if n == "if" {
-            guard args.count >= 2 else { throw BaseError("if() ждёт условие и значение") }
+            guard args.count >= 2 else { throw BaseError(tr("if() ждёт условие и значение")) }
             return try ask(args[0]).isTrue ? try ask(args[1]) : args.count > 2 ? try ask(args[2]) : .none
         }
         var v: [BaseValue] = []
@@ -405,7 +408,7 @@ struct Asker {
             guard let t = v.first?.shown, !t.isEmpty else { return .none }
             return .link(t, v.count > 1 ? v[1].shown : t.split(separator: "/").last.map(String.init) ?? t)
         case "image", "icon", "html", "duration", "escapeHTML": return v.first ?? .none
-        default: throw BaseError("Неизвестная функция \(n)()")
+        default: throw BaseError(tr("Неизвестная функция \(n)()"))
         }
     }
 
@@ -424,7 +427,7 @@ struct Asker {
             let want = BaseValue.link(v.first ?? "", v.first ?? "")
             return .check(note.properties.values.flatMap(Self.links).contains { $0.same(want) })
         case "asLink": return .link(note.path, v.first ?? note.name)
-        default: throw BaseError("Неизвестная функция file.\(n)()")
+        default: throw BaseError(tr("Неизвестная функция file.\(n)()"))
         }
     }
 
@@ -509,7 +512,7 @@ struct Asker {
             case "format": return .text(BaseDates.format(d, v.first?.shown ?? "YYYY-MM-DD"))
             case "date": return .date(BaseDates.calendar.startOfDay(for: d), time: false)
             case "time": return .text(BaseDates.format(d, "HH:mm:ss"))
-            case "relative": return .text(d.formatted(.relative(presentation: .named)))
+            case "relative": return .text(d.formatted(Date.RelativeFormatStyle(presentation: .named, locale: Language.locale)))
             default: break
             }
         default: break
@@ -538,7 +541,7 @@ struct Asker {
         case "split": return .list(first.isEmpty ? [x] : s.components(separatedBy: first).map { .text($0) })
         case "slice": return .text(String(Self.slice(Array(s), v)))
         case "repeat": return .text(String(repeating: s, count: max(0, min(Int(v.first?.asNumber ?? 1), 1000))))
-        default: throw BaseError("Неизвестная функция .\(n)()")
+        default: throw BaseError(tr("Неизвестная функция .\(n)()"))
         }
     }
 

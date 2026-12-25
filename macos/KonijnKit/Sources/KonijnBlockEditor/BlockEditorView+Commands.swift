@@ -13,32 +13,32 @@ public enum EditorCommand: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .bold: "Жирный"
-        case .italic: "Курсив"
-        case .strike: "Зачёркнутый"
-        case .highlight: "Выделить цветом"
-        case .code: "Код в строке"
-        case .link: "Ссылка"
-        case .paragraph: "Текст"
-        case .heading1: "Заголовок 1"
-        case .heading2: "Заголовок 2"
-        case .heading3: "Заголовок 3"
-        case .bullet: "Список"
-        case .ordered: "Нумерованный список"
-        case .task: "Задача"
-        case .quote: "Цитата"
-        case .codeBlock: "Блок кода"
-        case .table: "Таблица"
-        case .rule: "Линия"
-        case .toggleTask: "Отметить задачу"
-        case .indent: "Вложить"
-        case .outdent: "Вынести"
-        case .moveUp: "Переместить блок выше"
-        case .moveDown: "Переместить блок ниже"
-        case .duplicate: "Дублировать блок"
-        case .remove: "Удалить блок"
-        case .undo: "Отменить"
-        case .redo: "Повторить"
+        case .bold: tr("Жирный")
+        case .italic: tr("Курсив")
+        case .strike: tr("Зачёркнутый")
+        case .highlight: tr("Выделить цветом")
+        case .code: tr("Код в строке")
+        case .link: tr("Ссылка")
+        case .paragraph: tr("Текст")
+        case .heading1: tr("Заголовок 1")
+        case .heading2: tr("Заголовок 2")
+        case .heading3: tr("Заголовок 3")
+        case .bullet: tr("Список")
+        case .ordered: tr("Нумерованный список")
+        case .task: tr("Задача")
+        case .quote: tr("Цитата")
+        case .codeBlock: tr("Блок кода")
+        case .table: tr("Таблица")
+        case .rule: tr("Линия")
+        case .toggleTask: tr("Отметить задачу")
+        case .indent: tr("Вложить")
+        case .outdent: tr("Вынести")
+        case .moveUp: tr("Переместить блок выше")
+        case .moveDown: tr("Переместить блок ниже")
+        case .duplicate: tr("Дублировать блок")
+        case .remove: tr("Удалить блок")
+        case .undo: tr("Отменить")
+        case .redo: tr("Повторить")
         }
     }
 

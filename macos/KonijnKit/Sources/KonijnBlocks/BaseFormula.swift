@@ -140,13 +140,12 @@ enum BaseDates {
         return calendar.date(from: c).map { ($0, time) }
     }
 
-    private static let day = DateFormatter.localized("dMMMyyyy"), full = DateFormatter.localized("dMMMyyyyHHmm")
-    static func shown(_ d: Date, time: Bool) -> String { (time ? full : day).string(from: d) }
+    static func shown(_ d: Date, time: Bool) -> String { Language.dates(time ? "dMMMyyyyHHmm" : "dMMMyyyy").string(from: d) }
 
     /// `YYYY-MM-DD HH:mm`, as moment.js has it.
     static func format(_ d: Date, _ f: String) -> String {
         let out = DateFormatter()
-        out.locale = Locale(identifier: Locale.preferredLanguages.first ?? "ru")
+        out.locale = Language.locale
         var p = f
         for (a, b) in [("YYYY", "yyyy"), ("YY", "yy"), ("DD", "dd"), ("D", "d"), ("dddd", "EEEE"), ("ddd", "EEE"), ("A", "a")] { p = p.replacing(a, with: b) }
         out.dateFormat = p
@@ -176,15 +175,6 @@ enum BaseDates {
     }
 }
 
-extension DateFormatter {
-    fileprivate static func localized(_ f: String) -> DateFormatter {
-        let d = DateFormatter()
-        d.locale = Locale(identifier: Locale.preferredLanguages.first ?? "ru")
-        d.setLocalizedDateFormatFromTemplate(f)
-        return d
-    }
-}
-
 public struct BaseError: Error, Hashable, Sendable {
     public var text: String
     init(_ s: String) { text = s }
@@ -205,7 +195,7 @@ public indirect enum BaseFormula: Hashable, Sendable {
     public static func read(_ s: String) throws(BaseError) -> BaseFormula {
         var p = try Parser(s)
         let f = try p.expression(0)
-        guard p.i == p.tokens.count else { throw BaseError("Непонятная формула: \(s)") }
+        guard p.i == p.tokens.count else { throw BaseError(tr("Непонятная формула: \(s)")) }
         return f
     }
 
@@ -227,7 +217,7 @@ public indirect enum BaseFormula: Hashable, Sendable {
                 } else if ch.isNumber {
                     var k = j
                     while k < c.count, c[k].isNumber || (c[k] == "." && k + 1 < c.count && c[k + 1].isNumber) { k += 1 }
-                    guard let n = Double(String(c[j..<k])) else { throw BaseError("Непонятное число в формуле: \(s)") }
+                    guard let n = Double(String(c[j..<k])) else { throw BaseError(tr("Непонятное число в формуле: \(s)")) }
                     tokens.append(.number(n))
                     j = k
                 } else if ch == "\"" || ch == "'" {
@@ -241,7 +231,7 @@ public indirect enum BaseFormula: Hashable, Sendable {
                         }
                         k += 1
                     }
-                    guard k < c.count else { throw BaseError("Не закрыта кавычка: \(s)") }
+                    guard k < c.count else { throw BaseError(tr("Не закрыта кавычка: \(s)")) }
                     tokens.append(.string(out))
                     j = k + 1
                 } else if ch.isLetter || ch == "_" || ch == "$" {
@@ -258,7 +248,7 @@ public indirect enum BaseFormula: Hashable, Sendable {
                         tokens.append(.sign(String(ch)))
                         j += 1
                     } else {
-                        throw BaseError("Лишний знак «\(ch)» в формуле: \(s)")
+                        throw BaseError(tr("Лишний знак «\(ch)» в формуле: \(s)"))
                     }
                 }
             }
@@ -289,12 +279,12 @@ public indirect enum BaseFormula: Hashable, Sendable {
             var f = try primary()
             while true {
                 if take(".") {
-                    guard i < tokens.count, case .name(let n) = tokens[i] else { throw BaseError("Непонятная формула: \(source)") }
+                    guard i < tokens.count, case .name(let n) = tokens[i] else { throw BaseError(tr("Непонятная формула: \(source)")) }
                     i += 1
                     f = take("(") ? .call(f, n, try arguments(")")) : .member(f, n)
                 } else if take("[") {
                     let inside = try arguments("]")
-                    guard inside.count == 1 else { throw BaseError("Непонятная формула: \(source)") }
+                    guard inside.count == 1 else { throw BaseError(tr("Непонятная формула: \(source)")) }
                     f = .at(f, inside[0])
                 } else {
                     return f
@@ -308,12 +298,12 @@ public indirect enum BaseFormula: Hashable, Sendable {
             while true {
                 out.append(try expression(0))
                 if take(end) { return out }
-                guard take(",") else { throw BaseError("Не закрыта скобка: \(source)") }
+                guard take(",") else { throw BaseError(tr("Не закрыта скобка: \(source)")) }
             }
         }
 
         private mutating func primary() throws(BaseError) -> BaseFormula {
-            guard i < tokens.count else { throw BaseError("Формула обрывается: \(source)") }
+            guard i < tokens.count else { throw BaseError(tr("Формула обрывается: \(source)")) }
             let t = tokens[i]
             i += 1
             switch t {
@@ -328,10 +318,10 @@ public indirect enum BaseFormula: Hashable, Sendable {
                 }
             case .sign("("):
                 let f = try expression(0)
-                guard take(")") else { throw BaseError("Не закрыта скобка: \(source)") }
+                guard take(")") else { throw BaseError(tr("Не закрыта скобка: \(source)")) }
                 return f
             case .sign("["): return .list(try arguments("]"))
-            case .sign: throw BaseError("Непонятная формула: \(source)")
+            case .sign: throw BaseError(tr("Непонятная формула: \(source)"))
             }
         }
     }

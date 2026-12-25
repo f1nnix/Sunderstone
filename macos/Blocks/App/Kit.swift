@@ -1,6 +1,7 @@
 // Small pieces every pane is made of.
 
 import KonijnBlockEditor
+import KonijnBlocks
 import UIKit
 
 extension UIFont {
@@ -281,21 +282,14 @@ final class Splitter: UIView {
 /// Dates as Notes shows them: a time today, a weekday this week, a date.
 @MainActor enum Dates {
     private static let calendar = Calendar.current
-    private static func format(_ f: String) -> DateFormatter {
-        let d = DateFormatter()
-        d.locale = Locale(identifier: Locale.preferredLanguages.first ?? "ru")
-        d.setLocalizedDateFormatFromTemplate(f)
-        return d
-    }
-    private static let time = format("Hm"), week = format("EEEE"), year = format("dMMM"), old = format("dMMyy")
 
     static func short(_ ms: Int64?) -> String {
         guard let ms else { return "" }
         let d = Date(timeIntervalSince1970: Double(ms) / 1000)
-        if calendar.isDateInToday(d) { return time.string(from: d) }
-        if calendar.isDateInYesterday(d) { return "Вчера" }
+        if calendar.isDateInToday(d) { return Language.dates("Hm").string(from: d) }
+        if calendar.isDateInYesterday(d) { return tr("Вчера") }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: Date()).day ?? 99
-        if days >= 0, days < 7 { return week.string(from: d).capitalized }
-        return calendar.isDate(d, equalTo: Date(), toGranularity: .year) ? year.string(from: d) : old.string(from: d)
+        if days >= 0, days < 7 { return Language.dates("EEEE").string(from: d).capitalized }
+        return calendar.isDate(d, equalTo: Date(), toGranularity: .year) ? Language.dates("dMMM").string(from: d) : Language.dates("dMMyy").string(from: d)
     }
 }

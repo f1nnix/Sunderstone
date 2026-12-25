@@ -9,19 +9,19 @@ enum TableAction: CaseIterable {
 
     var title: String {
         switch self {
-        case .rowBelow: "Строка ниже"
-        case .rowAbove: "Строка выше"
-        case .columnRight: "Столбец справа"
-        case .columnLeft: "Столбец слева"
-        case .rowUp: "Сдвинуть строку вверх"
-        case .rowDown: "Сдвинуть строку вниз"
-        case .columnBack: "Сдвинуть столбец влево"
-        case .columnForward: "Сдвинуть столбец вправо"
-        case .left: "По левому краю"
-        case .center: "По центру"
-        case .right: "По правому краю"
-        case .removeRow: "Удалить строку"
-        case .removeColumn: "Удалить столбец"
+        case .rowBelow: tr("Строка ниже")
+        case .rowAbove: tr("Строка выше")
+        case .columnRight: tr("Столбец справа")
+        case .columnLeft: tr("Столбец слева")
+        case .rowUp: tr("Сдвинуть строку вверх")
+        case .rowDown: tr("Сдвинуть строку вниз")
+        case .columnBack: tr("Сдвинуть столбец влево")
+        case .columnForward: tr("Сдвинуть столбец вправо")
+        case .left: tr("По левому краю")
+        case .center: tr("По центру")
+        case .right: tr("По правому краю")
+        case .removeRow: tr("Удалить строку")
+        case .removeColumn: tr("Удалить столбец")
         }
     }
 

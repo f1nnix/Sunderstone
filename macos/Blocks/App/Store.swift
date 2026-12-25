@@ -73,8 +73,8 @@ import UIKit
         options.agents = false
         options.missingCommands = ["app.", "help.", "agent."]
         options.restoreVault = false
-        options.newNote = "Без названия"
-        options.newFolder = "Новая папка"
+        options.newNote = tr("Без названия")
+        options.newFolder = tr("Новая папка")
         core = Core.start(host: host, options: options)
         snapshot = core.snapshot()
         settings = core.settings()
@@ -252,8 +252,8 @@ import UIKit
             let before = old.windows.first { $0.id == w.id }
             if w.id == next.activeWindow, w.renameRequests > (before?.renameRequests ?? 0), !initial, before != nil || w.renameRequests > 0 { onRename() }
         }
-        if let r = next.runRequest, r != old.runRequest { send(.shellAnswered(serial: r.serial, error: "Команда недоступна", editor: nil)) }
-        if let r = next.shellRequest, r != old.shellRequest { send(.shellAnswered(serial: r.serial, error: "Команда недоступна", editor: nil)) }
+        if let r = next.runRequest, r != old.runRequest { send(.shellAnswered(serial: r.serial, error: tr("Команда недоступна"), editor: nil)) }
+        if let r = next.shellRequest, r != old.shellRequest { send(.shellAnswered(serial: r.serial, error: tr("Команда недоступна"), editor: nil)) }
     }
 
     /// Until the core has the folder open, or the time is up.

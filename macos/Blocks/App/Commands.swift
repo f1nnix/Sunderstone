@@ -7,7 +7,7 @@ import KonijnRust
 import UIKit
 
 struct AppCommand {
-    enum Menu: String, CaseIterable { case app, file = "Файл", edit = "Правка", format = "Формат", view = "Вид", go = "Переход", window = "Окно" }
+    enum Menu { case app, file, edit, format, view, go, window }
     var id: String
     var title: String
     var menu: Menu
@@ -27,8 +27,23 @@ struct AppCommand {
     private static var hasFolder: Bool { store.root != nil }
     private static var hasNote: Bool { store.note != nil }
 
-    static let all: [AppCommand] = make()
-    private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    private(set) static var all: [AppCommand] = make()
+    private static var byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+    /// Speaks `l` from now on (none: as the system does): the screens are
+    /// made anew, where they were.
+    static func speak(_ l: Language?) {
+        Keeps.language = l
+        let next = l ?? Keeps.systemLanguage
+        guard next != Language.now else { return }
+        store.flush()
+        Language.now = next
+        all = make()
+        byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        store.send(.names(note: tr("Без названия"), folder: tr("Новая папка")))
+        applyKeys()
+        main?.renew()
+    }
 
     static func find(_ id: String) -> AppCommand? { byID[id] }
     static func run(_ id: String) {
@@ -73,29 +88,29 @@ struct AppCommand {
         }
         let folder: @MainActor () -> Bool = { hasFolder }, note: @MainActor () -> Bool = { hasNote }
 
-        add(.app, 0, "app.settings", "Настройки…", "gearshape", "cmd+,") { main?.showSettings() }
+        add(.app, 0, "app.settings", tr("Настройки…"), "gearshape", "cmd+,") { main?.showSettings() }
 
-        add(.file, 0, "file.new-note", "Новая заметка", "square.and.pencil", "cmd+n", enabled: folder) { newNote() }
-        add(.file, 0, "file.new-folder", "Новая папка", "folder.badge.plus", "shift+cmd+n", enabled: folder) { main?.newFolder() }
-        add(.file, 0, "file.new-tab", "Новая вкладка", "plus.square.on.square", "cmd+t", enabled: folder) { newTab() }
-        add(.file, 0, "daily.today", "Заметка на сегодня", "calendar", "shift+cmd+return", enabled: folder) { store.command("daily.today") }
-        add(.file, 0, "file.template", "Вставить шаблон…", "doc.badge.plus", enabled: note) { main?.palette(.templates) }
-        add(.file, 1, "file.open", "Открыть заметку…", "magnifyingglass", "cmd+o", enabled: folder) { main?.palette(.notes) }
-        add(.file, 1, "file.open-folder", "Открыть папку…", "folder", "shift+cmd+o") { if let main { store.vault.choose(over: main) } }
-        add(.file, 2, "file.save", "Сохранить", "square.and.arrow.down", "cmd+s", enabled: note) { store.command("file.save") }
-        add(.file, 2, "file.close-tab", "Закрыть вкладку", "xmark", "cmd+w", enabled: { store.tabs.count > 1 || hasNote || store.base != nil }) { closeTab() }
-        add(.file, 3, "file.rename", "Переименовать", "pencil", "f2", enabled: note) { main?.note.startRenaming() }
-        add(.file, 3, "file.move", "Переместить…", "folder", "shift+cmd+m", enabled: note) { if let p = store.note?.path { chooseFolder(for: p) } }
-        add(.file, 3, "file.duplicate", "Дублировать заметку", "doc.on.doc", enabled: note) { if let p = store.note?.path { duplicate(p) } }
-        add(.file, 3, "file.copy-link", "Скопировать ссылку на заметку", "link", "alt+cmd+c", enabled: note) { if let n = store.note { UIPasteboard.general.string = "[[\(n.title)]]" } }
-        add(.file, 3, "file.reveal", Kit.phone ? "Показать в «Файлах»" : "Показать в Finder", "arrow.up.forward.app", "alt+cmd+r", enabled: note) { if let p = store.note?.path { store.files(.reveal(path: p)) } }
-        add(.file, 3, "file.trash", "Убрать в корзину", "trash", enabled: note) { if let p = store.note?.path { trash(p) } }
+        add(.file, 0, "file.new-note", tr("Новая заметка"), "square.and.pencil", "cmd+n", enabled: folder) { newNote() }
+        add(.file, 0, "file.new-folder", tr("Новая папка"), "folder.badge.plus", "shift+cmd+n", enabled: folder) { main?.newFolder() }
+        add(.file, 0, "file.new-tab", tr("Новая вкладка"), "plus.square.on.square", "cmd+t", enabled: folder) { newTab() }
+        add(.file, 0, "daily.today", tr("Заметка на сегодня"), "calendar", "shift+cmd+return", enabled: folder) { store.command("daily.today") }
+        add(.file, 0, "file.template", tr("Вставить шаблон…"), "doc.badge.plus", enabled: note) { main?.palette(.templates) }
+        add(.file, 1, "file.open", tr("Открыть заметку…"), "magnifyingglass", "cmd+o", enabled: folder) { main?.palette(.notes) }
+        add(.file, 1, "file.open-folder", tr("Открыть папку…"), "folder", "shift+cmd+o") { if let main { store.vault.choose(over: main) } }
+        add(.file, 2, "file.save", tr("Сохранить"), "square.and.arrow.down", "cmd+s", enabled: note) { store.command("file.save") }
+        add(.file, 2, "file.close-tab", tr("Закрыть вкладку"), "xmark", "cmd+w", enabled: { store.tabs.count > 1 || hasNote || store.base != nil }) { closeTab() }
+        add(.file, 3, "file.rename", tr("Переименовать"), "pencil", "f2", enabled: note) { main?.note.startRenaming() }
+        add(.file, 3, "file.move", tr("Переместить…"), "folder", "shift+cmd+m", enabled: note) { if let p = store.note?.path { chooseFolder(for: p) } }
+        add(.file, 3, "file.duplicate", tr("Дублировать заметку"), "doc.on.doc", enabled: note) { if let p = store.note?.path { duplicate(p) } }
+        add(.file, 3, "file.copy-link", tr("Скопировать ссылку на заметку"), "link", "alt+cmd+c", enabled: note) { if let n = store.note { UIPasteboard.general.string = "[[\(n.title)]]" } }
+        add(.file, 3, "file.reveal", Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), "arrow.up.forward.app", "alt+cmd+r", enabled: note) { if let p = store.note?.path { store.files(.reveal(path: p)) } }
+        add(.file, 3, "file.trash", tr("Убрать в корзину"), "trash", enabled: note) { if let p = store.note?.path { trash(p) } }
 
-        add(.edit, 0, "edit.find", "Найти в заметке", "magnifyingglass", "cmd+f", enabled: note) { main?.note.showFind(replace: false) }
-        add(.edit, 0, "edit.replace", "Найти и заменить", "arrow.2.squarepath", "alt+cmd+f", enabled: note) { main?.note.showFind(replace: true) }
-        add(.edit, 0, "edit.find-next", "Найти дальше", "chevron.down", "cmd+g", enabled: note) { main?.note.findNext(1) }
-        add(.edit, 0, "edit.find-previous", "Найти раньше", "chevron.up", "shift+cmd+g", enabled: note) { main?.note.findNext(-1) }
-        add(.edit, 0, "go.find-in-notes", "Искать во всех заметках", "text.magnifyingglass", "shift+cmd+f", enabled: folder) { main?.palette(.text) }
+        add(.edit, 0, "edit.find", tr("Найти в заметке"), "magnifyingglass", "cmd+f", enabled: note) { main?.note.showFind(replace: false) }
+        add(.edit, 0, "edit.replace", tr("Найти и заменить"), "arrow.2.squarepath", "alt+cmd+f", enabled: note) { main?.note.showFind(replace: true) }
+        add(.edit, 0, "edit.find-next", tr("Найти дальше"), "chevron.down", "cmd+g", enabled: note) { main?.note.findNext(1) }
+        add(.edit, 0, "edit.find-previous", tr("Найти раньше"), "chevron.up", "shift+cmd+g", enabled: note) { main?.note.findNext(-1) }
+        add(.edit, 0, "go.find-in-notes", tr("Искать во всех заметках"), "text.magnifyingglass", "shift+cmd+f", enabled: folder) { main?.palette(.text) }
 
         let keys: [EditorCommand: String] = [
             .undo: "cmd+z", .redo: "shift+cmd+z", .bold: "cmd+b", .italic: "cmd+i", .strike: "shift+cmd+x", .highlight: "shift+cmd+h", .code: "cmd+e", .link: "cmd+k",
@@ -115,35 +130,35 @@ struct AppCommand {
             add(.edit, 1, "format." + c.rawValue, c.title, c.icon, keys[c], hidden: true, enabled: { hasNote && main?.note.editor.can(c) ?? false }) { edit(c) }
         }
 
-        add(.view, 0, "view.folders", "Папки", "sidebar.left", "cmd+\\", enabled: folder, on: { store.prefs.showsFolders }) { main?.toggleFolders() }
-        add(.view, 0, "view.list", "Список заметок", "list.bullet.rectangle", "shift+cmd+\\", enabled: folder, on: { store.prefs.showsList }) { main?.toggleList() }
-        add(.view, 0, "view.inspector", "Правая панель", "sidebar.right", "alt+cmd+i", enabled: note, on: { store.prefs.showsInspector }) { main?.toggleInspector() }
-        add(.view, 1, "view.outline", "Содержание", "list.bullet.indent", "shift+cmd+j", enabled: note) { show(inspector: .outline) }
-        add(.view, 1, "view.backlinks", "Ссылки сюда", "link", enabled: note) { show(inspector: .links) }
-        add(.view, 1, "view.properties", "Свойства", "tag", enabled: note) { show(inspector: .properties) }
-        add(.view, 2, "view.source", "Исходный Markdown", "curlybraces", "cmd+/", enabled: note, on: { main?.note.isSource ?? false }) { main?.note.toggleSource() }
-        add(.view, 3, "view.zoom-in", "Крупнее", "plus.magnifyingglass", "cmd+=") { zoom(1.1) }
-        add(.view, 3, "view.zoom-out", "Мельче", "minus.magnifyingglass", "cmd+-") { zoom(1 / 1.1) }
-        add(.view, 3, "view.zoom-reset", "Обычный размер", "1.magnifyingglass", "cmd+0") { store.edit(.textScale(scale: 1)) }
-        add(.view, 4, "view.light", "Светлый вид", "sun.max", on: { store.settings.theme == "light" }) { store.edit(.theme(theme: "light")) }
-        add(.view, 4, "view.dark", "Тёмный вид", "moon", on: { store.settings.theme == "dark" }) { store.edit(.theme(theme: "dark")) }
-        add(.view, 4, "view.system", "Как в системе", "circle.lefthalf.filled", on: { store.settings.theme == "system" }) { store.edit(.theme(theme: "system")) }
+        add(.view, 0, "view.folders", tr("Папки"), "sidebar.left", "cmd+\\", enabled: folder, on: { store.prefs.showsFolders }) { main?.toggleFolders() }
+        add(.view, 0, "view.list", tr("Список заметок"), "list.bullet.rectangle", "shift+cmd+\\", enabled: folder, on: { store.prefs.showsList }) { main?.toggleList() }
+        add(.view, 0, "view.inspector", tr("Правая панель"), "sidebar.right", "alt+cmd+i", enabled: note, on: { store.prefs.showsInspector }) { main?.toggleInspector() }
+        add(.view, 1, "view.outline", tr("Содержание"), "list.bullet.indent", "shift+cmd+j", enabled: note) { show(inspector: .outline) }
+        add(.view, 1, "view.backlinks", tr("Ссылки сюда"), "link", enabled: note) { show(inspector: .links) }
+        add(.view, 1, "view.properties", tr("Свойства"), "tag", enabled: note) { show(inspector: .properties) }
+        add(.view, 2, "view.source", tr("Исходный Markdown"), "curlybraces", "cmd+/", enabled: note, on: { main?.note.isSource ?? false }) { main?.note.toggleSource() }
+        add(.view, 3, "view.zoom-in", tr("Крупнее"), "plus.magnifyingglass", "cmd+=") { zoom(1.1) }
+        add(.view, 3, "view.zoom-out", tr("Мельче"), "minus.magnifyingglass", "cmd+-") { zoom(1 / 1.1) }
+        add(.view, 3, "view.zoom-reset", tr("Обычный размер"), "1.magnifyingglass", "cmd+0") { store.edit(.textScale(scale: 1)) }
+        add(.view, 4, "view.light", tr("Светлый вид"), "sun.max", on: { store.settings.theme == "light" }) { store.edit(.theme(theme: "light")) }
+        add(.view, 4, "view.dark", tr("Тёмный вид"), "moon", on: { store.settings.theme == "dark" }) { store.edit(.theme(theme: "dark")) }
+        add(.view, 4, "view.system", tr("Как в системе · вид"), "circle.lefthalf.filled", on: { store.settings.theme == "system" }) { store.edit(.theme(theme: "system")) }
 
-        add(.go, 0, "go.back", "Назад", "chevron.left", "cmd+[", enabled: { store.canGoBack }) { store.goBack() }
-        add(.go, 0, "go.forward", "Вперёд", "chevron.right", "cmd+]", enabled: { store.window?.canGoForward ?? false }) { store.command("go.forward") }
-        add(.go, 1, "go.commands", "Палитра команд", "command", "shift+cmd+p") { main?.palette(.commands) }
-        add(.go, 1, "go.search", "Поиск", "magnifyingglass", "cmd+p", enabled: folder) { main?.palette(.notes) }
-        add(.go, 2, "daily.previous", "Предыдущая ежедневная", "calendar.badge.minus", "ctrl+cmd+left", enabled: folder) { store.command("daily.previous") }
-        add(.go, 2, "daily.next", "Следующая ежедневная", "calendar.badge.plus", "ctrl+cmd+right", enabled: folder) { store.command("daily.next") }
-        add(.go, 3, "go.reveal", "Показать в списке", "scope", "alt+cmd+j", enabled: note) { main?.revealNote() }
-        add(.go, 3, "go.focus-folders", "К папкам", "sidebar.left", "ctrl+cmd+1", enabled: folder) { main?.focus(.folders) }
-        add(.go, 3, "go.focus-list", "К списку", "list.bullet", "ctrl+cmd+2", enabled: folder) { main?.focus(.list) }
-        add(.go, 3, "go.focus-note", "К заметке", "doc.text", "ctrl+cmd+3", enabled: note) { main?.focus(.note) }
+        add(.go, 0, "go.back", tr("Назад"), "chevron.left", "cmd+[", enabled: { store.canGoBack }) { store.goBack() }
+        add(.go, 0, "go.forward", tr("Вперёд"), "chevron.right", "cmd+]", enabled: { store.window?.canGoForward ?? false }) { store.command("go.forward") }
+        add(.go, 1, "go.commands", tr("Палитра команд"), "command", "shift+cmd+p") { main?.palette(.commands) }
+        add(.go, 1, "go.search", tr("Поиск"), "magnifyingglass", "cmd+p", enabled: folder) { main?.palette(.notes) }
+        add(.go, 2, "daily.previous", tr("Предыдущая ежедневная"), "calendar.badge.minus", "ctrl+cmd+left", enabled: folder) { store.command("daily.previous") }
+        add(.go, 2, "daily.next", tr("Следующая ежедневная"), "calendar.badge.plus", "ctrl+cmd+right", enabled: folder) { store.command("daily.next") }
+        add(.go, 3, "go.reveal", tr("Показать в списке"), "scope", "alt+cmd+j", enabled: note) { main?.revealNote() }
+        add(.go, 3, "go.focus-folders", tr("К папкам"), "sidebar.left", "ctrl+cmd+1", enabled: folder) { main?.focus(.folders) }
+        add(.go, 3, "go.focus-list", tr("К списку"), "list.bullet", "ctrl+cmd+2", enabled: folder) { main?.focus(.list) }
+        add(.go, 3, "go.focus-note", tr("К заметке"), "doc.text", "ctrl+cmd+3", enabled: note) { main?.focus(.note) }
 
-        add(.window, 0, "window.next-tab", "Следующая вкладка", "arrow.right.square", "shift+cmd+]", enabled: { store.tabs.count > 1 }) { store.step(tab: 1) }
-        add(.window, 0, "window.previous-tab", "Предыдущая вкладка", "arrow.left.square", "shift+cmd+[", enabled: { store.tabs.count > 1 }) { store.step(tab: -1) }
+        add(.window, 0, "window.next-tab", tr("Следующая вкладка"), "arrow.right.square", "shift+cmd+]", enabled: { store.tabs.count > 1 }) { store.step(tab: 1) }
+        add(.window, 0, "window.previous-tab", tr("Предыдущая вкладка"), "arrow.left.square", "shift+cmd+[", enabled: { store.tabs.count > 1 }) { store.step(tab: -1) }
         for n in 1...9 {
-            add(.window, 1, "window.tab-\(n)", "Вкладка \(n)", "\(n).square", "cmd+\(n)", hidden: true, enabled: { store.tabs.count > 1 }) {
+            add(.window, 1, "window.tab-\(n)", tr("Вкладка \(n)"), "\(n).square", "cmd+\(n)", hidden: true, enabled: { store.tabs.count > 1 }) {
                 let t = store.tabs
                 store.select(tab: t[min(n == 9 ? t.count - 1 : n - 1, t.count - 1)].id)
             }
@@ -227,9 +242,9 @@ struct AppCommand {
         guard let root = store.root else { return }
         store.flush()
         let from = URL(filePath: root).appending(path: path), dir = from.deletingLastPathComponent(), stem = from.deletingPathExtension().lastPathComponent
-        var to = dir.appending(path: stem + " копия.md"), n = 2
+        var to = dir.appending(path: tr("\(stem) копия") + ".md"), n = 2
         while FileManager.default.fileExists(atPath: to.path(percentEncoded: false)) {
-            to = dir.appending(path: "\(stem) копия \(n).md")
+            to = dir.appending(path: tr("\(stem) копия \(n)") + ".md")
             n += 1
         }
         let target = to
@@ -292,7 +307,7 @@ enum Template {
     /// Patterns of Moment.js, which Obsidian's templates have.
     static func format(_ date: Date, _ pattern: String) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ru_RU")
+        f.locale = Language.locale
         var icu = "", chars = pattern[...]
         let known = [("YYYY", "yyyy"), ("YY", "yy"), ("MMMM", "LLLL"), ("MMM", "LLL"), ("MM", "MM"), ("M", "M"), ("dddd", "EEEE"), ("ddd", "EEE"), ("DD", "dd"), ("D", "d"), ("HH", "HH"), ("H", "H"), ("mm", "mm"), ("ss", "ss"), ("WW", "ww"), ("Q", "q")]
         while !chars.isEmpty {
@@ -319,7 +334,7 @@ struct KeyCombo: Hashable {
 
     private static let names: [(String, String, String)] = [
         ("up", UIKeyCommand.inputUpArrow, "↑"), ("down", UIKeyCommand.inputDownArrow, "↓"), ("left", UIKeyCommand.inputLeftArrow, "←"), ("right", UIKeyCommand.inputRightArrow, "→"),
-        ("return", "\r", "↩"), ("tab", "\t", "⇥"), ("delete", UIKeyCommand.inputDelete, "⌫"), ("space", " ", "Пробел"), ("escape", UIKeyCommand.inputEscape, "⎋"), ("f2", UIKeyCommand.f2, "F2"),
+        ("return", "\r", "↩"), ("tab", "\t", "⇥"), ("delete", UIKeyCommand.inputDelete, "⌫"), ("space", " ", ""), ("escape", UIKeyCommand.inputEscape, "⎋"), ("f2", UIKeyCommand.f2, "F2"),
         ("f1", UIKeyCommand.f1, "F1"), ("f3", UIKeyCommand.f3, "F3"), ("f4", UIKeyCommand.f4, "F4"), ("f5", UIKeyCommand.f5, "F5"), ("f6", UIKeyCommand.f6, "F6"),
     ]
 
@@ -345,7 +360,7 @@ struct KeyCombo: Hashable {
 
     var shown: String {
         (flags.contains(.control) ? "⌃" : "") + (flags.contains(.alternate) ? "⌥" : "") + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "")
-            + (Self.names.first { $0.1 == input }?.2 ?? input.uppercased())
+            + (input == " " ? tr("Пробел") : Self.names.first { $0.1 == input }?.2 ?? input.uppercased())
     }
 
     static func == (a: KeyCombo, b: KeyCombo) -> Bool { a.input == b.input && a.flags == b.flags }

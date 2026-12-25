@@ -79,3 +79,15 @@ fn the_mac_is_the_default() {
     assert!(ShellInfo::default().agents && ShellInfo::default().restore_vault);
     assert!(ios().lacks("window.zoom") && ios().lacks("app.quit") && !ios().lacks("app.quit-now") && !ios().lacks("file.new-note"));
 }
+
+#[test]
+fn new_notes_are_called_as_the_language_has_it() {
+    let mut shell = ios_shell(&vault());
+    shell.send(Event::OpenVault { path: "/v".into(), note: None });
+    shell.send(Event::Names { note: "Naamloos".into(), folder: "Nieuwe map".into() });
+    shell.send(Event::Files(FileInput::NewNote { folder: None }));
+    assert!(shell.exists("Naamloos.md"));
+    shell.send(Event::Names { note: "Sans titre".into(), folder: "Nouveau dossier".into() });
+    shell.send(Event::Files(FileInput::NewNote { folder: None }));
+    assert!(shell.exists("Sans titre.md"));
+}

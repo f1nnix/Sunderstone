@@ -351,8 +351,8 @@ extension BlockEditorView: UIContextMenuInteractionDelegate {
         let menu = blockMenu()
         guard let link = link(at: p) else { return UIContextMenuConfiguration(actionProvider: { _ in menu }) }
         let open = UIMenu(options: .displayInline, children: [
-            UIAction(title: "Открыть ссылку", image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in self?.onOpen(link, false) },
-            UIAction(title: "Открыть в новой вкладке", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.onOpen(link, true) },
+            UIAction(title: tr("Открыть ссылку"), image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in self?.onOpen(link, false) },
+            UIAction(title: tr("Открыть в новой вкладке"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.onOpen(link, true) },
         ])
         return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: [open] + menu.children) })
     }
