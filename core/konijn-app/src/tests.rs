@@ -193,10 +193,10 @@ impl Shell {
                 let prefix = format!("{root}/");
                 let mut entries = Vec::new();
                 for d in self.folders.iter().filter(|d| d.starts_with(&prefix)) {
-                    entries.push(ScanEntry { rel: d[prefix.len()..].into(), folder: true, id: FileId { dev: 1, ino: self.folder_ino(d) }, birth_ns: None });
+                    entries.push(ScanEntry { rel: d[prefix.len()..].into(), folder: true, id: FileId { dev: 1, ino: self.folder_ino(d) }, birth_ns: None, modified_ns: None });
                 }
                 for (p, f) in self.files.iter().filter(|(p, _)| p.starts_with(&prefix)) {
-                    entries.push(ScanEntry { rel: p[prefix.len()..].into(), folder: false, id: FileId { dev: 1, ino: f.ino }, birth_ns: Some(f.birth) });
+                    entries.push(ScanEntry { rel: p[prefix.len()..].into(), folder: false, id: FileId { dev: 1, ino: f.ino }, birth_ns: Some(f.birth), modified_ns: None });
                 }
                 entries.retain(|e| !e.rel.split('/').any(|c| c.starts_with('.')));
                 FsOutput::Scanned(entries)
@@ -1418,6 +1418,17 @@ fn commands_are_enabled_by_what_is_open() {
 }
 
 // ----- keeping up with the disk -------------------------------------------------------------
+
+/// A closed note another program changed is read again by a rescan alone,
+/// when the watcher said nothing (its own writes, a phone's folder).
+#[test]
+fn a_rescan_reads_changed_notes_again() {
+    let mut shell = Shell::new(&[("Welcome.md", "Hello\n"), ("Other.md", "before\n")]);
+    assert_eq!(shell.view().corpus.text("Other.md").map(|t| t.as_str()), Some("before\n"));
+    shell.put("/v/Other.md", "after\n");
+    shell.send(Event::Activated);
+    assert_eq!(shell.view().corpus.text("Other.md").map(|t| t.as_str()), Some("after\n"));
+}
 
 #[test]
 fn rescans_are_coalesced() {

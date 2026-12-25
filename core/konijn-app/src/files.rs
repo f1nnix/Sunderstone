@@ -408,9 +408,9 @@ fn step(model: &mut Model, out: &mut Out) {
                 text: String::new(),
             },
             Kind::NewNote { dir } => {
-                FsOp::Create { dir: vault.abs(dir), base: "Untitled".into(), ext: paths::NOTE_EXT.into(), text: String::new() }
+                FsOp::Create { dir: vault.abs(dir), base: model.shell.new_note.clone(), ext: paths::NOTE_EXT.into(), text: String::new() }
             }
-            Kind::NewFolder { dir } => FsOp::CreateFolder { dir: vault.abs(dir), base: "Untitled folder".into() },
+            Kind::NewFolder { dir } => FsOp::CreateFolder { dir: vault.abs(dir), base: model.shell.new_folder.clone() },
         },
         Phase::VaultTrash { n } => {
             let Kind::Trash { path } = &job.kind else { return };
@@ -609,6 +609,8 @@ struct LinkJob {
     new: String,
     /// Notes to read, and whether this is a second try.
     queue: VecDeque<(String, bool)>,
+    /// How many at the front of the queue are known to have the name.
+    first: usize,
     in_flight: usize,
 }
 
@@ -633,8 +635,14 @@ fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
     let Some(vault) = model.vault.as_ref() else { return };
     let notes = vault.index.notes.iter().map(|n| n.path.clone());
     let panes = model.panes.pane_files().map(str::to_string);
-    let queue = notes.chain(panes).map(|p| (p, false)).collect();
-    let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), old: old.into(), new: new.into(), queue, in_flight: 0 };
+    // The notes known to have the name first: on a phone every read is
+    // coordinated, and a large vault takes many seconds.
+    let name = old.to_lowercase();
+    let corpus = &model.corpus;
+    let (known, others): (Vec<String>, Vec<String>) = notes.chain(panes).partition(|p| corpus.text(p).is_some_and(|t| t.to_lowercase().contains(&name)));
+    let first = known.len();
+    let queue = known.into_iter().chain(others).map(|p| (p, false)).collect();
+    let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), old: old.into(), new: new.into(), queue, first, in_flight: 0 };
     model.files.links.push(job);
     pump_links(model, out);
 }
@@ -642,8 +650,10 @@ fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
 fn pump_links(model: &mut Model, out: &mut Out) {
     let mut done = false;
     model.files.links.retain_mut(|job| {
-        while job.in_flight < LINK_READS {
+        // The rest leave room for saving and whatever else is asked for.
+        while job.in_flight < if job.first > 0 { LINK_READS } else { 2 } {
             let Some((path, retry)) = job.queue.pop_front() else { break };
+            job.first = job.first.saturating_sub(1);
             job.in_flight += 1;
             let id = job.id;
             let abs = paths::join(&job.root, &path);
@@ -672,6 +682,10 @@ pub fn link_reply(model: &mut Model, reply: LinkReply, out: &mut Out) {
                 let op = FsOp::Write { path: paths::join(&job.root, &path), text: text.clone(), format: file.format, expect: Some(file.stamp) };
                 out.fs(op, move |o| Reply::Links(LinkReply { job: id, path, retry, step: LinkStep::Write { text }, out: o }));
             }
+        }
+        // An open note shows its new links without waiting for the rest.
+        (LinkStep::Write { .. }, FsOutput::Written { .. }) => {
+            notes::check_paths(model, &[reply.path], out);
         }
         // Changed between the read and the write: once more.
         (LinkStep::Write { .. }, FsOutput::Changed(Some(_))) if !reply.retry => job.queue.push_back((reply.path, true)),

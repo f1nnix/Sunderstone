@@ -1,3 +1,0 @@
-# Alpha
-
-The first note.

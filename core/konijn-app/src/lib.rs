@@ -48,6 +48,7 @@ pub mod files;
 pub mod ids;
 pub mod index;
 pub mod keys;
+pub mod lists;
 pub mod merge;
 pub mod model;
 pub mod notes;

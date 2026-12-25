@@ -1,25 +1,16 @@
 # Checks Konijn on every push and pull request that touches it: the Rust
-# core (core/: tests and clippy), then the Apple apps on it (macos/): the
-# Swift unit tests on macOS and on an iOS simulator, the iOS app with the
-# editor scenarios it can act out and its checks on the core, the Release
-# build of the Mac app, and the Mac's GUI scenarios with real key presses
-# and clicks (editor, sidebar, shell, panes, bridge, Shortcuts intents).
+# core (core/: tests and clippy), then the app on it (macos/): the Swift
+# unit tests, and builds for the Mac (Catalyst) and an iOS simulator.
 #
 # Runs on a self-hosted runner on the developer's Mac (labels self-hosted,
-# macOS, ARM64, konijn), as the developer's user: Xcode 27 is there, rustup
-# with the aarch64/x86_64 macOS and aarch64 iOS (device, simulator) targets,
-# and the scenarios need a logged-in GUI session. The scenarios open Konijn
-# windows while they run.
-#
-# The runner's LaunchAgent (~/Library/LaunchAgents/actions.runner.*.plist)
-# must not have SessionCreate: in a session of its own the login keychain is
-# locked and codesign fails with errSecInternalComponent. `svc.sh install`
-# writes it, so remove it again after reinstalling the service.
+# macOS, ARM64, konijn), as the developer's user: Xcode 27 is there, and
+# rustup with the aarch64/x86_64 macOS and aarch64 iOS (device, simulator)
+# targets.
 name: CI
 
 on:
   push:
-    branches: [crux, main]
+    branches: [main]
     paths: ["core/**", "macos/**", "SampleVault/**", ".github/workflows/ci.yml"]
   pull_request:
     paths: ["core/**", "macos/**", "SampleVault/**", ".github/workflows/ci.yml"]
@@ -31,8 +22,7 @@ concurrency:
 
 env:
   # Every run builds from a clean checkout: no incremental caches, and only
-  # line tables for debug builds (tests, the iOS app's debug core), to keep
-  # core/target small.
+  # line tables for debug builds, to keep core/target small.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_TERM_COLOR: always
@@ -65,16 +55,13 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   apple:
-    name: Apple apps (tests on macOS and iOS, build, scenarios)
+    name: The app (unit tests, Mac and iOS builds)
     needs: core
     runs-on: [self-hosted, macOS, ARM64, konijn]
     timeout-minutes: 60
     defaults:
       run:
         working-directory: macos
-    env:
-      # The scenarios must not hand konijn:// links to this build.
-      LSREGISTER: /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     steps:
       - uses: actions/checkout@v7
 
@@ -88,42 +75,25 @@ jobs:
           "$bin/rustc" --version
           rustup target list --installed --toolchain stable
 
-      # KonijnKit links the Rust core: the xcframework, the Swift bindings
-      # and the `konijn` helper are generated (gitignored). Its iOS slices
-      # are built only when the runner's Rust has the iOS targets (here
-      # aarch64-apple-ios and aarch64-apple-ios-sim: the simulator is arm64
-      # only); without them the iOS steps fail.
-      - name: Rust core (KonijnRustFFI.xcframework, konijn)
+      # KonijnKit links the Rust core: the xcframework and the Swift
+      # bindings are generated (gitignored).
+      - name: Rust core (KonijnRustFFI.xcframework)
         run: ../core/build-apple.sh --release
 
-      - name: Unit tests (macOS)
+      - name: Unit tests
         working-directory: macos/KonijnKit
         run: swift test
 
-      - name: Unit tests (iOS simulator)
-        working-directory: macos/KonijnKit
+      - name: Build for the Mac
+        working-directory: macos/Blocks
         run: >
-          xcodebuild test -scheme KonijnKit-Package
-          -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
-          -derivedDataPath "$HOME/Library/Caches/konijn-ci/ios-DerivedData"
+          xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Release
+          -destination 'platform=macOS,variant=Mac Catalyst'
+          -derivedDataPath "$RUNNER_TEMP/mac-DerivedData" build
 
-      # The newest runtime's simulator of that name (the script picks it).
-      - name: The iOS app, editor scenarios and checks on a simulator
-        run: script/ios-scenarios.sh "iPhone 17 Pro"
-        env:
-          KONIJN_IOS_DERIVED_DATA: ${{ runner.temp }}/ios-app-DerivedData
-
-      - name: Build (Release)
-        run: script/bundle.sh
-        env:
-          KONIJN_REQUIRE_SIGNATURE: "1"
-
-      - name: Scenarios (editor, sidebar, shell, panes, bridge, intents)
-        run: script/scenarios.sh build/Konijn.app
-
-      - name: Forget this build in Launch Services
-        if: always()
-        run: |
-          for app in build/Konijn.app build/DerivedData/Build/Products/Release/Konijn.app; do
-            [ -d "$app" ] && "$LSREGISTER" -u "$app" || true
-          done
+      - name: Build for iOS
+        working-directory: macos/Blocks
+        run: >
+          xcodebuild -project Blocks.xcodeproj -scheme Blocks -configuration Debug
+          -destination 'generic/platform=iOS Simulator' ARCHS=arm64
+          -derivedDataPath "$RUNNER_TEMP/ios-DerivedData" build

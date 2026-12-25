@@ -10,7 +10,7 @@
 //      - OldMarkdown, OldHighlight: `git show f927b9c:macos/KonijnKit/Sources/KonijnMarkdown/<file>`
 //        (and KonijnHighlight) for every file of those folders
 //      - executable Bench: this file as main.swift, depending on all of them
-//   3. swift build -c release && .build/release/Bench SampleVault macos/Tests/EditorVault docs
+//   3. swift build -c release && .build/release/Bench SampleVault
 //
 // Measured 2026-11-23 (M-series Mac, release; median of 200 runs):
 //   parse, editor path Markdown.parse(NSTextStorage.string as NSString):

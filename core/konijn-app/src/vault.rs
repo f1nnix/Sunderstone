@@ -89,6 +89,13 @@ impl Vault {
         if entries == self.entries {
             return;
         }
+        // Only edited notes: the tree and the index stay as they are.
+        let same = entries.len() == self.entries.len()
+            && entries.iter().zip(&self.entries).all(|(a, b)| a.rel == b.rel && a.folder == b.folder && a.id == b.id && a.birth_ns == b.birth_ns);
+        if same {
+            self.entries = entries;
+            return;
+        }
         self.entries = entries;
         self.rebuild();
     }
@@ -104,6 +111,11 @@ impl Vault {
         }
     }
 
+    /// When each file was last changed, as the last scan saw it.
+    pub fn dates(&self) -> impl Iterator<Item = (&str, i128)> {
+        self.entries.iter().filter(|e| !e.folder).filter_map(|e| Some((e.rel.as_str(), e.modified_ns?)))
+    }
+
     /// Something the core made (before the next scan sees it).
     pub fn insert(&mut self, rel: &str, folder: bool, id: FileId) {
         if rel.is_empty() || self.entries.iter().any(|e| e.rel == rel) {
@@ -112,13 +124,13 @@ impl Vault {
         let mut dir = parent(rel);
         while !dir.is_empty() {
             if !self.entries.iter().any(|e| e.rel == dir) {
-                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None });
+                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None, modified_ns: None });
             }
             dir = parent(dir);
         }
         // Made just now: newer than anything the last scan saw (the next
         // scan says when exactly).
-        self.entries.push(ScanEntry { rel: rel.to_string(), folder, id, birth_ns: None });
+        self.entries.push(ScanEntry { rel: rel.to_string(), folder, id, birth_ns: None, modified_ns: None });
         self.entries.sort_by(|a, b| a.rel.cmp(&b.rel));
         self.rebuild();
     }
@@ -133,7 +145,7 @@ impl Vault {
         let mut dir = parent(to);
         while !dir.is_empty() {
             if !self.entries.iter().any(|e| e.rel == dir) {
-                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None });
+                self.entries.push(ScanEntry { rel: dir.to_string(), folder: true, id: FileId { dev: u64::MAX, ino: 0 }, birth_ns: None, modified_ns: None });
             }
             dir = parent(dir);
         }

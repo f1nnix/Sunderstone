@@ -336,7 +336,7 @@ fn the_palette_runs_the_scripts_of_the_active_notes_folder() {
 fn scripts_dont_run_where_processes_dont() {
     let files = files();
     let mut shell = Shell::bare(&refs(&files), &[("settings.json", r#"{"vault": "/v"}"#)]);
-    shell.send(Event::Configure(ShellInfo { agents: false, missing: Vec::new(), restore_vault: false }));
+    shell.send(Event::Configure(ShellInfo { agents: false, missing: Vec::new(), restore_vault: false, ..ShellInfo::default() }));
     shell.send(Event::Start { seed: 7, now: time(0) });
     shell.send(Event::OpenVault { path: "/v".into(), note: Some("job/Spec.md".into()) });
     assert!(shell.view().scripts.is_empty());

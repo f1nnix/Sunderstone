@@ -1,3 +1,0 @@
-# Omega
-
-Another project note.

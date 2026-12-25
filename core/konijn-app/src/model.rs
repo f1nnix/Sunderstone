@@ -39,11 +39,14 @@ pub struct ShellInfo {
     /// opens vaults itself says false (iOS: a vault is a security-scoped
     /// folder only the shell can reach; it sends `OpenVault`).
     pub restore_vault: bool,
+    /// What New Note and New Folder call what they make.
+    pub new_note: String,
+    pub new_folder: String,
 }
 
 impl Default for ShellInfo {
     fn default() -> ShellInfo {
-        ShellInfo { agents: true, missing: Vec::new(), restore_vault: true }
+        ShellInfo { agents: true, missing: Vec::new(), restore_vault: true, new_note: "Untitled".into(), new_folder: "Untitled folder".into() }
     }
 }
 

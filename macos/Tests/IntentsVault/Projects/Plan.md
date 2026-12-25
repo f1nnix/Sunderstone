@@ -1,3 +1,0 @@
-# Plan
-
-The week ahead.

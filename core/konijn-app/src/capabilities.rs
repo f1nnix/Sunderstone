@@ -132,6 +132,9 @@ pub struct ScanEntry {
     /// `st_birthtime`, Linux `statx` where the file system keeps it);
     /// `None` where the platform doesn't say.
     pub birth_ns: Option<i128>,
+    /// Last modification, in nanoseconds since the Unix epoch.
+    #[serde(default)]
+    pub modified_ns: Option<i128>,
 }
 
 /// A pane, skill or script file found by `ScanPanes`. `rel` is relative to

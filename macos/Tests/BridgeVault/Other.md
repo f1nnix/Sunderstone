@@ -1,3 +1,0 @@
-# Other
-
-Another note.

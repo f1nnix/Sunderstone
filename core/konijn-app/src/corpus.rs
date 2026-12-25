@@ -59,6 +59,22 @@ pub fn rescan(model: &mut Model, out: &mut Out) {
     if model.corpus.stale(|p| present.contains(p)) {
         Arc::make_mut(&mut model.corpus).retain(|p| present.contains(p));
     }
+    let vault = model.vault.as_ref().expect("checked above");
+    let dates: Vec<(String, i128)> =
+        vault.dates().filter(|(p, ns)| present.contains(p) && model.corpus.date(p) != Some(*ns)).map(|(p, ns)| (p.to_string(), ns)).collect();
+    if !dates.is_empty() {
+        let corpus = Arc::make_mut(&mut model.corpus);
+        for (p, ns) in &dates {
+            corpus.set_date(p, *ns);
+        }
+    }
+    // Changed since it was read, and the watcher didn't say so. A note open
+    // in a window gives its text itself.
+    for (p, _) in &dates {
+        if model.corpus.text(p).is_some() && !model.notes.iter().any(|n| n.path == *p && !n.discarded) {
+            model.reader.enqueue(p);
+        }
+    }
     for p in &notes {
         if model.corpus.text(p).is_none() {
             model.reader.enqueue(p);
@@ -89,6 +105,16 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
         .filter(|n| model.reader.from_open.get(&n.path) != Some(&(Arc::as_ptr(&n.text) as usize)))
         .map(|n| (n.path.clone(), n.text.clone()))
         .collect();
+    let dates: Vec<(String, i128)> = model
+        .notes
+        .iter()
+        .filter(|n| n.root == root && !n.discarded)
+        .filter_map(|n| Some((n.path.clone(), n.stamp?.mtime_ns)))
+        .filter(|(p, ns)| model.corpus.date(p) != Some(*ns))
+        .collect();
+    for (path, ns) in dates {
+        Arc::make_mut(&mut model.corpus).set_date(&path, ns);
+    }
     for (path, text) in changed {
         model.reader.from_open.insert(path.clone(), Arc::as_ptr(&text) as usize);
         Arc::make_mut(&mut model.corpus).set(&path, &text);
@@ -119,7 +145,9 @@ pub fn reply(model: &mut Model, reply: ReadReply, out: &mut Out) {
             // A note open in a window gives its text itself.
             let open = model.notes.iter().any(|n| n.path == reply.path && !n.discarded);
             if !open {
-                Arc::make_mut(&mut model.corpus).set(&reply.path, &Arc::new(file.text));
+                let corpus = Arc::make_mut(&mut model.corpus);
+                corpus.set(&reply.path, &Arc::new(file.text));
+                corpus.set_date(&reply.path, file.stamp.mtime_ns);
             }
         }
         FsOutput::NotFound => Arc::make_mut(&mut model.corpus).remove(&reply.path),

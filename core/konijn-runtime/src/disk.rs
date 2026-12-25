@@ -532,6 +532,7 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
                 folder: true,
                 id,
                 birth_ns: birth_ns(&meta),
+                modified_ns: Some(stamp(&meta).mtime_ns),
             });
             if let Ok(children) = read_names(&path) {
                 scan_dir(&path, &rel, children, out);
@@ -542,6 +543,7 @@ fn scan_dir(dir: &Path, prefix: &str, names: Vec<OsString>, out: &mut Vec<ScanEn
                 folder: false,
                 id,
                 birth_ns: birth_ns(&meta),
+                modified_ns: Some(stamp(&meta).mtime_ns),
             });
         }
     }

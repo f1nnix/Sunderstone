@@ -1,15 +1,13 @@
 # Konijn's shared core: the Crux app and everything every shell (macOS,
-# iOS, later GTK, the `konijn` command line) uses. See README.md.
+# iOS) uses. See README.md.
 [workspace]
 resolver = "3"
 members = [
     "konijn-api",
     "konijn-markdown",
-    "konijn-editor",
     "konijn-app",
     "konijn-runtime",
     "konijn-ffi",
-    "konijn-cli",
 ]
 
 [workspace.package]
@@ -21,7 +19,6 @@ publish = false
 [workspace.dependencies]
 konijn-api = { path = "konijn-api" }
 konijn-markdown = { path = "konijn-markdown" }
-konijn-editor = { path = "konijn-editor" }
 konijn-app = { path = "konijn-app" }
 konijn-runtime = { path = "konijn-runtime" }
 

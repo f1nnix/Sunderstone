@@ -261,6 +261,15 @@ private enum FM {
         var end = start + 1
         while end < lines.count {
             let (s, e) = lines[end]
+            if u.trim(s, e).isEmpty {
+                // An empty line inside a text of several (`key: |`): only
+                // when an indented one follows.
+                var next = end + 1
+                while next < lines.count, u.trim(lines[next].0, lines[next].1).isEmpty { next += 1 }
+                guard next < lines.count, lines[next].0 < lines[next].1, u[lines[next].0] == U.space || u[lines[next].0] == U.tab else { break }
+                end = next + 1
+                continue
+            }
             guard splitKey(u, s, e) == nil, s < e, u[s] == U.space || u[s] == U.tab || u[s] == U.dash else { break }
             end += 1
         }

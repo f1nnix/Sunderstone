@@ -72,6 +72,8 @@ impl Doc {
 #[derive(Clone, Debug, Default)]
 pub struct Corpus {
     docs: HashMap<String, Arc<Doc>>,
+    /// When each note was last changed (nanoseconds since the Unix epoch).
+    dates: HashMap<String, i128>,
     /// Moves whenever a text comes, changes or goes.
     pub version: u64,
 }
@@ -93,7 +95,20 @@ impl Corpus {
         self.version += 1;
     }
 
+    /// The note at `path` was last changed at `ns`.
+    pub fn set_date(&mut self, path: &str, ns: i128) {
+        if self.dates.get(path) != Some(&ns) {
+            self.dates.insert(path.to_string(), ns);
+            self.version += 1;
+        }
+    }
+
+    pub fn date(&self, path: &str) -> Option<i128> {
+        self.dates.get(path).copied()
+    }
+
     pub fn remove(&mut self, path: &str) {
+        self.dates.remove(path);
         if self.docs.remove(path).is_some() {
             self.version += 1;
         }
@@ -103,6 +118,7 @@ impl Corpus {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         let before = self.docs.len();
         self.docs.retain(|p, _| keep(p));
+        self.dates.retain(|p, _| keep(p));
         if self.docs.len() != before {
             self.version += 1;
         }
@@ -114,6 +130,7 @@ impl Corpus {
     }
 
     pub fn clear(&mut self) {
+        self.dates.clear();
         if !self.docs.is_empty() {
             self.docs.clear();
             self.version += 1;
@@ -126,6 +143,11 @@ impl Corpus {
 
     pub fn is_empty(&self) -> bool {
         self.docs.is_empty()
+    }
+
+    /// Every note's path and text, in no order.
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &Arc<String>)> {
+        self.docs.iter().map(|(p, d)| (p.as_str(), &d.text))
     }
 
     pub fn text(&self, path: &str) -> Option<&Arc<String>> {
@@ -143,6 +165,12 @@ impl Corpus {
         for p in moving {
             if let (Some(doc), Some(new)) = (self.docs.remove(&p), crate::paths::remap(&p, from, to)) {
                 self.docs.insert(new, doc);
+            }
+        }
+        let dated: Vec<String> = self.dates.keys().filter(|p| crate::paths::remap(p, from, to).is_some()).cloned().collect();
+        for p in dated {
+            if let (Some(ns), Some(new)) = (self.dates.remove(&p), crate::paths::remap(&p, from, to)) {
+                self.dates.insert(new, ns);
             }
         }
         self.version += 1;
@@ -562,7 +590,7 @@ mod tests {
         let entries: Vec<ScanEntry> = paths
             .iter()
             .enumerate()
-            .map(|(i, p)| ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: i as u64 + 1 }, birth_ns: Some(i as i128) })
+            .map(|(i, p)| ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: i as u64 + 1 }, birth_ns: Some(i as i128), modified_ns: None })
             .collect();
         VaultIndex::build(&entries)
     }

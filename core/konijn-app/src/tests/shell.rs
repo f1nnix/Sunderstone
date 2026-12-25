@@ -10,6 +10,7 @@ fn ios() -> ShellInfo {
         agents: false,
         missing: vec!["file.new-tab".into(), "window.".into(), "app.quit".into()],
         restore_vault: false,
+        ..ShellInfo::default()
     }
 }
 

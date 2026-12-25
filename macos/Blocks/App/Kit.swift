@@ -1,0 +1,297 @@
+// Small pieces every pane is made of.
+
+import KonijnBlockEditor
+import UIKit
+
+extension UIFont {
+    static let row = UIFont.systemFont(ofSize: Kit.phone ? 17 : 13)
+    static let rowBold = UIFont.systemFont(ofSize: Kit.phone ? 17 : 13, weight: .semibold)
+    static let rowSmall = UIFont.systemFont(ofSize: Kit.phone ? 15 : 12)
+    static let caption = UIFont.systemFont(ofSize: Kit.phone ? 13 : 11, weight: .medium)
+}
+
+@MainActor enum Kit {
+    nonisolated static let phone = MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone }
+    static let mac = UIDevice.current.userInterfaceIdiom == .mac
+    /// Buttons 26 high start here in a pane's bar: with the card's margin
+    /// their middle is that of the window's own buttons.
+    static let barTop: CGFloat = 5
+
+    static func symbol(_ name: String, _ size: CGFloat = 13, _ weight: UIImage.SymbolWeight = .regular) -> UIImage? {
+        UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
+    }
+
+    static func label(_ font: UIFont, _ color: UIColor, _ text: String = "") -> UILabel {
+        let l = UILabel()
+        l.font = font
+        l.textColor = color
+        l.text = text
+        return l
+    }
+
+    /// Changes places with the editor's own quick spring.
+    static func move(_ body: @escaping () -> Void, done: (() -> Void)? = nil) {
+        guard Motion.mode != .never, !(Motion.mode == .system && UIAccessibility.isReduceMotionEnabled) else {
+            body()
+            done?()
+            return
+        }
+        UIView.animate(springDuration: 0.24, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: body) { _ in done?() }
+    }
+
+    static func fade(_ seconds: Double = 0.1, _ body: @escaping () -> Void, done: (() -> Void)? = nil) {
+        UIView.animate(withDuration: Motion.mode == .never ? 0 : seconds, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: body) { _ in done?() }
+    }
+}
+
+/// A button with an icon: 28×26, lit under the pointer.
+final class IconButton: UIControl {
+    private let image = UIImageView()
+    var action: () -> Void = {}
+    var menu: (() -> UIMenu)? { didSet { isContextMenuInteractionEnabled = menu != nil; showsMenuAsPrimaryAction = menu != nil } }
+    var shade = UIColor.clear
+    var isOn = false { didSet { lit() } }
+    private var over = false { didSet { lit() } }
+    override var isHighlighted: Bool { didSet { lit() } }
+    override var isEnabled: Bool { didSet { image.alpha = isEnabled ? 1 : 0.35 } }
+
+    init(_ icon: String, _ name: String, _ size: CGFloat = 13, action: @escaping () -> Void = {}) {
+        self.action = action
+        super.init(frame: CGRect(x: 0, y: 0, width: 28, height: 26))
+        image.image = Kit.symbol(icon, size)
+        image.contentMode = .center
+        addSubview(image)
+        layer.cornerRadius = 7
+        layer.cornerCurve = .continuous
+        accessibilityLabel = name
+        accessibilityTraits = .button
+        isAccessibilityElement = true
+        toolTip = name
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+        addAction(UIAction { [weak self] _ in self?.action() }, for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ icon: String, _ size: CGFloat = 13) { image.image = Kit.symbol(icon, size) }
+
+    func colors(_ s: EditorStyle) {
+        image.tintColor = s.dim
+        shade = s.row
+        lit()
+    }
+
+    private func lit() { backgroundColor = (over && isEnabled) || isOn || isHighlighted ? shade : .clear }
+    @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
+    override func layoutSubviews() { image.frame = bounds }
+    override func contextMenuInteraction(_ i: UIContextMenuInteraction, configurationForMenuAtLocation p: CGPoint) -> UIContextMenuConfiguration? {
+        guard let menu else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { _ in menu() })
+    }
+}
+
+/// A row of a pane: a rounded shade under the picked one and, fainter,
+/// under the pointer. Its name can be changed in place.
+class RowCell: UITableViewCell, UITextFieldDelegate {
+    let back = UIView()
+    let title = Kit.label(.row, .label)
+    private var field: UITextField?
+    private var rename: ((String?) -> Void)?
+    var style = Store.shared.style
+    var inset: CGFloat { Kit.phone ? 0 : 6 }
+    var isPicked = false { didSet { if isPicked != oldValue { shade() } } }
+    private var over = false { didSet { if over != oldValue { shade() } } }
+    /// Something is being dragged over it.
+    var isTarget = false { didSet { shade() } }
+    var isRenaming: Bool { rename != nil }
+
+    override init(style: CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        selectionStyle = .none
+        backgroundConfiguration = .clear()
+        back.layer.cornerRadius = Kit.phone ? 0 : 7
+        back.layer.cornerCurve = .continuous
+        contentView.addSubview(back)
+        contentView.addSubview(title)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        over = false
+        isTarget = false
+        finish(nil)
+    }
+
+    private func shade() {
+        let color = isTarget ? style.selection : isPicked ? style.row : over ? style.row.withAlphaComponent(style.row.cgColor.alpha * 0.55) : .clear
+        Kit.fade(0.08) { self.back.backgroundColor = color }
+    }
+
+    func recolor() {
+        style = Store.shared.style
+        shade()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        back.frame = contentView.bounds.insetBy(dx: inset, dy: 0)
+        field?.frame = title.frame.insetBy(dx: -4, dy: -2)
+    }
+
+    // MARK: Renaming
+
+    func startRenaming(_ name: String, done: @escaping (String?) -> Void) {
+        let f = UITextField(frame: title.frame.insetBy(dx: -4, dy: -2))
+        f.font = title.font
+        f.text = name
+        f.textColor = style.text
+        f.backgroundColor = style.background
+        f.layer.cornerRadius = 4
+        f.layer.borderWidth = 1
+        f.layer.borderColor = style.accent.resolvedColor(with: traitCollection).cgColor
+        f.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 1))
+        f.leftViewMode = .always
+        f.focusEffect = nil
+        f.delegate = self
+        f.returnKeyType = .done
+        contentView.addSubview(f)
+        field = f
+        rename = done
+        title.isHidden = true
+        f.becomeFirstResponder()
+        f.selectAll(nil)
+    }
+
+    private func finish(_ name: String?) {
+        guard let done = rename else { return }
+        rename = nil
+        title.isHidden = false
+        field?.removeFromSuperview()
+        field = nil
+        done(name)
+    }
+
+    func textFieldShouldReturn(_ f: UITextField) -> Bool {
+        finish(f.text)
+        return true
+    }
+
+    func textFieldDidEndEditing(_ f: UITextField) { finish(f.text) }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard isRenaming else { return nil }
+        let k = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelName))
+        k.wantsPriorityOverSystemBehavior = true
+        return [k]
+    }
+
+    @objc private func cancelName() { finish(nil) }
+}
+
+/// A table the arrows walk through.
+final class RowTable: UITableView {
+    var step: (Int) -> Void = { _ in }
+    var enter: () -> Void = {}
+    var delete: () -> Void = {}
+    var side: (Int) -> Void = { _ in }
+    override var canBecomeFirstResponder: Bool { true }
+
+    init() {
+        super.init(frame: .zero, style: .plain)
+        separatorStyle = .none
+        backgroundColor = .clear
+        focusEffect = nil
+        allowsFocus = false
+        contentInsetAdjustmentBehavior = Kit.phone ? .automatic : .never
+        sectionHeaderTopPadding = 0
+        estimatedRowHeight = 0
+        estimatedSectionHeaderHeight = 0
+        estimatedSectionFooterHeight = 0
+        keyboardDismissMode = .onDrag
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var keyCommands: [UIKeyCommand]? {
+        func k(_ input: String, _ a: Selector) -> UIKeyCommand {
+            let c = UIKeyCommand(input: input, modifierFlags: [], action: a)
+            c.wantsPriorityOverSystemBehavior = true
+            return c
+        }
+        return [
+            k(UIKeyCommand.inputUpArrow, #selector(up)), k(UIKeyCommand.inputDownArrow, #selector(down)), k("\r", #selector(ret)),
+            k(UIKeyCommand.inputLeftArrow, #selector(left)), k(UIKeyCommand.inputRightArrow, #selector(right)), k(UIKeyCommand.inputDelete, #selector(del)),
+        ]
+    }
+
+    @objc private func up() { step(-1) }
+    @objc private func down() { step(1) }
+    @objc private func ret() { enter() }
+    @objc private func left() { side(-1) }
+    @objc private func right() { side(1) }
+    @objc private func del() { delete() }
+}
+
+/// A line between panes; dragged, it changes their widths.
+final class Splitter: UIView {
+    private let line = UIView()
+    var drag: (CGFloat) -> Void = { _ in }
+    var end: () -> Void = {}
+    private var from: CGFloat = 0
+    var width: () -> CGFloat = { 0 }
+
+    init(visible: Bool) {
+        super.init(frame: .zero)
+        line.isHidden = !visible
+        addSubview(line)
+        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan)))
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func colors(_ s: EditorStyle) { line.backgroundColor = s.line }
+    override func layoutSubviews() { line.frame = CGRect(x: (bounds.width / 2).rounded(.down), y: 0, width: 1, height: bounds.height) }
+
+    @objc private func pan(_ g: UIPanGestureRecognizer) {
+        if g.state == .began { from = width() }
+        drag(from + g.translation(in: superview).x)
+        if g.state == .ended || g.state == .cancelled { end() }
+    }
+
+    @objc private func hover(_ g: UIHoverGestureRecognizer) {
+        #if targetEnvironment(macCatalyst)
+            let name = g.state == .began || g.state == .changed ? "resizeLeftRightCursor" : "arrowCursor"
+            guard let kind = NSClassFromString("NSCursor") as? NSObject.Type, let c = kind.perform(NSSelectorFromString(name))?.takeUnretainedValue() as? NSObject else { return }
+            c.perform(NSSelectorFromString("set"))
+        #endif
+    }
+}
+
+/// Dates as Notes shows them: a time today, a weekday this week, a date.
+@MainActor enum Dates {
+    private static let calendar = Calendar.current
+    private static func format(_ f: String) -> DateFormatter {
+        let d = DateFormatter()
+        d.locale = Locale(identifier: Locale.preferredLanguages.first ?? "ru")
+        d.setLocalizedDateFormatFromTemplate(f)
+        return d
+    }
+    private static let time = format("Hm"), week = format("EEEE"), year = format("dMMM"), old = format("dMMyy")
+
+    static func short(_ ms: Int64?) -> String {
+        guard let ms else { return "" }
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000)
+        if calendar.isDateInToday(d) { return time.string(from: d) }
+        if calendar.isDateInYesterday(d) { return "Вчера" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: Date()).day ?? 99
+        if days >= 0, days < 7 { return week.string(from: d).capitalized }
+        return calendar.isDate(d, equalTo: Date(), toGranularity: .year) ? year.string(from: d) : old.string(from: d)
+    }
+}

@@ -1,0 +1,770 @@
+// The block editor (docs/tz-v1.md, section 5): a note as blocks, in one of
+// two modes. Navigating selects whole blocks; editing puts a caret in one.
+//
+// The scroll view lays the blocks out itself. Every block has a height
+// before it is seen, and heights found later never move what is on screen.
+// The place in the note changes in `scroll(to:)` and nowhere else.
+
+#if canImport(UIKit)
+public import KonijnBlocks
+public import UIKit
+
+public final class BlockEditorView: UIScrollView {
+    public private(set) var document = BlockDocument(text: "")
+    /// Setting it shows the note in the new look, in the same place.
+    public var style: EditorStyle { didSet { styleChanged() } }
+    public private(set) var images = ImageStore { _ in nil }
+    /// Names of notes for `[[`.
+    public var noteNames: (String) -> [String] = { _ in [] }
+    /// The note changed.
+    public var onChange: () -> Void = {}
+    /// A click on a link; `true`: in a new tab.
+    public var onOpen: (EditorLink, Bool) -> Void = { _, _ in }
+    /// Files to put beside the note; the answer comes through `insert`.
+    public var onAttach: ([EditorAttachment]) -> Void = { _ in }
+    /// The properties at the top of the note were clicked.
+    public var onProperties: () -> Void = {}
+    /// The user is somewhere else in the note, or in another mode.
+    public var onMove: () -> Void = {}
+    /// Only for reading: a file that isn't text in UTF-8.
+    public var readOnly = false {
+        didSet { if readOnly { stopEditing() } }
+    }
+
+    var finding = Finding()
+    var foundViews: [UIView] = []
+
+    /// Where the user is; nil before the first click.
+    public internal(set) var place: Place? { didSet { if place != oldValue { onMove() } } }
+
+    struct Row {
+        var height: CGFloat
+        var exact: Bool
+    }
+    private(set) var rows: [Row] = []
+    private(set) var tops: [CGFloat] = []
+    var measurer: Measurer
+    private(set) var column: CGFloat = 0
+    private var generation = 0
+
+    var views: [NoteBlock.ID: BlockView] = [:]
+    private var pool: [BlockView] = []
+    let textView = EditTextView()
+    let caretView = CaretView()
+    /// Fills behind the selected blocks on screen, under every block.
+    private var fills: [NoteBlock.ID: UIView] = [:]
+    private var spareFills: [UIView] = []
+    private(set) var editedID: NoteBlock.ID?
+    /// The cell, when a table is edited.
+    private(set) var editedCell: CellIndex?
+    /// Where the caret wants to be while it goes up and down over blocks.
+    var goalX: CGFloat?
+    /// The last click on a drawn block: the next one in the same place is
+    /// already in the text view, which counts it as its first.
+    var lastClick = (time: CFTimeInterval(0), at: CGPoint.zero, count: 0)
+    /// Set while the editor itself changes the text view.
+    var isSettingText = false
+
+    let panel = MenuPanel()
+    let bar = FormatBar()
+    let handle = BlockHandle()
+    private(set) lazy var keyBar: KeyBar? = UIDevice.current.userInterfaceIdiom == .mac ? nil : KeyBar(self)
+    var drag: DragState?
+    let dropLine = UIView()
+    /// Keys held at the last event.
+    var pressed: UIKeyModifierFlags = []
+    /// Tables wider than the column: how far each is moved, and the one
+    /// that is being moved.
+    var shifts: [NoteBlock.ID: CGFloat] = [:]
+    var sideways: (id: NoteBlock.ID, from: CGFloat)?
+    /// The caret goes back to its place, but whoever has the keyboard keeps it.
+    private var isQuiet = false
+    /// Off the screen, or just coming back to it: the system would give the
+    /// keyboard back to it by itself, over another note.
+    public var isResting = false {
+        didSet {
+            guard isResting else { return }
+            _ = textView.resignFirstResponder()
+            _ = resignFirstResponder()
+        }
+    }
+    var hovered: NoteBlock.ID?
+
+    public init(style: EditorStyle = EditorStyle()) {
+        self.style = style
+        measurer = Measurer(style: style, images: images)
+        super.init(frame: CGRect(x: 0, y: 0, width: 700, height: 600))
+        alwaysBounceVertical = true
+        #if targetEnvironment(macCatalyst)
+            // The window's title bar is over the panes, not over the text.
+            contentInsetAdjustmentBehavior = .never
+        #else
+            contentInsetAdjustmentBehavior = .always
+        #endif
+        keyboardDismissMode = .interactive
+        delaysContentTouches = false
+        focusEffect = nil
+        textView.editor = self
+        textView.delegate = self
+        for v in [textView, caretView, handle, bar, panel, dropLine] as [UIView] { addSubview(v) }
+        dropLine.layer.cornerRadius = 1
+        dropLine.isHidden = true
+        bar.editor = self
+        handle.editor = self
+        paint()
+        setUpPointer()
+        setUpDrops()
+        for name in [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: nil)
+        }
+        open(document, images: images)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func keyWindowChanged() { placeCaret(.glide) }
+
+    /// The colours of everything that isn't a block.
+    private func paint() {
+        backgroundColor = style.background
+        tintColor = style.accent
+        textView.tintColor = style.accent
+        caretView.backgroundColor = style.accent
+        dropLine.backgroundColor = style.accent
+        for f in fills.values { f.backgroundColor = style.selection }
+        panel.colors(style)
+        bar.colors(style)
+        handle.colors(style)
+        keyBar?.colors(style)
+    }
+
+    private func styleChanged() {
+        paint()
+        measurer = Measurer(style: style, images: images)
+        layOutAll()
+        layoutIfNeeded()
+        if editedID != nil, let p = place { go(to: p, reveal: false) }
+    }
+
+    // MARK: Opening
+
+    public func open(_ document: BlockDocument, images: ImageStore, at position: EditorPosition? = nil) {
+        stopEditing()
+        place = nil
+        shifts = [:]
+        panel.close()
+        bar.hide()
+        finding = Finding()
+        self.document = document
+        self.images = images
+        measurer = Measurer(style: style, images: images)
+        for (_, v) in views { recycle(v) }
+        views.removeAll()
+        clearFills()
+        rows = []
+        column = 0
+        super.contentOffset = CGPoint(x: 0, y: -adjustedContentInset.top)
+        knownY = contentOffset.y
+        layOutAll()
+        scrollLog.removeAll()
+        isQuiet = true
+        if let position { restore(position) } else { scroll(to: -adjustedContentInset.top, .opening) }
+        isQuiet = false
+        layoutIfNeeded()
+    }
+
+    /// Where the note is left, to come back to.
+    public var position: EditorPosition {
+        let top = topBlock
+        func index(_ id: NoteBlock.ID) -> Int { document.index(of: id) ?? 0 }
+        var p = EditorPosition(top: top, offset: tops.isEmpty ? 0 : Double(contentOffset.y - tops[top]))
+        switch place {
+        case .text(let id, let r): p.block = index(id); p.caret = [r.lowerBound, r.upperBound]
+        case .cell(let id, let at, let r): p.block = index(id); p.caret = [r.lowerBound, r.upperBound]; p.cell = [at.row, at.column]
+        case .blocks(let a, let h): p.block = index(a); p.head = index(h)
+        case nil: break
+        }
+        return p
+    }
+
+    private func restore(_ p: EditorPosition) {
+        guard !rows.isEmpty else { return }
+        let top = min(max(p.top, 0), rows.count - 1)
+        // Exact heights on screen first, so that the place is exact too.
+        measure(top..<min(rows.count, top + 40))
+        scroll(to: tops[top] + CGFloat(p.offset), .opening)
+        guard let b = p.block, b < document.blocks.count else { return }
+        let block = document.blocks[b]
+        if let c = p.caret, c.count == 2, let at = p.cell, at.count == 2, block.type == .table {
+            go(to: .cell(block.id, CellIndex(at[0], at[1]), min(c[0], c[1])..<max(c[0], c[1])), reveal: false)
+        } else if let c = p.caret, c.count == 2, block.type.isEditable {
+            let n = block.parsed.text.length
+            go(to: .text(block.id, min(c[0], n)..<min(max(c[0], c[1]), n)), reveal: false)
+        } else {
+            let head = p.head.flatMap { $0 < document.blocks.count ? document.blocks[$0].id : nil } ?? block.id
+            go(to: .blocks(anchor: block.id, head: head), reveal: false)
+        }
+    }
+
+    // MARK: Heights
+
+    /// The first block with a part on screen.
+    var topBlock: Int {
+        guard !rows.isEmpty else { return 0 }
+        return min(rows.count - 1, firstRow { tops[$0] + rows[$0].height > contentOffset.y + adjustedContentInset.top })
+    }
+
+    private func firstRow(_ test: (Int) -> Bool) -> Int {
+        var lo = 0, hi = rows.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if test(mid) { hi = mid } else { lo = mid + 1 }
+        }
+        return lo
+    }
+
+    private var wantedColumn: CGFloat { max(120, min(style.columnWidth, bounds.width - safeAreaInsets.left - safeAreaInsets.right - (bounds.width < 500 ? 36 : 80))) }
+    private var columnX: CGFloat { ((bounds.width - column) / 2).rounded() }
+
+    /// Heights for a new note or a new width. The block at the top stays.
+    private func layOutAll() {
+        let top = topBlock, offset = tops.isEmpty ? 0 : contentOffset.y - tops[top]
+        let had = !rows.isEmpty
+        column = wantedColumn
+        generation += 1
+        rows = document.blocks.map { Row(height: measurer.estimate($0, column: column), exact: false) }
+        retop(from: 0)
+        if had {
+            measure(top..<min(rows.count, top + 40))
+            scroll(to: tops[top] + offset, .keeping)
+        }
+        for (_, v) in views { recycle(v) }
+        views.removeAll()
+        setNeedsLayout()
+        measureRest()
+    }
+
+    private func retop(from start: Int) {
+        if tops.count != rows.count { tops = Array(tops.prefix(start)) + Array(repeating: 0, count: rows.count - min(start, tops.count)) }
+        let blocks = document.blocks
+        for i in max(0, start)..<max(rows.count, max(0, start)) {
+            tops[i] = i == 0 ? style.topMargin : tops[i - 1] + rows[i - 1].height + style.space(above: blocks[i].type, after: blocks[i - 1].type)
+        }
+        fitContent(keeping: true)
+    }
+
+    /// The end of the note. `keeping`: not above what is on screen, or
+    /// UIKit would pull the text down when blocks at the end go away.
+    private func fitContent(keeping: Bool) {
+        let end = rows.isEmpty ? 0 : tops[rows.count - 1] + rows[rows.count - 1].height
+        var height = end + max(120, bounds.height * 0.4)
+        if keeping { height = max(height, contentOffset.y + bounds.height - adjustedContentInset.bottom) }
+        let size = CGSize(width: bounds.width, height: height)
+        if contentSize != size { contentSize = size }
+    }
+
+    /// Puts exact heights in; what is on screen stays where it is.
+    func setHeights(_ list: [(Int, CGFloat)]) {
+        guard let first = list.map(\.0).min() else { return }
+        let top = topBlock, before = tops[top]
+        var moved = false
+        for (i, h) in list {
+            if rows[i].height != h { moved = true }
+            rows[i] = Row(height: h, exact: true)
+        }
+        guard moved else { return }
+        retop(from: first)
+        if tops[top] != before { scroll(to: contentOffset.y + tops[top] - before, .keeping) }
+        setNeedsLayout()
+    }
+
+    /// The block being edited got a line more or less.
+    func setEditedHeight(_ i: Int, _ height: CGFloat) {
+        guard rows[i].height != height else { return }
+        rows[i] = Row(height: height, exact: true)
+        retop(from: i)
+        guard window != nil else { return tile(refresh: true) }
+        settling = true
+        Motion.move { self.tile(refresh: true) }
+        settling = false
+    }
+    /// While blocks are sent to new places: the caret goes with them.
+    private(set) var settling = false
+
+    func measure(_ range: Range<Int>) {
+        let list = range.filter { !rows[$0].exact }.map { ($0, measurer.height(document.blocks[$0], column: column)) }
+        if !list.isEmpty { setHeights(list) }
+    }
+
+    /// Everything else is measured on other threads, right after opening.
+    private func measureRest() {
+        let todo = document.blocks.indices.filter { !rows[$0].exact }.map { document.blocks[$0] }
+        guard !todo.isEmpty else { return }
+        let generation = generation, column = column, style = style, images = images
+        let parts = min(4, max(1, todo.count / 50))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let found = Locked<[NoteBlock.ID: (NoteBlock, CGFloat)]>([:])
+            DispatchQueue.concurrentPerform(iterations: parts) { n in
+                let m = Measurer(style: style, images: images)
+                var mine: [(NoteBlock, CGFloat)] = []
+                for i in stride(from: n, to: todo.count, by: parts) { mine.append((todo[i], m.height(todo[i], column: column))) }
+                found.with { all in for x in mine { all[x.0.id] = x } }
+            }
+            let all = found.with { $0 }
+            Task { @MainActor in
+                guard let self, self.generation == generation else { return }
+                self.setHeights(self.document.blocks.indices.compactMap { i in
+                    let b = self.document.blocks[i]
+                    guard !self.rows[i].exact, let x = all[b.id], x.0 == b else { return nil }
+                    return (i, x.1)
+                })
+                self.allMeasured = CACurrentMediaTime()
+            }
+        }
+    }
+
+    /// When the last heights came in (for measurements).
+    private(set) var allMeasured: CFTimeInterval = 0
+
+    // MARK: Blocks on screen
+
+    func frame(_ i: Int) -> CGRect {
+        let indent = CGFloat(document.blocks[i].depth) * style.indentStep
+        return CGRect(x: columnX - style.padX + indent, y: tops[i], width: column + 2 * style.padX - indent, height: rows[i].height)
+    }
+
+    func tableLayout(_ i: Int) -> TableLayout { TableLayout.of(document.blocks[i], width: column - CGFloat(document.blocks[i].depth) * style.indentStep, style) }
+
+    /// Where the text of a block (or of a cell) is, the same for drawing and
+    /// editing.
+    func textFrame(_ i: Int, _ cell: CellIndex? = nil) -> CGRect {
+        let f = frame(i)
+        if let cell, document.blocks[i].type == .table {
+            let t = tableLayout(i)
+            return t.text(t.fits(cell)).offsetBy(dx: f.minX + style.padX - shift(i), dy: f.minY + style.padY)
+        }
+        let inset = style.inset(document.blocks[i].type)
+        return CGRect(x: f.minX + style.padX + inset.left, y: f.minY + style.padY + inset.top, width: f.width - 2 * style.padX - inset.left - inset.right, height: f.height - inset.top - inset.bottom - 2 * style.padY)
+    }
+
+    private var visible: Range<Int> {
+        // While the note glides, what it leaves is still seen.
+        let over: CGFloat = 300 + (CACurrentMediaTime() < glideEnd ? glideLength : 0)
+        let lo = firstRow { tops[$0] + rows[$0].height > bounds.minY - over }
+        return lo..<max(lo, firstRow { tops[$0] >= bounds.maxY + over })
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        noteScroll()
+        if wantedColumn != column || contentSize.width != bounds.width { layOutAll() }
+        tile()
+    }
+
+    /// Views for the blocks on screen. `refresh`: the blocks changed too.
+    func tile(refresh: Bool = false) {
+        guard !rows.isEmpty else { return }
+        var range = visible
+        for _ in 0..<4 where range.contains(where: { !rows[$0].exact }) {
+            measure(range)
+            range = visible
+        }
+        let ids = Set(range.map { document.blocks[$0].id })
+        for (id, v) in views where !ids.contains(id) {
+            views[id] = nil
+            recycle(v)
+        }
+        for i in range {
+            let b = document.blocks[i], f = frame(i)
+            if let v = views[b.id] {
+                if v.frame != f { v.frame = f }
+                if refresh { v.show(b, style, images, size: f.size) }
+            } else {
+                UIView.performWithoutAnimation { _ = makeView(i, f) }
+            }
+            if b.type == .table { views[b.id]?.shift = shift(i) }
+            if let v = views[b.id], v.isTall { v.follow((bounds.minY - f.minY)...(bounds.maxY - f.minY)) }
+        }
+        placeFills()
+        placeFound()
+        if let id = editedID, let i = document.index(of: id) {
+            let f = textFrame(i, editedCell)
+            if textView.frame != f {
+                textView.frame = f
+                // Another width of the column wraps the text again.
+                let wider = textView.stack.container.width != f.width
+                if wider { textView.stack.container.width = f.width }
+                placeCaret(settling || wider ? .settle : .glide)
+            }
+            maskEdited(i)
+        }
+    }
+
+    @discardableResult
+    private func makeView(_ i: Int, _ frame: CGRect) -> BlockView {
+        let b = document.blocks[i]
+        let v = pool.popLast() ?? BlockView(frame: frame)
+        v.frame = frame
+        v.alpha = 1
+        v.isHidden = false
+        v.isEdited = b.id == editedID
+        v.editedCell = b.id == editedID ? editedCell : nil
+        v.show(b, style, images, size: frame.size)
+        v.isSelected = selection?.contains(i) ?? false
+        if v.superview == nil { insertSubview(v, belowSubview: textView) }
+        views[b.id] = v
+        return v
+    }
+
+    func recycle(_ v: BlockView) {
+        v.isHidden = true
+        v.layer.removeAllAnimations()
+        v.isEdited = false
+        v.editedCell = nil
+        if pool.count < 60 { pool.append(v) } else { v.removeFromSuperview() }
+    }
+
+    // MARK: Changing blocks
+
+    /// Shows a change of the document.
+    func show(_ c: BlockChange, animated: Bool) {
+        let oldRows = rows, oldTops = tops
+        var known: [NoteBlock.ID: (NoteBlock, Row)] = [:]
+        for (n, b) in c.old.enumerated() { known[b.id] = (b, rows[c.at + n]) }
+        let many = c.new.count > 300
+        rows.replaceSubrange(c.at..<(c.at + c.old.count), with: c.new.map { b in
+            if let (o, row) = known[b.id], o.type == b.type, o.text == b.text, o.depth == b.depth { return row }
+            return many ? Row(height: measurer.estimate(b, column: column), exact: false) : Row(height: measurer.height(b, column: column), exact: true)
+        })
+        retop(from: c.at)
+        if many { measureRest() }
+        let move = animated && !Motion.still && window != nil
+        guard animated, window != nil else { return tile(refresh: true) }
+
+        // Blocks come from where they were, new ones fade in, gone ones out.
+        let gone = Set(c.old.map(\.id)).subtracting(c.new.map(\.id)), added = Set(c.new.map(\.id)).subtracting(c.old.map(\.id))
+        for id in gone {
+            guard let v = views.removeValue(forKey: id) else { continue }
+            Motion.fade { v.alpha = 0 } done: { _ in self.recycle(v) }
+        }
+        var before: [NoteBlock.ID: CGRect] = [:]
+        for (n, b) in c.old.enumerated() where !gone.contains(b.id) {
+            let indent = CGFloat(b.depth) * style.indentStep
+            before[b.id] = CGRect(x: columnX - style.padX + indent, y: oldTops[c.at + n], width: column + 2 * style.padX - indent, height: oldRows[c.at + n].height)
+        }
+        let shift = c.new.count - c.old.count
+        UIView.performWithoutAnimation {
+            for i in visible where views[document.blocks[i].id] == nil {
+                let id = document.blocks[i].id
+                var from = frame(i)
+                if move, let b = before[id] { from.origin = b.origin } else if move, !added.contains(id), i >= c.at + c.new.count { from.origin.y = oldTops[i - shift] }
+                let v = makeView(i, from)
+                v.frame.size = frame(i).size
+                if added.contains(id) { v.alpha = 0 }
+            }
+        }
+        for b in c.new { views[b.id]?.fadesNext = b.id != editedID && known[b.id].map { $0.0 != b } ?? false }
+        settling = true
+        Motion.move { self.tile(refresh: true) }
+        settling = false
+        Motion.fade { for id in added { self.views[id]?.alpha = 1 } }
+    }
+
+    /// Shows an edit and goes where it leads.
+    func show(_ e: Edit?, animated: Bool = true) {
+        guard let e, !readOnly else { return }
+        show(e.change, animated: animated)
+        go(to: e.place)
+        onChange()
+    }
+
+    // MARK: Modes
+
+    /// Selected blocks, when navigating.
+    var selection: ClosedRange<Int>? {
+        guard case .blocks(let a, let h) = place, let i = document.index(of: a), let j = document.index(of: h) else { return nil }
+        return min(i, j)...max(i, j)
+    }
+
+    /// Goes to a place in the note: into a block's text, or to whole blocks.
+    public func go(to new: Place, reveal: Bool = true) {
+        switch new {
+        case .cell(let id, let at, let range):
+            guard let i = document.index(of: id) else { return }
+            guard document.blocks[i].type == .table, !readOnly else { return go(to: .text(id, 0..<0), reveal: reveal) }
+            let at = tableLayout(i).fits(at)
+            showCell(i, at)
+            edit(i, range, cell: at)
+            place = .cell(id, at, textView.selectedRange.range)
+            paintSelection()
+            if reveal { revealCaret() }
+        case .text(let id, let range):
+            guard let i = document.index(of: id) else { return }
+            guard document.blocks[i].type.isEditable, !readOnly else { return go(to: .blocks(anchor: id, head: id), reveal: reveal) }
+            place = new
+            edit(i, range)
+            paintSelection()
+            if reveal { revealCaret() }
+        case .blocks(_, let head):
+            stopEditing()
+            place = new
+            paintSelection()
+            if window != nil, !isQuiet, !isFirstResponder {
+                isResting = false
+                becomeFirstResponder()
+            }
+            if reveal, let i = document.index(of: head) { self.reveal(frame(i)) }
+        }
+    }
+
+    func paintSelection() {
+        let range = selection
+        var on: [Int] = []
+        for (id, v) in views {
+            let i = range == nil ? nil : document.index(of: id)
+            v.isSelected = i.map { range!.contains($0) } ?? false
+            if v.isSelected { on.append(i!) }
+        }
+        on.sort()
+        let ids = Set(on.map { document.blocks[$0].id })
+        let gone = fills.keys.filter { !ids.contains($0) }
+        // From one block to another: the same fill goes there.
+        if on.count == 1, gone.count == 1, fills.count == 1, let f = fills.removeValue(forKey: gone[0]) {
+            fills[document.blocks[on[0]].id] = f
+            return Motion.glide(f, to: frame(on[0]))
+        }
+        for id in gone {
+            guard let f = fills.removeValue(forKey: id) else { continue }
+            Motion.fade { f.alpha = 0 } done: { _ in
+                f.isHidden = true
+                self.spareFills.append(f)
+            }
+        }
+        let kept = on.filter { fills[document.blocks[$0].id] != nil }
+        for i in on where fills[document.blocks[i].id] == nil {
+            let f = addFill(i), to = frame(i)
+            // Grows out of the blocks selected before, or just lights up.
+            if let near = kept.min(by: { abs($0 - i) < abs($1 - i) }), window != nil {
+                let edge = near < i ? to.minY : to.maxY
+                UIView.performWithoutAnimation { f.frame = CGRect(x: to.minX, y: edge, width: to.width, height: 0) }
+                Motion.glide(f, to: to)
+            } else if window != nil {
+                f.alpha = 0
+                Motion.fade(0.06) { f.alpha = 1 }
+            }
+        }
+    }
+
+    private func addFill(_ i: Int) -> UIView {
+        let f = spareFills.popLast() ?? UIView()
+        UIView.performWithoutAnimation {
+            f.layer.removeAllAnimations()
+            f.frame = frame(i)
+            f.alpha = 1
+            f.isHidden = false
+            f.isUserInteractionEnabled = false
+            f.backgroundColor = style.selection
+            f.layer.cornerRadius = style.radius
+            f.layer.cornerCurve = .continuous
+            if f.superview == nil { insertSubview(f, at: 0) } else { sendSubviewToBack(f) }
+        }
+        fills[document.blocks[i].id] = f
+        return f
+    }
+
+    /// The fills follow their blocks: into new places, on and off the screen.
+    private func placeFills() {
+        guard let range = selection else { return }
+        for (id, f) in fills {
+            if views[id] != nil, let i = document.index(of: id), range.contains(i) {
+                let to = frame(i)
+                if f.frame != to { f.frame = to }
+            } else {
+                fills[id] = nil
+                f.isHidden = true
+                spareFills.append(f)
+            }
+        }
+        for (id, v) in views where v.isSelected && fills[id] == nil {
+            if let i = document.index(of: id), range.contains(i) { _ = addFill(i) }
+        }
+    }
+
+    private func clearFills() {
+        for (_, f) in fills {
+            f.isHidden = true
+            spareFills.append(f)
+        }
+        fills.removeAll()
+    }
+
+    /// The caret where the text view has it.
+    func placeCaret(_ curve: Motion.Curve) {
+        guard editedID != nil, !textView.isHidden, textView.isFirstResponder, window?.isKeyWindow == true,
+              textView.selectedRange.length == 0, let at = textView.selectedTextRange?.end else { return caretView.hide() }
+        let r = textView.caretRect(for: at)
+        guard r.minX.isFinite, r.minY.isFinite else { return caretView.hide() }
+        let f = textView.frame
+        let x = (f.minX + r.midX - CaretView.width / 2).rounded()
+        // In a cell that is moved out of sight.
+        if editedCell != nil, let i = edited, x < frame(i).minX || x > frame(i).maxX { return caretView.hide() }
+        caretView.show(at: CGRect(x: x, y: f.minY + r.minY, width: CaretView.width, height: r.height), settling ? .settle : curve)
+    }
+
+    func edit(_ i: Int, _ range: Range<Int>, cell: CellIndex? = nil) {
+        let b = document.blocks[i]
+        if editedID != b.id || editedCell != cell {
+            let old = editedID
+            editedID = b.id
+            editedCell = cell
+            if let old { uncover(old) }
+            views[b.id]?.isEdited = true
+            views[b.id]?.editedCell = cell
+            document.endTyping()
+        }
+        isSettingText = true
+        let field = field(i), type = field.type
+        let text = BlockText.make(field.parsed.text, field.parsed.decorations, type, style, field.align)
+        let f = textFrame(i, cell)
+        if textView.frame != f { UIView.performWithoutAnimation { textView.frame = f } }
+        let height = style.text(type).lineHeight
+        if textView.stack.manager.lineHeight != height || textView.stack.container.size.width != f.width || !textView.stack.storage.isEqual(to: text) || textView.isHidden {
+            textView.replaceText { textView.stack.set(text, type, style, width: f.width) }
+        }
+        textView.isHidden = false
+        textView.autocorrectionType = type.isRich ? .default : .no
+        textView.spellCheckingType = type.isRich ? .default : .no
+        textView.autocapitalizationType = type.isRich ? .sentences : .none
+        if window != nil, !isQuiet, !textView.isFirstResponder {
+            isResting = false
+            _ = textView.becomeFirstResponder()
+        }
+        let n = textView.stack.storage.length
+        let r = NSRange(min(range.lowerBound, n)..<min(range.upperBound, n))
+        if textView.selectedRange != r { textView.selectedRange = r }
+        isSettingText = false
+        fixTypingAttributes()
+        updateBar()
+        placeCaret(.glide)
+        setNeedsLayout()
+    }
+
+    /// The view under the text view shows the block again, as it is now.
+    private func uncover(_ id: NoteBlock.ID) {
+        guard let v = views[id] else { return }
+        if let i = document.index(of: id), rows.indices.contains(i) { v.show(document.blocks[i], style, images, size: frame(i).size) }
+        v.isEdited = id == editedID
+        v.editedCell = id == editedID ? editedCell : nil
+    }
+
+    func stopEditing() {
+        guard let id = editedID else { return }
+        editedID = nil
+        editedCell = nil
+        uncover(id)
+        textView.isHidden = true
+        caretView.hide()
+        panel.close()
+        bar.hide()
+        document.endTyping()
+    }
+
+    public override var canBecomeFirstResponder: Bool { !isResting }
+
+    // MARK: Scrolling
+
+    public enum ScrollReason: String, Sendable {
+        /// The note was opened, or `keeping` what is on screen in its place.
+        case opening, keeping
+        /// The caret or the selection went off the screen.
+        case reveal
+        case user
+        /// Nobody asked for it. Must not happen.
+        case unknown
+    }
+    public struct Scroll: Sendable {
+        public var reason: ScrollReason
+        public var from: CGFloat
+        public var to: CGFloat
+    }
+    /// Every change of the place in the note, for tests.
+    public private(set) var scrollLog: [Scroll] = []
+    private var knownY: CGFloat = 0
+
+    func scroll(to y: CGFloat, _ reason: ScrollReason) {
+        // Whole pixels, as UIKit keeps them.
+        let scale = max(1, traitCollection.displayScale), y = (y * scale).rounded() / scale
+        let from = contentOffset.y
+        guard y != from else { return }
+        knownY = y
+        super.contentOffset = CGPoint(x: 0, y: y)
+        log(Scroll(reason: reason, from: from, to: y))
+    }
+
+    private func log(_ s: Scroll) {
+        if s.reason == .user, scrollLog.last?.reason == .user { scrollLog[scrollLog.count - 1].to = s.to } else { scrollLog.append(s) }
+        if scrollLog.count > 2000 { scrollLog.removeFirst(1000) }
+    }
+
+    /// Finds changes that didn't come through `scroll(to:)`.
+    private func noteScroll() {
+        let y = contentOffset.y
+        guard abs(y - knownY) > 0.01 else { return }
+        let user = isTracking || isDragging || isDecelerating || isScrollAnimating || CACurrentMediaTime() - lastUserScroll < 1
+        log(Scroll(reason: user ? .user : .unknown, from: knownY, to: y))
+        if user, y < knownY { fitContent(keeping: true) }
+        knownY = y
+    }
+    var lastUserScroll: CFTimeInterval = 0
+
+    /// UIKit calls this to show the caret of a text view. The editor does it
+    /// itself, and only when the caret is off the screen.
+    public override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {}
+
+    /// How far the note scrolls.
+    var scrollRange: ClosedRange<CGFloat> {
+        let top = -adjustedContentInset.top
+        return top...max(top, contentSize.height + adjustedContentInset.bottom - bounds.height)
+    }
+
+    /// Scrolls just enough to show `rect`, if it isn't.
+    func reveal(_ rect: CGRect) {
+        let margin: CGFloat = 12
+        let top = contentOffset.y + adjustedContentInset.top, bottom = contentOffset.y + bounds.height - adjustedContentInset.bottom
+        if rect.minY >= top, rect.maxY <= bottom { return }
+        var y = contentOffset.y
+        if rect.minY < top || rect.height > bottom - top { y -= top - rect.minY + margin } else { y += rect.maxY - bottom + margin }
+        let from = contentOffset.y
+        scroll(to: min(max(y, scrollRange.lowerBound), scrollRange.upperBound), .reveal)
+        glideNote(by: contentOffset.y - from)
+        layoutIfNeeded()
+    }
+
+    /// The note is already in its new place; the eye follows it there.
+    func glideNote(by d: CGFloat) {
+        guard d != 0, abs(d) < bounds.height, window != nil, !Motion.still else { return }
+        layer.add(Motion.added("bounds.origin.y", -d, 0, .glide), forKey: nil)
+        let now = CACurrentMediaTime()
+        glideLength = abs(d) + (now < glideEnd ? glideLength : 0)
+        glideEnd = now + Motion.glide
+    }
+    private var glideLength: CGFloat = 0
+    private var glideEnd: CFTimeInterval = 0
+
+    func revealCaret() {
+        guard editedID != nil, let end = textView.selectedTextRange?.end else { return }
+        reveal(textView.convert(textView.caretRect(for: end), to: self))
+    }
+}
+
+/// Where a note was left.
+public struct EditorPosition: Codable, Sendable, Equatable {
+    public var top: Int
+    public var offset: Double
+    public var block: Int?
+    public var head: Int?
+    public var caret: [Int]?
+    /// The cell of a table the caret is in.
+    public var cell: [Int]?
+}
+#endif

@@ -148,6 +148,11 @@ impl VaultIndex {
     }
 
     /// A file (note or attachment) at `path`.
+    /// Every file's path, in no order.
+    pub fn all_files(&self) -> impl Iterator<Item = &str> {
+        self.paths.iter().map(String::as_str)
+    }
+
     pub fn has_file(&self, path: &str) -> bool {
         self.paths.contains(path)
     }
@@ -378,10 +383,10 @@ pub(crate) mod tests {
                 }
                 dir = parent(dir);
             }
-            out.push(ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: 100 + i as u64 }, birth_ns: None });
+            out.push(ScanEntry { rel: p.to_string(), folder: false, id: FileId { dev: 1, ino: 100 + i as u64 }, birth_ns: None, modified_ns: None });
         }
         for (i, f) in folders.into_iter().enumerate() {
-            out.push(ScanEntry { rel: f, folder: true, id: FileId { dev: 1, ino: 900 + i as u64 }, birth_ns: None });
+            out.push(ScanEntry { rel: f, folder: true, id: FileId { dev: 1, ino: 900 + i as u64 }, birth_ns: None, modified_ns: None });
         }
         out
     }

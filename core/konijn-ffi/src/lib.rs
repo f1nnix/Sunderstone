@@ -36,6 +36,7 @@ pub mod host;
 pub mod input;
 pub mod keys;
 pub mod links;
+pub mod lists;
 pub mod packed;
 pub mod snapshot;
 mod versions;
@@ -135,6 +136,12 @@ pub struct StartOptions {
     /// false, and sends `Input::OpenVault`.
     #[uniffi(default = true)]
     pub restore_vault: bool,
+    /// What New Note and New Folder call what they make, in the user's
+    /// language.
+    #[uniffi(default = "Untitled")]
+    pub new_note: String,
+    #[uniffi(default = "Untitled folder")]
+    pub new_folder: String,
 }
 
 impl Default for StartOptions {
@@ -152,6 +159,8 @@ impl Default for StartOptions {
             agents: true,
             missing_commands: Vec::new(),
             restore_vault: true,
+            new_note: "Untitled".into(),
+            new_folder: "Untitled folder".into(),
         }
     }
 }
@@ -178,7 +187,7 @@ impl std::fmt::Debug for StartOptions {
 impl StartOptions {
     /// What the shell can do, for the core.
     fn shell_info(&self) -> konijn_app::ShellInfo {
-        konijn_app::ShellInfo { agents: self.agents, missing: self.missing_commands.clone(), restore_vault: self.restore_vault }
+        konijn_app::ShellInfo { agents: self.agents, missing: self.missing_commands.clone(), restore_vault: self.restore_vault, new_note: self.new_note.clone(), new_folder: self.new_folder.clone() }
     }
 }
 

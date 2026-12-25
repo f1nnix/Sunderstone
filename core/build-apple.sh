@@ -13,16 +13,11 @@
 #    match it: macos/KonijnKit/Sources/KonijnRust/KonijnRust.swift plus the
 #    C header and module map of KonijnRustFFI;
 # 3. macos/KonijnKit/Frameworks/KonijnRustFFI.xcframework, the binary target
-#    Package.swift links, with a slice per platform built;
-# 4. `konijn` (core/konijn-cli: the command line, and `konijn mcp`, the MCP
-#    server agents reach the app through), universal (arm64 + x86_64),
-#    ad-hoc signed with the hardened runtime and the identifier
-#    app.konijn.cli: macos/build/Helpers/konijn, which the Konijn target
-#    copies to Konijn.app/Contents/Helpers/konijn and signs again (its
-#    "Embed Helpers" phase, Code Sign On Copy).
+#    Package.swift links, with a slice per platform built and one for Mac Catalyst
+#    (catalyst-slice.sh).
 #
 # The outputs are generated (and gitignored): run this before `swift build`,
-# `swift test` or xcodebuild. macos/script/*.sh call it first.
+# `swift test` or xcodebuild.
 set -eu
 cd "$(dirname "$0")"
 
@@ -118,27 +113,18 @@ rm -rf "$xcf"
 mkdir -p "$kit/Frameworks"
 # shellcheck disable=SC2086
 xcodebuild -create-xcframework $slices -output "$xcf" > /dev/null
+# The block editor runs on the Mac through Catalyst.
+./catalyst-slice.sh
 
 # Rewritten only when it changed, so Swift doesn't recompile for nothing.
 swift_out="$kit/Sources/KonijnRust/KonijnRust.swift"
 mkdir -p "$(dirname "$swift_out")"
 cmp -s "$bindings/KonijnRust.swift" "$swift_out" || cp "$bindings/KonijnRust.swift" "$swift_out"
 
-# The helper agents start (`konijn mcp`), for the app's bundle.
-# shellcheck disable=SC2086
-cargo build $offline_flag -p konijn-cli --bin konijn $release_flag $(for t in $mac; do echo --target "$t"; done)
-helpers=../macos/build/Helpers
-mkdir -p "$helpers"
-# shellcheck disable=SC2046
-lipo -create -output "$helpers/konijn.tmp" $(for t in $mac; do echo "target/$t/$profile/konijn"; done)
-codesign --force --sign - --options runtime --identifier app.konijn.cli "$helpers/konijn.tmp"
-mv -f "$helpers/konijn.tmp" "$helpers/konijn"
-
-built="macOS"
+built="macOS, Mac Catalyst"
 [ -n "$ios" ] && built="$built, iOS"
 [ -n "$sim" ] && built="$built, iOS Simulator"
 echo "macos/KonijnKit/Frameworks/KonijnRustFFI.xcframework ($profile: $built)"
-echo "macos/build/Helpers/konijn ($profile: macOS arm64 + x86_64)"
 if [ -z "$ios" ] || [ -z "$sim" ]; then
   echo "note: no iOS slices (the iOS app won't link); to build them: rustup target add aarch64-apple-ios aarch64-apple-ios-sim"
 fi
