@@ -91,7 +91,7 @@ jobs:
 
       - name: Clippy
         working-directory: core
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
 
       # The xcframework and the Swift bindings are generated, not in git.
       - name: Core for the apps

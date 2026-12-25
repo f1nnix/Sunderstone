@@ -147,8 +147,8 @@ fn list_items() {
     assert_eq!(m(4).map(|x| slice(t, &x.marker)).as_deref(), Some("3)"));
     assert!(m(5).is_some() && d.lines[5].content.is_empty());
     assert!(m(6).is_some() && d.lines[6].content.is_empty());
-    for i in 7..10 {
-        assert_eq!(d.lines[i].kind, LineKind::Paragraph, "{i}");
+    for l in &d.lines[7..10] {
+        assert_eq!(l.kind, LineKind::Paragraph);
     }
     assert!(doc("1234567890. x").lines[0].list.is_none());
     assert_eq!(doc("123456789. x").lines[0].list.as_ref().and_then(|x| x.ordered), Some(123_456_789));
