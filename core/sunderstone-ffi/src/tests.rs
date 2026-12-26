@@ -433,7 +433,8 @@ fn link_lookups_are_cheap() {
         std::fs::write(dir.join(format!("Note {i}.md")), "").unwrap();
     }
     f.send(Input::Activated);
-    f.wait("the rescan", |_| f.core.note_exists("note 1999".into()));
+    // All of them: the watcher brings them in batches, in no fixed order.
+    f.wait("the rescan", |_| (0..2000).rev().all(|i| f.core.note_exists(format!("note {i}"))));
     let targets: Vec<String> =
         (0..1000).map(|i| if i % 3 == 0 { format!("Missing {i}") } else { format!("Note {}", i * 2) }).collect();
     let mut best = Duration::MAX;
