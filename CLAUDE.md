@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files (an Obsidian vault opens as it is). One UIKit app, on the Mac through Mac Catalyst, over a Rust core. What it is meant to be, and what is left out on purpose, is in [macos/docs/tz-v1.md](macos/docs/tz-v1.md) (Russian): read it before adding a feature.
+Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files (an Obsidian vault opens as it is). One UIKit app, on the Mac through Mac Catalyst, over a Rust core.
 
 ## Where things are
 

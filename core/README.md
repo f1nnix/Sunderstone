@@ -2,7 +2,7 @@
 
 The Rust core the app (`macos/`, one code for the Mac and the iPhone) runs on: the vault, notes and their merging with the disk, the index of links, search, tabs and history, settings, daily notes, and the Markdown parser. It follows the [Crux](https://github.com/redbadger/crux) pattern: the core decides, does no I/O, and asks the runtime for effects.
 
-It can do more than the app uses: agent runs, folder scripts, panes and the API for them (`astrolith-api`, the bridge's socket, MCP). The app starts it with `agents: false` and no bridge. The specs that comments here cite (`docs/spec-app.md`, `docs/spec-editor.md`, `docs/architecture.md`) are in git history, before `b18737e`.
+It can do more than the app uses: agent runs, folder scripts, panes and the API for them (`astrolith-api`, the bridge's socket, MCP). The app starts it with `agents: false` and no bridge. The specs that comments here cite (`spec-app.md`, `spec-editor.md`, `architecture.md`) are not in the repository.
 
 ## Crates
 
