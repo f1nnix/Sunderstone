@@ -184,7 +184,8 @@ public final class BlockEditorView: UIScrollView {
         clearFills()
         rows = []
         column = 0
-        super.contentOffset = CGPoint(x: 0, y: -adjustedContentInset.top)
+        knownTop = adjustedContentInset.top
+        super.contentOffset = CGPoint(x: 0, y: -knownTop)
         knownY = contentOffset.y
         layOutAll()
         scrollLog.removeAll()
@@ -196,6 +197,7 @@ public final class BlockEditorView: UIScrollView {
 
     /// Where the note is left, to come back to.
     public var position: EditorPosition {
+        settle()
         let top = topBlock
         func index(_ id: NoteBlock.ID) -> Int { document.index(of: id) ?? 0 }
         var p = EditorPosition(top: top, offset: tops.isEmpty ? 0 : Double(contentOffset.y - tops[top]))
@@ -213,6 +215,7 @@ public final class BlockEditorView: UIScrollView {
         p.block = p.block.map { $0 - over }
         p.head = p.head.map { $0 - over }
         p.named = document.hasTitle ? true : nil
+        p.under = Double(knownTop)
         return p
     }
 
@@ -227,7 +230,14 @@ public final class BlockEditorView: UIScrollView {
         let top = start ? 0 : min(max(p.top, 0), rows.count - 1)
         // Exact heights on screen first, so that the place is exact too.
         measure(top..<min(rows.count, top + 40))
-        scroll(to: start ? -adjustedContentInset.top : tops[top] + CGFloat(p.offset), .opening)
+        var y = tops[top] + CGFloat(p.offset)
+        if let under = p.under {
+            y += CGFloat(under) - knownTop
+        } else if tops[top] + rows[top].height <= y + knownTop {
+            // Left before the bar's height was kept, and without a bar.
+            y -= knownTop
+        }
+        scroll(to: start ? -knownTop : max(y, -knownTop), .opening)
         guard let b = p.block, document.blocks.indices.contains(b) else { return }
         let block = document.blocks[b]
         if let c = p.caret, c.count == 2, let at = p.cell, at.count == 2, block.type == .table {
@@ -391,6 +401,7 @@ public final class BlockEditorView: UIScrollView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
+        settle()
         noteScroll()
         if wantedColumn != column || contentSize.width != bounds.width { layOutAll() }
         tile()
@@ -729,6 +740,8 @@ public final class BlockEditorView: UIScrollView {
     /// Every change of the place in the note, for tests.
     public private(set) var scrollLog: [Scroll] = []
     private var knownY: CGFloat = 0
+    /// The height of the bar over the note at that place.
+    private var knownTop: CGFloat = 0
 
     func scroll(to y: CGFloat, _ reason: ScrollReason) {
         // Whole pixels, as UIKit keeps them.
@@ -743,6 +756,16 @@ public final class BlockEditorView: UIScrollView {
     private func log(_ s: Scroll) {
         if s.reason == .user, scrollLog.last?.reason == .user { scrollLog[scrollLog.count - 1].to = s.to } else { scrollLog.append(s) }
         if scrollLog.count > 2000 { scrollLog.removeFirst(1000) }
+    }
+
+    /// The text at the top stays there when the bar over it comes or goes:
+    /// on the iPhone a note is opened before its screen is shown.
+    private func settle() {
+        let top = adjustedContentInset.top
+        guard top != knownTop else { return }
+        knownY += knownTop - top
+        knownTop = top
+        scroll(to: knownY, .keeping)
     }
 
     /// Finds changes that didn't come through `scroll(to:)`.
@@ -807,5 +830,7 @@ public struct EditorPosition: Codable, Sendable, Equatable {
     public var cell: [Int]?
     /// The note's name was over its text.
     var named: Bool?
+    /// The height of the bar that was over the note.
+    var under: Double?
 }
 #endif
