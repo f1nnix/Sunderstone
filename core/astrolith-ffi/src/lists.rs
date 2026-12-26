@@ -124,6 +124,14 @@ impl Core {
         out
     }
 
+    /// The files that aren't notes and that no note links to or shows, by
+    /// path; `None` until every note was read. Reads every text: off the
+    /// main thread.
+    pub fn loose_files(&self) -> Option<Vec<String>> {
+        let view = self.view();
+        Some(lists::loose_files(&view.index, &view.corpus)?.into_iter().map(str::to_string).collect())
+    }
+
     /// Every note with its properties and tags. Reads every text: off the
     /// main thread.
     pub fn note_heads(&self) -> Vec<NoteHead> {

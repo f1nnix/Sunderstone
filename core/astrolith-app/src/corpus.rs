@@ -81,6 +81,14 @@ pub fn rescan(model: &mut Model, out: &mut Out) {
         }
     }
     pump(model, out);
+    finish(model);
+}
+
+/// Says so once every note was read.
+fn finish(model: &mut Model) {
+    if model.reader.complete() && !model.corpus.is_whole() {
+        Arc::make_mut(&mut model.corpus).finish();
+    }
 }
 
 /// The watcher saw `changed`: those notes are read again.
@@ -154,4 +162,5 @@ pub fn reply(model: &mut Model, reply: ReadReply, out: &mut Out) {
         _ => {}
     }
     pump(model, out);
+    finish(model);
 }

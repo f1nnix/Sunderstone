@@ -67,6 +67,7 @@ import UniformTypeIdentifiers
             if let data = try? JSONEncoder().encode(recents) { defaults.set(data, forKey: "recents") }
         }
         fetch(again: true)
+        store.incoming.take()
         return true
     }
 
@@ -89,7 +90,7 @@ import UniformTypeIdentifiers
         store?.tell(.vault)
     }
 
-    static func path(_ url: URL) -> String {
+    nonisolated static func path(_ url: URL) -> String {
         var p = url.standardizedFileURL.path(percentEncoded: false)
         while p.count > 1, p.hasSuffix("/") { p.removeLast() }
         return p

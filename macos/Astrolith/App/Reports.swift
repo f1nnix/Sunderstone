@@ -4,6 +4,7 @@
 
 import AstrolithBlockEditor
 import AstrolithBlocks
+import AstrolithShare
 import UIKit
 
 final class EditorReport: UIViewController {
@@ -143,6 +144,7 @@ final class NotesFolder {
         await naming()
         await outside()
         await files()
+        await sharing()
         await places()
         await looking()
         await bases()
@@ -466,6 +468,106 @@ final class NotesFolder {
         editor.focus()
         editor.onAttach([.image(UIImage(systemName: "star")!.pngData()!, ext: "png")])
         check("a pasted picture is a file and a link to it", await until(6) { self.editor.document.blocks.count > n && self.editor.document.text.contains("![") }, String(editor.document.text.suffix(80)) + " \(main.note.shown?.path ?? "none") \(store.note?.attached.count ?? -1)")
+    }
+
+    /// What other apps give: opened files, and what the share extension
+    /// left in the box.
+    private func sharing() async {
+        let away = URL.temporaryDirectory.appending(path: "astrolith-share-\(UUID().uuidString)")
+        func file(_ name: String, _ text: String) -> URL {
+            let u = away.appending(path: name)
+            try? FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
+            try? Data(text.utf8).write(to: u)
+            return u
+        }
+        func listed(_ path: String) -> Bool { main.list.rows.contains { $0.path == path } }
+        store.prefs.local.source = .folder("проверка")
+        store.tell(.list)
+        store.incoming.open([file("Присланная.markdown", "# Привет\n\nИз другой программы.\n")])
+        check("a shared note opens", await until(6) { self.main.note.shown?.path == "проверка/Присланная.md" && (!Kit.phone || self.main.isShowingNote) }, main.note.shown?.path ?? "none")
+        check("as it was", read("проверка/Присланная.md") == "# Привет\n\nИз другой программы.\n", read("проверка/Присланная.md") ?? "none")
+        check("the one given stays", FileManager.default.fileExists(atPath: away.appending(path: "Присланная.markdown").path(percentEncoded: false)))
+        await rest(Kit.phone ? 700 : 50)
+        store.incoming.open([url("проверка/Первая.md")])
+        check("a note of the folder opens where it is", await until(6) { self.main.note.shown?.path == "проверка/Первая.md" } && !has("проверка/Первая 1.md"), main.note.shown?.path ?? "none")
+        await rest(Kit.phone ? 700 : 50)
+        // From the extension, twice: the first one waits for the second.
+        guard let box = Incoming.box, var first = try? box.pack(), var second = try? box.pack() else { return check("a box to share through", false) }
+        try? first.add(file: file("Смета.pdf", "%PDF-1.4"))
+        try? second.add(data: Data("просто текст".utf8), named: "Список.txt")
+        second.add(.link(URL(string: "https://example.com/a")!, title: "Пример | Сайт"))
+        try? box.send(first)
+        try? box.send(second)
+        store.comeBack()
+        check("shared files are in the folder", await until(6) { self.has("проверка/Смета.pdf") && self.read("проверка/Список.txt") == "просто текст" })
+        check("a link is a note", await until(6) { self.main.note.shown?.path == "проверка/Пример - Сайт.md" } && read("проверка/Пример - Сайт.md") == "[Пример | Сайт](https://example.com/a)\n", (main.note.shown?.path ?? "none") + " " + (read("проверка/Пример - Сайт.md") ?? "none"))
+        check("the box is empty", await until { box.waiting().isEmpty })
+        check("files are in the list", await until(6) { listed("проверка/Смета.pdf") && listed("проверка/Список.txt") }, "\(store.loose.map(\.row.path))")
+        check("a file says what it is", store.loose.first { $0.row.path == "проверка/Смета.pdf" }?.about.hasPrefix("PDF · 8") == true, store.loose.first { $0.row.path == "проверка/Смета.pdf" }?.about ?? "none")
+        // A file in a note is seen there.
+        put("проверка/Со сметой.md", "![[Смета.pdf]]\n")
+        store.send(.activated)
+        check("a file shown by a note isn't", await until(8) { !listed("проверка/Смета.pdf") && listed("проверка/Список.txt") })
+        try? FileManager.default.removeItem(at: url("проверка/Со сметой.md"))
+        store.send(.activated)
+        check("and is again without it", await until(12) { listed("проверка/Смета.pdf") })
+        Commands.rename("проверка/Смета.pdf", to: "Счёт")
+        check("a file is renamed", await until(6) { self.has("проверка/Счёт.pdf") && !self.has("проверка/Смета.pdf") && listed("проверка/Счёт.pdf") })
+        Commands.move("проверка/Счёт.pdf", into: "проверка/Внутри")
+        check("and moved", await until(6) { self.has("проверка/Внутри/Счёт.pdf") && !self.has("проверка/Счёт.pdf") })
+        let odd = "astrolith-файл-\(Int(Date().timeIntervalSince1970)).pdf"
+        put("проверка/" + odd, "x")
+        store.send(.activated)
+        await until(6) { listed("проверка/" + odd) }
+        Commands.trash("проверка/" + odd)
+        check("and goes to the bin", await until(6) { !self.has("проверка/" + odd) && !listed("проверка/" + odd) })
+        #if targetEnvironment(macCatalyst)
+            try? FileManager.default.removeItem(at: URL(filePath: "/Users/" + NSUserName()).appending(path: ".Trash/" + odd))
+        #endif
+        store.incoming.open([file("Отчёт.pdf", "%PDF-1.4 два")])
+        check("a shared file is shown in the list", await until(6) { listed("проверка/Отчёт.pdf") && (!Kit.phone || !self.main.isShowingNote) })
+        if Kit.phone { check("from its start", await until { abs(self.main.list.table.contentOffset.y + self.main.list.table.adjustedContentInset.top) < 1 }, "\(main.list.table.contentOffset.y) \(main.list.table.adjustedContentInset.top)") }
+        if Kit.phone { await underBar() }
+        store.incoming.open([away.appending(path: "нет такого.pdf")])
+        await rest(300)
+        check("what isn't there makes nothing", !has("проверка/нет такого.pdf"))
+        try? FileManager.default.removeItem(at: away)
+        _ = await open("проверка/Первая.md")
+        await rest(Kit.phone ? 700 : 50)
+    }
+
+    /// On the iPhone the last note is opened before its screen is ever
+    /// shown, when nothing is over it yet.
+    private func underBar() async {
+        let text = (1...80).map { "Строка \($0)" }.joined(separator: "\n\n") + "\n"
+        for y in [CGFloat(0), 900] {
+            var place: EditorPosition?, seen: [String] = []
+            // Three starts of the app: each leaves the place for the next.
+            for start in 0..<3 {
+                let e = BlockEditorView(style: editor.style), screen = UIViewController()
+                e.frame = main.view.bounds
+                e.open(BlockDocument(text: text, title: "Имя"), images: editor.images, at: place)
+                place = e.position
+                screen.additionalSafeAreaInsets.top = 54
+                screen.view.frame = main.view.bounds
+                screen.view.alpha = 0.02
+                screen.view.addSubview(e)
+                main.addChild(screen)
+                main.view.addSubview(screen.view)
+                screen.didMove(toParent: main)
+                await rest(60)
+                main.view.layoutIfNeeded()
+                if start == 0 { e.setContentOffset(CGPoint(x: 0, y: y - e.adjustedContentInset.top), animated: false) }
+                e.layoutIfNeeded()
+                seen.append("\(Int(e.contentOffset.y.rounded()))+\(Int(e.adjustedContentInset.top))")
+                // Every other time the app goes before the note was shown.
+                if start != 1 { place = e.position }
+                screen.willMove(toParent: nil)
+                screen.view.removeFromSuperview()
+                screen.removeFromParent()
+            }
+            check("a note opened before its screen is where it was left, \(Int(y))", Set(seen).count == 1 && !seen[0].hasSuffix("+0"), seen.joined(separator: " → "))
+        }
     }
 
     private func places() async {

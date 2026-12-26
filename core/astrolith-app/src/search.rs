@@ -76,6 +76,8 @@ pub struct Corpus {
     dates: HashMap<String, i128>,
     /// Moves whenever a text comes, changes or goes.
     pub version: u64,
+    /// Every note was read once: what no text says, no note says.
+    whole: bool,
 }
 
 /// By version: comparing the texts would cost what searching does.
@@ -129,7 +131,20 @@ impl Corpus {
         self.docs.keys().any(|p| !keep(p))
     }
 
+    pub fn is_whole(&self) -> bool {
+        self.whole
+    }
+
+    /// Every note was read.
+    pub fn finish(&mut self) {
+        if !self.whole {
+            self.whole = true;
+            self.version += 1;
+        }
+    }
+
     pub fn clear(&mut self) {
+        self.whole = false;
         self.dates.clear();
         if !self.docs.is_empty() {
             self.docs.clear();

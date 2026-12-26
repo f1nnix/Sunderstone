@@ -24,6 +24,8 @@ let package = Package(
     products: [
         // What the app is made of.
         .library(name: "AstrolithBlockEditor", targets: ["AstrolithBlockEditor", "AstrolithBlocks", "AstrolithFiles", "AstrolithCore", "AstrolithRust"]),
+        // What the app and its share extension have in common.
+        .library(name: "AstrolithShare", targets: ["AstrolithShare"]),
     ],
     targets: [
         // The Rust core (core/astrolith-ffi) as a static library, with its C header and module map.
@@ -58,9 +60,12 @@ let package = Package(
         // The core's file system and watcher where it can't have its own:
         // iOS and Mac Catalyst.
         .target(name: "AstrolithFiles", dependencies: ["AstrolithRust", "AstrolithCore"], swiftSettings: strict),
+        // What other apps share, on its way into the folder: Foundation only.
+        .target(name: "AstrolithShare", swiftSettings: strict),
         .testTarget(name: "AstrolithMarkdownTests", dependencies: ["AstrolithMarkdown"]),
         .testTarget(name: "AstrolithHighlightTests", dependencies: ["AstrolithHighlight"]),
         .testTarget(name: "AstrolithCoreTests", dependencies: ["AstrolithCore"]),
         .testTarget(name: "AstrolithBlocksTests", dependencies: ["AstrolithBlocks"]),
+        .testTarget(name: "AstrolithShareTests", dependencies: ["AstrolithShare"]),
     ]
 )

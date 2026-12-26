@@ -376,6 +376,42 @@ fn goes_to<'a>(index: &'a VaultIndex, from: &str, target: &str, wiki: bool) -> O
     index.note(near.trim_start_matches('/')).or_else(|| index.resolve_note(&target)).map(|n| n.path.as_str())
 }
 
+/// The files that aren't notes and that no note links to or shows, by path:
+/// a picture in a note is seen there. `None` until every note was read.
+pub fn loose_files<'a>(index: &'a VaultIndex, corpus: &Corpus) -> Option<Vec<&'a str>> {
+    if !corpus.is_whole() {
+        return None;
+    }
+    let mut files: Vec<&str> = index.all_files().filter(|p| !paths::is_note(paths::file_name(p))).collect();
+    if files.is_empty() {
+        return Some(files);
+    }
+    // By name, as links mostly say it: a file whose namesake is in a note
+    // is left out too.
+    let mut named: HashSet<String> = HashSet::new();
+    let mut name = |target: &str| {
+        let file = paths::file_name(target.trim());
+        if !paths::extension(file).is_empty() && !paths::is_note(file) {
+            named.insert(unescape(file).to_lowercase());
+        }
+    };
+    for (_, text) in corpus.texts() {
+        if !(text.contains("[[") || text.contains("](")) {
+            continue;
+        }
+        for (target, wiki, _) in text.lines().flat_map(links) {
+            name(target);
+            // A gallery: `![](a.png, b.png)`.
+            if !wiki && target.contains(',') {
+                target.split(',').for_each(&mut name);
+            }
+        }
+    }
+    files.retain(|p| !named.contains(&paths::file_name(p).to_lowercase()));
+    files.sort_unstable();
+    Some(files)
+}
+
 /// `%20` and its like as the bytes they stand for.
 fn unescape(s: &str) -> String {
     let b = s.as_bytes();
@@ -540,6 +576,26 @@ mod tests {
         let lines: Vec<(&str, u32, &str)> = found.iter().map(|m| (m.path.as_str(), m.line, m.text.as_str())).collect();
         assert_eq!(lines, [("a.md", 2, "смотри план дома и ещё"), ("F/b.md", 1, "рядом и Другое"), ("c.md", 1, "x")]);
         assert_eq!(found[0].marks, [(7, 9)]);
+    }
+
+    #[test]
+    fn files_no_note_shows_are_loose() {
+        let (index, mut corpus) = vault(&[
+            ("a.md", "![[Карта.PNG|300]] и [счёт](F/%D1%81%D1%87%D1%91%D1%82%201.pdf)\n![](раз.jpg, два.jpg)\n[[Дом]] [сайт](https://a.b/c.zip)"),
+            ("F/Дом.md", "без ссылок, просто план.pdf"),
+            ("карта.png", ""),
+            ("F/счёт 1.pdf", ""),
+            ("F/раз.jpg", ""),
+            ("два.jpg", ""),
+            ("F/план.pdf", ""),
+            ("список.txt", ""),
+            ("Задачи.base", ""),
+        ]);
+        assert_eq!(loose_files(&index, &corpus), None, "not every note was read");
+        corpus.finish();
+        assert_eq!(loose_files(&index, &corpus), Some(vec!["F/план.pdf", "Задачи.base", "список.txt"]));
+        corpus.clear();
+        assert_eq!(loose_files(&index, &corpus), None);
     }
 
     #[test]

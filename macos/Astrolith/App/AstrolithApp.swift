@@ -98,16 +98,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             _ = await store.vault.reopen()
             window.rootViewController = MainViewController()
             window.makeKeyAndVisible()
+            store.incoming.take()
             if let path = Keeps.path("ASTROLITH_APP_REPORT") { await AppScenario(path).run() }
             if let path = env["ASTROLITH_SHOTS"] { await AppTour(path).run() }
         }
-        for c in options.urlContexts { open(c.url) }
+        open(options.urlContexts)
     }
 
-    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { for c in contexts { open(c.url) } }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { open(contexts) }
+
+    private func open(_ contexts: Set<UIOpenURLContext>) {
+        let files = contexts.map(\.url).filter(\.isFileURL).sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        if !files.isEmpty { Store.shared?.incoming.open(files) }
+        for c in contexts where !c.url.isFileURL { open(c.url) }
+    }
 
     private func open(_ url: URL) {
-        guard url.scheme == "astrolith", let store = Store.shared else { return }
+        guard let store = Store.shared else { return }
+        // The share extension: something is in the box.
+        if url.scheme == Bundle.main.bundleIdentifier { return store.incoming.take() }
+        guard url.scheme == "astrolith" else { return }
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
         c?.scheme = "astrolith"
         if let s = c?.string {

@@ -293,6 +293,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
     }
 
     func closePalette() { palette?.close() }
+    func say(_ text: String) { toast.say(text) }
     func back() { nav?.popViewController(animated: true) }
 
     func showSettings(_ page: SettingsView.Page? = nil) {
@@ -405,6 +406,10 @@ final class ToastView: UIView {
     private let text = Kit.label(.rowSmall, .label)
     private var now: UInt64?
     private var area = CGRect.zero
+    /// How many messages the app itself had: the core's ones have numbers
+    /// from the other end.
+    private var said: UInt64 = 0
+    private var isSaying = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -434,8 +439,25 @@ final class ToastView: UIView {
         text.frame = bounds.insetBy(dx: 14, dy: 9)
     }
 
+    /// The app's own message; it goes by itself.
+    func say(_ s: String) {
+        said += 1
+        let id = UInt64.max - said
+        show((id, s))
+        isSaying = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, now == id else { return }
+            isSaying = false
+            show(nil)
+        }
+    }
+
     func show(_ n: (UInt64, String)?) {
+        // The core has nothing to say, the app still does.
+        if n == nil, isSaying { return }
         guard n?.0 != now else { return }
+        isSaying = false
         now = n?.0
         guard let n else { return Kit.fade(0.2) { self.alpha = 0 } }
         text.text = n.1

@@ -41,6 +41,7 @@ import UIKit
     private(set) var notices: [NoticeItem] = []
     private(set) var style = EditorStyle()
     private(set) lazy var themes = ThemeFile(self)
+    private(set) lazy var incoming = Incoming(self)
     private let host = AppHost()
     private let observers = NSHashTable<AnyObject>.weakObjects()
     private var seenTree: UInt64 = 0
@@ -110,7 +111,43 @@ import UIKit
     /// The bases of the folder.
     private(set) var bases: [String] = []
 
-    static func isBase(_ path: String) -> Bool { path.lowercased().hasSuffix(".base") }
+    nonisolated static func isBase(_ path: String) -> Bool { path.lowercased().hasSuffix(".base") }
+    nonisolated static func isNote(_ path: String) -> Bool { path.lowercased().hasSuffix(".md") }
+
+    /// A file of the folder that is neither a note nor a base, and that no
+    /// note shows: a picture in a note is seen there.
+    struct Loose: Equatable, Sendable {
+        var row: NoteRow
+        /// What it is: `PDF · 1,2 МБ`.
+        var about: String
+    }
+    private(set) var loose: [Loose] = []
+    private var looking: Task<Void, Never>?
+
+    private func findLoose() {
+        looking?.cancel()
+        guard let root else { return loose = [] }
+        let core = core, locale = Language.locale
+        looking = Task { [weak self] in
+            // Changes come in bursts while notes are read and saved.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .utility) { core.looseFiles()?.filter { !Self.isBase($0) }.map { Self.about($0, in: root, locale) } }.value
+            guard let self, !Task.isCancelled, let found, self.root == root, found != loose else { return }
+            loose = found
+            tell(.files)
+        }
+    }
+
+    private nonisolated static func about(_ path: String, in root: String, _ locale: Locale) -> Loose {
+        let a = try? FileManager.default.attributesOfItem(atPath: root + "/" + path)
+        func ms(_ k: FileAttributeKey) -> Int64? { (a?[k] as? Date).map { Int64($0.timeIntervalSince1970 * 1000) } }
+        let name = (path as NSString).lastPathComponent as NSString
+        let size = (a?[.size] as? Int64)?.formatted(.byteCount(style: .file).locale(locale))
+        return Loose(
+            row: NoteRow(path: path, name: name.deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate)),
+            about: [name.pathExtension.uppercased(), size ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+    }
 
     func openBase(_ path: String, back: Bool = false) {
         flush()
@@ -151,6 +188,7 @@ import UIKit
 
     func open(_ path: String, newTab: Bool = false, at goal: Goal? = nil) {
         if Self.isBase(path) { return openBase(path) }
+        if !Self.isNote(path), let root { return Files.open(URL(filePath: root).appending(path: path)) }
         flush()
         let over = base != nil
         base = nil
@@ -232,6 +270,8 @@ import UIKit
         }
         if next.indexVersion != old.indexVersion || next.searchVersion != old.searchVersion { what.insert(.files) }
         if initial || next.indexVersion != old.indexVersion || what.contains(.vault) { bases = next.vault == nil ? [] : core.filesWith(extension: "base") }
+        if what.contains(.vault) { loose = [] }
+        if initial || next.indexVersion != old.indexVersion || next.searchVersion != old.searchVersion || what.contains(.vault) { findLoose() }
         // Whatever opened a note, it's to be seen.
         let was = old.windows.first { $0.id == old.activeWindow }?.note?.id, now = next.windows.first { $0.id == next.activeWindow }?.note?.id
         if base != nil, was != now || what.contains(.vault) {
@@ -321,6 +361,7 @@ import UIKit
         send(.activated)
         themes.look()
         vault.fetch()
+        incoming.take()
     }
 
     /// Everything is written when this returns.

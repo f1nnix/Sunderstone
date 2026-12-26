@@ -8,7 +8,7 @@ import UIKit
 
 final class ListViewController: UIViewController, StoreObserver, UITableViewDelegate, UITableViewDataSource, UITableViewDragDelegate {
     private let store = Store.shared!
-    fileprivate let table = RowTable()
+    let table = RowTable()
     private let name = Kit.label(.rowBold, .label)
     private lazy var side = IconButton("sidebar.left", tr("Папки")) { Commands.run("view.folders") }
     private lazy var sort = IconButton("arrow.up.arrow.down", tr("Порядок"), 12)
@@ -113,7 +113,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             }
             if case .folder(let path) = shown {
                 list = store.root == nil ? [] : store.core.notesIn(folder: path, nested: p.isNested(path), order: order)
-                addBases(to: &list, path, nested: p.isNested(path), order: order)
+                addFiles(to: &list, path, nested: p.isNested(path), order: order)
                 name.text = path.isEmpty ? tr("Все заметки") : (path as NSString).lastPathComponent
             }
         case .tag(let t):
@@ -161,22 +161,30 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         mark()
     }
 
-    /// The folder's bases, in their places among the notes.
-    private func addBases(to list: inout [NoteRow], _ folder: String, nested: Bool, order: NoteOrder) {
+    /// The folder's bases and other files, in their places among the notes.
+    private func addFiles(to list: inout [NoteRow], _ folder: String, nested: Bool, order: NoteOrder) {
         guard let root = store.root else { return }
-        for path in store.bases {
-            let dir = (path as NSString).deletingLastPathComponent
-            guard dir == folder || (nested && (folder.isEmpty || dir.hasPrefix(folder + "/"))) else { continue }
+        let bases = store.bases.map { path in
             let a = try? FileManager.default.attributesOfItem(atPath: root + "/" + path)
             func ms(_ k: FileAttributeKey) -> Int64? { (a?[k] as? Date).map { Int64($0.timeIntervalSince1970 * 1000) } }
-            let r = NoteRow(path: path, name: ((path as NSString).lastPathComponent as NSString).deletingPathExtension, folder: dir, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate))
-            let i = switch order {
-            case .modified: list.firstIndex { $0.modifiedMs ?? 0 < r.modifiedMs ?? 0 }
-            case .created: list.firstIndex { $0.createdMs ?? 0 < r.createdMs ?? 0 }
-            case .name: list.firstIndex { r.name.localizedStandardCompare($0.name) == .orderedAscending }
-            }
-            list.insert(r, at: i ?? list.count)
+            return NoteRow(path: path, name: ((path as NSString).lastPathComponent as NSString).deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate))
         }
+        func goesBefore(_ a: NoteRow, _ b: NoteRow) -> Bool {
+            switch order {
+            case .modified: a.modifiedMs ?? .max > b.modifiedMs ?? .max
+            case .created: a.createdMs ?? .max > b.createdMs ?? .max
+            case .name: a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+        }
+        var files = (bases + store.loose.map(\.row)).filter { $0.folder == folder || (nested && (folder.isEmpty || $0.folder.hasPrefix(folder + "/"))) }.sorted(by: goesBefore)[...]
+        guard !files.isEmpty else { return }
+        var all: [NoteRow] = []
+        all.reserveCapacity(list.count + files.count)
+        for n in list {
+            while let f = files.first, goesBefore(f, n) { all.append(files.removeFirst()) }
+            all.append(n)
+        }
+        list = all + files
     }
 
     /// What the window shows: a note or a base.
@@ -194,7 +202,8 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         c.recolor()
         c.isPicked = r.path == shownPath && !Kit.phone
         let date = store.prefs.local.order == .created ? r.createdMs : r.modifiedMs
-        c.set(r.name, Dates.short(date), Store.isBase(r.path) ? tr("База") : store.core.noteStart(path: r.path, limit: 140) ?? "", pinned: i < pinned)
+        let about = Store.isNote(r.path) ? store.core.noteStart(path: r.path, limit: 140) : Store.isBase(r.path) ? tr("База") : store.loose.first { $0.row.path == r.path }?.about
+        c.set(r.name, Dates.short(date), about ?? "", pinned: i < pinned)
     }
 
     private func sortMenu() -> UIMenu {
@@ -224,9 +233,11 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
     }
 
     private func step(_ by: Int) {
-        let now = rows.firstIndex { $0.path == shownPath }
-        let i = now.map { min(max($0 + by, 0), rows.count - 1) } ?? 0
-        guard rows.indices.contains(i) else { return }
+        // Past the files another program shows.
+        let shown = rows.indices.filter { Store.isNote(rows[$0].path) || Store.isBase(rows[$0].path) }
+        let now = shown.firstIndex { rows[$0].path == shownPath }
+        guard !shown.isEmpty else { return }
+        let i = shown[now.map { min(max($0 + by, 0), shown.count - 1) } ?? 0]
         open(i)
         table.scrollToRow(at: IndexPath(row: i, section: 0), at: .none, animated: false)
     }
@@ -261,14 +272,15 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         t.deselectRow(at: i, animated: false)
         if !Kit.phone { table.becomeFirstResponder() }
         open(i.row, newTab: Keys.held.contains(.command))
-        if !Store.isBase(rows[i.row].path) { onOpen() }
+        if Store.isNote(rows[i.row].path) { onOpen() }
     }
 
     func tableView(_ t: UITableView, itemsForBeginning session: any UIDragSession, at i: IndexPath) -> [UIDragItem] {
         if Store.isBase(rows[i.row].path) { return [] }
-        // Into the text it goes as a link.
-        let item = UIDragItem(itemProvider: NSItemProvider(object: "[[\(rows[i.row].name)]]" as NSString))
-        item.localObject = rows[i.row].path
+        // Into the text it goes as a link, a file as itself.
+        let path = rows[i.row].path
+        let item = UIDragItem(itemProvider: NSItemProvider(object: (Store.isNote(path) ? "[[\(rows[i.row].name)]]" : "![[\((path as NSString).lastPathComponent)]]") as NSString))
+        item.localObject = path
         return [item]
     }
 
@@ -291,19 +303,21 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
                 },
             ])
         }
+        let isNote = Store.isNote(r.path)
         return UIMenu(children: [
-            UIAction(title: tr("Открыть в новой вкладке"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                self?.store.open(r.path, newTab: true)
-                self?.onOpen()
-            },
+            isNote
+                ? UIAction(title: tr("Открыть в новой вкладке"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    self?.store.open(r.path, newTab: true)
+                    self?.onOpen()
+                } : UIAction(title: tr("Открыть"), image: UIImage(systemName: "doc")) { [weak self] _ in self?.store.open(r.path) },
             UIAction(title: isPinned ? tr("Открепить") : tr("Закрепить"), image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
             UIMenu(options: .displayInline, children: [
                 UIAction(title: tr("Переименовать"), image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(r.path) } },
                 UIAction(title: tr("Переместить…"), image: UIImage(systemName: "folder")) { _ in Commands.chooseFolder(for: r.path) },
-                UIAction(title: tr("Дублировать"), image: UIImage(systemName: "doc.on.doc")) { _ in Commands.duplicate(r.path) },
-                UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(r.name)]]" },
+                isNote ? UIAction(title: tr("Дублировать"), image: UIImage(systemName: "doc.on.doc")) { _ in Commands.duplicate(r.path) } : nil,
+                UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(isNote ? r.name : (r.path as NSString).lastPathComponent)]]" },
                 UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: r.path)) },
-            ]),
+            ].compactMap(\.self)),
             UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.trash(r.path) },
         ])
     }
@@ -386,7 +400,7 @@ final class NoteCell: RowCell {
 extension ListViewController {
     /// The note after this one in the list, or before it.
     func neighbour(of path: String) -> String? {
-        let notes = rows.filter { !Store.isBase($0.path) }
+        let notes = rows.filter { Store.isNote($0.path) }
         guard let i = notes.firstIndex(where: { $0.path == path }), notes.count > 1 else { return nil }
         return notes[i + 1 < notes.count ? i + 1 : i - 1].path
     }

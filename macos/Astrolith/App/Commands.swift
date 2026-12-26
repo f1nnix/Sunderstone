@@ -261,8 +261,9 @@ struct AppCommand {
         store.send(.activated)
         for _ in 0..<60 {
             try? await Task.sleep(for: .milliseconds(50))
-            if store.core.notePath(path) == path { return store.open(path) }
+            if store.core.notePath(path) == path { break }
         }
+        store.open(path)
     }
 
     // MARK: Templates

@@ -6,7 +6,8 @@ Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plai
 
 - `core/`: the Rust core, Crux pattern: files, merging with the disk, links, search, tabs, settings. Its rules are in [core/README.md](core/README.md).
 - `macos/Astrolith/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
-- `macos/AstrolithKit/`: the Swift package: the block editor (`AstrolithBlockEditor`), its model and the interface's texts (`AstrolithBlocks`), files (`AstrolithFiles`, `AstrolithCore`), Markdown.
+- `macos/Astrolith/Share/`: the iPhone's share extension; what it hands over is taken in by `App/Incoming.swift`.
+- `macos/AstrolithKit/`: the Swift package: the block editor (`AstrolithBlockEditor`), its model and the interface's texts (`AstrolithBlocks`), files (`AstrolithFiles`, `AstrolithCore`), what is shared (`AstrolithShare`), Markdown.
 - Generated, not in git, never edited: `macos/AstrolithKit/Frameworks/`, `macos/AstrolithKit/Sources/AstrolithRust/`.
 
 ## Building and checking

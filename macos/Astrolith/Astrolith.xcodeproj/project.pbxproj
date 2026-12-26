@@ -6,8 +6,28 @@
 	objectVersion = 77;
 	objects = {
 		B10C00000000000000000012 = {isa = PBXBuildFile; productRef = B10C00000000000000000013; };
+		B10C00000000000000000031 = {isa = PBXBuildFile; productRef = B10C00000000000000000032; };
+		B10C00000000000000000033 = {isa = PBXBuildFile; productRef = B10C00000000000000000034; };
+		B10C00000000000000000035 = {isa = PBXBuildFile; fileRef = B10C00000000000000000036; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10C00000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10C00000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Astrolith.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10C00000000000000000036 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10C00000000000000000037 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Astrolith.entitlements; sourceTree = "<group>"; };
+		B10C00000000000000000038 = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B10C00000000000000000040 /* ShareExtension */;
+		};
+		B10C00000000000000000039 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B10C00000000000000000038,
+			);
+			path = Share;
+			sourceTree = "<group>";
+		};
 		B10C00000000000000000006 = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = App;
@@ -18,14 +38,56 @@
 			buildActionMask = 2147483647;
 			files = (
 				B10C00000000000000000012,
+				B10C00000000000000000031,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10C00000000000000000041 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10C00000000000000000033,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10C00000000000000000042 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10C00000000000000000043 = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B10C00000000000000000035,
+			);
+			name = "Embed the share extension";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10C00000000000000000044 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B10C00000000000000000015 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10C00000000000000000040;
+			remoteInfo = ShareExtension;
+		};
+		B10C00000000000000000045 = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = B10C00000000000000000040 /* ShareExtension */;
+			targetProxy = B10C00000000000000000044;
 		};
 		B10C00000000000000000007 = {
 			isa = PBXGroup;
 			children = (
 				B10C00000000000000000006,
+				B10C00000000000000000039,
 				B10C00000000000000000003,
+				B10C00000000000000000037,
 				B10C00000000000000000008,
 			);
 			sourceTree = "<group>";
@@ -34,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				B10C00000000000000000004,
+				B10C00000000000000000036,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -45,10 +108,12 @@
 				B10C00000000000000000010,
 				B10C00000000000000000005,
 				B10C00000000000000000011,
+				B10C00000000000000000043,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B10C00000000000000000045,
 			);
 			fileSystemSynchronizedGroups = (
 				B10C00000000000000000006,
@@ -56,10 +121,33 @@
 			name = Astrolith;
 			packageProductDependencies = (
 				B10C00000000000000000013,
+				B10C00000000000000000032,
 			);
 			productName = Astrolith;
 			productReference = B10C00000000000000000004;
 			productType = "com.apple.product-type.application";
+		};
+		B10C00000000000000000040 /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10C00000000000000000046;
+			buildPhases = (
+				B10C00000000000000000042,
+				B10C00000000000000000041,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B10C00000000000000000039,
+			);
+			name = ShareExtension;
+			packageProductDependencies = (
+				B10C00000000000000000034,
+			);
+			productName = ShareExtension;
+			productReference = B10C00000000000000000036;
+			productType = "com.apple.product-type.app-extension";
 		};
 		B10C00000000000000000015 /* Project object */ = {
 			isa = PBXProject;
@@ -90,6 +178,7 @@
 			projectRoot = "";
 			targets = (
 				B10C00000000000000000009,
+				B10C00000000000000000040,
 			);
 		};
 		B10C00000000000000000011 = {
@@ -146,6 +235,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Astrolith.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
@@ -170,6 +260,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Astrolith.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
@@ -189,6 +280,63 @@
 				TARGETED_DEVICE_FAMILY = "1,2,6";
 			};
 			name = Release;
+		};
+		B10C00000000000000000047 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Astrolith.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Share/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = md.astrolith.app.share;
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B10C00000000000000000048 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Astrolith.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Share/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = md.astrolith.app.share;
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B10C00000000000000000046 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10C00000000000000000047,
+				B10C00000000000000000048,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 		B10C00000000000000000020 = {
 			isa = XCConfigurationList;
@@ -215,6 +363,14 @@
 		B10C00000000000000000013 = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AstrolithBlockEditor;
+		};
+		B10C00000000000000000032 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AstrolithShare;
+		};
+		B10C00000000000000000034 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AstrolithShare;
 		};
 	};
 	rootObject = B10C00000000000000000015 /* Project object */;

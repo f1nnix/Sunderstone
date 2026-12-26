@@ -198,6 +198,7 @@ enum Source: Codable, Hashable {
 /// own place and touches nothing of the user's.
 enum Keeps {
     private static let test = path("ASTROLITH_SUPPORT")
+    static var isTest: Bool { test != nil }
 
     /// A path given to a test run. On a phone only "~" is known from outside.
     static func path(_ name: String) -> String? {
