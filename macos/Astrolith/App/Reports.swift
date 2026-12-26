@@ -146,6 +146,7 @@ final class NotesFolder {
         check("notes written by another program are seen", await until { self.store.core.notesIn(folder: "проверка", nested: false, order: .name).count == 2 })
         await opening()
         await writing()
+        await code()
         await naming()
         await outside()
         await files()
@@ -279,6 +280,17 @@ final class NotesFolder {
         number("another folder in the list", lists)
         store.prefs.local.source = .folder("")
         store.tell(.list)
+    }
+
+    /// Tab in code is a tab.
+    private func code() async {
+        put("проверка/код/Код.md", "Строка.\n\n```\nодин\n```\n")
+        store.send(.activated)
+        await until { self.store.core.notesIn(folder: "проверка/код", nested: false, order: .name).count == 1 }
+        guard await open("проверка/код/Код.md") else { return check("a note with code", false) }
+        caret(1, 4)
+        type("\tдва\n\tтри")
+        check("Tab and Return in code", editor.document.text == "Строка.\n\n```\nодин\tдва\n\tтри\n```\n", editor.document.text)
     }
 
     private func writing() async {

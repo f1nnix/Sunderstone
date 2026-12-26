@@ -34,6 +34,9 @@ extension BlockEditorView: UITextViewDelegate {
 
     // MARK: Changes from the text view
 
+    /// There Tab is a part of the text.
+    var isInCode: Bool { edited.map { if case .code = document.blocks[$0].type { true } else { false } } ?? false }
+
     /// Return and Tab change blocks, not the text.
     func typed(_ text: String, at caret: NSRange) {
         guard let i = edited else { return }

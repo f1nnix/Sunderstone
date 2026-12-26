@@ -89,7 +89,7 @@ final class EditTextView: UITextView {
     @objc func runKey(_ sender: UIKeyCommand) { editor?.runKey(sender) }
 
     override func insertText(_ text: String) {
-        guard text == "\n" || text == "\t", markedTextRange == nil, let editor, !editor.isSettingText else { return key { super.insertText(text) } }
+        guard text == "\n" || text == "\t" && editor?.isInCode != true, markedTextRange == nil, let editor, !editor.isSettingText else { return key { super.insertText(text) } }
         let caret = selectedRange
         key {
             #if !targetEnvironment(macCatalyst)
