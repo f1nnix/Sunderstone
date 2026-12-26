@@ -128,7 +128,7 @@ extension BlockEditorView {
         guard !readOnly else { return }
         if let key = c.key { return perform(key) }
         guard let p = place, let i = document.index(of: p.id) else { return }
-        var range = i..<(i + 1)
+        var range = document.whole(i..<(i + 1))
         if editedID == nil, let s = selection { range = s.lowerBound..<(s.upperBound + 1) }
         panel.close()
         if let type = c.type { return show(document.convert(range, to: type, before: place)) }
@@ -187,7 +187,7 @@ extension BlockEditorView {
         // Without a caret yet, it goes to what is on the screen: the note
         // stays where it is.
         let low = contentOffset.y + bounds.height
-        guard let i = document.blocks.indices.dropFirst(max(topBlock, document.bodyStart)).first(where: { tops[$0] >= contentOffset.y - 1 && document.blocks[$0].type.isEditable && document.blocks[$0].type != .table }), tops[i] < low else { return startWriting() }
+        guard let i = document.blocks.indices.dropFirst(max(topBlock, document.bodyStart)).first(where: { tops[$0] >= contentOffset.y - 1 && !rows[$0].hidden && canWrite($0) && document.blocks[$0].type != .table }), tops[i] < low else { return startWriting() }
         go(to: .text(document.blocks[i].id, 0..<0), reveal: false)
     }
 

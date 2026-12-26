@@ -91,7 +91,7 @@ extension BlockEditorView {
         guard !document.blocks.isEmpty else { return nil }
         let y = contentOffset.y + adjustedContentInset.top + 60
         var found: NoteBlock.ID?
-        for (i, b) in document.blocks.enumerated() {
+        for (i, b) in document.blocks.enumerated() where !rows[i].hidden {
             if tops[i] > y { break }
             if case .heading = b.type { found = b.id }
         }
@@ -99,9 +99,13 @@ extension BlockEditorView {
     }
 
     /// Brings a block to the top of the screen, without touching the place
-    /// of the caret.
+    /// of the caret. It opens, if it's folded: what it has is wanted.
     public func bring(_ id: NoteBlock.ID, flash: Bool = true) {
         guard let i = document.index(of: id) else { return }
+        refold(animated: false) { d in
+            let shown = d.unfold(toShow: i)
+            return d.fold([i], false) || shown
+        }
         prepare(around: i)
         let from = contentOffset.y
         // The start of the text is shown with the name over it.
@@ -232,8 +236,9 @@ extension BlockEditorView {
 
     /// The caret at the end of the note, or at its start when it's empty.
     public func startWriting() {
-        guard let last = document.blocks.last else { return }
-        if last.type.isEditable {
+        guard !document.blocks.isEmpty else { return }
+        let end = document.shown(document.blocks.count - 1), last = document.blocks[end]
+        if canWrite(end) {
             let n = last.parsed.text.length
             go(to: .text(last.id, n..<n))
         } else {

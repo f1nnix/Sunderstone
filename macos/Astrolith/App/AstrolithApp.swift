@@ -35,7 +35,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         builder.replaceChildren(ofMenu: .undoRedo) { _ in ["format.undo", "format.redo"].compactMap(Commands.find).map(self.item) }
         builder.remove(menu: .find)
         builder.insertChild(UIMenu(title: tr("Поиск · меню"), image: UIImage(systemName: "magnifyingglass"), children: items(.edit)), atEndOfMenu: .edit)
-        builder.replaceChildren(ofMenu: .view) { old in items(.view) + old.filter { ($0 as? UIMenu)?.identifier == .fullscreen } }
+        let folding = UIMenu(title: tr("Сворачивание"), image: UIImage(systemName: "chevron.down.square"), children: items(.fold))
+        builder.replaceChildren(ofMenu: .view) { old in items(.view) + [UIMenu(options: .displayInline, children: [folding])] + old.filter { ($0 as? UIMenu)?.identifier == .fullscreen } }
         builder.insertSibling(UIMenu(title: tr("Формат"), identifier: UIMenu.Identifier("md.astrolith.format"), children: items(.format)), afterMenu: .edit)
         builder.insertSibling(UIMenu(title: tr("Переход"), identifier: UIMenu.Identifier("md.astrolith.go"), children: items(.go)), afterMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: items(.window)), atEndOfMenu: .window)

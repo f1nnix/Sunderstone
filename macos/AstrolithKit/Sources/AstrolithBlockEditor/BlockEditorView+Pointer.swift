@@ -69,7 +69,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         if v.isDescendant(of: panel) || v.isDescendant(of: bar) { return false }
         if v.isDescendant(of: handle) { return g.name == "drag" }
         // ⌘-click opens a link of the block being edited too.
-        if g.name == "click", pressed.contains(.command), link(at: touch.location(in: self)) != nil { return true }
+        if g.name == "click", pressed.contains(.command) && link(at: touch.location(in: self)) != nil || foldMark(at: touch.location(in: self)) != nil { return true }
         return g.name == "drag" || !(v.isDescendant(of: textView) && !textView.isHidden) || repeatsClick(touch.location(in: self))
     }
 
@@ -86,10 +86,11 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             let mid = (lo + hi) / 2
             if tops[mid] <= y { i = mid; lo = mid + 1 } else { hi = mid }
         }
+        i = document.shown(i)
         let f = frame(i)
         if y >= f.minY, y <= f.maxY { return i }
         guard near else { return nil }
-        if i + 1 < rows.count, y > f.maxY, frame(i + 1).minY - y < y - f.maxY { return i + 1 }
+        if y > f.maxY, let next = document.shown(after: i), frame(next).minY - y < y - f.maxY { return next }
         return i
     }
 
@@ -97,6 +98,10 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         let p = g.location(in: self)
+        if !g.modifierFlags.contains(.shift), let i = foldMark(at: p) {
+            lastClick.count = 0
+            return turnFold(i, alike: g.modifierFlags.contains(.alternate))
+        }
         if repeatsClick(p), editedID != nil {
             lastClick = (CACurrentMediaTime(), p, lastClick.count + 1)
             let count = lastClick.count
@@ -129,7 +134,8 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         guard let i = block(at: p.y) else { return }
         panel.close()
         goalX = nil
-        let b = document.blocks[i], last = i == rows.count - 1
+        // What is written under a folded heading would be in it.
+        let b = document.blocks[i], last = document.shown(after: i) == nil && !(document.isFolded(i) && !b.type.isList && canWrite(i))
         if b.type == .frontmatter, p.y <= frame(i).maxY, !readOnly {
             go(to: .blocks(anchor: b.id, head: b.id), reveal: false)
             return onProperties()
@@ -141,7 +147,8 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         // Under the last block: a new paragraph to write in.
         if last, p.y > frame(i).maxY + 12, !(b.type == .paragraph && b.text.isEmpty) {
             let new = NoteBlock(.paragraph), to = Place.text(new.id, 0..<0)
-            return show(Edit(change: document.replace((i + 1)..<(i + 1), with: [new], before: place, after: to), place: to))
+            let end = rows.count
+            return show(Edit(change: document.replace(end..<end, with: [new], before: place, after: to), place: to))
         }
         if case .task = b.type, p.x < textFrame(i).minX - 2, p.y < frame(i).minY + style.lineHeight + 2, p.x > frame(i).minX { return toggleTasks(i..<(i + 1)) }
         if b.type == .table {
@@ -195,7 +202,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         guard let body = document.body(range) else { return }
         range = document.withSubtrees(body)
         // A picture of the blocks follows the pointer.
-        let shown = range.filter { views[document.blocks[$0].id] != nil }
+        let shown = range.filter { !rows[$0].hidden && views[document.blocks[$0].id] != nil }
         guard let first = shown.first, let last = shown.last else { return }
         let area = shown.reduce(frame(first)) { $0.union(frame($1)) }
         let image = UIGraphicsImageRenderer(size: CGSize(width: area.width, height: min(area.height, 400))).image { c in
@@ -229,15 +236,15 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         d.ghost.frame.origin = CGPoint(x: p.x + d.grip.x, y: p.y + d.grip.y)
         // Between which two blocks.
         let i = block(at: p.y) ?? 0, f = frame(i)
-        var target = p.y > f.midY ? i + 1 : i
+        var target = p.y > f.midY ? document.shown(after: i) ?? rows.count : i
         if target > d.range.lowerBound, target < d.range.upperBound { target = d.range.lowerBound }
         target = max(target, document.textStart)
         // How deep: between what is under and what can be over it.
         let moved = document.blocks[d.range.lowerBound]
         var depth = 0
         if moved.type.isList {
-            var above = target - 1
-            if d.range.contains(above) { above = d.range.lowerBound - 1 }
+            var above = document.shown(before: target) ?? -1
+            if d.range.contains(above) { above = document.shown(before: d.range.lowerBound) ?? -1 }
             var below = target
             if d.range.contains(below) { below = d.range.upperBound }
             let most = above >= 0 && (document.blocks[above].type.isList || document.blocks[above].depth > 0) ? document.blocks[above].depth + (document.blocks[above].type.isList ? 1 : 0) : 0
@@ -248,7 +255,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         d.target = target
         d.depth = depth
         drag = d
-        let y = target < rows.count ? (target == 0 ? tops[0] - 3 : (frame(target - 1).maxY + tops[target]) / 2) : frame(rows.count - 1).maxY + 3
+        let y = target < rows.count ? (target == 0 ? tops[0] - 3 : (frame(target - 1).maxY + tops[target]) / 2) : frame(document.shown(rows.count - 1)).maxY + 3
         let x = frame(0).minX - CGFloat(document.blocks[0].depth) * style.indentStep + CGFloat(depth) * style.indentStep + style.padX
         let line = CGRect(x: x, y: y - 1, width: frame(0).maxX - style.padX - x, height: 2)
         if dropLine.isHidden {
@@ -292,18 +299,27 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
     @objc private func hovering(_ g: UIHoverGestureRecognizer) {
         guard drag == nil, g.state == .began || g.state == .changed else {
             Pointer.arrow.set()
+            pointed = nil
             return handle.hide()
         }
         let p = g.location(in: self)
-        if handle.isOver(p) || isOnFile(p) || panel.isOpen && panel.frame.contains(p) || !bar.isHidden && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
+        if handle.isOver(p) || isOnFile(p) || foldMark(at: p) != nil || panel.isOpen && panel.frame.contains(p) || !bar.isHidden && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
         hover(g.location(in: self))
     }
 
     func hover(_ p: CGPoint) {
-        guard let i = block(at: p.y, near: false), abs(p.x - frame(i).midX) < frame(i).width / 2 + 40 else { return handle.hide() }
+        guard let i = block(at: p.y, near: false), abs(p.x - frame(i).midX) < frame(i).width / 2 + 40 + FoldMark.width else {
+            pointed = nil
+            return handle.hide()
+        }
         hovered = document.blocks[i].id
-        guard i >= document.bodyStart else { return handle.hide() }
-        handle.show(beside: frame(i), line: style.text(document.blocks[i].type).lineHeight, count: selection.map { $0.contains(i) ? $0.count : 1 } ?? 1)
+        guard i >= document.bodyStart else {
+            pointed = nil
+            return handle.hide()
+        }
+        pointed = document.canFold(i) ? hovered : nil
+        let arrow = if case .callout = document.blocks[i].type { false } else { pointed != nil }
+        handle.show(beside: frame(i), line: style.text(document.blocks[i].type).lineHeight, count: selection.map { s in s.contains(i) ? s.count { !rows[$0].hidden } : 1 } ?? 1, arrow: arrow)
     }
 
     /// The menu of a block (the `…` on its right).
@@ -341,7 +357,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 ]),
             ])
         }
-        return UIMenu(children: (range.count == 1 ? fileMenu(i) : []) + [
+        return UIMenu(children: (range.count == 1 ? fileMenu(i) : []) + (range.count == 1 || document.isFolded(i) ? foldMenu(i) : []) + [
             kinds,
             action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(e.document.withSubtrees(r)) },
             action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },

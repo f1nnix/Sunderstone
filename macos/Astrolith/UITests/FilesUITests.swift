@@ -33,6 +33,30 @@ import XCTest
 
         """
 
+    /// For FoldingUITests.swift.
+    static let trip = """
+        Едем вчетвером.
+
+        ## Вещи
+
+        Проверить до пятницы.
+
+        - Куртка
+        - Штаны
+        \t- Тёплые
+        - Шапка
+
+        ## Дорога
+
+        > [!tip] Совет
+        > Билеты дешевле заранее.
+
+        ## Маршрут
+
+        Озеро, потом перевал.
+
+        """
+
     override func setUp() async throws {
         continueAfterFailure = false
         folder = FileManager.default.temporaryDirectory.appending(path: "ui-\(UUID().uuidString)/Заметки")
@@ -43,7 +67,7 @@ import XCTest
         await SampleFiles.film(folder.appending(path: "Плёнка.mp4"))
         for (name, text) in [
             ("Расходы.csv", "Дата;Сколько;Кто;Где;Зачем именно столько;Ещё один столбец\n" + (1...200).map { "\($0 % 28 + 1).11.2026;\($0),50;Аня;Рынок;Для блинов;Да\n" }.joined()),
-            ("печь.py", (1...80).map { "x\($0) = \($0)  # строка\n" }.joined()), ("План.canvas", SampleFiles.canvas), ("Блин.svg", SampleFiles.svg), ("Архив.zip", "PK"), ("Блины.md", Self.text),
+            ("печь.py", (1...80).map { "x\($0) = \($0)  # строка\n" }.joined()), ("План.canvas", SampleFiles.canvas), ("Блин.svg", SampleFiles.svg), ("Архив.zip", "PK"), ("Блины.md", Self.text), ("Поездка.md", Self.trip),
         ] { try text.write(to: folder.appending(path: name), atomically: true, encoding: .utf8) }
         // In no note, so the list has them.
         for (name, copy) in [("Книга.pdf", "Отчёт.pdf"), ("Расходы.csv", "Цены.csv"), ("Плёнка.mp4", "Отпуск.mp4"), ("План.canvas", "Схема.canvas"), ("печь.py", "сумма.py")] { try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy)) }

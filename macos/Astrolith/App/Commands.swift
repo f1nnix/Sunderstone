@@ -7,7 +7,7 @@ import AstrolithRust
 import UIKit
 
 struct AppCommand {
-    enum Menu { case app, file, edit, format, view, go, window }
+    enum Menu { case app, file, edit, format, view, fold, go, window }
     var id: String
     var title: String
     var menu: Menu
@@ -143,6 +143,15 @@ struct AppCommand {
         add(.view, 4, "view.light", tr("Светлый вид"), "sun.max", on: { store.settings.theme == "light" }) { store.edit(.theme(theme: "light")) }
         add(.view, 4, "view.dark", tr("Тёмный вид"), "moon", on: { store.settings.theme == "dark" }) { store.edit(.theme(theme: "dark")) }
         add(.view, 4, "view.system", tr("Как в системе · вид"), "circle.lefthalf.filled", on: { store.settings.theme == "system" }) { store.edit(.theme(theme: "system")) }
+
+        let folds: [(Int, String, String, String, String?, FoldCommand)] = [
+            (0, "here", tr("Свернуть · блок"), "chevron.right", "alt+cmd+left", .fold), (0, "open-here", tr("Развернуть · блок"), "chevron.down", "alt+cmd+right", .unfold),
+            (1, "all", tr("Свернуть всё"), "arrow.down.and.line.horizontal.and.arrow.up", "alt+shift+cmd+left", .all), (1, "open-all", tr("Развернуть всё"), "arrow.up.and.line.horizontal.and.arrow.down", "alt+shift+cmd+right", .none),
+            (2, "more", tr("Свернуть ещё уровень"), "minus.square", nil, .more), (2, "less", tr("Развернуть ещё уровень"), "plus.square", nil, .less),
+        ] + (1...6).map { (3, "level-\($0)", tr("Свернуть до уровня \($0)"), "\($0).square", "alt+shift+cmd+\($0)", .level($0)) }
+        for (part, id, title, icon, key, c) in folds {
+            add(.fold, part, "fold." + id, title, icon, key, enabled: { hasNote && main?.note.isSource == false && main?.note.editor.can(c) ?? false }) { main?.note.editor.fold(c) }
+        }
 
         add(.go, 0, "go.back", tr("Назад"), "chevron.left", "cmd+[", enabled: { store.canGoBack }) { store.goBack() }
         add(.go, 0, "go.forward", tr("Вперёд"), "chevron.right", "cmd+]", enabled: { store.window?.canGoForward ?? false }) { store.command("go.forward") }

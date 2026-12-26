@@ -21,6 +21,12 @@ import SwiftUI
             Store.shared.tell(.settings)
         }
     }
+    var foldsNotes = Store.shared.prefs.foldsNotes {
+        didSet {
+            Store.shared.prefs.foldsNotes = foldsNotes
+            Store.shared.tell(.settings)
+        }
+    }
     /// None: as the system has it.
     var language = Keeps.language { didSet { if language != oldValue { Commands.speak(language) } } }
     var templates = Keeps.defaults.string(forKey: "templates") ?? "" { didSet { Keeps.defaults.set(templates, forKey: "templates") } }
@@ -375,6 +381,11 @@ private struct NotesPage: View {
     var body: some View {
         Form {
             Group {
+            Section {
+                Toggle(tr("Открывать заметки свёрнутыми"), isOn: $model.foldsNotes)
+            } footer: {
+                Text(tr("Сначала видны только верхние заголовки, пункты и выноски. Что вы раскроете, в этой заметке останется раскрытым.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
             Section {
                 Toggle(tr("Показывать свойства в заметке"), isOn: $model.showsProperties)
             } footer: {

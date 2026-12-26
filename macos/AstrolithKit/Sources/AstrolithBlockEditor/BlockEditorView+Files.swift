@@ -21,9 +21,9 @@ extension BlockEditorView {
     }
 
     /// Puts the files into their blocks; called at every step of scrolling.
-    func placeFiles(_ range: Range<Int>) {
+    func placeFiles(_ shown: [Int]) {
         var some = false
-        for i in range {
+        for i in shown {
             let b = document.blocks[i]
             guard let v = views[b.id] else { continue }
             guard case .embed(let ref) = b.type, fileKind(b) != nil, let facts = images.facts(ref) else {

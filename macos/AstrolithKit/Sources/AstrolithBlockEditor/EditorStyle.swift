@@ -210,16 +210,21 @@ public struct EditorStyle: Sendable {
         switch type {
         case .bullet, .ordered, .task: UIEdgeInsets(top: 0, left: markerWidth, bottom: 0, right: 0)
         case .quote: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0)
-        case .callout: UIEdgeInsets(top: 10 + lineHeight, left: 14, bottom: 10, right: 14)
+        case .callout: UIEdgeInsets(top: calloutHead - 10, left: 14, bottom: 10, right: 14)
         case .code, .math, .frontmatter: UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         default: .zero
         }
     }
 
-    /// Empty space over a block.
-    func space(above type: BlockType, after previous: BlockType?) -> CGFloat {
+    /// A callout's title with the space around it: all of a folded one.
+    var calloutHead: CGFloat { lineHeight + 20 }
+
+    /// Empty space over a block. Folded headings stand closer together: they
+    /// are a list of what is in the note.
+    func space(above type: BlockType, after previous: BlockType?, listed: Bool = false) -> CGFloat {
         guard let previous else { return 0 }
         if previous == .title { return 14 }
+        if listed, case .heading(let above) = previous, case .heading(let level) = type, level >= above { return level == 1 ? 14 : 10 }
         switch type {
         case .heading(1): return 30
         case .heading(2): return 26

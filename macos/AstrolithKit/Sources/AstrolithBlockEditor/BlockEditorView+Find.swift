@@ -40,6 +40,7 @@ extension BlockEditorView {
     /// Closes the search; the caret goes to the place shown.
     public func endFind(goThere: Bool = true) {
         let last = finding.places.indices.contains(finding.current) ? finding.places[finding.current] : nil
+        if !goThere { foldBack(but: nil) }
         finding = Finding()
         placeFound()
         guard goThere, let last, let i = document.index(of: last.block) else { return }
@@ -103,14 +104,28 @@ extension BlockEditorView {
     private func showFound() {
         let f = finding.places[finding.current]
         guard let i = document.index(of: f.block) else { return }
+        foldBack(but: i)
         measure(max(0, i - 8)..<min(rows.count, i + 40))
         if let cell = f.cell { showCell(i, cell) }
         reveal(rects(f).first ?? frame(i))
         placeFound()
     }
 
+    /// What was opened only to show a place is folded again when the next
+    /// one is somewhere else.
+    private func foldBack(but i: Int?) {
+        let was = finding.opened
+        refold { d in
+            let before = d.folds
+            d.fold(was.compactMap(d.index(of:)))
+            if let i { d.unfold(toShow: i) }
+            finding.opened = before.union(was).subtracting(d.folds)
+            return d.folds != before
+        }
+    }
+
     private func rects(_ f: FoundPlace) -> [CGRect] {
-        guard let i = document.index(of: f.block) else { return [] }
+        guard let i = document.index(of: f.block), !rows[i].hidden, canWrite(i) || !document.isFolded(i) else { return [] }
         let b = document.blocks[i], at = textFrame(i, f.cell)
         let stack: TextStack
         if editedID == b.id, editedCell == f.cell { stack = textView.stack } else if f.cell == nil, let s = views[b.id]?.stack { stack = s } else if let cell = f.cell, let s = views[b.id]?.cell(cell) { stack = s } else {
@@ -157,5 +172,7 @@ struct Finding {
     var places: [FoundPlace] = []
     var current = 0
     var version = -1
+    /// Folded blocks opened to show a place.
+    var opened: Set<NoteBlock.ID> = []
 }
 #endif

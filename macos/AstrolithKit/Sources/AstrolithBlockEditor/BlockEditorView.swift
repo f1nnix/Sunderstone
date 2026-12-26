@@ -52,8 +52,19 @@ public final class BlockEditorView: UIScrollView {
     var knownTitle = ""
 
     struct Row {
-        var height: CGFloat
+        /// With nothing folded.
+        var full: CGFloat
         var exact: Bool
+        /// As it is on the screen; `retop` sets it.
+        var height: CGFloat
+        /// Under something folded.
+        var hidden = false
+
+        init(height: CGFloat, exact: Bool) {
+            full = height
+            self.exact = exact
+            self.height = height
+        }
     }
     private(set) var rows: [Row] = []
     private(set) var tops: [CGFloat] = []
@@ -111,6 +122,15 @@ public final class BlockEditorView: UIScrollView {
         }
     }
     var hovered: NoteBlock.ID?
+    /// The block that shows its arrow because the pointer is there.
+    var pointed: NoteBlock.ID? {
+        didSet {
+            guard pointed != oldValue else { return }
+            for id in [oldValue, pointed].compactMap({ $0 }) { views[id]?.isPointed = id == pointed }
+        }
+    }
+    /// Notes the user never folded are shown folded.
+    public var foldsNotes = false
 
     public init(style: EditorStyle = EditorStyle()) {
         self.style = style
@@ -180,6 +200,8 @@ public final class BlockEditorView: UIScrollView {
         panel.close()
         bar.hide()
         finding = Finding()
+        document.startFolding(own: position?.folds, all: foldsNotes)
+        pointed = nil
         self.document = document
         knownText = document.textVersion
         knownTitle = document.title
@@ -223,6 +245,7 @@ public final class BlockEditorView: UIScrollView {
         p.head = p.head.map { $0 - over }
         p.named = document.hasTitle ? true : nil
         p.under = Double(knownTop)
+        p.folds = document.ownFolds(all: foldsNotes)
         return p
     }
 
@@ -234,7 +257,9 @@ public final class BlockEditorView: UIScrollView {
         p.top += document.fileOffset
         p.block = p.block.map { $0 + document.fileOffset }
         p.head = p.head.map { $0 + document.fileOffset }
-        let top = start ? 0 : min(max(p.top, 0), rows.count - 1)
+        // What was at the top can be folded away by now.
+        let left = min(max(p.top, 0), rows.count - 1), top = start ? 0 : document.shown(left)
+        if top != left { p.offset = min(p.offset, 0) }
         // Exact heights on screen first, so that the place is exact too.
         measureScreen(from: top)
         var y = tops[top] + CGFloat(p.offset)
@@ -247,13 +272,17 @@ public final class BlockEditorView: UIScrollView {
         scroll(to: start ? -knownTop : max(y, -knownTop), .opening)
         guard let b = p.block, document.blocks.indices.contains(b) else { return }
         let block = document.blocks[b]
+        guard !document.isHidden(b), canWrite(b) || !document.isFolded(b) else {
+            let i = document.shown(b), seen = document.blocks[i], n = seen.parsed.text.length
+            return go(to: canWrite(i) ? .text(seen.id, n..<n) : .blocks(anchor: seen.id, head: seen.id), reveal: false)
+        }
         if let c = p.caret, c.count == 2, let at = p.cell, at.count == 2, block.type == .table {
             go(to: .cell(block.id, CellIndex(at[0], at[1]), min(c[0], c[1])..<max(c[0], c[1])), reveal: false)
         } else if let c = p.caret, c.count == 2, block.type.isEditable {
             let n = block.parsed.text.length
             go(to: .text(block.id, min(c[0], n)..<min(max(c[0], c[1]), n)), reveal: false)
         } else {
-            let head = p.head.flatMap { document.blocks.indices.contains($0) ? document.blocks[$0].id : nil } ?? block.id
+            let head = p.head.flatMap { document.blocks.indices.contains($0) ? document.blocks[document.shown($0)].id : nil } ?? block.id
             go(to: .blocks(anchor: block.id, head: head), reveal: false)
         }
     }
@@ -263,7 +292,7 @@ public final class BlockEditorView: UIScrollView {
     /// The first block with a part on screen.
     var topBlock: Int {
         guard !rows.isEmpty else { return 0 }
-        return min(rows.count - 1, firstRow { tops[$0] + rows[$0].height > contentOffset.y + adjustedContentInset.top })
+        return min(document.shown(rows.count - 1), firstRow { tops[$0] + rows[$0].height > contentOffset.y + adjustedContentInset.top })
     }
 
     private func firstRow(_ test: (Int) -> Bool) -> Int {
@@ -296,18 +325,51 @@ public final class BlockEditorView: UIScrollView {
         measureRest()
     }
 
-    private func retop(from start: Int) {
+    func retop(from start: Int) {
         if tops.count != rows.count { tops = Array(tops.prefix(start)) + Array(repeating: 0, count: rows.count - min(start, tops.count)) }
-        let blocks = document.blocks
-        for i in max(0, start)..<max(rows.count, max(0, start)) {
-            tops[i] = i == 0 ? style.topMargin : tops[i - 1] + rows[i - 1].height + style.space(above: blocks[i].type, after: blocks[i - 1].type)
+        let blocks = document.blocks, start = document.folds == knownFolds ? max(0, start) : 0
+        knownFolds = document.folds
+        // What is folded away has no height and no space: it's at the end of
+        // the block it's folded into.
+        var last = start > 0 && start <= rows.count ? document.shown(start - 1) : -1
+        var listed = last >= 0 && isListed(last)
+        for i in start..<max(rows.count, start) {
+            let hidden = document.isHidden(i)
+            rows[i].hidden = hidden
+            if hidden, last >= 0 {
+                rows[i].height = 0
+                tops[i] = tops[last] + rows[last].height
+                continue
+            }
+            rows[i].height = height(i)
+            tops[i] = last < 0 ? style.topMargin : tops[last] + rows[last].height + style.space(above: blocks[i].type, after: blocks[last].type, listed: listed)
+            listed = document.isFolded(i) || listed && isEmptyHeading(i)
+            last = i
         }
         fitContent(keeping: true)
     }
 
+    /// In a row of folded headings; ones with nothing under them are in it too.
+    private func isListed(_ i: Int) -> Bool {
+        var i = i
+        while !document.folds.isEmpty, isEmptyHeading(i), let j = document.shown(before: i) { i = j }
+        return document.isFolded(i)
+    }
+
+    private func isEmptyHeading(_ i: Int) -> Bool { if case .heading = document.blocks[i].type { !document.canFold(i) } else { false } }
+
+    /// Of a block that is seen. Only a callout folds its own text.
+    private func height(_ i: Int) -> CGFloat {
+        if case .callout = document.blocks[i].type, document.isFolded(i) { return style.calloutHead + 2 * style.padY }
+        return rows[i].full
+    }
+
+    /// The folding the heights are for.
+    private var knownFolds: Set<NoteBlock.ID> = []
+
     /// The end of the note. `keeping`: not above what is on screen, or
     /// UIKit would pull the text down when blocks at the end go away.
-    private func fitContent(keeping: Bool) {
+    func fitContent(keeping: Bool) {
         let end = rows.isEmpty ? 0 : tops[rows.count - 1] + rows[rows.count - 1].height
         var height = end + max(120, bounds.height * 0.4)
         if keeping {
@@ -326,8 +388,9 @@ public final class BlockEditorView: UIScrollView {
         let top = topBlock, before = tops[top]
         var moved = false
         for (i, h) in list {
-            if rows[i].height != h { moved = true }
-            rows[i] = Row(height: h, exact: true)
+            if rows[i].full != h, !rows[i].hidden { moved = true }
+            rows[i].full = h
+            rows[i].exact = true
         }
         guard moved else { return }
         retop(from: first)
@@ -353,14 +416,27 @@ public final class BlockEditorView: UIScrollView {
         var list: [(Int, CGFloat)] = [], y: CGFloat = 0
         for i in top..<rows.count {
             guard y < bounds.height + 600 else { break }
+            guard !rows[i].hidden else { continue }
             if !rows[i].exact { list.append((i, measurer.height(document.blocks[i], column: column))) }
             y += list.last?.0 == i ? list.last!.1 : rows[i].height
         }
         if !list.isEmpty { setHeights(list) }
     }
 
+    /// Exact heights, wherever that takes the note. false: all are exact.
+    func measureUnder(_ range: Range<Int>) -> Bool {
+        let list = range.filter { !rows[$0].exact && !rows[$0].hidden }
+        guard let first = list.first else { return false }
+        for i in list {
+            rows[i].full = measurer.height(document.blocks[i], column: column)
+            rows[i].exact = true
+        }
+        retop(from: first)
+        return true
+    }
+
     func measure(_ range: Range<Int>) {
-        let list = range.filter { !rows[$0].exact }.map { ($0, measurer.height(document.blocks[$0], column: column)) }
+        let list = range.filter { !rows[$0].exact && !rows[$0].hidden }.map { ($0, measurer.height(document.blocks[$0], column: column)) }
         if !list.isEmpty { setHeights(list) }
     }
 
@@ -415,7 +491,7 @@ public final class BlockEditorView: UIScrollView {
         return CGRect(x: f.minX + style.padX + inset.left, y: f.minY + style.padY + inset.top, width: f.width - 2 * style.padX - inset.left - inset.right, height: f.height - inset.top - inset.bottom - 2 * style.padY)
     }
 
-    private var visible: Range<Int> {
+    var visible: Range<Int> {
         // While the note glides, what it leaves is still seen.
         let over: CGFloat = 300 + (CACurrentMediaTime() < glideEnd ? glideLength : 0)
         let lo = firstRow { tops[$0] + rows[$0].height > bounds.minY - over }
@@ -438,20 +514,21 @@ public final class BlockEditorView: UIScrollView {
     func tile(refresh: Bool = false) {
         guard !rows.isEmpty else { return }
         var range = visible
-        for _ in 0..<4 where range.contains(where: { !rows[$0].exact }) {
+        for _ in 0..<4 where range.contains(where: { !rows[$0].exact && !rows[$0].hidden }) {
             measure(range)
             range = visible
         }
-        let ids = Set(range.map { document.blocks[$0].id })
+        let shown = range.filter { !rows[$0].hidden }
+        let ids = Set(shown.map { document.blocks[$0].id })
         for (id, v) in views where !ids.contains(id) {
             views[id] = nil
             recycle(v)
         }
-        for i in range {
+        for i in shown {
             let b = document.blocks[i], f = frame(i)
             if let v = views[b.id] {
                 if v.frame != f { v.frame = f }
-                if refresh { v.show(b, style, images, size: f.size) }
+                if refresh { v.show(b, style, images, size: f.size, fold: foldState(i)) }
             } else {
                 UIView.performWithoutAnimation { _ = makeView(i, f) }
             }
@@ -462,7 +539,7 @@ public final class BlockEditorView: UIScrollView {
             lastPlaced = contentOffset.y
             lastTiled = CACurrentMediaTime()
         }
-        placeFiles(range)
+        placeFiles(shown)
         placeFills()
         placeFound()
         if let id = editedID, let i = document.index(of: id) {
@@ -480,8 +557,23 @@ public final class BlockEditorView: UIScrollView {
 
     private var lastPlaced: CGFloat = -1
 
+    /// Everything goes to its place, and what `also` does with it.
+    func moveAll(_ also: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
+        settling = true
+        Motion.move {
+            self.tile(refresh: true)
+            also()
+        } done: { _ in done() }
+        settling = false
+    }
+
+    /// The note went `by` further without being seen going.
+    func shiftAll(by: CGFloat) {
+        UIView.performWithoutAnimation { for v in Array(views.values) + Array(fills.values) + foundViews + [textView, caretView] { v.center.y += by } }
+    }
+
     @discardableResult
-    private func makeView(_ i: Int, _ frame: CGRect) -> BlockView {
+    func makeView(_ i: Int, _ frame: CGRect) -> BlockView {
         let b = document.blocks[i]
         let v = pool.popLast() ?? BlockView(frame: frame)
         v.frame = frame
@@ -489,7 +581,8 @@ public final class BlockEditorView: UIScrollView {
         v.isHidden = false
         v.isEdited = b.id == editedID
         v.editedCell = b.id == editedID ? editedCell : nil
-        v.show(b, style, images, size: frame.size)
+        v.isPointed = b.id == pointed
+        v.show(b, style, images, size: self.frame(i).size, fold: foldState(i))
         v.isSelected = selection?.contains(i) ?? false
         if v.superview == nil { insertSubview(v, belowSubview: textView) }
         views[b.id] = v
@@ -501,6 +594,7 @@ public final class BlockEditorView: UIScrollView {
         v.layer.removeAllAnimations()
         v.isEdited = false
         v.editedCell = nil
+        v.isPointed = false
         v.letGo()
         if pool.count < 60 { pool.append(v) } else { v.removeFromSuperview() }
     }
@@ -510,6 +604,7 @@ public final class BlockEditorView: UIScrollView {
     /// Shows a change of the document.
     func show(_ c: BlockChange, animated: Bool) {
         let oldRows = rows, oldTops = tops
+        let shift = c.new.count - c.old.count
         var known: [NoteBlock.ID: (NoteBlock, Row)] = [:]
         for (n, b) in c.old.enumerated() { known[b.id] = (b, rows[c.at + n]) }
         let many = c.new.count > 300
@@ -517,13 +612,17 @@ public final class BlockEditorView: UIScrollView {
             if let (o, row) = known[b.id], o.type == b.type, o.text == b.text, o.depth == b.depth { return row }
             return many ? Row(height: measurer.estimate(b, column: column), exact: false) : Row(height: measurer.height(b, column: column), exact: true)
         })
+        // What was seen stays so, wherever it is now.
+        func was(_ i: Int) -> Row? { i < c.at ? oldRows[i] : i >= c.at + c.new.count ? oldRows[i - shift] : known[document.blocks[i].id]?.1 }
+        document.keepSeen(from: c.at) { was($0).map { !$0.hidden } ?? false }
         retop(from: c.at)
         if many { measureRest() }
         let move = animated && !Motion.still && window != nil
         guard animated, window != nil else { return tile(refresh: true) }
 
         // Blocks come from where they were, new ones fade in, gone ones out.
-        let gone = Set(c.old.map(\.id)).subtracting(c.new.map(\.id)), added = Set(c.new.map(\.id)).subtracting(c.old.map(\.id))
+        let gone = Set(c.old.map(\.id)).subtracting(c.new.map(\.id))
+        var added = Set(c.new.map(\.id)).subtracting(c.old.map(\.id))
         for id in gone {
             guard let v = views.removeValue(forKey: id) else { continue }
             Motion.fade { v.alpha = 0 } done: { _ in self.recycle(v) }
@@ -533,9 +632,11 @@ public final class BlockEditorView: UIScrollView {
             let indent = CGFloat(b.depth) * style.indentStep
             before[b.id] = CGRect(x: columnX - style.padX + indent, y: oldTops[c.at + n], width: column + 2 * style.padX - indent, height: oldRows[c.at + n].height)
         }
-        let shift = c.new.count - c.old.count
+        // Unfolded by the change: they come as the new ones do.
+        let range = visible
+        added.formUnion(range.filter { !rows[$0].hidden && was($0)?.hidden == true }.map { document.blocks[$0].id })
         UIView.performWithoutAnimation {
-            for i in visible where views[document.blocks[i].id] == nil {
+            for i in range where !rows[i].hidden && views[document.blocks[i].id] == nil {
                 let id = document.blocks[i].id
                 var from = frame(i)
                 if move, let b = before[id] { from.origin = b.origin } else if move, !added.contains(id), i >= c.at + c.new.count { from.origin.y = oldTops[i - shift] }
@@ -554,6 +655,8 @@ public final class BlockEditorView: UIScrollView {
     /// Shows an edit and goes where it leads.
     func show(_ e: Edit?, animated: Bool = true) {
         guard let e, !readOnly else { return }
+        // Where it leads is seen at once with it.
+        if !e.change.isEmpty, let i = document.index(of: e.place.id) { document.unfold(toShow: i, inside: editsText(e.place)) }
         if !e.change.isEmpty { show(e.change, animated: animated) }
         go(to: e.place)
         changed()
@@ -564,11 +667,19 @@ public final class BlockEditorView: UIScrollView {
     /// Selected blocks, when navigating.
     var selection: ClosedRange<Int>? {
         guard case .blocks(let a, let h) = place, let i = document.index(of: a), let j = document.index(of: h) else { return nil }
-        return min(i, j)...max(i, j)
+        // With all that is folded into the last one.
+        return min(i, j)...(document.whole(min(i, j)..<(max(i, j) + 1)).upperBound - 1)
     }
 
+    private func editsText(_ p: Place) -> Bool { if case .blocks = p { false } else { true } }
+
     /// Goes to a place in the note: into a block's text, or to whole blocks.
+    /// Whatever it's folded into opens.
     public func go(to new: Place, reveal: Bool = true) {
+        let head = switch new {
+        case .text(let id, _), .cell(let id, _, _), .blocks(_, let id): id
+        }
+        if let i = document.index(of: head) { unfold(toShow: i, inside: editsText(new) && !readOnly) }
         switch new {
         case .cell(let id, let at, let range):
             guard let i = document.index(of: id) else { return }
@@ -733,7 +844,7 @@ public final class BlockEditorView: UIScrollView {
     /// The view under the text view shows the block again, as it is now.
     private func uncover(_ id: NoteBlock.ID) {
         guard let v = views[id] else { return }
-        if let i = document.index(of: id), rows.indices.contains(i) { v.show(document.blocks[i], style, images, size: frame(i).size) }
+        if let i = document.index(of: id), rows.indices.contains(i) { v.show(document.blocks[i], style, images, size: frame(i).size, fold: foldState(i)) }
         v.isEdited = id == editedID
         v.editedCell = id == editedID ? editedCell : nil
     }
@@ -868,5 +979,7 @@ public struct EditorPosition: Codable, Sendable, Equatable {
     var named: Bool?
     /// The height of the bar that was over the note.
     var under: Double?
+    /// What the user folded; nil: nothing otherwise than in any note.
+    public var folds: [[Int]]?
 }
 #endif

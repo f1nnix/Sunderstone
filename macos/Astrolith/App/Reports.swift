@@ -129,9 +129,10 @@ final class NotesFolder {
 
     func run() async {
         await until(20) { self.store.snapshot.ready && self.store.root != nil }
-        if ProcessInfo.processInfo.environment["ASTROLITH_ONLY"] == "files" {
+        if let only = ProcessInfo.processInfo.environment["ASTROLITH_ONLY"] {
             await until { self.store.core.notePath("Вторая") != nil }
-            await embeddedFiles()
+            if only == "files" { await embeddedFiles() }
+            if only == "folding" { await code(); await folding() }
             return done()
         }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -152,6 +153,7 @@ final class NotesFolder {
         await files()
         await sharing()
         await places()
+        await folding()
         await looking()
         await bases()
         await embeddedFiles()
@@ -764,6 +766,12 @@ final class NotesFolder {
                 guard y < most - 1 else { break }
                 e.setContentOffset(CGPoint(x: 0, y: min(most, y + e.bounds.height * 0.75)), animated: false)
                 await shot((path as NSString).lastPathComponent, 1300)
+            }
+            guard e.can(.all) else { continue }
+            e.setContentOffset(CGPoint(x: 0, y: -e.adjustedContentInset.top), animated: false)
+            for (name, c) in [("folded", FoldCommand.all), ("a level more", .less), ("open", .none)] {
+                e.fold(c)
+                await shot(name, 700)
             }
         }
         store.quit()

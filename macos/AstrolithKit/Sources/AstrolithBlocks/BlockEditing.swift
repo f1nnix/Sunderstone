@@ -125,6 +125,13 @@ extension BlockDocument {
             return edit(i..<(i + 1), [b], before: before, after: caret(b, 0))
         }
         let left = rich.slice(0..<selection.lowerBound), right = rich.slice(selection.upperBound..<rich.length)
+        // After a folded item comes the next one, not one inside it.
+        if b.type.isList, isFolded(i), selection.isEmpty, right.isEmpty {
+            var new = NoteBlock(Self.following(b.type), depth: b.depth)
+            new.adoptPlace(of: b)
+            let end = under(i).upperBound
+            return edit(end..<end, [new], before: before, after: caret(new, 0))
+        }
         if left.isEmpty, !right.isEmpty {
             // The block goes down as it is; a new one appears above.
             var above = NoteBlock(Self.following(b.type), depth: b.depth)
@@ -209,29 +216,30 @@ extension BlockDocument {
 
     /// Removes whole blocks; the one before them (or after) is selected.
     public func remove(_ range: Range<Int>, before: Place?) -> Edit? {
-        guard let range = body(range) else { return nil }
-        let after: NoteBlock? = range.lowerBound > bodyStart ? blocks[range.lowerBound - 1] : (range.upperBound < blocks.count ? blocks[range.upperBound] : nil)
+        guard let range = body(range).map(whole) else { return nil }
+        let after: NoteBlock? = range.lowerBound > bodyStart ? blocks[shown(range.lowerBound - 1)] : (range.upperBound < blocks.count ? blocks[range.upperBound] : nil)
         if let after { return edit(range, [], before: before, after: .blocks(anchor: after.id, head: after.id)) }
         let new = NoteBlock(.paragraph)
         return edit(range, [new], before: before, after: caret(new, 0))
     }
 
     public func duplicate(_ range: Range<Int>, before: Place?) -> Edit? {
-        guard let range = body(range) else { return nil }
-        let copies = blocks[range].map { $0.copy() }
-        return edit(range.upperBound..<range.upperBound, copies, before: before, after: .blocks(anchor: copies[0].id, head: copies[copies.count - 1].id))
+        guard let range = body(range).map(whole) else { return nil }
+        let copies = blocks[range].map { $0.copy() }, last = shown(range.upperBound - 1) - range.lowerBound
+        folds.formUnion(zip(blocks[range], copies).filter { folds.contains($0.0.id) }.map(\.1.id))
+        return edit(range.upperBound..<range.upperBound, copies, before: before, after: .blocks(anchor: copies[0].id, head: copies[max(0, last)].id))
     }
 
     public func convert(_ range: Range<Int>, to type: BlockType, before: Place?) -> Edit? {
         guard let range = body(range) else { return nil }
-        let new = blocks[range].map { b in
-            var b = b
-            guard b.type.isEditable else { return b }
+        let new = range.map { i in
+            var b = blocks[i]
+            guard b.type.isEditable, !isHidden(i) else { return b }
             if !type.isRich, b.type.isRich { b.setText(b.parsed.text.string) }
             b.setType(type)
             return b
         }
-        return edit(range, new, before: before, after: before ?? .blocks(anchor: new[0].id, head: new[new.count - 1].id))
+        return edit(range, new, before: before, after: before ?? .blocks(anchor: new[0].id, head: new[shown(range.upperBound - 1) - range.lowerBound].id))
     }
 
     // MARK: Paste
@@ -291,6 +299,7 @@ extension BlockDocument {
 
     /// Markdown pasted after whole blocks.
     public func paste(_ markdown: String, after range: Range<Int>, before: Place?) -> Edit? {
+        let range = whole(range)
         let last = blocks[range.upperBound - 1], at = max(range.upperBound, textStart)
         let new = pasted(markdown, depth: last.type.isList ? last.depth : 0, at: at)
         guard !new.isEmpty else { return nil }

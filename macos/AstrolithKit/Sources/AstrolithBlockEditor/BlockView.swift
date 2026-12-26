@@ -114,14 +114,64 @@ final class BlockView: UIView {
         }
     }
 
+    // MARK: The arrow
+
+    private lazy var mark: FoldMark = {
+        let m = FoldMark()
+        addSubview(m)
+        return m
+    }()
+    private var fold = FoldMark.State.none
+    /// The pointer is on the block: its arrow is seen.
+    var isPointed = false {
+        didSet { if isPointed != oldValue, fold != .none { Motion.fade(0.12) { self.placeMark() } } }
+    }
+    private static let phone = UIDevice.current.userInterfaceIdiom == .phone
+
+    private func show(fold new: FoldMark.State) {
+        let first = fold == .none && new != .none
+        fold = new
+        content.isFolded = new == .folded
+        accessibilityLabel = switch block?.type {
+        case .table: tr("Таблица")
+        case .callout(let header): BlockDrawing.title(header) + (new == .folded ? "" : "\n" + content.stack.storage.string)
+        default: content.stack.storage.string
+        }
+        guard new != .none || subviews.contains(where: { $0 is FoldMark }) else { return }
+        if first { UIView.performWithoutAnimation { placeMark() } } else { placeMark() }
+        accessibilityValue = new == .folded ? tr("свёрнуто") : nil
+        accessibilityCustomActions = new == .none ? nil : [UIAccessibilityCustomAction(name: new == .folded ? tr("Развернуть · блок") : tr("Свернуть · блок")) { [weak self] _ in
+            guard let self, let editor = superview as? BlockEditorView, let i = block.flatMap({ editor.document.index(of: $0.id) }) else { return false }
+            editor.turnFold(i)
+            return true
+        }]
+    }
+
+    private func placeMark() {
+        guard let block else { return }
+        if case .callout(let header) = block.type {
+            let color = style.callout(BlockDrawing.kind(header)).title
+            return mark.show(fold, at: CGPoint(x: size.width - style.padX - 18, y: style.padY + 10 + style.lineHeight / 2), color, alpha: fold == .none ? 0 : 0.75)
+        }
+        // A finger can't look for it, so there it's always seen.
+        let seen = fold == .folded || Self.phone || isPointed
+        mark.show(fold, at: CGPoint(x: -FoldMark.width / 2 + 2, y: style.padY + style.text(block.type).lineHeight / 2), fold == .folded ? style.dim : style.faint, alpha: fold != .none && seen ? 1 : 0)
+    }
+
     /// The next change of the block is seen as a short fade.
     var fadesNext = false
 
-    func show(_ b: NoteBlock, _ style: EditorStyle, _ images: ImageStore, size: CGSize) {
+    /// `fold`: nil when it is as it was.
+    func show(_ b: NoteBlock, _ style: EditorStyle, _ images: ImageStore, size: CGSize, fold: FoldMark.State? = nil) {
         let fades = fadesNext
         fadesNext = false
         let sameSize = self.size == size
-        if let block, block == b, sameSize, self.style.serial == style.serial { return }
+        if let block, block == b, sameSize, self.style.serial == style.serial {
+            if let fold, fold != self.fold { show(fold: fold) }
+            return
+        }
+        defer { show(fold: fold ?? self.fold) }
+        if case .callout = b.type, let fold { content.isFolded = fold == .folded }
         if fades, block != nil, Motion.enabled {
             for tile in tiles.values {
                 let t = CATransition()
@@ -142,7 +192,6 @@ final class BlockView: UIView {
         if b.type != .table { shift = 0 }
         clipsToBounds = wide > size.width
         place()
-        accessibilityLabel = b.type == .table ? tr("Таблица") : content.stack.storage.string
         showPicture(b, images)
         if recolored { recolor() }
     }
@@ -258,6 +307,8 @@ private final class Tile: UIView {
     let stack = TextStack()
     var hidesText = false
     var hiddenCell: CellIndex?
+    /// Only the title of a callout is seen.
+    var isFolded = false
     /// A picture covers the block: no name of the file under it.
     var hasPicture = false
     var images: ImageStore?
@@ -303,6 +354,7 @@ private final class Tile: UIView {
         drawFrame(block)
         if let table { drawTable(table, part) }
         guard !hidesText, block.type.isEditable else { return }
+        if isFolded, case .callout = block.type { return }
         let glyphs: NSRange
         if part.upperBound - part.lowerBound < full.height {
             _ = stack.height
@@ -413,7 +465,7 @@ private final class Tile: UIView {
             UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
             let font = style.font(size: style.bodySize, weight: .semibold)
             NSAttributedString(string: Self.title(header), attributes: [.font: font, .foregroundColor: look.title])
-                .draw(with: CGRect(x: x + 14, y: y + 10 + (line - font.lineHeight) / 2, width: box.width - 28, height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                .draw(with: CGRect(x: x + 14, y: y + 10 + (line - font.lineHeight) / 2, width: box.width - 14 - (b.text.isEmpty ? 14 : 34), height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         case .code, .math:
             style.fill.setFill()
             UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
@@ -507,9 +559,9 @@ private final class Tile: UIView {
 
     /// `[!note]- Title` → `Title`, or `Note`.
     /// `[!Tip]- Title`: `tip`.
-    private static func kind(_ header: String) -> String { header.prefix { $0 != "]" }.dropFirst(2).lowercased() }
+    static func kind(_ header: String) -> String { header.prefix { $0 != "]" }.dropFirst(2).lowercased() }
 
-    private static func title(_ header: String) -> String {
+    static func title(_ header: String) -> String {
         guard let close = header.firstIndex(of: "]") else { return header }
         let rest = header[header.index(after: close)...].drop { $0 == "-" || $0 == "+" }.trimmingCharacters(in: .whitespaces)
         return rest.isEmpty ? String(header[..<close].dropFirst(2)).capitalized : rest

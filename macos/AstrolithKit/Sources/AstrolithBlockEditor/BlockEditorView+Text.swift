@@ -191,23 +191,23 @@ extension BlockEditorView: UITextViewDelegate {
             changed()
         case .up, .down: leave(i, up: c == .up)
         case .left:
-            guard i > 0 else { return }
-            let to = document.blocks[i - 1], end = to.parsed.text.length
-            if to.type == .table { return goToCell(i - 1, CellIndex(Int.max, Int.max), end: true) }
-            go(to: to.type.isEditable ? .text(to.id, end..<end) : .blocks(anchor: to.id, head: to.id))
+            guard let j = document.shown(before: i) else { return }
+            let to = document.blocks[j], end = to.parsed.text.length
+            if to.type == .table { return goToCell(j, CellIndex(Int.max, Int.max), end: true) }
+            go(to: canWrite(j) ? .text(to.id, end..<end) : .blocks(anchor: to.id, head: to.id))
         case .right:
-            guard i + 1 < document.blocks.count else { return }
-            let to = document.blocks[i + 1]
-            if to.type == .table { return goToCell(i + 1, CellIndex(0, 0), end: false) }
-            go(to: to.type.isEditable ? .text(to.id, 0..<0) : .blocks(anchor: to.id, head: to.id))
+            guard let j = document.shown(after: i) else { return }
+            let to = document.blocks[j]
+            if to.type == .table { return goToCell(j, CellIndex(0, 0), end: false) }
+            go(to: canWrite(j) ? .text(to.id, 0..<0) : .blocks(anchor: to.id, head: to.id))
         case .extendUp, .extendDown:
-            let j = i + (c == .extendUp ? -1 : 1)
-            guard document.blocks.indices.contains(j) else { return }
+            guard let j = c == .extendUp ? document.shown(before: i) : document.shown(after: i) else { return }
             go(to: .blocks(anchor: b.id, head: document.blocks[j].id))
         case .selectAll:
             if caret == 0..<n { navigateToAll() } else { textView.selectedRange = NSRange(location: 0, length: n) }
         case .moveUp, .moveDown: moveBlocks(i..<(i + 1), up: c == .moveUp)
-        case .deleteForward: show(document.deleteAtEnd(i, before: place), animated: true)
+        // What is folded away is seen before it's changed.
+        case .deleteForward: if document.isFolded(i) { fold(i, false) } else { show(document.deleteAtEnd(i, before: place), animated: true) }
         case .duplicate: show(document.duplicate(document.subtree(i), before: place))
         case .toggleTask: toggleTasks(i..<(i + 1))
         case .bold: toggle(.bold)
@@ -228,8 +228,7 @@ extension BlockEditorView: UITextViewDelegate {
     func leave(_ i: Int, up: Bool) {
         guard let position = textView.selectedTextRange?.start else { return }
         let x = goalX ?? textView.convert(textView.caretRect(for: position), to: self).midX
-        let j = i + (up ? -1 : 1)
-        guard document.blocks.indices.contains(j) else {
+        guard let j = up ? document.shown(before: i) : document.shown(after: i) else {
             textView.selectedRange = NSRange(location: up ? 0 : textView.stack.storage.length, length: 0)
             return
         }
@@ -240,7 +239,7 @@ extension BlockEditorView: UITextViewDelegate {
             goalX = x
             return
         }
-        guard to.type.isEditable else { return go(to: .blocks(anchor: to.id, head: to.id)) }
+        guard canWrite(j) else { return go(to: .blocks(anchor: to.id, head: to.id)) }
         let f = textFrame(j), line = style.text(to.type).lineHeight
         let at = character(at: CGPoint(x: x, y: up ? f.maxY - line / 2 : f.minY + line / 2), in: j)
         go(to: .text(to.id, at..<at))
@@ -273,8 +272,8 @@ extension BlockEditorView: UITextViewDelegate {
         if editedCell != nil { return true }
         if let e = document.deleteAtStart(i, before: place) {
             show(e)
-        } else if i > 0, !document.blocks[i - 1].type.isEditable || document.blocks[i].type == .paragraph {
-            let above = document.blocks[i - 1]
+        } else if let j = document.shown(before: i), !document.blocks[j].type.isEditable || document.blocks[i].type == .paragraph {
+            let above = document.blocks[j]
             go(to: .blocks(anchor: above.id, head: above.id))
         }
         return true

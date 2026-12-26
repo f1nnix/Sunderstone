@@ -129,6 +129,7 @@ final class NoteViewController: UIViewController, StoreObserver {
 
     private func setUpEditor() {
         let core = store.core
+        editor.foldsNotes = store.prefs.foldsNotes
         editor.noteNames = { core.completeLinks(query: $0, limit: 8).map(\.name) }
         editor.onChange = { [weak self] in self?.changed() }
         editor.onMove = { [weak self] in self?.onPlace() }
@@ -240,6 +241,11 @@ final class NoteViewController: UIViewController, StoreObserver {
         if what.contains(.settings), editor.document.showsFrontmatter != store.prefs.showsProperties {
             editor.showProperties(store.prefs.showsProperties)
             for d in kept.values { _ = d.showFrontmatter(store.prefs.showsProperties) }
+        }
+        if what.contains(.settings), editor.foldsNotes != store.prefs.foldsNotes {
+            editor.foldsNotes = store.prefs.foldsNotes
+            editor.changeFoldStart()
+            for d in kept.values { d.changeStart(all: store.prefs.foldsNotes) }
         }
         if !what.isDisjoint(with: [.window, .vault]) { apply() }
         if what.contains(.files) { editor.lookAgain() }
@@ -543,12 +549,22 @@ final class NoteViewController: UIViewController, StoreObserver {
         return [
             UIMenu(options: .displayInline, children: [a(tr("Содержание"), "list.bullet.indent", "view.outline"), a(tr("Ссылки сюда"), "link", "view.backlinks"), a(tr("Свойства"), "tag", "view.properties")]),
             UIMenu(options: .displayInline, children: [a(tr("Найти в заметке"), "magnifyingglass", "edit.find"), a(isSource ? tr("Блоки") : tr("Исходный Markdown"), "curlybraces", "view.source")]),
+            UIMenu(options: .displayInline, children: foldMenu.map { [$0] } ?? []),
             UIMenu(options: .displayInline, children: [
                 a(tr("Переименовать"), "pencil", "file.rename"), a(tr("Переместить…"), "folder", "file.move"),
                 UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
                 UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.run("file.trash") },
             ]),
         ]
+    }
+
+    /// Folding the whole note; what is of one block is in the block's menu.
+    private var foldMenu: UIMenu? {
+        let list = Commands.all.filter { $0.menu == .fold && $0.part > 0 && $0.enabled() }
+        guard !list.isEmpty else { return nil }
+        return UIMenu(title: tr("Сворачивание"), image: UIImage(systemName: "chevron.down.square"), children: Dictionary(grouping: list, by: \.part).sorted { $0.key < $1.key }.map { part in
+            UIMenu(options: .displayInline, children: part.value.map { c in UIAction(title: c.title, image: UIImage(systemName: c.icon)) { _ in Commands.run(c.id) } })
+        })
     }
 
     private func share() {

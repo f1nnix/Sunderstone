@@ -246,9 +246,11 @@ final class BlockHandle: UIView {
         badge.textColor = s.accent
     }
 
-    func show(beside f: CGRect, line: CGFloat, count: Int) {
+    /// `arrow`: the block has one, and the dots stand on the left of it.
+    func show(beside f: CGRect, line: CGFloat, count: Int, arrow: Bool) {
+        let lead = 24 + (arrow ? FoldMark.width : 0)
         UIView.performWithoutAnimation {
-            frame = CGRect(x: f.minX - 24, y: f.minY, width: f.width + 52, height: min(f.height, line + 2))
+            frame = CGRect(x: f.minX - lead, y: f.minY, width: f.width + 28 + lead, height: min(f.height, line + 2))
             grip.frame = CGRect(x: 0, y: 0, width: 22, height: bounds.height)
             more.frame = CGRect(x: bounds.width - 26, y: 0, width: 26, height: bounds.height)
             badge.frame = CGRect(x: -16, y: 0, width: 16, height: bounds.height)

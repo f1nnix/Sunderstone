@@ -30,6 +30,7 @@ import UIKit
             if editor.document.text != text { r["typing_left"] = Self.difference(text, editor.document.text) }
             if wanted("modes") { await modes(&r) }
             if wanted("calm") { await calm(text, &r) }
+            if wanted("folding") { await folding(text, &r) }
             if only?.contains("toggling") == true { await toggling(&r) }
             report[url.lastPathComponent] = r
             editor.open(BlockDocument(text: text), images: images(url))
@@ -231,6 +232,8 @@ import UIKit
 
     private func modes(_ r: inout [String: Any]) async {
         let e = editor
+        // Writing in a folded callout opens it.
+        e.fold(.none)
         var checked = 0, moved: [String] = [], worst = 0.0
         let tint = e.textView.tintColor
         e.textView.tintColor = .clear
@@ -366,7 +369,7 @@ import UIKit
             // Every block is exactly as high as its text.
             for (id, v) in e.views {
                 guard let i = e.document.index(of: id) else { wrong.append("\(steps) \(name): a view without a block"); continue }
-                let b = e.document.blocks[i], want = checker.height(b, column: e.column)
+                let b = e.document.blocks[i], want = height(i, checker)
                 if e.rows[i].height != want, wrong.count < 12 { wrong.append("\(steps) \(name): \(b.type) \(b.text.utf16.count) chars, \(e.rows[i].height) not \(want)\(id == e.editedID ? ", edited" : "")") }
                 if id != e.editedID, v.block != b || v.isEdited, wrong.count < 12 { wrong.append("\(steps) \(name): an old look of \(b.type)") }
                 if v.frame.height != e.rows[i].height, v.layer.animationKeys() == nil, wrong.count < 12 { wrong.append("\(steps) \(name): view \(v.frame.height), row \(e.rows[i].height)") }
@@ -384,6 +387,110 @@ import UIKit
         if end != start {
             r["undo_differs"] = Self.difference(start, end)
         }
+    }
+
+    private func height(_ i: Int, _ checker: Measurer) -> CGFloat {
+        let e = editor
+        if case .callout = e.document.blocks[i].type, e.document.isFolded(i) { return e.style.calloutHead + 2 * e.style.padY }
+        return checker.height(e.document.blocks[i], column: e.column)
+    }
+
+    // MARK: Folding
+
+    /// Folds and unfolds everything there is in turn with other work: what
+    /// is folded isn't seen, what is seen is in its place, the caret is
+    /// never lost, and what was clicked doesn't move.
+    private func folding(_ start: String, _ r: inout [String: Any]) async {
+        let e = editor
+        var random = Seeded(state: 23)
+        var wrong: [String] = [], one: [Double] = [], all: [Double] = [], done = 0
+        let checker = Measurer(style: e.style, images: e.images)
+        e.fold(.none)
+        guard e.document.blocks.indices.contains(where: e.document.canFold) else { return }
+        let commands: [Command] = [.up, .down, .down, .left, .right, .extendDown, .extendUp, .enter, .escape, .tab, .backtab, .moveUp, .moveDown, .undo, .redo, .delete, .duplicate]
+        let folds: [FoldCommand] = [.fold, .fold, .unfold, .all, .none, .more, .less, .less, .level(1), .level(2), .level(3)]
+        if let b = e.document.blocks.first { e.go(to: .blocks(anchor: b.id, head: b.id)) }
+        for step in 1...500 {
+            let seen = e.scrollLog.count, y = e.contentOffset.y
+            var name = ""
+            func bad(_ s: String) { if wrong.count < 16 { wrong.append("\(step) \(name): \(s)") } }
+            switch Int.random(in: 0..<12, using: &random) {
+            case 0...3:
+                // An arrow on the screen.
+                let shown = e.visible.filter { !e.rows[$0].hidden && e.document.canFold($0) && e.frame($0).minY >= e.bounds.minY && e.frame($0).minY < e.bounds.maxY - 40 }
+                guard let i = shown.randomElement(using: &random) else { continue }
+                let callout = if case .callout = e.document.blocks[i].type { true } else { false }
+                name = e.document.isFolded(i) ? "unfold" : "fold"
+                let id = e.document.blocks[i].id, f = e.frame(i), at = f.minY - y, was = e.document.isFolded(i), text = e.document.text
+                let line = e.style.text(e.document.blocks[i].type).lineHeight
+                let p = callout ? CGPoint(x: f.midX, y: f.minY + e.style.padY + 10 + line / 2) : CGPoint(x: f.minX - 4, y: f.minY + e.style.padY + line / 2)
+                if e.foldMark(at: p) != i { bad("no arrow at \(e.document.blocks[i].type)") }
+                one.append(frame { e.turnFold(i) })
+                done += 1
+                guard let j = e.document.index(of: id) else { bad("the block is gone"); continue }
+                if e.document.isFolded(j) == was { bad("nothing happened") }
+                if e.document.text != text { bad("the text changed") }
+                // It can move only when the note got shorter than the screen
+                // needs, or longer again.
+                let moved = e.frame(j).minY - e.contentOffset.y - at
+                if abs(moved) > 0.5, e.contentOffset.y < e.scrollRange.upperBound - 0.5, e.contentOffset.y > e.scrollRange.lowerBound + 0.5 { bad("the block moved by \(moved)") }
+            case 4, 5:
+                let c = folds.randomElement(using: &random)!
+                name = "\(c)"
+                let text = e.document.text
+                all.append(frame { e.fold(c) })
+                if e.document.text != text { bad("the text changed") }
+            case 6, 7, 8:
+                let c = commands.randomElement(using: &random)!
+                name = c.rawValue
+                if e.editedID != nil, [.delete, .extendDown, .extendUp, .duplicate].contains(c) { continue }
+                e.perform(c)
+            case 9:
+                name = "type"
+                let text = ["слово ", "\n", "\n", "# ", "- "].randomElement(using: &random)!
+                if e.editedID == nil { e.insertText("x") } else if text == "\n" { e.perform(.enter) } else { for c in text { e.textView.insertText(String(c)) } }
+            case 10:
+                name = "click"
+                e.click(CGPoint(x: e.bounds.midX + CGFloat.random(in: -200...200, using: &random), y: e.bounds.minY + CGFloat.random(in: 60..<(e.bounds.height - 60), using: &random)))
+            default:
+                name = "wheel"
+                e.scroll(to: min(max(y + CGFloat.random(in: -900...900, using: &random), e.scrollRange.lowerBound), e.scrollRange.upperBound), .user)
+            }
+            e.layoutIfNeeded()
+            await pause(step % 5 == 0 ? 25 : 2)
+            let d = e.document
+            for s in e.scrollLog.dropFirst(min(seen, e.scrollLog.count)) where s.reason == .unknown || s.reason == .reveal && name == "click" { bad("scrolled \(Int(s.from))→\(Int(s.to))") }
+            if let p = e.place, let i = d.index(of: p.id), d.isHidden(i) { bad("the caret is in a hidden block") }
+            var bottom = CGFloat(0)
+            for i in d.blocks.indices {
+                if e.rows[i].hidden != d.isHidden(i) { bad("block \(i) is hidden: \(d.isHidden(i))") }
+                if e.rows[i].hidden { if e.rows[i].height != 0 { bad("hidden block \(i) has a height") } } else {
+                    if e.tops[i] < bottom { bad("block \(i) is over the one before") }
+                    bottom = e.tops[i] + e.rows[i].height
+                }
+            }
+            for (id, v) in e.views {
+                guard let i = d.index(of: id) else { bad("a view without a block"); continue }
+                if e.rows[i].hidden { bad("a view of a hidden block"); continue }
+                let want = height(i, checker)
+                if e.rows[i].height != want { bad("\(d.blocks[i].type): \(e.rows[i].height) not \(want)") }
+                if v.frame != e.frame(i) { bad("\(d.blocks[i].type) is at \(v.frame), not \(e.frame(i))") }
+            }
+            for i in e.visible where !e.rows[i].hidden && e.frame(i).intersects(e.bounds) && e.views[d.blocks[i].id] == nil { bad("block \(i) isn't drawn") }
+        }
+        await pause(400)
+        // Nothing is left of what went away.
+        let blocks = e.subviews.compactMap { $0 as? BlockView }.filter { !$0.isHidden && $0.alpha > 0 }
+        if blocks.count != e.views.count { wrong.append("\(blocks.count) blocks on the screen, \(e.views.count) known") }
+        r["fold_steps"] = done
+        r["fold_wrong"] = wrong
+        r["fold_ms"] = summary(one)
+        r["fold_all_ms"] = summary(all)
+        while e.document.canUndo { e.perform(.undo) }
+        let end = e.document.text
+        r["fold_undo_restores_file"] = end == start
+        if end != start { r["fold_undo_differs"] = Self.difference(start, end) }
+        e.fold(.none)
     }
 
     private static func difference(_ start: String, _ end: String) -> String {

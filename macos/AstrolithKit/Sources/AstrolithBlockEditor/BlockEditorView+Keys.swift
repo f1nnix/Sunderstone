@@ -41,6 +41,7 @@ extension BlockEditorView: UIKeyInput {
     private static let navigationKeys = plain + [
         key(UIKeyCommand.inputUpArrow, [], .up, repeats: true), key(UIKeyCommand.inputDownArrow, [], .down, repeats: true),
         key(UIKeyCommand.inputUpArrow, .shift, .extendUp, repeats: true), key(UIKeyCommand.inputDownArrow, .shift, .extendDown, repeats: true),
+        key(UIKeyCommand.inputLeftArrow, [], .left), key(UIKeyCommand.inputRightArrow, [], .right),
         key("\r", [], .enter), key(UIKeyCommand.inputDelete, [], .delete),
     ]
     private static let editingKeys = plain + [key("\r", .shift, .lineBreak)]
@@ -90,7 +91,7 @@ extension BlockEditorView: UIKeyInput {
             }
         }
         if ![.up, .down].contains(c) { goalX = nil }
-        if readOnly, ![.up, .down, .extendUp, .extendDown, .escape, .selectAll].contains(c) { return }
+        if readOnly, ![.up, .down, .left, .right, .extendUp, .extendDown, .escape, .selectAll].contains(c) { return }
         switch c {
         case .undo: step(document.undo())
         case .redo: step(document.redo())
@@ -116,6 +117,7 @@ extension BlockEditorView: UIKeyInput {
 
     /// Shows block `i` if no part of it is on the screen.
     private func glance(at i: Int) {
+        unfold(toShow: i)
         let f = frame(i), top = contentOffset.y + adjustedContentInset.top, bottom = contentOffset.y + bounds.height - adjustedContentInset.bottom
         if f.maxY - top < min(40, f.height) || bottom - f.minY < min(40, f.height) { reveal(f) }
     }
@@ -135,15 +137,19 @@ extension BlockEditorView: UIKeyInput {
         }
         let range = s.lowerBound..<(s.upperBound + 1)
         switch c {
-        case .up: select(max(0, (s.count > 1 ? s.lowerBound : h) - 1))
-        case .down: select(min(document.blocks.count - 1, (s.count > 1 ? s.upperBound : h) + 1))
-        case .extendUp: select(h - 1, extend: true)
-        case .extendDown: select(h + 1, extend: true)
+        case .up: select(document.shown(before: s.lowerBound) ?? 0)
+        case .down: select(document.shown(after: s.upperBound) ?? document.shown(s.upperBound))
+        case .extendUp: if let i = document.shown(before: h) { select(i, extend: true) }
+        case .extendDown: if let i = document.shown(after: h) { select(i, extend: true) }
+        // As in any outline: folds, then goes to what the block is under.
+        case .left: if document.canFold(h), !document.isFolded(h) { fold(h, true) } else if let i = document.over(h).first { select(i) }
+        case .right: if document.isFolded(h) { fold(h, false) } else if document.canFold(h), let i = document.shown(after: h) { select(i) }
         case .enter:
             let b = document.blocks[h]
             if b.type == .table { return goToCell(h, CellIndex(0, 0), end: true) }
             if b.type == .frontmatter { return onProperties() }
             if case .embed(let ref) = b.type { return onOpen(Self.embedded(ref.target), false) }
+            if !canWrite(h), document.isFolded(h) { fold(h, false) }
             guard b.type.isEditable else { return addParagraph(after: h, "") }
             let n = b.parsed.text.length
             go(to: .text(b.id, n..<n))
@@ -155,7 +161,7 @@ extension BlockEditorView: UIKeyInput {
         case .delete, .deleteForward: show(document.remove(range, before: place))
         case .duplicate: show(document.duplicate(range, before: place))
         case .selectAll: go(to: .blocks(anchor: document.blocks[0].id, head: document.blocks[document.blocks.count - 1].id), reveal: false)
-        case .escape: if s.count > 1 { go(to: .blocks(anchor: head, head: head)) }
+        case .escape: if head != anchor { go(to: .blocks(anchor: head, head: head)) }
         case .toggleTask: toggleTasks(range)
         default: break
         }
@@ -175,10 +181,10 @@ extension BlockEditorView: UIKeyInput {
     }
 
     func toggleTasks(_ range: Range<Int>) {
-        let open = document.blocks[range].contains { if case .task(" ") = $0.type { true } else { false } }
-        let new = document.blocks[range].map { b in
-            var b = b
-            if case .task = b.type { b.setType(.task(open ? "x" : " ")) }
+        let open = range.contains { i in if case .task(" ") = document.blocks[i].type { !document.isHidden(i) } else { false } }
+        let new = range.map { i in
+            var b = document.blocks[i]
+            if case .task = b.type, !document.isHidden(i) { b.setType(.task(open ? "x" : " ")) }
             return b
         }
         guard new != Array(document.blocks[range]) else { return }
@@ -196,7 +202,7 @@ extension BlockEditorView: UIKeyInput {
         if text == "\t" { return perform(.tab) }
         guard !readOnly, case .blocks(_, let head) = place, let i = document.index(of: head) else { return }
         let b = document.blocks[i]
-        guard b.type.isEditable else { return addParagraph(after: i, text) }
+        guard canWrite(i) else { return addParagraph(after: i, text) }
         let n = b.parsed.text.length
         go(to: .text(b.id, n..<n))
         textView.insertText(text)

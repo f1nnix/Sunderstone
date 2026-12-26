@@ -56,7 +56,7 @@ The app checks itself when it is started with these set. Always give it a **copy
 | `ASTROLITH_SUPPORT` | where it keeps its state, apart from the user's |
 | `ASTROLITH_APP_REPORT` | run the whole-app scenario and write the result to this file |
 | `ASTROLITH_REPORT`, `ASTROLITH_NOTES` | run the editor's checks on this folder of notes and write the result to this file |
-| `ASTROLITH_ONLY` | only these of the editor's checks; `files` with `ASTROLITH_APP_REPORT`: only files inside notes |
+| `ASTROLITH_ONLY` | only these of the editor's checks (`scroll`, `typing`, `modes`, `calm`, `folding`); with `ASTROLITH_APP_REPORT`, `files` or `folding`: only that part |
 | `ASTROLITH_PDFS` | a folder of PDFs to time the note with a hundred files on |
 | `ASTROLITH_SHOTS` | a folder for pictures |
 | `ASTROLITH_FILES` | which notes and files to take them of, with a vertical bar between |

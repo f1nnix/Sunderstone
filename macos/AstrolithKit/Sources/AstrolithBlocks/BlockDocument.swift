@@ -57,6 +57,14 @@ public final class BlockDocument {
     /// Goes up with every change of the file's text.
     public private(set) var textVersion = 0
 
+    /// The folded blocks (Folding.swift).
+    public internal(set) var folds: Set<NoteBlock.ID> = [] { didSet { hiddenVersion = -1 } }
+    /// It was shown once, folded as it had to be.
+    var hasFolding = false
+    /// What is under them, at `hiddenVersion`.
+    var hidden: [Bool] = []
+    var hiddenVersion = -1
+
     /// `title`: the note's name, to be the first block.
     public init(text: String, title: String? = nil, showsFrontmatter: Bool = true) {
         self.showsFrontmatter = showsFrontmatter
@@ -438,19 +446,20 @@ public final class BlockDocument {
 
     // MARK: Lists
 
-    /// The block at `i` and everything nested under it.
+    /// The block at `i` and everything nested under it or folded into it.
     public func subtree(_ i: Int) -> Range<Int> {
         var j = i + 1
         while i >= bodyStart, j < blocks.count, blocks[j].depth > blocks[i].depth { j += 1 }
-        return i..<j
+        return whole(i..<j)
     }
 
-    /// `range` with everything nested under its last blocks.
+    /// `range` with everything nested under its last blocks or folded into
+    /// them.
     public func withSubtrees(_ range: Range<Int>) -> Range<Int> {
         guard let depth = blocks[range].map(\.depth).min() else { return range }
         var j = range.upperBound
         while j < blocks.count, blocks[j].depth > depth { j += 1 }
-        return range.lowerBound..<j
+        return whole(range.lowerBound..<j)
     }
 
     /// Nests items (`by` 1) or takes them out (-1), with what is under them.
@@ -492,15 +501,27 @@ public final class BlockDocument {
     /// Moves blocks over the sibling above or below. nil at the end.
     public func move(_ range: Range<Int>, up: Bool, place: Place?) -> BlockChange? {
         guard let whole = body(range).map(withSubtrees), let depth = blocks[whole].first?.depth else { return nil }
+        if isFolded(whole.lowerBound), let level = blocks[whole.lowerBound].headingLevel { return moveSection(whole, level, up: up, place: place) }
         if up {
             guard whole.lowerBound > bodyStart else { return nil }
-            var j = whole.lowerBound - 1
+            var j = shown(whole.lowerBound - 1)
             while j > bodyStart, blocks[j].depth > depth { j -= 1 }
             guard blocks[j].depth == depth, blocks[j].type != .frontmatter else { return nil }
             return replace(j..<whole.upperBound, with: Array(blocks[whole]) + Array(blocks[j..<whole.lowerBound]), before: place, after: place)
         }
         guard whole.upperBound < blocks.count, blocks[whole.upperBound].depth == depth, blocks[whole.lowerBound].type != .frontmatter else { return nil }
         let below = subtree(whole.upperBound)
+        return replace(whole.lowerBound..<below.upperBound, with: Array(blocks[below]) + Array(blocks[whole]), before: place, after: place)
+    }
+
+    /// A folded heading goes over the whole section beside it.
+    private func moveSection(_ whole: Range<Int>, _ level: Int, up: Bool, place: Place?) -> BlockChange? {
+        if up {
+            guard let j = (bodyStart..<whole.lowerBound).last(where: { blocks[$0].headingLevel.map { $0 <= level } ?? false }), blocks[j].headingLevel == level else { return nil }
+            return replace(j..<whole.upperBound, with: Array(blocks[whole]) + Array(blocks[j..<whole.lowerBound]), before: place, after: place)
+        }
+        guard whole.upperBound < blocks.count, blocks[whole.upperBound].headingLevel == level else { return nil }
+        let below = whole.upperBound..<under(whole.upperBound).upperBound
         return replace(whole.lowerBound..<below.upperBound, with: Array(blocks[below]) + Array(blocks[whole]), before: place, after: place)
     }
 
