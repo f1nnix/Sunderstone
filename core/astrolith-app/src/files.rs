@@ -685,7 +685,7 @@ fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
     olds.push(old.into());
     // The notes known to have the name first: on a phone every read is
     // coordinated, and a large vault takes many seconds.
-    let names: Vec<String> = olds.iter().map(|o| o.to_lowercase()).collect();
+    let names: Vec<String> = olds.iter().map(|o| crate::index::lower(o).into_owned()).collect();
     let corpus = &model.corpus;
     let known = |p: &String| corpus.text(p).is_some_and(|t| { let t = t.to_lowercase(); names.iter().any(|n| t.contains(n)) });
     let (known, others): (Vec<String>, Vec<String>) = notes.chain(panes).partition(known);

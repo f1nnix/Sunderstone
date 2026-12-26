@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::{FileId, ScanEntry};
+use crate::names::{compose, composed};
 use crate::paths::{file_name, has_hidden_component, is_note, parent, stem};
 
 /// A note of the vault.
@@ -71,13 +72,14 @@ fn trim_ws(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}'))
 }
 
-/// `s` lowercased, borrowed when it is lowercase ASCII already (the
-/// lookups run per link on every restyle: no allocation then).
-fn lower(s: &str) -> Cow<'_, str> {
+/// `s` lowercased and in one spelling ([`compose`]), borrowed when it is
+/// lowercase ASCII already (the lookups run per link on every restyle: no
+/// allocation then).
+pub(crate) fn lower(s: &str) -> Cow<'_, str> {
     if s.is_ascii() {
         if s.bytes().any(|b| b.is_ascii_uppercase()) { Cow::Owned(s.to_ascii_lowercase()) } else { Cow::Borrowed(s) }
     } else {
-        Cow::Owned(s.to_lowercase())
+        Cow::Owned(compose(s).to_lowercase())
     }
 }
 
@@ -98,20 +100,20 @@ impl VaultIndex {
                 continue;
             }
             let name = file_name(&e.rel);
-            index.files.entry(name.to_lowercase()).or_insert_with(|| e.rel.clone());
+            index.files.entry(lower(name).into_owned()).or_insert_with(|| e.rel.clone());
             index.paths.insert(e.rel.clone());
             index.file_ids.entry(e.id).or_insert_with(|| e.rel.clone());
             if is_note(name) {
-                let st = stem(name).to_string();
+                let st = compose(stem(name)).into_owned();
                 let rel = match parent(&e.rel) {
                     "" => st.clone(),
-                    dir => format!("{dir}/{st}"),
+                    dir => format!("{}/{st}", compose(dir)),
                 };
                 index.by_id.entry(e.id).or_insert_with(|| e.rel.clone());
                 index.notes.push(NoteEntry {
-                    stem_lower: st.to_lowercase(),
+                    stem_lower: lower(&st).into_owned(),
                     stem: st,
-                    rel_lower: rel.to_lowercase(),
+                    rel_lower: lower(&rel).into_owned(),
                     rel,
                     path: e.rel.clone(),
                     birth_ns: e.birth_ns,
@@ -122,7 +124,7 @@ impl VaultIndex {
         let mut sorted: Vec<&String> = index.paths.iter().collect();
         sorted.sort();
         for p in sorted {
-            index.paths_lower.entry(p.to_lowercase()).or_insert_with(|| p.clone());
+            index.paths_lower.entry(lower(p).into_owned()).or_insert_with(|| p.clone());
         }
         for (i, n) in index.notes.iter().enumerate() {
             index.by_path.insert(n.path.clone(), i);
@@ -322,12 +324,16 @@ pub fn rewrite_links(text: &str, old: &str, new: &str) -> Option<String> {
     (out != text).then_some(out)
 }
 
-/// The end of `pat` matched at `at`, ignoring case.
+/// The end of `pat` matched at `at`, ignoring case and how `й` is written.
 fn match_ci(text: &str, at: usize, pat: &str) -> Option<usize> {
     let rest = text.get(at..)?;
-    let mut chars = rest.char_indices();
-    for p in pat.chars() {
-        let (_, t) = chars.next()?;
+    let mut chars = rest.char_indices().peekable();
+    for p in compose(pat).chars() {
+        let (_, mut t) = chars.next()?;
+        while let Some(one) = chars.peek().and_then(|(_, m)| composed(t, *m)) {
+            t = one;
+            chars.next();
+        }
         if t != p && !t.to_lowercase().eq(p.to_lowercase()) {
             return None;
         }
@@ -410,6 +416,24 @@ pub(crate) mod tests {
         assert_eq!(index.resolve_note("folder/c.md").map(|n| n.path.as_str()), Some("Folder/c.md"));
         assert!(index.resolve_note("missing").is_none());
         assert!(index.resolve_note("  ").is_none());
+    }
+
+    /// Names other programs wrote with a letter and its mark apart.
+    #[test]
+    fn a_letter_written_as_two() {
+        let (slides, pie) = ("Файлы/Сла\u{438}\u{306}ды.pdf", "Е\u{308}лка/Черныи\u{306} чаи\u{306}.md");
+        let index = VaultIndex::build(&entries(&[slides, pie]));
+        for target in ["Слайды.pdf", "слайды.PDF", "Файлы/Слайды.pdf", "Сла\u{438}\u{306}ды.pdf"] {
+            assert_eq!(index.resolve_file(target), Some(slides), "{target}");
+        }
+        for target in ["Черный чай", "ёлка/черный чай", "Черныи\u{306} чаи\u{306}"] {
+            assert_eq!(index.resolve_note(target).map(|n| n.path.as_str()), Some(pie), "{target}");
+        }
+        let note = index.note(pie).unwrap();
+        assert_eq!((note.stem.as_str(), note.rel.as_str()), ("Черный чай", "Ёлка/Черный чай"));
+        assert!(!index.search("чёрный", 5).is_empty() || !index.search("черный", 5).is_empty());
+        assert_eq!(rewrite_links("[[Черный чай]], [[черныи\u{306} чаи\u{306}|чай]]", "Черныи\u{306} чаи\u{306}", "Чай").as_deref(), Some("[[Чай]], [[Чай|чай]]"));
+        assert_eq!(rewrite_links("[[чаи\u{306}]]", "чаи", "Чай"), None);
     }
 
     #[test]

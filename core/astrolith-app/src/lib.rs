@@ -10,6 +10,7 @@
 //! Areas (each a module of free functions on the model):
 //! * [`vault`]: opening a vault, scans, the watcher, polls;
 //! * [`index`]: link resolution, fuzzy search, link rewriting;
+//! * [`names`]: one spelling of a name, however its letters are written;
 //! * [`windows`]: windows (native tabs), each with one note and its history;
 //! * [`notes`]: open notes ↔ files, with [`merge`];
 //! * [`files`]: new, rename, move, trash, links;
@@ -51,6 +52,7 @@ pub mod keys;
 pub mod lists;
 pub mod merge;
 pub mod model;
+pub mod names;
 pub mod notes;
 pub mod notices;
 pub mod panes;

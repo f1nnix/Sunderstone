@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use crate::index::{NoteEntry, VaultIndex};
+use crate::index::{NoteEntry, VaultIndex, lower};
 use crate::paths;
 use crate::search::{Corpus, fold, fold_char, in_folder};
 
@@ -392,7 +392,7 @@ pub fn loose_files<'a>(index: &'a VaultIndex, corpus: &Corpus) -> Option<Vec<&'a
     let mut name = |target: &str| {
         let file = paths::file_name(target.trim());
         if !paths::extension(file).is_empty() && !paths::is_note(file) {
-            named.insert(unescape(file).to_lowercase());
+            named.insert(lower(&unescape(file)).into_owned());
         }
     };
     for (_, text) in corpus.texts() {
@@ -407,7 +407,7 @@ pub fn loose_files<'a>(index: &'a VaultIndex, corpus: &Corpus) -> Option<Vec<&'a
             }
         }
     }
-    files.retain(|p| !named.contains(&paths::file_name(p).to_lowercase()));
+    files.retain(|p| !named.contains(&*lower(paths::file_name(p))));
     files.sort_unstable();
     Some(files)
 }
