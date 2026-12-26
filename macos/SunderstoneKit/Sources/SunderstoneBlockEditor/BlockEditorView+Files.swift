@@ -15,8 +15,8 @@ extension BlockEditorView {
     public func isMeasured(_ i: Int) -> Bool { rows[i].exact }
 
     /// The menu at the caret and the format bar (for tests).
-    public var menu: (isOpen: Bool, seen: CGFloat) { (panel.isShown, panel.seen) }
-    public var formatBar: (isOpen: Bool, seen: CGFloat) { (bar.isShown, bar.seen) }
+    public var menu: (isOpen: Bool, seen: CGFloat, lit: [CGFloat]) { (panel.isShown, panel.seen, panel.lit) }
+    public var formatBar: (isOpen: Bool, seen: CGFloat, lit: [CGFloat]) { (bar.isShown, bar.seen, bar.lit) }
 
     /// Whether the block is a view, and not drawn.
     func fileKind(_ b: NoteBlock) -> FileKind? {

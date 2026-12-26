@@ -132,7 +132,7 @@ final class CanvasBody: UIView, FileBody, UIScrollViewDelegate {
     }
 
     private func draw(_ n: CanvasFile.Node, _ i: Int, _ scale: CGFloat) {
-        let own = color(n.color), shape = UIBezierPath(roundedRect: n.frame, cornerRadius: 10)
+        let own = color(n.color), shape = UIBezierPath(roundedRect: n.frame, cornerRadius: Corner.host)
         shape.lineWidth = max(1.5, 1 / scale)
         if case .group(let label) = n.content {
             (own ?? style.dim).withAlphaComponent(0.07).setFill()
@@ -142,7 +142,7 @@ final class CanvasBody: UIView, FileBody, UIScrollViewDelegate {
             NSAttributedString(string: label, attributes: [.font: style.font(size: 18, weight: .medium), .foregroundColor: own ?? style.dim]).draw(at: CGPoint(x: n.frame.minX + 4, y: n.frame.minY - 28))
             return
         }
-        style.background.setFill()
+        style.host.setFill()
         shape.fill()
         (own?.withAlphaComponent(0.1) ?? style.fill).setFill()
         shape.fill()
@@ -238,8 +238,8 @@ final class CanvasBody: UIView, FileBody, UIScrollViewDelegate {
         guard !e.label.isEmpty else { return }
         let label = NSAttributedString(string: e.label, attributes: [.font: style.font(size: style.bodySize - 1, weight: .regular), .foregroundColor: style.dim]), size = label.size()
         let m = CGPoint(x: (p.x + 3 * c1.x + 3 * c2.x + q.x) / 8, y: (p.y + 3 * c1.y + 3 * c2.y + q.y) / 8)
-        style.background.setFill()
-        UIBezierPath(roundedRect: CGRect(x: m.x - size.width / 2 - 5, y: m.y - size.height / 2 - 2, width: size.width + 10, height: size.height + 4), cornerRadius: 5).fill()
+        style.host.setFill()
+        UIBezierPath(roundedRect: CGRect(x: m.x - size.width / 2 - 5, y: m.y - size.height / 2 - 2, width: size.width + 10, height: size.height + 4), cornerRadius: Corner.mark).fill()
         label.draw(at: CGPoint(x: m.x - size.width / 2, y: m.y - size.height / 2))
     }
 }

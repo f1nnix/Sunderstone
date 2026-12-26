@@ -153,7 +153,7 @@ extension BlockEditorView {
                 if n < foundViews.count { v = foundViews[n] } else {
                     v = UIView()
                     v.isUserInteractionEnabled = false
-                    v.layer.cornerRadius = 3
+                    v.layer.round(Corner.mark)
                     foundViews.append(v)
                     insertSubview(v, at: 0)
                 }

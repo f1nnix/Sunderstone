@@ -53,9 +53,8 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         super.init(frame: .zero)
         let s = store.style
         backgroundColor = .clear
-        box.backgroundColor = s.panel
-        box.layer.cornerRadius = 12
-        box.layer.cornerCurve = .continuous
+        box.backgroundColor = s.floating
+        box.layer.round(Corner.palette)
         box.layer.borderWidth = 0.5
         box.layer.borderColor = s.line.resolvedColor(with: Store.shared.look == .unspecified ? .current : UITraitCollection(userInterfaceStyle: Store.shared.look)).cgColor
         box.layer.shadowOpacity = 0.25
@@ -70,7 +69,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         field.addTarget(self, action: #selector(typed), for: .editingChanged)
         field.onEscape = { [weak self] in self?.close() }
         field.onArrow = { [weak self] in self?.move($0) }
-        icon.image = Kit.symbol(mode == .commands ? "command" : "magnifyingglass", 14)
+        icon.image = Kit.symbol(mode == .commands ? "command" : "magnifyingglass", Kit.phone ? 17 : 14)
         icon.tintColor = s.dim
         icon.contentMode = .center
         line.backgroundColor = s.line
@@ -258,9 +257,12 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
     func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { items.count }
     func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
         let c = t.dequeueReusableCell(withIdentifier: "p", for: i) as! PaletteCell
-        c.recolor()
-        c.set(items[i.row])
-        c.isPicked = i.row == picked
+        // It was another row a moment ago; that isn't to be seen.
+        UIView.performWithoutAnimation {
+            c.isPicked = i.row == picked
+            c.recolor()
+            c.set(items[i.row])
+        }
         return c
     }
     func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) { run(i.row) }
@@ -289,20 +291,20 @@ final class PaletteCell: RowCell {
         }
         title.attributedText = marked(i.title, i.marks, .row, style.text, style.text)
         detail.text = i.detail
-        detail.textColor = style.faint
+        detail.textColor = detailColor
         below.isHidden = i.below == nil
         if let b = i.below { below.attributedText = marked(b, i.belowMarks, .rowSmall, style.dim, style.text) }
-        icon.image = Kit.symbol(i.icon, Kit.phone ? 15 : 12.5)
+        icon.image = Kit.symbol(i.icon, Kit.rowIcon)
         icon.tintColor = style.dim
         accessibilityLabel = i.title
         setNeedsLayout()
     }
 
+    override var lit: UIColor { style.picked }
+    private var detailColor: UIColor { isPicked ? style.dim : style.faint }
+
     override var isPicked: Bool {
-        didSet {
-            back.backgroundColor = isPicked ? style.picked : .clear
-            detail.textColor = isPicked ? style.dim : style.faint
-        }
+        didSet { if isPicked != oldValue, detail.text?.isEmpty == false { Kit.fade(Motion.shade, detail) { self.detail.textColor = self.detailColor } } }
     }
 
     override func layoutSubviews() {

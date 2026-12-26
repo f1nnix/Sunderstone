@@ -8,25 +8,29 @@ public import UIKit
 
 public struct Theme: Codable, Equatable, Sendable {
     public struct Colors: Codable, Equatable, Sendable {
-        public var background: String
+        /// Under the page and the lists.
+        public var host: String
         public var text: String
         public var accent: String
         /// Behind selected blocks; computed from the accent if not given.
         public var selection: String?
         /// Behind the folders, around the page.
-        public var window: String?
+        public var background: String?
         public var highlight: String?
         public var headings: String?
         /// More colours, for a theme that isn't of one: `Facet`'s, in its
         /// order. Without them the accent stands for all.
         public var facets: [String]?
 
-        public init(_ background: String, _ text: String, _ accent: String, selection: String? = nil, window: String? = nil, highlight: String? = nil, headings: String? = nil, facets: [String]? = nil) {
-            self.background = background
+        /// In the file they are called as they were at first.
+        private enum CodingKeys: String, CodingKey { case host = "background", text, accent, selection, background = "window", highlight, headings, facets }
+
+        public init(_ host: String, _ text: String, _ accent: String, selection: String? = nil, background: String? = nil, highlight: String? = nil, headings: String? = nil, facets: [String]? = nil) {
+            self.host = host
             self.text = text
             self.accent = accent
             self.selection = selection
-            self.window = window
+            self.background = background
             self.highlight = highlight
             self.headings = headings
             self.facets = facets
@@ -74,32 +78,32 @@ public struct Theme: Codable, Equatable, Sendable {
     /// and the page, the text and the headings stay out of it.
     public static let standard = Theme(
         name: "Огранка",
-        light: Colors("#FEFEFE", "#242129", "#6B48D6", window: "#F4F3F6", highlight: "#FCE9BF",
+        light: Colors("#FEFEFE", "#242129", "#6B48D6", background: "#F4F3F6", highlight: "#FCE9BF",
                       facets: ["#BF7A0A", "#D2601F", "#D9475A", "#C9459A", "#8D5BD9", "#625CDB"]),
-        dark: Colors("#1C1B20", "#E6E3EB", "#AD9BF7", window: "#151418", highlight: "#574521",
+        dark: Colors("#1C1B20", "#E6E3EB", "#AD9BF7", background: "#151418", highlight: "#574521",
                      facets: ["#E3B062", "#EC9468", "#EE838A", "#E48ABD", "#BB9BF2", "#9FA0F3"]))
 
     /// Ready ones to start from.
     public static let ready: [Theme] = [
         standard,
         Theme(name: "Сосна",
-              light: Colors("#FCFDFB", "#1E2A24", "#2E7D5B", window: "#EBF0EC"),
-              dark: Colors("#1D2522", "#DDE7E1", "#6FC29B", window: "#161D1A")),
+              light: Colors("#FCFDFB", "#1E2A24", "#2E7D5B", background: "#EBF0EC"),
+              dark: Colors("#1D2522", "#DDE7E1", "#6FC29B", background: "#161D1A")),
         Theme(name: "Лёд",
-              light: Colors("#FFFFFE", "#1F2123", "#1F86B8", selection: "#DCECF4", window: "#EFEEEC", highlight: "#FBEFB4"),
-              dark: Colors("#222425", "#ECECEC", "#5FB3DC", selection: "#23343B", window: "#1C2023", highlight: "#5C5226")),
+              light: Colors("#FFFFFE", "#1F2123", "#1F86B8", selection: "#DCECF4", background: "#EFEEEC", highlight: "#FBEFB4"),
+              dark: Colors("#222425", "#ECECEC", "#5FB3DC", selection: "#23343B", background: "#1C2023", highlight: "#5C5226")),
         Theme(name: "Бумага", font: "serif", size: 16, lineHeight: 1.65, columnWidth: 600,
-              light: Colors("#FBF8F1", "#33302A", "#A0522D", window: "#EFEAE0"),
-              dark: Colors("#262320", "#E6DFD3", "#D89B6A", window: "#1E1B19")),
+              light: Colors("#FBF8F1", "#33302A", "#A0522D", background: "#EFEAE0"),
+              dark: Colors("#262320", "#E6DFD3", "#D89B6A", background: "#1E1B19")),
         Theme(name: "Графит",
-              light: Colors("#FFFFFF", "#1C1C1E", "#3A3A3C", selection: "#E8E8EA", window: "#F2F2F3"),
-              dark: Colors("#1C1C1E", "#E8E8EA", "#C7C7CC", selection: "#33343A", window: "#141416")),
+              light: Colors("#FFFFFF", "#1C1C1E", "#3A3A3C", selection: "#E8E8EA", background: "#F2F2F3"),
+              dark: Colors("#1C1C1E", "#E8E8EA", "#C7C7CC", selection: "#33343A", background: "#141416")),
         Theme(name: "Ночь",
-              light: Colors("#FAFBFF", "#24283B", "#4C5FD5", window: "#E9ECF6"),
-              dark: Colors("#1A1B26", "#C8D0F0", "#8AA0F8", window: "#14151E")),
+              light: Colors("#FAFBFF", "#24283B", "#4C5FD5", background: "#E9ECF6"),
+              dark: Colors("#1A1B26", "#C8D0F0", "#8AA0F8", background: "#14151E")),
         Theme(name: "Контраст",
-              light: Colors("#FFFFFF", "#000000", "#0050D0", window: "#ECECEC"),
-              dark: Colors("#000000", "#FFFFFF", "#66B3FF", window: "#101010")),
+              light: Colors("#FFFFFF", "#000000", "#0050D0", background: "#ECECEC"),
+              dark: Colors("#000000", "#FFFFFF", "#66B3FF", background: "#101010")),
     ]
 }
 
@@ -108,18 +112,18 @@ public enum Facet: Int, CaseIterable, Sendable { case amber, orange, coral, pink
 
 /// The shades made of a theme's few colours.
 struct Shades {
-    var background, text, accent, selection, window, highlight, headings, dim, faint, fill, line, panel, picked, row, over: UIColor
+    var host, background, floating, text, accent, selection, highlight, headings, dim, faint, fill, line, picked, row, over: UIColor
 
     init(_ c: Theme.Colors, dark: Bool) {
         let d = dark ? Theme.standard.dark : Theme.standard.light
-        let back = RGB(c.background) ?? RGB(d.background)!, ink = RGB(c.text) ?? RGB(d.text)!, mark = RGB(c.accent) ?? RGB(d.accent)!
+        let back = RGB(c.host) ?? RGB(d.host)!, ink = RGB(c.text) ?? RGB(d.text)!, mark = RGB(c.accent) ?? RGB(d.accent)!
         let black = RGB(r: 0, g: 0, b: 0), white = RGB(r: 1, g: 1, b: 1)
-        background = back.color
+        host = back.color
         text = ink.color
         accent = mark.color
         let chosen = c.selection.flatMap(RGB.init) ?? back.mixed(mark, dark ? 0.2 : 0.15)
         selection = chosen.color
-        window = (c.window.flatMap(RGB.init) ?? (dark ? back.mixed(black, 0.18) : back.mixed(ink, 0.07))).color
+        background = (c.background.flatMap(RGB.init) ?? (dark ? back.mixed(black, 0.18) : back.mixed(ink, 0.07))).color
         highlight = (c.highlight.flatMap(RGB.init) ?? back.mixed(RGB(r: 0.95, g: 0.77, b: 0.13), dark ? 0.32 : 0.35)).color
         headings = (c.headings.flatMap(RGB.init) ?? ink).color
         // Small text is read at a contrast of 4.5. Where the theme's text is
@@ -130,7 +134,7 @@ struct Shades {
         faint = back.mixed(ink, dark ? 0.3 : 0.35).color
         fill = back.mixed(ink, 0.05).color
         line = back.mixed(ink, dark ? 0.125 : 0.15).color
-        panel = (dark ? back.mixed(white, 0.05) : back.mixed(white, 0.6)).color
+        floating = (dark ? back.mixed(white, 0.05) : back.mixed(white, 0.6)).color
         picked = back.mixed(mark, dark ? 0.28 : 0.15).color
         row = ink.color.withAlphaComponent(dark ? 0.07 : 0.06)
         over = ink.color.withAlphaComponent((dark ? 0.07 : 0.06) * 0.55)

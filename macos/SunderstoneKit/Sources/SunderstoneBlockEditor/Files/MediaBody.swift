@@ -125,7 +125,7 @@ enum Sound {
 final class AudioBody: UIView, FileBody {
     private let ref: FileReference
     private let facts: FileFacts
-    private let button = FileButton("play.fill", tr("Слушать"), 15)
+    private let button = FileButton("play.fill", tr("Слушать"))
     private let slider = UISlider()
     private let now = UILabel(), all = UILabel()
     private var player: AVPlayer?
@@ -169,7 +169,7 @@ final class AudioBody: UIView, FileBody {
 
     override func layoutSubviews() {
         let h = bounds.height, w = bounds.width
-        button.frame = CGRect(x: 8, y: (h - 30) / 2, width: 30, height: 30)
+        button.frame = FileButton.place(8, h)
         now.frame = CGRect(x: 44, y: 0, width: 52, height: h)
         all.frame = CGRect(x: w - 66, y: 0, width: 54, height: h)
         slider.frame = CGRect(x: 98, y: (h - 30) / 2, width: max(20, w - 172), height: 30)
@@ -219,7 +219,7 @@ final class AudioBody: UIView, FileBody {
 
     private func show() {
         let on = player.map { $0.rate > 0 } ?? false
-        button.set(on ? "pause.fill" : "play.fill", 15)
+        button.set(on ? "pause.fill" : "play.fill")
         button.accessibilityLabel = on ? tr("Пауза") : tr("Слушать")
     }
 

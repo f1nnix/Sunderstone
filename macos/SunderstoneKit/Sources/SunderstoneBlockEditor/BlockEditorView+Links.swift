@@ -145,7 +145,7 @@ extension BlockEditorView {
     func light(_ rect: CGRect) {
         let v = UIView(frame: rect)
         v.backgroundColor = style.accent.withAlphaComponent(0.18)
-        v.layer.cornerRadius = style.radius
+        v.layer.round(Corner.mark)
         v.isUserInteractionEnabled = false
         insertSubview(v, at: 0)
         UIView.animate(withDuration: 0.5, delay: 0.45, options: [.curveEaseOut, .allowUserInteraction]) { v.alpha = 0 } completion: { _ in v.removeFromSuperview() }

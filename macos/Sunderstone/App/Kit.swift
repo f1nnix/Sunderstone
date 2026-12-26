@@ -20,8 +20,12 @@ extension UIFont {
     static let barTop: CGFloat = 5
     /// The height of a pane's bar on a Mac.
     static let bar: CGFloat = 38
+    /// An icon's button, in a bar or a strip.
+    static let button = phone ? CGSize(width: 44, height: 36) : CGSize(width: 28, height: 26)
+    /// Icons: in a bar, in a row, and the small ones, arrows and crosses.
+    nonisolated static let barIcon: CGFloat = phone ? 17 : 13, rowIcon: CGFloat = phone ? 17 : 12.5, smallIcon: CGFloat = phone ? 12 : 9
 
-    static func symbol(_ name: String, _ size: CGFloat = 13, _ weight: UIImage.SymbolWeight = .regular) -> UIImage? {
+    static func symbol(_ name: String, _ size: CGFloat = barIcon, _ weight: UIImage.SymbolWeight = .regular) -> UIImage? {
         UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
     }
 
@@ -93,7 +97,7 @@ class Strip: UIView {
     }
 }
 
-/// A button with an icon: 28×26, lit under the pointer.
+/// A button with an icon, lit under the pointer.
 final class IconButton: UIControl {
     private let image = UIImageView()
     var action: () -> Void = {}
@@ -110,14 +114,13 @@ final class IconButton: UIControl {
         }
     }
 
-    init(_ icon: String, _ name: String, _ size: CGFloat = 13, action: @escaping () -> Void = {}) {
+    init(_ icon: String, _ name: String, _ size: CGFloat = Kit.barIcon, action: @escaping () -> Void = {}) {
         self.action = action
-        super.init(frame: CGRect(x: 0, y: 0, width: 28, height: 26))
+        super.init(frame: CGRect(origin: .zero, size: Kit.button))
         image.image = Kit.symbol(icon, size)
         image.contentMode = .center
         addSubview(image)
-        layer.cornerRadius = 7
-        layer.cornerCurve = .continuous
+        layer.round(Corner.control)
         accessibilityLabel = name
         accessibilityTraits = .button
         isAccessibilityElement = true
@@ -128,7 +131,7 @@ final class IconButton: UIControl {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ icon: String, _ size: CGFloat = 13) { image.image = Kit.symbol(icon, size) }
+    func set(_ icon: String, _ size: CGFloat = Kit.barIcon) { image.image = Kit.symbol(icon, size) }
 
     func colors(_ s: EditorStyle) {
         image.tintColor = s.dim
@@ -158,6 +161,8 @@ class RowCell: UITableViewCell, UITextFieldDelegate {
     var style = Store.shared.style
     var inset: CGFloat { Kit.phone ? 0 : 6 }
     var isPicked = false { didSet { if isPicked != oldValue { shade() } } }
+    /// Under the picked one.
+    var lit: UIColor { style.row }
     private var over = false { didSet { if over != oldValue { shade() } } }
     /// Something is being dragged over it.
     var isTarget = false { didSet { shade() } }
@@ -168,8 +173,7 @@ class RowCell: UITableViewCell, UITextFieldDelegate {
         backgroundColor = .clear
         selectionStyle = .none
         backgroundConfiguration = .clear()
-        back.layer.cornerRadius = Kit.phone ? 0 : 7
-        back.layer.cornerCurve = .continuous
+        back.layer.round(Kit.phone ? 0 : Corner.control)
         contentView.addSubview(back)
         contentView.addSubview(title)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
@@ -187,7 +191,7 @@ class RowCell: UITableViewCell, UITextFieldDelegate {
     }
 
     private func shade() {
-        let color = isTarget ? style.selection : isPicked ? style.row : over ? style.over : .clear
+        let color = isTarget ? style.selection : isPicked ? lit : over ? style.over : .clear
         Kit.fade(Motion.shade) { self.back.backgroundColor = color }
     }
 
@@ -209,8 +213,8 @@ class RowCell: UITableViewCell, UITextFieldDelegate {
         f.font = title.font
         f.text = name
         f.textColor = style.text
-        f.backgroundColor = style.background
-        f.layer.cornerRadius = 4
+        f.backgroundColor = style.host
+        f.layer.round(Corner.mark)
         f.layer.borderWidth = 1
         f.layer.borderColor = style.accent.resolvedColor(with: traitCollection).cgColor
         f.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 1))

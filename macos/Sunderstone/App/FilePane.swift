@@ -9,7 +9,7 @@ final class FilePane: UIView, StoreObserver {
     private let store = Store.shared!
     private(set) var path: String?
     private(set) var file: FileBlockView?
-    private let none = Kit.label(.row, .secondaryLabel)
+    private let none = Kit.label(.row, Store.shared.style.dim)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -42,7 +42,7 @@ final class FilePane: UIView, StoreObserver {
         file = nil
         guard let path, let root = store.root else { return }
         let ref = FileReference(path + (part.map { "#" + $0 } ?? "")), url = URL(filePath: root).appending(path: path)
-        backgroundColor = store.style.background
+        backgroundColor = store.style.host
         guard let facts = FileFacts(url, ref.kind) else {
             none.text = tr("Такого файла уже нет")
             return
@@ -57,7 +57,8 @@ final class FilePane: UIView, StoreObserver {
 
     func storeChanged(_ what: Store.Change) {
         if what.contains(.look) {
-            backgroundColor = store.style.background
+            backgroundColor = store.style.host
+            none.textColor = store.style.dim
             file?.colors(store.style)
         }
         if what.contains(.files), path != nil, file?.facts.isFresh != true { show(nil) }
@@ -91,7 +92,7 @@ final class FileScreen: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Store.shared.style.background
+        view.backgroundColor = Store.shared.style.host
         if Store.isBase(path) {
             let b = BaseView()
             view.addSubview(b)

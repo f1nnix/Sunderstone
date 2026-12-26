@@ -11,7 +11,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
     let table = RowTable()
     private let name = Kit.label(.rowBold, .label)
     private lazy var side = IconButton("sidebar.left", tr("Папки")) { Commands.run("view.folders") }
-    private lazy var sort = IconButton("arrow.up.arrow.down", tr("Порядок"), 12)
+    private lazy var sort = IconButton("arrow.up.arrow.down", tr("Порядок"))
     private let empty = Kit.label(.row, .label)
     private(set) var rows: [NoteRow] = []
     private var pinned = 0
@@ -75,7 +75,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
     func storeChanged(_ what: Store.Change) {
         if what.contains(.look) {
             let s = store.style
-            view.backgroundColor = s.background
+            view.backgroundColor = s.host
             name.textColor = s.text
             empty.textColor = s.faint
             side.colors(s)
@@ -371,7 +371,7 @@ final class NoteCell: RowCell {
     override init(style: CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         title.font = .rowBold
-        pin.image = Kit.symbol("pin.fill", 9)
+        pin.image = Kit.symbol("pin.fill", Kit.smallIcon)
         pin.contentMode = .center
         line.isHidden = !Kit.phone
         for v in [start, pin, line] as [UIView] { contentView.addSubview(v) }

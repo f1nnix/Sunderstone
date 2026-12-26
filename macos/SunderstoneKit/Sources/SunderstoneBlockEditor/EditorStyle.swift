@@ -5,16 +5,54 @@ import SunderstoneBlocks
 import SunderstoneHighlight
 public import UIKit
 
+/// The corners there are. All of them are the continuous ones: a bezier path
+/// of a rounded rectangle has them itself, a layer has to be told.
+public enum Corner {
+    /// The page's panel, a card in a grid.
+    public static let host: CGFloat = 10
+    /// What floats, and the one filled button.
+    public static let floating: CGFloat = 9
+    public static let palette: CGFloat = 12
+    /// A callout, code, a file, a table.
+    public static let block: CGFloat = 8
+    /// Rows, buttons, tabs, fields.
+    public static let control: CGFloat = 7
+    /// An item of a small menu.
+    public static let item: CGFloat = 6
+    public static let key: CGFloat = 5
+    /// Inside a text: a checkbox, code, a place found, a picture.
+    public static let mark: CGFloat = 4
+}
+
+extension CALayer {
+    public func round(_ r: CGFloat) {
+        cornerRadius = r
+        cornerCurve = .continuous
+    }
+
+    /// The look of the small things that float: menus, messages. The colour
+    /// of the edge is the theme's `line`.
+    public func float() {
+        round(Corner.floating)
+        shadowOpacity = 0.22
+        shadowRadius = 14
+        shadowOffset = CGSize(width: 0, height: 5)
+        borderWidth = 0.5
+    }
+}
+
 public struct EditorStyle: Sendable {
     public let theme: Theme
     /// Every style made has its own: views compare it to know a new look.
     let serial: Int
     private static let made = Locked(0)
 
-    public let background, text, headings, dim, faint, accent, selection, fill, line, highlight, panel: UIColor
-    /// Behind the folders and around the page; the picked row; a row under
-    /// the pointer.
-    public let window, row, over: UIColor
+    /// Under a page and its lists; behind it, where the folders are; under
+    /// what floats.
+    public let host, background, floating: UIColor
+    public let text, headings, dim, faint, accent, selection, fill, line, highlight: UIColor
+    /// The picked row; a row under the pointer.
+    public let row, over: UIColor
     /// The picked row of a panel: the panel is lighter than the page.
     public let picked: UIColor
     /// As icons have them, and as text does: darker on a light page.
@@ -31,7 +69,6 @@ public struct EditorStyle: Sendable {
     /// Around a block's text; the fill of a selected block covers it.
     public let padX: CGFloat = 7
     public let padY: CGFloat = 1
-    public let radius: CGFloat = 4
     public let topMargin: CGFloat
     /// Inside a cell of a table.
     let cellPad = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
@@ -45,7 +82,9 @@ public struct EditorStyle: Sendable {
             let l = l[keyPath: k], d = d[keyPath: k]
             return UIColor { $0.userInterfaceStyle == .dark ? d : l }
         }
+        host = color(\.host)
         background = color(\.background)
+        floating = color(\.floating)
         text = color(\.text)
         headings = color(\.headings)
         dim = color(\.dim)
@@ -55,8 +94,6 @@ public struct EditorStyle: Sendable {
         fill = color(\.fill)
         line = color(\.line)
         highlight = color(\.highlight)
-        panel = color(\.panel)
-        window = color(\.window)
         row = color(\.row)
         over = color(\.over)
         picked = color(\.picked)
@@ -92,6 +129,10 @@ public struct EditorStyle: Sendable {
     public func folder(_ n: Int) -> UIColor? { color(Facet.allCases[n % Facet.allCases.count]) }
 
     var tag: UIColor { ink(.pink) ?? accent }
+
+    /// What went wrong. A theme of one colour has none for it, and takes the
+    /// standard one's: it has to be seen for what it is.
+    public var error: UIColor { ink(.coral) ?? Self.plain.ink(.coral)! }
 
     /// By what a callout is for, in Obsidian's words.
     func callout(_ kind: String) -> (title: UIColor, fill: UIColor) {

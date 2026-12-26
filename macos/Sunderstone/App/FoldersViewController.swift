@@ -83,7 +83,7 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
 
     func storeChanged(_ what: Store.Change) {
         if what.contains(.look) {
-            view.backgroundColor = Kit.phone ? store.style.background : .clear
+            view.backgroundColor = Kit.phone ? store.style.host : .clear
             settings.colors(store.style)
             add.colors(store.style)
             status.textColor = store.style.faint
@@ -415,7 +415,7 @@ final class FolderCell: RowCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         icon.contentMode = .center
         count.textAlignment = .right
-        arrow.setImage(Kit.symbol("chevron.right", Kit.phone ? 12 : 9, .semibold), for: .normal)
+        arrow.setImage(Kit.symbol("chevron.right", Kit.smallIcon, .semibold), for: .normal)
         arrow.accessibilityLabel = tr("Вложенные папки")
         arrow.addAction(UIAction { [weak self] _ in self?.toggle() }, for: .touchUpInside)
         for v in [icon, count, arrow] { contentView.addSubview(v) }
@@ -430,7 +430,7 @@ final class FolderCell: RowCell {
         title.textColor = depth == 0 || isPicked ? style.text : style.dim
         count.text = n.map(String.init)
         count.textColor = style.faint
-        icon.image = Kit.symbol(symbol, Kit.phone ? 17 : 12.5)
+        icon.image = Kit.symbol(symbol, Kit.rowIcon)
         icon.tintColor = color ?? (isPicked ? style.accent : style.dim)
         arrow.tintColor = style.faint
         arrow.isHidden = open == nil

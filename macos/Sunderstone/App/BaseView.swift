@@ -101,7 +101,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     /// What the file is called; on a phone it's in the bar.
     private let title = Kit.label(.row, .label)
     private let strip = UIScrollView()
-    private var pills: [UIButton] = []
+    private var pills: [PillView] = []
     private let number = Kit.label(.rowSmall, .label)
     private let message = Kit.label(.row, .label)
     private let side = UIScrollView()
@@ -265,29 +265,31 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
 
     private func colors() {
         style = store.style
-        backgroundColor = style.background
+        backgroundColor = style.host
         title.isHidden = !hasTitle
         title.font = style.titleFont
         title.textColor = style.titleColor
         number.textColor = style.faint
         message.textColor = style.dim
-        head.backgroundColor = style.background
+        head.backgroundColor = style.host
         headLine.backgroundColor = style.line
     }
 
     private func makeStrip() {
-        pills.forEach { $0.removeFromSuperview() }
-        pills = (answer?.base.views ?? []).enumerated().map { i, v in
-            let on = i == answer?.view, b = UIButton(type: .custom)
-            b.preferredBehavioralStyle = .pad
-            b.setAttributedTitle(NSAttributedString(string: v.name, attributes: [.font: UIFont.systemFont(ofSize: Kit.phone ? 15 : 12, weight: on ? .medium : .regular), .foregroundColor: on ? style.text : style.dim]), for: .normal)
-            b.backgroundColor = on ? style.row : .clear
-            b.layer.cornerRadius = 7
-            b.layer.cornerCurve = .continuous
-            b.accessibilityTraits = on ? [.button, .selected] : .button
-            b.addAction(UIAction { [weak self] _ in self?.choose(i) }, for: .touchUpInside)
-            strip.addSubview(b)
-            return b
+        let names = answer?.base.views.map(\.name) ?? []
+        if names != pills.map(\.name) {
+            pills.forEach { $0.removeFromSuperview() }
+            pills = names.enumerated().map { i, name in
+                let b = PillView(name)
+                b.isOn = i == answer?.view
+                b.addAction(UIAction { [weak self] _ in self?.choose(i) }, for: .touchUpInside)
+                strip.addSubview(b)
+                return b
+            }
+        }
+        for (i, b) in pills.enumerated() {
+            b.style = style
+            b.isOn = i == answer?.view
         }
     }
 
@@ -344,9 +346,8 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         number.frame = CGRect(x: b.width - nw, y: under, width: nw - pad - 4, height: stripHeight)
         var x = pad
         for p in pills {
-            let w = p.intrinsicContentSize.width + 18
-            p.frame = CGRect(x: x, y: (stripHeight - (Kit.phone ? 32 : 24)) / 2, width: w, height: Kit.phone ? 32 : 24)
-            x += w + 2
+            p.frame = CGRect(origin: CGPoint(x: x, y: (stripHeight - p.size.height) / 2), size: p.size)
+            x += p.size.width + 2
         }
         strip.contentSize = CGSize(width: x + pad, height: stripHeight)
         if let i = answer?.view, pills.indices.contains(i), !strip.isDragging, !strip.isDecelerating, !strip.bounds.contains(pills[i].frame) { strip.scrollRectToVisible(pills[i].frame.insetBy(dx: -20, dy: 0), animated: false) }
@@ -486,6 +487,44 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     func collectionView(_ c: UICollectionView, contextMenuConfigurationForItemsAt list: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? { list.first.flatMap(menu) }
 }
 
+/// A view of a base. The one that is shown is lit; the others are under the
+/// pointer. As wide as if it were lit, so that a choice moves nothing.
+final class PillView: UIControl {
+    private static let medium = UIFont.systemFont(ofSize: Kit.phone ? 15 : 12, weight: .medium)
+    private let label = Kit.label(.rowSmall, .label)
+    let name: String, size: CGSize
+    var style = Store.shared.style { didSet { lit() } }
+    var isOn = false { didSet { if isOn != oldValue { lit() } } }
+    private var over = false { didSet { if over != oldValue { lit() } } }
+
+    init(_ name: String) {
+        self.name = name
+        size = CGSize(width: ((name as NSString).size(withAttributes: [.font: Self.medium]).width + 18).rounded(.up), height: Kit.phone ? 32 : 24)
+        super.init(frame: CGRect(origin: .zero, size: size))
+        label.text = name
+        label.textAlignment = .center
+        addSubview(label)
+        layer.round(Corner.control)
+        isAccessibilityElement = true
+        accessibilityLabel = name
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+        lit()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func lit() {
+        accessibilityTraits = isOn ? [.button, .selected] : .button
+        let color = isOn ? style.row : over ? style.over : .clear, font = isOn ? Self.medium : .rowSmall, ink = isOn ? style.text : style.dim
+        Kit.fade(Motion.shade) { self.backgroundColor = color }
+        guard label.font != font || label.textColor != ink else { return }
+        Kit.fade(Motion.shade, label) { (self.label.font, self.label.textColor) = (font, ink) }
+    }
+
+    @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
+    override func layoutSubviews() { label.frame = bounds }
+}
+
 /// The name of a column; a click puts the rows in its order.
 private final class HeadCell: UIControl {
     private let title = Kit.label(.caption, .label)
@@ -510,7 +549,7 @@ private final class HeadCell: UIControl {
         title.textColor = s.dim
         isRight = right
         arrow.isHidden = down == nil
-        arrow.image = Kit.symbol(down == true ? "chevron.down" : "chevron.up", 8, .semibold)
+        arrow.image = Kit.symbol(down == true ? "chevron.down" : "chevron.up", Kit.smallIcon, .semibold)
         arrow.tintColor = s.dim
         accessibilityLabel = t
         setNeedsLayout()
@@ -560,7 +599,7 @@ private final class BaseCell: RowCell {
                     contentView.addSubview(t)
                 }
                 t.isHidden = false
-                t.image = Kit.symbol(on ? "checkmark.square.fill" : "square", Kit.phone ? 16 : 13)
+                t.image = Kit.symbol(on ? "checkmark.square.fill" : "square", Kit.rowIcon)
                 t.tintColor = on ? style.accent : style.faint
                 l.text = ""
                 l.accessibilityLabel = on ? tr("Да") : tr("Нет")
@@ -604,7 +643,7 @@ private final class GroupHeader: UICollectionReusableView {
         number.text = "\(n)"
         title.textColor = s.text
         number.textColor = s.faint
-        backgroundColor = s.background
+        backgroundColor = s.host
         setNeedsLayout()
     }
 
@@ -630,8 +669,7 @@ private final class CardCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.layer.cornerRadius = 10
-        contentView.layer.cornerCurve = .continuous
+        contentView.layer.round(Corner.host)
         contentView.layer.borderWidth = 1
         contentView.clipsToBounds = true
         picture.clipsToBounds = true
@@ -644,7 +682,7 @@ private final class CardCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
-    private func shade() { Kit.fade(Motion.shade) { self.contentView.backgroundColor = self.over ? self.style.row : self.style.background } }
+    private func shade() { Kit.fade(Motion.shade) { self.contentView.backgroundColor = self.over ? self.style.row : self.style.host } }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -658,7 +696,7 @@ private final class CardCell: UICollectionViewCell {
     func set(_ r: Base.Row, _ names: [String], _ size: CGSize, fits: Bool, _ s: EditorStyle, _ core: Core) {
         style = s
         self.size = size
-        contentView.backgroundColor = s.background
+        contentView.backgroundColor = s.host
         contentView.layer.borderColor = s.line.resolvedColor(with: traitCollection).cgColor
         picture.backgroundColor = s.fill
         picture.contentMode = fits ? .scaleAspectFit : .scaleAspectFill

@@ -40,7 +40,7 @@ final class CardBody: UIView, FileBody {
         for b in [share, reveal] { b.colors(s) }
         guard picture.contentMode == .center else { return }
         picture.tintColor = s.dim
-        picture.image = UIImage(systemName: facts.isHere ? Self.icon(facts.url.pathExtension.lowercased()) : "icloud.and.arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17))
+        picture.image = UIImage(systemName: facts.isHere ? Self.icon(facts.url.pathExtension.lowercased()) : "icloud.and.arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16))
     }
 
     private static func icon(_ ext: String) -> String {
@@ -64,8 +64,8 @@ final class CardBody: UIView, FileBody {
         picture.frame = CGRect(x: 8, y: 8, width: 32, height: h - 16)
         var x = w - 8
         for v in [reveal, share] {
-            x -= FileButton.side
-            v.frame = CGRect(x: x, y: (h - FileButton.side) / 2, width: FileButton.side, height: FileButton.side)
+            x -= FileButton.step
+            v.frame = FileButton.place(x, h)
         }
         let line = name.font.lineHeight.rounded(.up), small = about.font.lineHeight.rounded(.up), top = ((h - line - small - 2) / 2).rounded()
         name.frame = CGRect(x: 46, y: top, width: max(0, x - 54), height: line)

@@ -232,8 +232,8 @@ final class NoteViewController: UIViewController, StoreObserver {
     func storeChanged(_ what: Store.Change) {
         if what.contains(.look) {
             let s = store.style
-            view.backgroundColor = s.background
-            page.backgroundColor = s.background
+            view.backgroundColor = s.host
+            page.backgroundColor = s.host
             if editor.style.theme != s.theme || editor.style.bodySize != s.bodySize { editor.style = s }
             for b in [side, back, forward, search, new, more] { b.colors(s) }
             barName.textColor = s.text
@@ -637,7 +637,7 @@ final class SourceView: UITextView, UITextViewDelegate {
         font = .monospacedSystemFont(ofSize: s.codeSize, weight: .regular)
         textColor = s.text
         tintColor = s.accent
-        backgroundColor = s.background
+        backgroundColor = s.host
     }
 
     func show(_ t: String, name: String) {
@@ -744,15 +744,14 @@ final class TabView: UIView {
     let title = Kit.label(.rowSmall, .label)
     private let id: UInt64
     private var style = Store.shared.style
-    private lazy var close = IconButton("xmark", tr("Закрыть вкладку"), 9) { [id] in Store.shared.close(tab: id) }
+    private lazy var close = IconButton("xmark", tr("Закрыть вкладку"), Kit.smallIcon) { [id] in Store.shared.close(tab: id) }
     var isActive = false { didSet { if isActive != oldValue { shade() } } }
     private var over = false { didSet { if over != oldValue { shade() } } }
 
     init(id: UInt64) {
         self.id = id
         super.init(frame: .zero)
-        layer.cornerRadius = 7
-        layer.cornerCurve = .continuous
+        layer.round(Corner.control)
         title.textAlignment = .center
         addSubview(title)
         addSubview(close)
@@ -821,7 +820,7 @@ final class BannerView: Strip {
         now = b
         guard let b else { return go() }
         text.text = Strings.banner(b.message)
-        icon.image = Kit.symbol(b.symbol == .trash ? "trash" : b.symbol == .lock ? "lock" : "exclamationmark.triangle", 13)
+        icon.image = Kit.symbol(b.symbol == .trash ? "trash" : b.symbol == .lock ? "lock" : "exclamationmark.triangle")
         buttons.forEach { $0.removeFromSuperview() }
         buttons = b.buttons.map { item in
             let v = UIButton(type: .system, primaryAction: UIAction(title: Strings.button(item.action)) { [weak self] _ in self?.onAction(item.action) })
@@ -866,9 +865,9 @@ final class FindBar: Strip, UITextFieldDelegate {
     private let field = Field(tr("Найти в заметке"))
     private let other = Field(tr("Заменить на"))
     private let number = Kit.label(.rowSmall, .label)
-    private lazy var up = IconButton("chevron.up", tr("Предыдущее"), 11) { [weak self] in self?.step(-1) }
-    private lazy var down = IconButton("chevron.down", tr("Следующее"), 11) { [weak self] in self?.step(1) }
-    private lazy var shut = IconButton("xmark", tr("Закрыть"), 11) { [weak self] in self?.close() }
+    private lazy var up = IconButton("chevron.up", tr("Предыдущее")) { [weak self] in self?.step(-1) }
+    private lazy var down = IconButton("chevron.down", tr("Следующее")) { [weak self] in self?.step(1) }
+    private lazy var shut = IconButton("xmark", tr("Закрыть")) { [weak self] in self?.close() }
     private lazy var one = Self.text(tr("Заменить")) { [weak self] in self?.replace(all: false) }
     private lazy var all = Self.text(tr("Заменить все")) { [weak self] in self?.replace(all: true) }
     private let line = UIView()
@@ -909,7 +908,7 @@ final class FindBar: Strip, UITextFieldDelegate {
     }
 
     func colors(_ s: EditorStyle) {
-        backgroundColor = s.background
+        backgroundColor = s.host
         line.backgroundColor = s.line
         number.textColor = s.dim
         for f in [field, other] { f.colors(s) }
@@ -964,14 +963,16 @@ final class FindBar: Strip, UITextFieldDelegate {
     }
 
     override func layoutSubviews() {
-        let b = bounds, w = min(b.width - 140, 420)
+        let b = bounds, size = Kit.button, y = 19 - size.height / 2
+        // On a phone the buttons are larger, and stand side by side.
+        let w = min(b.width - (Kit.phone ? 20 + 3 * size.width : 140), 420)
         field.frame = CGRect(x: 12, y: 6, width: w, height: 26)
         number.frame = CGRect(x: field.frame.maxX - 78, y: 6, width: 70, height: 26)
         number.isHidden = w < 170
         bringSubviewToFront(number)
-        up.frame.origin = CGPoint(x: field.frame.maxX + 6, y: 6)
-        down.frame.origin = CGPoint(x: field.frame.maxX + 34, y: 6)
-        shut.frame.origin = CGPoint(x: b.width - 36, y: 6)
+        up.frame.origin = CGPoint(x: field.frame.maxX + 6, y: y)
+        down.frame.origin = CGPoint(x: up.frame.maxX, y: y)
+        shut.frame.origin = CGPoint(x: b.width - size.width - (Kit.phone ? 2 : 8), y: y)
         let widths = (one.intrinsicContentSize.width, all.intrinsicContentSize.width)
         other.frame = CGRect(x: 12, y: 40, width: min(w, b.width - widths.0 - widths.1 - 50), height: 26)
         one.frame = CGRect(x: other.frame.maxX + 10, y: 40, width: widths.0, height: 26)
@@ -1000,8 +1001,7 @@ final class Field: UITextField {
         smartQuotesType = .no
         accessibilityLabel = hint
         if !plain {
-            back.layer.cornerRadius = 7
-            back.layer.cornerCurve = .continuous
+            back.layer.round(Corner.control)
             back.isUserInteractionEnabled = false
             insertSubview(back, at: 0)
             leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1))

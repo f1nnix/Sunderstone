@@ -13,6 +13,17 @@ extension UIView {
     }
 }
 
+extension NSObject {
+    /// What a screen reader finds by its name: SwiftUI's buttons have no views.
+    func spoken(_ name: String) -> NSObject? {
+        if isAccessibilityElement { return accessibilityLabel == name ? self : nil }
+        var inside = accessibilityElements ?? []
+        if inside.isEmpty, let v = self as? UIView { inside = v.subviews }
+        for case let o as NSObject in inside { if let found = o.spoken(name) { return found } }
+        return nil
+    }
+}
+
 /// How many clearly different colours a view has: nothing drawn has two or three.
 @MainActor private func colours(_ v: UIView) -> Int {
     let small = CGSize(width: 60, height: 60), f = UIGraphicsImageRendererFormat()

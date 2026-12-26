@@ -32,6 +32,18 @@ extension AppScenario {
     /// All the light of a view, for what has no layers of ours.
     private func light(_ v: UIView) -> CGFloat { pixels(v)?.reduce(into: 0) { $0 += CGFloat($1) } ?? 0 }
 
+    /// A picture of the screen takes half as long as a fade, so one turn may
+    /// show no middle of it. A jump has none in any.
+    private func fades(_ name: String, _ v: UIView, _ turns: [() -> Void]) async {
+        var seen: [CGFloat] = []
+        for turn in turns {
+            seen = await frames({ self.light(v) }, turn)
+            let a = seen[0], way = seen.last! - a
+            if way != 0, seen.contains(where: { (0.05...0.95).contains(($0 - a) / way) }) { return check(name + " comes with a fade", true) }
+        }
+        check(name + " comes with a fade", false, told(seen))
+    }
+
     private func pixels(_ v: UIView) -> Data? {
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
@@ -52,7 +64,12 @@ extension AppScenario {
         await strips()
         await floating()
         await shades()
-        if !Kit.phone { await panes() }
+        await choices()
+        await views()
+        if !Kit.phone {
+            await panes()
+            await settings()
+        }
 
         Motion.mode = .never
         let page = main.note.page, y = page.frame.minY
@@ -175,6 +192,108 @@ extension AppScenario {
         let on = await frames({ self.seen(b).backgroundColor?.alpha ?? 0 }) { b.isOn = true }
         check("a button gets its shade with a fade", on.last! > 0.05 && on.contains { $0 > 0.002 && $0 < on.last! - 0.002 }, told(on.map { $0 * 100 }))
         b.removeFromSuperview()
+        // What floats has one look.
+        if let toast = main.view.first(ToastView.self), let menu = editor.first(UIView.self, { NSStringFromClass($0.classForCoder).hasSuffix("MenuPanel") }) {
+            func look(_ l: CALayer) -> [CGFloat] { [CGFloat(l.shadowOpacity), l.shadowRadius, l.shadowOffset.height, l.borderWidth, l.cornerRadius] }
+            check("a message floats as a menu does", look(toast.layer) == look(menu.layer) && toast.layer.borderColor == menu.layer.borderColor, "\(look(toast.layer)) \(look(menu.layer))")
+        }
+        if let w = main.view.first(WelcomeView.self), let b = w.first(UIButton.self, { $0.configuration?.title == tr("Выбрать папку…") }), let t = b.titleLabel {
+            w.layoutIfNeeded()
+            b.layoutIfNeeded()
+            let f = t.convert(t.bounds, to: b)
+            check("the room round the words of the filled button", Kit.phone ? abs(f.minX - 18) < 1 && abs(f.minY - 9) < 1 : abs(f.minX - 14) < 1 && abs(f.minY - 7) < 1, "\(f) in \(b.bounds)")
+        }
+    }
+
+    /// Between nothing and all of it, and somewhere in the middle on the way.
+    private func fades(_ v: [CGFloat], to end: CGFloat) -> Bool { v[0] != end && abs(v.last! - end) < 0.001 && v.contains { abs($0 - v[0]) > 0.02 * abs(end - v[0]) && abs($0 - end) > 0.02 * abs(end - v[0]) } }
+
+    /// What the arrows choose in the palette and in the menu at the caret,
+    /// and the marks in the format bar.
+    private func choices() async {
+        main.palette(.commands)
+        await rest(400)
+        guard let palette = main.view.first(Palette.self), let field = palette.first(Field.self) else { return check("the palette opens", false) }
+        let first = palette.first(PaletteCell.self) { $0.isPicked }, strong = store.style.picked.cgColor.alpha
+        func shade(_ c: RowCell?) -> CGFloat { c.map { seen($0.back).backgroundColor?.alpha ?? 0 } ?? -1 }
+        check("the first command is chosen at once", shade(first) == strong, "\(shade(first))")
+        var next: [CGFloat] = [], second: PaletteCell?
+        let left = await frames({
+            next.append(shade(second))
+            return shade(first)
+        }) {
+            field.onArrow?(1)
+            second = palette.first(PaletteCell.self) { $0.isPicked }
+            next = [0]
+        }
+        check("the arrows move the shade in the palette with a fade", second !== first && fades(left, to: 0) && fades(next, to: strong), "\(told(left)) and \(told(next))")
+        main.closePalette()
+        await rest(200)
+
+        editor.focus()
+        caret(0, 18)
+        type(" /")
+        await rest(250)
+        check("the first item is chosen", editor.menu.isOpen && editor.menu.lit.first == strong && editor.menu.lit.dropFirst().allSatisfy { $0 == 0 }, "\(editor.menu.lit)")
+        var other: [CGFloat] = []
+        let gone = await frames({
+            other.append(self.editor.menu.lit[1])
+            return self.editor.menu.lit[0]
+        }) { 
+            // As the system sends the key.
+            let input = main.view.firstKeyInput
+            if let down = input?.keyCommands?.last(where: { $0.input == UIKeyCommand.inputDownArrow && $0.modifierFlags.isEmpty }) { _ = input?.perform(down.action, with: down) }
+        }
+        check("and in the menu too", fades(gone, to: 0) && fades(other, to: strong), "\(told(gone)) and \(told(other))")
+        while editor.can(.undo) { editor.run(.undo) }
+        await rest(200)
+        guard !Kit.phone else { return }
+        let id = editor.document.blocks[editor.document.bodyStart].id
+        editor.go(to: .text(id, 0..<5))
+        await rest(250)
+        let bold = await frames({ self.editor.formatBar.lit[0] }) { editor.run(.bold) }
+        check("a mark is lit in the format bar with a fade", editor.formatBar.isOpen && fades(bold, to: strong), told(bold))
+        while editor.can(.undo) { editor.run(.undo) }
+        editor.go(to: .text(id, 0..<0))
+        await rest(200)
+    }
+
+    /// The views of a base over its table.
+    private func views() async {
+        put("проверка/движение/Виды.base", "views:\n  - type: table\n    name: Первый вид\n    order:\n      - file.name\n  - type: table\n    name: Второй\n    order:\n      - file.name\n      - file.mtime\n")
+        store.send(.activated)
+        await until { self.store.bases.contains("проверка/движение/Виды.base") }
+        if Kit.phone {
+            main.showList()
+            await rest(600)
+        }
+        store.openFile("проверка/движение/Виды.base")
+        await until { self.main.shownBase?.first(PillView.self) != nil }
+        await rest(Kit.phone ? 700 : 300)
+        guard let base = main.shownBase, let one = base.first(PillView.self, { $0.isOn }), let two = base.first(PillView.self, { !$0.isOn }) else { return check("a base has its views", false) }
+        let places = [one.frame, two.frame]
+        let on = await frames({ self.seen(two).backgroundColor?.alpha ?? 0 }) { base.choose(named: two.name) }
+        check("a view is lit with a fade, and none moves", fades(on, to: store.style.row.cgColor.alpha) && two.isOn && !one.isOn && places == [one.frame, two.frame] && two.superview != nil, "\(told(on.map { $0 * 100 })) \(places)")
+        if Kit.phone { main.showList() } else { store.closeFile() }
+        await rest(500)
+        _ = await open("проверка/движение/Одна.md")
+        await rest(300)
+    }
+
+    /// The pages of the settings.
+    private func settings() async {
+        main.showSettings(.folder)
+        await until { self.main.presentedViewController != nil }
+        await rest(700)
+        let pages = [tr("Заметки"), tr("Клавиши"), tr("Вид")]
+        if let sheet = main.presentedViewController?.view, pages.allSatisfy({ sheet.spoken($0) != nil }) {
+            await fades("a page of the settings", sheet, pages.map { p in { _ = sheet.spoken(p)?.accessibilityActivate() } })
+        } else {
+            check("the settings have pages", false)
+        }
+        main.dismiss(animated: false)
+        await until { self.main.presentedViewController == nil }
+        await rest(200)
     }
 
     /// The pages of the panel on the right, and the narrowest list.
@@ -183,9 +302,7 @@ extension AppScenario {
         Commands.show(inspector: .outline)
         await rest(500)
         if let panel = main.children.first(where: { !($0 is StoreObserver) })?.view {
-            let turn = await frames({ self.light(panel) }) { Commands.show(inspector: .properties) }
-            let a = turn[0], z = turn.last!
-            check("a page of the panel comes with a fade", a != z && turn.contains { abs($0 - a) > abs(z - a) * 0.05 && abs($0 - z) > abs(z - a) * 0.05 }, told(turn))
+            await fades("a page of the panel", panel, [.properties, .links, .outline].map { tab in { Commands.show(inspector: tab) } })
         }
         let size = main.view.frame.size
         store.prefs.listWidth = 252

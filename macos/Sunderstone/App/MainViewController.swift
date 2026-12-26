@@ -55,8 +55,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         view.addSubview(card)
         card.addSubview(clip)
         clip.clipsToBounds = true
-        clip.layer.cornerRadius = 10
-        clip.layer.cornerCurve = .continuous
+        clip.layer.round(Corner.host)
         clip.layer.borderWidth = 1
         inspector.view.backgroundColor = .clear
         inspector.safeAreaRegions = []
@@ -179,8 +178,8 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         if what.contains(.look) || what.contains(.settings) {
             let s = store.style
             view.window?.overrideUserInterfaceStyle = store.look
-            view.backgroundColor = Kit.phone ? s.background : s.window
-            clip.backgroundColor = s.background
+            view.backgroundColor = Kit.phone ? s.host : s.background
+            clip.backgroundColor = s.host
             clip.layer.borderColor = s.line.resolvedColor(with: traitCollection).cgColor
             for d in [listLine, sideLine] { d.colors(s) }
             panelLine.backgroundColor = s.line
@@ -235,7 +234,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         if Kit.phone {
             panel.isShown = true
             let h = UIHostingController(rootView: InspectorView(model: panel))
-            h.view.backgroundColor = store.style.background
+            h.view.backgroundColor = store.style.host
             h.sheetPresentationController?.detents = [.medium(), .large()]
             h.sheetPresentationController?.prefersGrabberVisible = true
             panel.onGo = { [weak h] in h?.dismiss(animated: true) }
@@ -420,16 +419,14 @@ final class ToastView: UIView {
     /// from the other end.
     private var said: UInt64 = 0
     private var isSaying = false
+    private var line = UIColor.clear
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         alpha = 0
-        layer.cornerRadius = 9
-        layer.cornerCurve = .continuous
-        layer.shadowOpacity = 0.2
-        layer.shadowRadius = 14
-        layer.shadowOffset = CGSize(width: 0, height: 5)
+        layer.float()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: ToastView, _) in v.edge() }
         text.numberOfLines = 3
         addSubview(text)
     }
@@ -437,9 +434,13 @@ final class ToastView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func colors(_ s: EditorStyle) {
-        backgroundColor = s.panel
+        backgroundColor = s.floating
         text.textColor = s.text
+        line = s.line
+        edge()
     }
+
+    private func edge() { layer.borderColor = line.resolvedColor(with: traitCollection).cgColor }
 
     func place(in area: CGRect) {
         self.area = area
@@ -470,9 +471,15 @@ final class ToastView: UIView {
         isSaying = false
         now = n?.0
         guard let n else { return Kit.fade(Motion.leave) { self.alpha = 0 } }
-        text.text = n.1
+        if alpha > 0 {
+            // One message after another, in the same place.
+            Kit.fade(Motion.fade, text) { self.text.text = n.1 }
+            Kit.move { self.place(in: self.area) }
+        } else {
+            text.text = n.1
+            place(in: area)
+        }
         superview?.bringSubviewToFront(self)
-        place(in: area)
         UIAccessibility.post(notification: .announcement, argument: n.1)
         Kit.fade(Motion.appear) { self.alpha = 1 }
     }
@@ -485,7 +492,7 @@ final class WelcomeView: UIView {
     private let recents = UIStackView()
     private let name = Kit.label(.systemFont(ofSize: 26, weight: .semibold), .label, "Sunderstone")
     private let about = Kit.label(.systemFont(ofSize: Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."))
-    private let error = Kit.label(.row, .systemRed)
+    private let error = Kit.label(.row, .label)
     private let wait = UIActivityIndicatorView(style: .medium)
     private var choose = UIButton(), sample = UIButton(type: .system)
     private var style = Store.shared.style
@@ -517,16 +524,17 @@ final class WelcomeView: UIView {
 
     func colors(_ s: EditorStyle) {
         style = s
-        backgroundColor = s.background
+        backgroundColor = s.host
         name.textColor = s.text
         about.textColor = s.dim
+        error.textColor = s.error
         sample.tintColor = s.dim
         var c = UIButton.Configuration.filled()
         c.title = tr("Выбрать папку…")
         c.baseBackgroundColor = s.accent
-        c.baseForegroundColor = s.background
+        c.baseForegroundColor = s.host
         c.cornerStyle = .fixed
-        c.background.cornerRadius = 9
+        c.background.cornerRadius = Corner.floating
         c.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 18, bottom: 9, trailing: 18)
         c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: Kit.phone ? 17 : 14, weight: .medium); return a }
         choose.configuration = c

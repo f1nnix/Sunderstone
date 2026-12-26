@@ -211,7 +211,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 c.cgContext.saveGState()
                 c.cgContext.translateBy(x: v.frame.minX - area.minX, y: v.frame.minY - area.minY)
                 style.selection.resolvedColor(with: traitCollection).setFill()
-                UIBezierPath(roundedRect: v.bounds, cornerRadius: style.radius).fill()
+                UIBezierPath(roundedRect: v.bounds, cornerRadius: Corner.mark).fill()
                 // A film or a page isn't in the layers themselves.
                 if v.file != nil { v.drawHierarchy(in: v.bounds, afterScreenUpdates: false) } else { v.layer.render(in: c.cgContext) }
                 c.cgContext.restoreGState()
@@ -219,7 +219,6 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         }
         let ghost = UIImageView(image: image)
         ghost.frame = CGRect(origin: area.origin, size: image.size)
-        ghost.layer.cornerRadius = 6
         ghost.layer.shadowOpacity = 0.25
         ghost.layer.shadowRadius = 10
         ghost.layer.shadowOffset = CGSize(width: 0, height: 4)

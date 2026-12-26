@@ -12,12 +12,7 @@ class Panel: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = true
-        layer.cornerRadius = 9
-        layer.cornerCurve = .continuous
-        layer.shadowOpacity = 0.22
-        layer.shadowRadius = 14
-        layer.shadowOffset = CGSize(width: 0, height: 5)
-        layer.borderWidth = 0.5
+        layer.float()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -25,7 +20,7 @@ class Panel: UIView {
     private var line = UIColor.separator
 
     func colors(_ s: EditorStyle) {
-        backgroundColor = s.panel
+        backgroundColor = s.floating
         line = s.line
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: Panel, _) in v.recolor() }
         recolor()
@@ -60,6 +55,10 @@ class Panel: UIView {
     /// How much of it is seen now (for tests).
     var seen: CGFloat { isHidden ? 0 : CGFloat((layer.presentation() ?? layer).opacity) }
 
+    /// And how strong the shade of each of its buttons is.
+    var lit: [CGFloat] { buttons.map { ($0.layer.presentation() ?? $0.layer).backgroundColor?.alpha ?? 0 } }
+    fileprivate var buttons: [UIButton] = []
+
     /// At once: the note under it is another.
     func vanish() {
         isShown = false
@@ -77,7 +76,6 @@ final class MenuPanel: Panel {
         var run: () -> Void
     }
     private var items: [Item] = []
-    private var buttons: [UIButton] = []
     private let list = UIScrollView()
     private(set) var picked = 0
     private var style = EditorStyle.plain
@@ -117,7 +115,6 @@ final class MenuPanel: Panel {
                 c.imageColorTransformer = .init { _ in icon }
                 c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
                 c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 13); return a }
-                c.background.cornerRadius = 6
                 let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in
                     self?.picked = n
                     self?.pick()
@@ -126,10 +123,12 @@ final class MenuPanel: Panel {
                 b.contentHorizontalAlignment = .leading
                 b.frame = CGRect(x: 5, y: 5 + CGFloat(n) * 28, width: 240, height: 28)
                 b.isPointerInteractionEnabled = true
+                b.cornerConfiguration = .uniformCorners(radius: .fixed(Corner.item))
+                b.backgroundColor = n == 0 ? style.picked : .clear
                 list.addSubview(b)
                 return b
             }
-            mark()
+            list.contentOffset = .zero
         }
         let full = CGFloat(items.count) * 28 + 10, height = min(full, 290)
         let below = view.bounds.maxY - view.adjustedContentInset.bottom - caret.maxY
@@ -144,7 +143,7 @@ final class MenuPanel: Panel {
 
     /// Icons of one width, so that the titles stand in a column.
     private static func icon(_ name: String) -> UIImage? {
-        guard let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12)) else { return nil }
+        guard let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5)) else { return nil }
         let size = CGSize(width: 20, height: 18)
         return UIGraphicsImageRenderer(size: size).image { _ in
             symbol.draw(at: CGPoint(x: (size.width - symbol.size.width) / 2, y: (size.height - symbol.size.height) / 2))
@@ -152,7 +151,7 @@ final class MenuPanel: Panel {
     }
 
     private func mark() {
-        for (n, b) in buttons.enumerated() { b.configuration?.background.backgroundColor = n == picked ? style.picked : .clear }
+        Motion.fade(Motion.shade) { for (n, b) in self.buttons.enumerated() { b.backgroundColor = n == self.picked ? self.style.picked : .clear } }
         if buttons.indices.contains(picked) { list.scrollRectToVisible(buttons[picked].frame.insetBy(dx: 0, dy: -5), animated: false) }
     }
 
@@ -181,20 +180,20 @@ final class FormatBar: Panel {
         (.bold, "bold", .bold), (.italic, "italic", .italic), (.strike, "strikethrough", .strike), (.highlight, "highlighter", .highlight),
         (.code, "chevron.left.forwardslash.chevron.right", .code), (nil, "link", .link),
     ]
-    private var buttons: [UIButton] = []
+    private var active: [Bool] = []
     private var style = EditorStyle.plain
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         for (n, m) in marks.enumerated() {
             var c = UIButton.Configuration.plain()
-            c.image = UIImage(systemName: m.1, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+            c.image = UIImage(systemName: m.1, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
             c.contentInsets = .zero
-            c.background.cornerRadius = 6
             let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.editor?.perform(m.2) })
             // The Mac's own look of a button knows no colours.
             b.preferredBehavioralStyle = .pad
             b.frame = CGRect(x: 4 + CGFloat(n) * 32, y: 4, width: 30, height: 26)
+            b.cornerConfiguration = .uniformCorners(radius: .fixed(Corner.item))
             addSubview(b)
             buttons.append(b)
         }
@@ -204,15 +203,26 @@ final class FormatBar: Panel {
 
     override func colors(_ s: EditorStyle) {
         style = s
+        active = []
         super.colors(s)
     }
 
     func show(over rect: CGRect, in view: UIScrollView, marks on: Marks) {
-        for (b, m) in zip(buttons, marks) {
-            let active = m.0.map(on.contains) ?? false
-            let color = active ? style.accent : style.text
-            b.configuration?.imageColorTransformer = .init { _ in color }
-            b.configuration?.background.backgroundColor = active ? style.picked : .clear
+        let now = marks.map { $0.0.map(on.contains) ?? false }, old = active
+        active = now
+        for (n, b) in buttons.enumerated() where old.isEmpty || old[n] != now[n] {
+            let ink = now[n] ? style.accent : style.text, shade = now[n] ? style.picked : .clear
+            guard isShown else {
+                b.configuration?.imageColorTransformer = .init { _ in ink }
+                UIView.performWithoutAnimation { b.backgroundColor = shade }
+                continue
+            }
+            Motion.fade(Motion.shade) { b.backgroundColor = shade }
+            // An icon's colour doesn't fade by itself.
+            UIView.transition(with: b, duration: Motion.enabled ? Motion.shade : 0, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                b.configuration?.imageColorTransformer = .init { _ in ink }
+                b.layoutIfNeeded()
+            }
         }
         let size = CGSize(width: 4 + CGFloat(marks.count) * 32 + 2, height: 34)
         var y = rect.minY - size.height - 6
@@ -245,7 +255,7 @@ final class BlockHandle: UIView {
             guard let e = self?.editor, let id = e.hovered else { return }
             e.go(to: .blocks(anchor: id, head: id), reveal: false)
         }, for: .touchUpInside)
-        badge.font = .systemFont(ofSize: 10, weight: .semibold)
+        badge.font = .systemFont(ofSize: 11, weight: .medium)
         badge.textAlignment = .center
         badge.isHidden = true
         for v in [grip, more, badge] as [UIView] { addSubview(v) }
@@ -271,7 +281,7 @@ final class BlockHandle: UIView {
             frame = CGRect(x: f.minX - lead, y: f.minY, width: f.width + 28 + lead, height: min(f.height, line + 2))
             grip.frame = CGRect(x: 0, y: 0, width: 22, height: bounds.height)
             more.frame = CGRect(x: bounds.width - 26, y: 0, width: 26, height: bounds.height)
-            badge.frame = CGRect(x: -16, y: 0, width: 16, height: bounds.height)
+            badge.frame = CGRect(x: -20, y: 0, width: 24, height: bounds.height)
             badge.text = "\(count)"
             badge.isHidden = count < 2
         }

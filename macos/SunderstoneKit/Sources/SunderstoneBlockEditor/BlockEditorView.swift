@@ -171,7 +171,7 @@ public final class BlockEditorView: UIScrollView {
 
     /// The colours of everything that isn't a block.
     private func paint() {
-        backgroundColor = style.background
+        backgroundColor = style.host
         tintColor = style.accent
         textView.tintColor = style.accent
         caretView.backgroundColor = style.accent
@@ -756,8 +756,7 @@ public final class BlockEditorView: UIScrollView {
             f.isHidden = false
             f.isUserInteractionEnabled = false
             f.backgroundColor = style.selection
-            f.layer.cornerRadius = style.radius
-            f.layer.cornerCurve = .continuous
+            f.layer.round(Corner.mark)
             if f.superview == nil { insertSubview(f, at: 0) } else { sendSubviewToBack(f) }
         }
         fills[document.blocks[i].id] = f

@@ -124,15 +124,15 @@ public final class FileBlockView: UIView {
 
     public func colors(_ s: EditorStyle) {
         style = s
-        backgroundColor = facts.kind.isShown ? s.background : s.fill
-        layer.cornerRadius = isFull ? 0 : 8
+        backgroundColor = facts.kind.isShown ? s.host : s.fill
+        layer.cornerRadius = isFull ? 0 : Corner.block
         layer.borderWidth = isFull ? 0 : 1
         strip.backgroundColor = isFull ? .clear : s.fill
         line.backgroundColor = s.line
         name.font = s.font(size: s.bodySize - 1.5, weight: .medium)
         name.textColor = s.text
         icon.tintColor = s.dim
-        icon.image = UIImage(systemName: Self.icon(facts.kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
+        icon.image = UIImage(systemName: Self.icon(facts.kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: FileButton.icon))
         for case let b as FileButton in strip.subviews { b.colors(s) }
         grip.color = s.faint
         body.colors(s)
@@ -183,22 +183,25 @@ public final class FileBlockView: UIView {
         guard hasStrip else { return }
         strip.frame = CGRect(x: 0, y: 0, width: w, height: h)
         line.frame = CGRect(x: 0, y: h - 1, width: w, height: 1)
-        icon.frame = CGRect(x: 8, y: 0, width: 24, height: h)
+        // The widest icon is as wide as two letters.
+        let lead = FileButton.icon * 2 - 2
+        icon.frame = CGRect(x: 8, y: 0, width: lead, height: h)
         var x = w - 6
         for v in [more, share, expand] where !v.isHidden {
-            x -= FileButton.side
-            v.frame = CGRect(x: x, y: (h - FileButton.side) / 2, width: FileButton.side, height: FileButton.side)
+            x -= FileButton.step
+            v.frame = FileButton.place(x, h)
         }
         x -= 4
         for v in body.controls.reversed() where !v.isHidden {
-            let size = v.sizeThatFits(CGSize(width: 120, height: h)), isNumber = (v as? FileButton)?.text != nil
+            let size = v.sizeThatFits(CGSize(width: 120, height: h)), isNumber = (v as? FileButton)?.text != nil, isIcon = v is FileButton && !isNumber
+            let room = isIcon ? FileButton.step : size.width
             // The name is worth more than the arrows.
-            v.alpha = x - size.width > 130 || isNumber ? 1 : 0
+            v.alpha = x - room > 130 || isNumber ? 1 : 0
             guard v.alpha > 0 else { continue }
-            x -= size.width
-            v.frame = CGRect(x: x, y: (h - size.height) / 2, width: size.width, height: size.height).integral
+            x -= room
+            v.frame = isIcon ? FileButton.place(x, h) : CGRect(x: x, y: (h - size.height) / 2, width: size.width, height: size.height).integral
         }
-        name.frame = CGRect(x: 36, y: 0, width: max(0, x - 42), height: h)
+        name.frame = CGRect(x: lead + 12, y: 0, width: max(0, x - lead - 18), height: h)
     }
 
     /// The strip says something else now: another page.
@@ -253,11 +256,16 @@ public final class FileBlockView: UIView {
 /// A button of the strip. Not a UIButton: a block has up to six of them,
 /// and is made while the note scrolls.
 final class FileButton: UIControl {
-    static let side: CGFloat = 30
+    private static let phone = UIDevice.current.userInterfaceIdiom == .phone
+    /// From one to the next. On a phone they stand closer than in a bar, for
+    /// the name and the arrows of the pages to have room, and take a touch
+    /// over the whole height of the strip.
+    static let step: CGFloat = 30
+    static let size = phone ? CGSize(width: 30, height: 36) : CGSize(width: 28, height: 26)
+    static let icon: CGFloat = phone ? 17 : 13
     private static var symbols: [String: UIImage] = [:]
     private let picture = CALayer()
     private var icon = ""
-    private var size: CGFloat = 13
     private var label: UILabel?
     private var shade = UIColor.clear
     private var over = false { didSet { lit() } }
@@ -266,22 +274,24 @@ final class FileButton: UIControl {
     /// Shown on a click, instead of doing anything.
     var menu: (() -> [UIMenuElement])? { didSet { (isContextMenuInteractionEnabled, showsMenuAsPrimaryAction) = (menu != nil, menu != nil) } }
 
-    init(_ icon: String, _ title: String, _ size: CGFloat = 13) {
+    /// In the middle of the room it has from `x` on.
+    static func place(_ x: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: x + (step - size.width) / 2, y: ((height - size.height) / 2).rounded(), width: size.width, height: size.height) }
+
+    init(_ icon: String, _ title: String) {
         super.init(frame: .zero)
-        layer.cornerRadius = 7
-        layer.cornerCurve = .continuous
+        layer.round(Corner.control)
         layer.addSublayer(picture)
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = title
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
-        set(icon, size)
+        set(icon)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ icon: String, _ size: CGFloat = 13) {
-        (self.icon, self.size) = (icon, size)
+    func set(_ icon: String) {
+        self.icon = icon
         paint()
     }
 
@@ -303,7 +313,7 @@ final class FileButton: UIControl {
         }
     }
 
-    override func sizeThatFits(_ s: CGSize) -> CGSize { label.map { CGSize(width: ceil($0.intrinsicContentSize.width) + 12, height: 24) } ?? CGSize(width: Self.side, height: Self.side) }
+    override func sizeThatFits(_ s: CGSize) -> CGSize { label.map { CGSize(width: ceil($0.intrinsicContentSize.width) + 12, height: 24) } ?? Self.size }
 
     func colors(_ s: EditorStyle) {
         tintColor = s.dim
@@ -323,12 +333,12 @@ final class FileButton: UIControl {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let scale = traitCollection.displayScale, key = "\(icon) \(size) \(scale) \(color.cgColor.components ?? [])"
+        let scale = traitCollection.displayScale, key = "\(icon) \(scale) \(color.cgColor.components ?? [])"
         let image: UIImage
         if let known = Self.symbols[key] {
             image = known
         } else {
-            guard let s = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
+            guard let s = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: Self.icon))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
             image = UIGraphicsImageRenderer(size: s.size).image { _ in s.draw(at: .zero) }
             if Self.symbols.count > 300 { Self.symbols.removeAll() }
             Self.symbols[key] = image
@@ -350,7 +360,11 @@ final class FileButton: UIControl {
         label?.frame = bounds
     }
 
-    private func lit() { backgroundColor = isEnabled && (over || isHighlighted) ? shade : .clear }
+    private func lit() {
+        let color = isEnabled && (over || isHighlighted) ? shade : .clear
+        guard color != backgroundColor else { return }
+        Motion.fade(Motion.shade) { self.backgroundColor = color }
+    }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
         over = g.state == .began || g.state == .changed

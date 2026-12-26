@@ -169,7 +169,7 @@ final class BlockLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let rect = self.boundingRect(forGlyphRange: NSIntersectionRange(all, line), in: container).intersection(used)
                 guard rect.width > 0 else { return }
                 let box = CGRect(x: rect.minX - 2, y: rect.minY + 2, width: rect.width + 4, height: rect.height - 4).offsetBy(dx: origin.x, dy: origin.y)
-                UIBezierPath(roundedRect: box, cornerRadius: 4).fill()
+                UIBezierPath(roundedRect: box, cornerRadius: Corner.mark).fill()
             }
         }
     }

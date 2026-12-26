@@ -98,6 +98,7 @@ struct SettingsView: View {
         Group {
             if Kit.phone { phone } else { mac }
         }
+        .foregroundStyle(Color(model.style.text))
         .tint(Color(model.style.accent))
     }
 
@@ -107,7 +108,7 @@ struct SettingsView: View {
                 NavigationLink(value: p) { Label(p.title, systemImage: p.icon) }.listRowBackground(Color(model.style.fill))
             }
             .scrollContentBackground(.hidden)
-            .background(Color(model.style.background))
+            .background(Color(model.style.host))
             .navigationDestination(for: Page.self) { form($0).navigationTitle($0.title).navigationBarTitleDisplayMode(.inline) }
             .navigationTitle(tr("Настройки"))
             .navigationBarTitleDisplayMode(.inline)
@@ -121,30 +122,31 @@ struct SettingsView: View {
                 ForEach(Page.allCases) { p in
                     Button { page = p } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: p.icon).font(.system(size: 12))
+                            Image(systemName: p.icon).font(.system(size: Kit.barIcon))
                             Text(p.title)
                         }
                         .foregroundStyle(Color(page == p ? model.style.text : model.style.dim))
                         .padding(.horizontal, 10)
                         .frame(height: 28)
-                        .background(Color(page == p ? model.style.row : .clear), in: .rect(cornerRadius: 7))
                         .contentShape(.rect)
+                        .animation(Kit.fading(Motion.shade), value: page)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle(style: model.style, isOn: page == p))
                 }
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Color(model.style.dim)).frame(width: 26, height: 26).contentShape(.rect) }
-                    .buttonStyle(.plain)
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: Kit.barIcon)).foregroundStyle(Color(model.style.dim)).frame(width: Kit.button.width, height: Kit.button.height).contentShape(.rect) }
+                    .buttonStyle(RowButtonStyle(style: model.style, isInBar: true))
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel(tr("Закрыть"))
             }
             .padding(10)
             Rectangle().fill(Color(model.style.line)).frame(height: 1)
-            form(page).frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack { form(page).id(page).transition(.opacity) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(Kit.fading(), value: page)
         }
         .font(.system(size: 13))
-        .foregroundStyle(Color(model.style.text))
-        .background(Color(model.style.background))
+        .background(Color(model.style.host))
     }
 
     @ViewBuilder private func form(_ p: Page) -> some View {
@@ -157,6 +159,13 @@ struct SettingsView: View {
     }
 }
 
+/// The name over a group.
+@MainActor private func name(_ title: String, _ style: EditorStyle) -> Text { Text(title).foregroundStyle(Color(Kit.phone ? style.dim : style.text)) }
+
+@MainActor private func group<C: View>(_ title: String, _ style: EditorStyle, @ViewBuilder _ content: () -> C) -> some View {
+    Section { content() } header: { name(title, style) }
+}
+
 /// Forms on the editor's own colours.
 private struct PageStyle: ViewModifier {
     var style: EditorStyle
@@ -164,7 +173,7 @@ private struct PageStyle: ViewModifier {
         content
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-            .background(Color(style.background))
+            .background(Color(style.host))
             .contentMargins(.top, Kit.phone ? 0 : 14, for: .scrollContent)
     }
 }
@@ -181,34 +190,34 @@ private struct FolderPage: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text((f as NSString).lastPathComponent).fontWeight(.semibold)
-                            Text((f as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).font(.caption).textSelection(.enabled)
+                            Text((f as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(.caption).textSelection(.enabled)
                         }
                         Spacer()
-                        Text(tr("\(model.count) заметок")).foregroundStyle(.secondary)
+                        Text(tr("\(model.count) заметок")).foregroundStyle(Color(model.style.dim))
                     }
                 }
                 Button(tr("Выбрать другую…"), action: choose).foregroundStyle(Color(model.style.accent))
-                if let e = model.error { Text(e).foregroundStyle(.red) }
+                if let e = model.error { Text(e).foregroundStyle(Color(model.style.error)) }
             } header: {
-                Text(tr("Папка с заметками"))
+                name(tr("Папка с заметками"), model.style)
             } footer: {
                 Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
             }
             let others = model.recents.filter { $0.path != model.folder }
             if !others.isEmpty {
-                Section(tr("Открывались раньше")) {
+                group(tr("Открывались раньше"), model.style) {
                     ForEach(others) { r in
                         HStack {
                             Button { Task { await Store.shared.vault.open(r.location) } } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.name)
-                                    Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).font(.caption).lineLimit(1).truncationMode(.middle)
+                                    Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(.caption).lineLimit(1).truncationMode(.middle)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            Button(tr("Забыть"), systemImage: "xmark") { Store.shared.vault.forget(r) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                            Button(tr("Забыть"), systemImage: "xmark") { Store.shared.vault.forget(r) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color(model.style.dim))
                         }
                     }
                 }
@@ -237,7 +246,7 @@ private struct LookPage: View {
                     Text(tr("Системные пункты меню сменят язык при следующем запуске.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
                 }
             }
-            Section(tr("Светлый или тёмный")) {
+            group(tr("Светлый или тёмный"), model.style) {
                 Picker(tr("Вид"), selection: Binding(get: { model.core.theme }, set: { model.edit(.theme(theme: $0)) })) {
                     Text(tr("Как в системе")).tag("system")
                     Text(tr("Светлый")).tag("light")
@@ -246,19 +255,19 @@ private struct LookPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            Section(tr("Тема")) {
+            group(tr("Тема"), model.style) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], spacing: 10) {
                     ForEach(Theme.ready, id: \.name) { t in Swatch(theme: t, isOn: model.theme.name == t.name, style: model.style) { model.theme = t } }
                 }
                 .padding(.vertical, 4)
             }
-            Section(tr("Свои цвета")) {
-                colors(tr("Фон"), \.background)
+            group(tr("Свои цвета"), model.style) {
+                colors(tr("Фон"), \.host)
                 colors(tr("Текст"), \.text)
                 colors(tr("Акцент"), \.accent)
-                optional(tr("Окно"), \.window)
+                optional(tr("Окно"), \.background)
             }
-            Section(tr("Текст")) {
+            group(tr("Текст"), model.style) {
                 Picker(tr("Шрифт"), selection: own(\.font)) { fonts }
                 Picker(tr("Шрифт кода"), selection: own(\.codeFont)) { fonts }
                 number(tr("Размер"), own(\.size), 11...26, 0.5) { $0.formatted() }
@@ -301,7 +310,7 @@ private struct LookPage: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text(show(v.wrappedValue)).foregroundStyle(.secondary).monospacedDigit()
+                Text(show(v.wrappedValue)).foregroundStyle(Color(model.style.dim)).monospacedDigit()
             }
         }
     }
@@ -320,7 +329,7 @@ private struct LookPage: View {
     private func optional(_ title: String, _ k: WritableKeyPath<Theme.Colors, String?>) -> some View {
         func bind(_ c: WritableKeyPath<Theme, Theme.Colors>) -> Binding<Color> {
             let v = own(c.appending(path: k))
-            return Binding(get: { Color(UIColor(hex: v.wrappedValue ?? model.theme[keyPath: c].background) ?? .gray) }, set: { v.wrappedValue = UIColor($0).hex })
+            return Binding(get: { Color(UIColor(hex: v.wrappedValue ?? model.theme[keyPath: c].host) ?? .gray) }, set: { v.wrappedValue = UIColor($0).hex })
         }
         return pair(title, bind(\.light), bind(\.dark))
     }
@@ -329,9 +338,9 @@ private struct LookPage: View {
         HStack {
             Text(title)
             Spacer()
-            Image(systemName: "sun.max").foregroundStyle(.secondary).font(.caption)
+            Image(systemName: "sun.max").foregroundStyle(Color(model.style.dim)).font(.caption)
             ColorPicker(tr("Светлый"), selection: light, supportsOpacity: false).labelsHidden()
-            Image(systemName: "moon").foregroundStyle(.secondary).font(.caption).padding(.leading, 10)
+            Image(systemName: "moon").foregroundStyle(Color(model.style.dim)).font(.caption).padding(.leading, 10)
             ColorPicker(tr("Тёмный"), selection: dark, supportsOpacity: false).labelsHidden()
         }
     }
@@ -349,7 +358,7 @@ private struct Swatch: View {
         Button(action: pick) {
             VStack(spacing: 5) {
                 ZStack(alignment: .topLeading) {
-                    Color(UIColor(hex: c.window ?? c.background) ?? .gray)
+                    Color(UIColor(hex: c.background ?? c.host) ?? .gray)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Аа").font(Font(EditorStyle(theme: theme).font(size: 15, weight: .semibold))).foregroundStyle(Color(UIColor(hex: c.text) ?? .black))
                         HStack(spacing: 2) {
@@ -359,14 +368,14 @@ private struct Swatch: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(Color(UIColor(hex: c.background) ?? .white), in: .rect(cornerRadius: 5))
+                    .background(Color(UIColor(hex: c.host) ?? .white), in: .rect(cornerRadius: Corner.key))
                     .padding(.leading, 22)
                     .padding([.top, .trailing, .bottom], 5)
                 }
                 .frame(height: 58)
-                .clipShape(.rect(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(isOn ? style.accent : style.line), lineWidth: isOn ? 2 : 1))
-                Text(tr(named: theme.name)).font(.system(size: 12)).foregroundStyle(isOn ? .primary : .secondary)
+                .clipShape(.rect(cornerRadius: Corner.block))
+                .overlay(RoundedRectangle(cornerRadius: Corner.block).strokeBorder(Color(isOn ? style.accent : style.line), lineWidth: isOn ? 2 : 1))
+                Text(tr(named: theme.name)).font(.system(size: 12)).foregroundStyle(Color(isOn ? style.text : style.dim))
             }
             .contentShape(.rect)
         }
@@ -391,7 +400,7 @@ private struct NotesPage: View {
             } footer: {
                 Text(tr("Свойства всегда есть в правой панели. Если включить, они будут и над текстом заметки, под её названием.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
             }
-            Section(tr("Новые заметки")) {
+            group(tr("Новые заметки"), model.style) {
                 Picker(tr("Создавать"), selection: Binding(get: { model.core.newNoteLocation }, set: { model.edit(.newNoteLocation(location: $0)) })) {
                     Text(tr("Рядом с открытой")).tag("current")
                     Text(tr("В самом верху")).tag("root")
@@ -405,21 +414,21 @@ private struct NotesPage: View {
                 }
                 if model.core.attachmentLocation != "note" { Line(tr("Папка"), model.core.attachmentsFolder) { model.edit(.attachmentsFolder(folder: $0)) } }
             } header: {
-                Text(tr("Картинки и вложения"))
+                name(tr("Картинки и вложения"), model.style)
             }
             Section {
                 Line(tr("Папка"), model.core.dailyFolder) { model.edit(.dailyFolder(folder: $0)) }
                 Line(tr("Название"), model.core.dailyFormat) { model.edit(.dailyFormat(format: $0)) }
                 Line(tr("Шаблон"), model.core.dailyTemplate) { model.edit(.dailyTemplate(template: $0)) }
             } header: {
-                Text(tr("Ежедневные заметки"))
+                name(tr("Ежедневные заметки"), model.style)
             } footer: {
                 Text(tr("Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
             }
             Section {
                 Line(tr("Папка"), model.templates, hint: Commands.templatesFolder) { model.templates = $0 }
             } header: {
-                Text(tr("Шаблоны"))
+                name(tr("Шаблоны"), model.style)
             } footer: {
                 Text(tr("В шаблонах работают {{date}}, {{time}} и {{title}}.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
             }
@@ -439,7 +448,7 @@ private struct NotesPage: View {
 
         var body: some View {
             LabeledContent(title) {
-                TextField(hint.isEmpty ? tr("Нет · не задано") : hint, text: $text)
+                TextField(title, text: $text, prompt: placeholder(hint.isEmpty ? tr("Нет · не задано") : hint, Store.shared.style))
                     .multilineTextAlignment(.trailing)
                     .focused($on)
                     .autocorrectionDisabled()
@@ -465,7 +474,7 @@ private struct KeysPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                TextField(tr("Найти команду"), text: $query).textFieldStyle(.plain)
+                TextField(tr("Найти команду"), text: $query, prompt: placeholder(tr("Найти команду"), style)).textFieldStyle(.plain)
                 Button(tr("Вернуть исходные")) {
                     Commands.resetKeys()
                     changed += 1
@@ -480,7 +489,7 @@ private struct KeysPage: View {
                     let q = query.lowercased()
                     ForEach(Commands.all.filter { q.isEmpty || $0.title.lowercased().contains(q) }, id: \.id) { c in
                         HStack {
-                            Image(systemName: c.icon).frame(width: 22).foregroundStyle(Color(style.dim)).font(.system(size: 12))
+                            Image(systemName: c.icon).frame(width: 22).foregroundStyle(Color(style.dim)).font(.system(size: Kit.rowIcon))
                             Text(c.title)
                             Spacer()
                             if editing == c.id {
@@ -499,14 +508,14 @@ private struct KeysPage: View {
                                         .foregroundStyle(Color(Commands.key(c) == nil ? style.faint : style.text))
                                         .padding(.horizontal, 8)
                                         .frame(minWidth: 44, minHeight: 22)
-                                        .background(Color(style.row), in: .rect(cornerRadius: 5))
+                                        .background(Color(style.row), in: .rect(cornerRadius: Corner.key))
                                 }
                                 .buttonStyle(.plain)
                                 Button(tr("Без клавиши"), systemImage: "xmark") {
                                     Commands.setKey(c.id, nil)
                                     changed += 1
                                 }
-                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color(style.faint)).font(.system(size: 10))
+                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color(style.faint)).font(.system(size: Kit.smallIcon))
                                 .opacity(Commands.key(c) == nil ? 0 : 1)
                             }
                         }

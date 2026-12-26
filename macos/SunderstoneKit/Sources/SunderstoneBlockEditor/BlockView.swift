@@ -34,7 +34,7 @@ final class BlockView: UIView {
         super.init(frame: frame)
         picture.contentsGravity = .resize
         picture.masksToBounds = true
-        picture.cornerRadius = 4
+        picture.round(Corner.mark)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: BlockView, _) in v.recolor() }
         isAccessibilityElement = true
     }
@@ -383,7 +383,7 @@ private final class Tile: UIView {
     private func drawTable(_ t: TableLayout, _ visible: ClosedRange<CGFloat>) {
         let o = CGPoint(x: style.padX, y: style.padY)
         let box = CGRect(x: o.x, y: o.y, width: t.width, height: t.height)
-        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8)
+        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: Corner.block)
         let c = UIGraphicsGetCurrentContext()
         c?.saveGState()
         shape.addClip()
@@ -437,7 +437,7 @@ private final class Tile: UIView {
             // A square on the first level, a circle on the next one.
             let size: CGFloat = 14
             let box = CGRect(x: x - 1, y: y + (line - size) / 2, width: size, height: size)
-            let shape = { (r: CGRect, inset: CGFloat) in b.depth % 2 == 0 ? UIBezierPath(roundedRect: r, cornerRadius: 4 - inset) : UIBezierPath(ovalIn: r) }
+            let shape = { (r: CGRect, inset: CGFloat) in b.depth % 2 == 0 ? UIBezierPath(roundedRect: r, cornerRadius: Corner.mark - inset) : UIBezierPath(ovalIn: r) }
             if state == " " {
                 style.faint.setStroke()
                 let p = shape(box.insetBy(dx: 0.75, dy: 0.75), 0.75)
@@ -453,7 +453,7 @@ private final class Tile: UIView {
                 p.lineWidth = 1.6
                 p.lineCapStyle = .round
                 p.lineJoinStyle = .round
-                style.background.setStroke()
+                style.host.setStroke()
                 p.stroke()
             }
         case .quote:
@@ -462,13 +462,13 @@ private final class Tile: UIView {
         case .callout(let header):
             let look = style.callout(Self.kind(header))
             look.fill.setFill()
-            UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
+            UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
             let font = style.font(size: style.bodySize, weight: .semibold)
             NSAttributedString(string: Self.title(header), attributes: [.font: font, .foregroundColor: look.title])
                 .draw(with: CGRect(x: x + 14, y: y + 10 + (line - font.lineHeight) / 2, width: box.width - 14 - (b.text.isEmpty ? 14 : 34), height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         case .code, .math:
             style.fill.setFill()
-            UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
+            UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
         case .frontmatter: drawProperties(NoteProperty.read(b.text), box)
         case .embed(let ref): if images?.shownKind(ref) == nil { drawCard(ref.target, box) }
         case .rule:
@@ -478,7 +478,7 @@ private final class Tile: UIView {
             guard !hasPicture else { return }
             let font = style.font(size: style.codeSize, weight: .regular)
             style.fill.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: box.width, height: min(box.height, 44)), cornerRadius: 8).fill()
+            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: box.width, height: min(box.height, 44)), cornerRadius: Corner.block).fill()
             NSAttributedString(string: ref.target, attributes: [.font: font, .foregroundColor: style.dim])
                 .draw(with: CGRect(x: x + 14, y: y + 22 - font.lineHeight / 2, width: box.width - 28, height: 20), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         default:
@@ -490,7 +490,7 @@ private final class Tile: UIView {
     private func drawCard(_ target: String, _ box: CGRect) {
         let name = target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? target
         let start = images?.note(target)
-        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8)
+        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: Corner.block)
         style.fill.setFill()
         shape.fill()
         style.line.setStroke()
@@ -514,7 +514,7 @@ private final class Tile: UIView {
     /// The note's properties: a name and a value on a line.
     private func drawProperties(_ list: [NoteProperty], _ box: CGRect) {
         style.fill.setFill()
-        UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
+        UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
         let font = style.font(size: style.bodySize - 1.5, weight: .regular), h = style.propertyHeight
         let names = min(box.width * 0.32, 150)
         func put(_ s: String, _ color: UIColor, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {

@@ -65,6 +65,9 @@ import SwiftUI
     }
 }
 
+/// What stands in an empty field.
+@MainActor func placeholder(_ text: String, _ style: EditorStyle) -> Text { Text(text).foregroundStyle(Color(style.faint)) }
+
 struct InspectorView: View {
     /// The width of the panel's buttons, from its edge.
     static let tabs: CGFloat = 10 + 3 * 30 + 2 * 2 + 4
@@ -101,20 +104,19 @@ struct InspectorView: View {
         }
         .foregroundStyle(Color(s.text))
         .tint(Color(s.accent))
-        .font(.system(size: Kit.phone ? 16 : 13))
+        .font(.system(size: Kit.phone ? 17 : 13))
     }
 
     private func tab(_ t: Commands.Inspector, _ icon: String, _ name: String) -> some View {
         Button { model.tab = t } label: {
             Image(systemName: icon)
-                .font(.system(size: Kit.phone ? 16 : 12.5))
+                .font(.system(size: Kit.barIcon))
                 .foregroundStyle(Color(model.tab == t ? s.accent : s.dim))
-                .frame(width: Kit.phone ? 44 : 30, height: Kit.phone ? 36 : 26)
-                .background(Color(model.tab == t ? s.row : .clear), in: .rect(cornerRadius: 7))
+                .frame(width: Kit.phone ? 44 : 30, height: Kit.button.height)
                 .contentShape(.rect)
                 .animation(Kit.fading(Motion.shade), value: model.tab)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(style: s, isOn: model.tab == t, isInBar: true))
         .help(name)
         .accessibilityLabel(name)
     }
@@ -179,13 +181,17 @@ struct InspectorView: View {
     }
 }
 
+/// What a row or a bar has under a button: a shade when it's on or pressed,
+/// and under the pointer, in a row a fainter one.
 struct RowButtonStyle: ButtonStyle {
     var style: EditorStyle
+    var isOn = false
+    var isInBar = false
     @State private var over = false
     func makeBody(configuration: Configuration) -> some View {
-        let shade = configuration.isPressed ? style.row : over ? style.over : .clear
+        let shade = configuration.isPressed || isOn || (over && isInBar) ? style.row : over ? style.over : .clear
         configuration.label
-            .background(Color(shade), in: .rect(cornerRadius: 7))
+            .background(Color(shade), in: .rect(cornerRadius: Corner.control))
             .animation(Kit.fading(Motion.shade), value: shade)
             .onHover { over = $0 }
     }
@@ -205,8 +211,8 @@ private struct PropertiesView: View {
                     .id(p.key)
             }
             HStack(spacing: 6) {
-                Image(systemName: "plus").foregroundStyle(Color(s.faint)).font(.system(size: 11))
-                TextField(tr("Новое свойство"), text: $adding)
+                Image(systemName: "plus").foregroundStyle(Color(s.faint)).font(.system(size: Kit.rowIcon))
+                TextField(tr("Новое свойство"), text: $adding, prompt: placeholder(tr("Новое свойство"), s))
                     .textFieldStyle(.plain)
                     .onSubmit(add)
                 if !adding.isEmpty { Button(tr("Добавить"), action: add).buttonStyle(.plain).foregroundStyle(Color(s.accent)) }
@@ -252,7 +258,7 @@ private struct PropertyRow: View {
                     Text(property.key).lineLimit(1)
                 }
                 .foregroundStyle(Color(style.dim))
-                .font(.system(size: Kit.phone ? 14 : 12))
+                .font(.system(size: Kit.phone ? 15 : 12))
                 .contentShape(.rect)
             }
             .menuStyle(.button)
@@ -277,7 +283,7 @@ private struct PropertyRow: View {
                 ForEach(Array(all.enumerated()), id: \.offset) { n, x in
                     HStack(spacing: 4) {
                         Text(x).lineLimit(1)
-                        Button { set(.list(all.enumerated().filter { $0.offset != n }.map(\.element))) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                        Button { set(.list(all.enumerated().filter { $0.offset != n }.map(\.element))) } label: { Image(systemName: "xmark").font(.system(size: Kit.smallIcon, weight: .semibold)) }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color(style.dim))
                             .accessibilityLabel(tr("Убрать \(x)"))
@@ -286,7 +292,7 @@ private struct PropertyRow: View {
                     .padding(.vertical, 2)
                     .background(Color(style.picked), in: .capsule)
                 }
-                TextField(tr("Добавить"), text: $item)
+                TextField(tr("Добавить"), text: $item, prompt: placeholder(tr("Добавить"), style))
                     .textFieldStyle(.plain)
                     .frame(width: 80)
                     .onSubmit {
@@ -296,7 +302,7 @@ private struct PropertyRow: View {
                     }
             }
         case .text, .number, .empty:
-            TextField(tr("Пусто"), text: $text, axis: .vertical)
+            TextField(tr("Пусто"), text: $text, prompt: placeholder(tr("Пусто"), style), axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...6)
                 .focused($writing)
@@ -407,7 +413,7 @@ private struct CheckStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 6) {
-                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square").foregroundStyle(configuration.isOn ? accent : dim)
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square").font(.system(size: Kit.rowIcon)).foregroundStyle(configuration.isOn ? accent : dim)
                 configuration.label
             }
             .contentShape(.rect)

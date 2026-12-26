@@ -675,12 +675,20 @@ final class NotesFolder {
             main.view.layoutIfNeeded()
             let icons = Set(main.folders.shownColors.map(\.hex)), many = store.style.color(.pink) != nil
             for (look, dark) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
-                let traits = UITraitCollection(userInterfaceStyle: dark), c = store.style.dim.resolvedColor(with: traits).contrast(store.style.background.resolvedColor(with: traits))
+                let traits = UITraitCollection(userInterfaceStyle: dark), c = store.style.dim.resolvedColor(with: traits).contrast(store.style.host.resolvedColor(with: traits))
                 check("small text of «\(t.name)» is read in the \(look)", c >= 4.5 && c < 7, "\(c)")
+                let e = store.style.error.resolvedColor(with: traits), read = e.contrast(store.style.host.resolvedColor(with: traits))
+                check("an error too, and it is red", read >= 4.5 && (e.hue < 0.05 || e.hue > 0.9), "\(read) \(e.hex)")
             }
             check("the colours of «\(t.name)» keep to the theme", many == (t.name == Theme.standard.name) && (many ? icons.count > min(3, store.tree.count) : icons.isEmpty), "\(icons.count) of \(store.tree.count)")
         }
         check("the theme is in the folder", read(".sunderstone/theme.json")?.contains(Theme.ready.last!.name) == true)
+        // As the files of the themes have always been.
+        put(".sunderstone/theme.json", ##"{"name":"Старая","light":{"background":"#FAFAF0","text":"#111111","accent":"#0050D0","window":"#EEEEE0"},"dark":{"background":"#101010","text":"#EEEEEE","accent":"#66B3FF"}}"##)
+        let day = UITraitCollection(userInterfaceStyle: .light)
+        check("a theme's file has the names it had", await until(5) { self.store.style.host.resolvedColor(with: day).hex == "#FAFAF0" && self.store.style.background.resolvedColor(with: day).hex == "#EEEEE0" }, store.style.theme.name)
+        let kept = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(store.style.theme)) as? [String: Any])?["light"] as? [String: String]
+        check("and is written with them", kept?["background"] == "#FAFAF0" && kept?["window"] == "#EEEEE0" && kept?["host"] == nil, "\(kept ?? [:])")
         var own = old
         own.size = 19
         own.name = "Снаружи"
@@ -804,6 +812,20 @@ final class NotesFolder {
             await shot("name in the bar", 500)
             e.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         }
+        if let b = main.note.editor.document.blocks.first(where: { $0.type == .paragraph && $0.text.count > 20 }) {
+            let e = main.note.editor
+            e.go(to: .text(b.id, 5..<5))
+            for c in " /" { main.view.firstKeyInput?.insertText(String(c)) }
+            await shot("menu")
+            for _ in 0..<2 { main.view.firstKeyInput?.deleteBackward() }
+            if !Kit.phone {
+                e.go(to: .text(b.id, 0..<3))
+                e.run(.bold)
+                await shot("format bar")
+                e.run(.bold)
+            }
+            e.go(to: .text(b.id, 0..<0))
+        }
         if let t = main.note.editor.document.blocks.first(where: { $0.type == .table }), let table = t.table {
             main.note.editor.go(to: .cell(t.id, CellIndex(1, table.columns - 1), 0..<0))
             await shot("last cell", 500)
@@ -884,6 +906,15 @@ final class NotesFolder {
         }
         store.quit()
         exit(0)
+    }
+}
+
+extension UIColor {
+    /// 0 and 1 are red.
+    fileprivate var hue: CGFloat {
+        var h: CGFloat = 0
+        getHue(&h, saturation: nil, brightness: nil, alpha: nil)
+        return h
     }
 }
 

@@ -87,9 +87,9 @@ final class PdfBody: UIView, FileBody {
     private var scale: CGFloat?
     private var options = FileHost.options
 
-    private let back = FileButton("chevron.left", tr("Предыдущая страница"), 11)
-    private let forward = FileButton("chevron.right", tr("Следующая страница"), 11)
-    private let number = FileButton("", tr("Перейти к странице…"), 12)
+    private let back = FileButton("chevron.left", tr("Предыдущая страница"))
+    private let forward = FileButton("chevron.right", tr("Следующая страница"))
+    private let number = FileButton("", tr("Перейти к странице…"))
     var controls: [UIView] { facts.pages > 1 ? [back, number, forward] : [] }
 
     init(_ ref: FileReference, _ facts: FileFacts, _ style: EditorStyle, full: Bool, key: String) {
@@ -134,7 +134,7 @@ final class PdfBody: UIView, FileBody {
 
     private var pageColors: PageColors? {
         guard options.themed else { return nil }
-        return PageColors(paper: style.background.resolvedColor(with: traitCollection).cgColor, isDark: traitCollection.userInterfaceStyle == .dark)
+        return PageColors(paper: style.host.resolvedColor(with: traitCollection).cgColor, isDark: traitCollection.userInterfaceStyle == .dark)
     }
 
     private func recolor() {
