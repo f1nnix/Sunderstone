@@ -56,7 +56,7 @@ The app checks itself when it is started with these set. Always give it a **copy
 | `SUNDERSTONE_SUPPORT` | where it keeps its state, apart from the user's |
 | `SUNDERSTONE_APP_REPORT` | run the whole-app scenario and write the result to this file |
 | `SUNDERSTONE_REPORT`, `SUNDERSTONE_NOTES` | run the editor's checks on this folder of notes and write the result to this file |
-| `SUNDERSTONE_ONLY` | only these of the editor's checks (`scroll`, `typing`, `modes`, `calm`, `folding`); with `SUNDERSTONE_APP_REPORT`, `files` or `folding`: only that part |
+| `SUNDERSTONE_ONLY` | only these of the editor's checks (`scroll`, `typing`, `modes`, `calm`, `folding`); with `SUNDERSTONE_APP_REPORT`, `files`, `folding` or `motion`: only that part |
 | `SUNDERSTONE_PDFS` | a folder of PDFs to time the note with a hundred files on |
 | `SUNDERSTONE_SHOTS` | a folder for pictures |
 | `SUNDERSTONE_FILES` | which notes and files to take them of, with a vertical bar between |

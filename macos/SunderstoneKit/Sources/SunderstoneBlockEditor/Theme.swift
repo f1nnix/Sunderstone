@@ -108,7 +108,7 @@ public enum Facet: Int, CaseIterable, Sendable { case amber, orange, coral, pink
 
 /// The shades made of a theme's few colours.
 struct Shades {
-    var background, text, accent, selection, window, highlight, headings, dim, faint, fill, line, panel, picked, row: UIColor
+    var background, text, accent, selection, window, highlight, headings, dim, faint, fill, line, panel, picked, row, over: UIColor
 
     init(_ c: Theme.Colors, dark: Bool) {
         let d = dark ? Theme.standard.dark : Theme.standard.light
@@ -122,13 +122,18 @@ struct Shades {
         window = (c.window.flatMap(RGB.init) ?? (dark ? back.mixed(black, 0.18) : back.mixed(ink, 0.07))).color
         highlight = (c.highlight.flatMap(RGB.init) ?? back.mixed(RGB(r: 0.95, g: 0.77, b: 0.13), dark ? 0.32 : 0.35)).color
         headings = (c.headings.flatMap(RGB.init) ?? ink).color
-        dim = back.mixed(ink, dark ? 0.57 : 0.62).color
+        // Small text is read at a contrast of 4.5. Where the theme's text is
+        // soft, a little more of it goes in; not so much that second lines
+        // look like the first.
+        let parts = (dark ? 57 : 62)...80
+        dim = parts.lazy.map { back.mixed(ink, CGFloat($0) / 100).color }.first { $0.contrast(back.color) >= 4.5 } ?? back.mixed(ink, 0.8).color
         faint = back.mixed(ink, dark ? 0.3 : 0.35).color
         fill = back.mixed(ink, 0.05).color
         line = back.mixed(ink, dark ? 0.125 : 0.15).color
         panel = (dark ? back.mixed(white, 0.05) : back.mixed(white, 0.6)).color
         picked = back.mixed(mark, dark ? 0.28 : 0.15).color
         row = ink.color.withAlphaComponent(dark ? 0.07 : 0.06)
+        over = ink.color.withAlphaComponent((dark ? 0.07 : 0.06) * 0.55)
     }
 }
 
@@ -147,6 +152,15 @@ struct RGB {
 
     func mixed(_ o: RGB, _ part: CGFloat) -> RGB { RGB(r: r + (o.r - r) * part, g: g + (o.g - g) * part, b: b + (o.b - b) * part) }
     var color: UIColor { UIColor(red: r, green: g, blue: b, alpha: 1) }
+
+    /// How bright it looks, 0 to 1.
+    private var light: CGFloat {
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    /// From 1 to 21, as WCAG counts it.
+    func contrast(_ o: RGB) -> CGFloat { (max(light, o.light) + 0.05) / (min(light, o.light) + 0.05) }
 }
 
 extension UIColor {
@@ -156,6 +170,12 @@ extension UIColor {
         getRed(&r, green: &g, blue: &b, alpha: nil)
         func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+    }
+
+    /// With another colour that isn't clear either, from 1 to 21.
+    public func contrast(_ o: UIColor) -> CGFloat {
+        guard let a = RGB(hex), let b = RGB(o.hex) else { return 1 }
+        return a.contrast(b)
     }
 
     public convenience init?(hex: String) {

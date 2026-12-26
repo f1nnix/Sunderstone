@@ -133,6 +133,7 @@ final class NotesFolder {
             await until { self.store.core.notePath("Вторая") != nil }
             if only == "files" { await embeddedFiles() }
             if only == "folding" { await code(); await folding() }
+            if only == "motion" { await motion() }
             return done()
         }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -154,6 +155,7 @@ final class NotesFolder {
         await sharing()
         await places()
         await folding()
+        await motion()
         await looking()
         await bases()
         await embeddedFiles()
@@ -228,7 +230,7 @@ final class NotesFolder {
             Commands.run("go.back")
             check("back to the base", store.file == "проверка/Проба.base" && !main.note.base.isHidden)
             Commands.run("go.back")
-            check("back past the base", await until { self.store.file == nil && self.main.note.shown?.path == before && self.main.note.base.isHidden }, "\(store.file ?? "") \(main.note.shown?.path ?? "")")
+            check("back past the base", await until { self.store.file == nil && self.main.note.shown?.path == before && self.main.note.base.isHidden }, "\(before ?? "") | \(store.file ?? "") | \(main.note.shown?.path ?? "")")
         }
         // The user's own, if the copy has them.
         var times: [Double] = []
@@ -672,6 +674,10 @@ final class NotesFolder {
             store.themes.save(t)
             main.view.layoutIfNeeded()
             let icons = Set(main.folders.shownColors.map(\.hex)), many = store.style.color(.pink) != nil
+            for (look, dark) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+                let traits = UITraitCollection(userInterfaceStyle: dark), c = store.style.dim.resolvedColor(with: traits).contrast(store.style.background.resolvedColor(with: traits))
+                check("small text of «\(t.name)» is read in the \(look)", c >= 4.5 && c < 7, "\(c)")
+            }
             check("the colours of «\(t.name)» keep to the theme", many == (t.name == Theme.standard.name) && (many ? icons.count > min(3, store.tree.count) : icons.isEmpty), "\(icons.count) of \(store.tree.count)")
         }
         check("the theme is in the folder", read(".sunderstone/theme.json")?.contains(Theme.ready.last!.name) == true)
@@ -883,7 +889,7 @@ final class NotesFolder {
 
 extension UIView {
     /// What gets the keys now.
-    fileprivate var firstKeyInput: (UIView & UIKeyInput)? {
+    var firstKeyInput: (UIView & UIKeyInput)? {
         if isFirstResponder, let k = self as? (UIView & UIKeyInput) { return k }
         for v in subviews { if let k = v.firstKeyInput { return k } }
         return nil

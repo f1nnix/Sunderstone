@@ -156,7 +156,7 @@ public final class FileBlockView: UIView {
 
     /// The block is picked: its fill is under the file, so the edge says it.
     var isPicked = false {
-        didSet { if isPicked != oldValue { Motion.fade(0.06) { self.paintEdge() } } }
+        didSet { if isPicked != oldValue { Motion.fade(Motion.shade) { self.paintEdge() } } }
     }
 
     private func paintEdge() {

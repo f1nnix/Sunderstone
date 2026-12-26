@@ -82,14 +82,22 @@ struct InspectorView: View {
             .padding(.horizontal, 10)
             .frame(height: Kit.phone ? 54 : 2 * Kit.barTop + 26)
             .padding(.bottom, Kit.phone ? 0 : 12 - 2 * Kit.barTop)
-            ScrollView {
-                switch model.tab {
-                case .outline: outline
-                case .links: links
-                case .properties: PropertiesView(model: model)
+            ZStack(alignment: .top) {
+                ScrollView {
+                    switch model.tab {
+                    case .outline: outline
+                    case .links: links
+                    case .properties: PropertiesView(model: model)
+                    }
                 }
+                .scrollIndicators(.never)
+                .id(model.tab)
+                .transition(.opacity)
             }
-            .scrollIndicators(.never)
+            .animation(Kit.fading(), value: model.tab)
+            // They are looked for, and come a moment after their page.
+            .animation(Kit.fading(), value: model.links)
+            .animation(Kit.fading(), value: model.looked)
         }
         .foregroundStyle(Color(s.text))
         .tint(Color(s.accent))
@@ -104,6 +112,7 @@ struct InspectorView: View {
                 .frame(width: Kit.phone ? 44 : 30, height: Kit.phone ? 36 : 26)
                 .background(Color(model.tab == t ? s.row : .clear), in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
+                .animation(Kit.fading(Motion.shade), value: model.tab)
         }
         .buttonStyle(.plain)
         .help(name)
@@ -134,7 +143,7 @@ struct InspectorView: View {
                             .frame(maxWidth: .infinity, minHeight: Kit.phone ? 40 : 26, alignment: .leading)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(RowButtonStyle(shade: Color(s.row)))
+                    .buttonStyle(RowButtonStyle(style: s))
                 }
             }
             .padding(.horizontal, 8)
@@ -161,7 +170,7 @@ struct InspectorView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
                     }
-                    .buttonStyle(RowButtonStyle(shade: Color(s.row)))
+                    .buttonStyle(RowButtonStyle(style: s))
                 }
             }
             .padding(.horizontal, 8)
@@ -171,11 +180,13 @@ struct InspectorView: View {
 }
 
 struct RowButtonStyle: ButtonStyle {
-    var shade: Color
+    var style: EditorStyle
     @State private var over = false
     func makeBody(configuration: Configuration) -> some View {
+        let shade = configuration.isPressed ? style.row : over ? style.over : .clear
         configuration.label
-            .background(over || configuration.isPressed ? shade : .clear, in: .rect(cornerRadius: 7))
+            .background(Color(shade), in: .rect(cornerRadius: 7))
+            .animation(Kit.fading(Motion.shade), value: shade)
             .onHover { over = $0 }
     }
 }

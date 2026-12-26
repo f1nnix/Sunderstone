@@ -287,7 +287,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         drag = nil
         dropLine.isHidden = true
         let ids = d.range.map { document.blocks[$0].id }
-        UIView.animate(withDuration: 0.16, animations: { d.ghost.alpha = 0 }, completion: { _ in d.ghost.removeFromSuperview() })
+        Motion.fade { d.ghost.alpha = 0 } done: { _ in d.ghost.removeFromSuperview() }
         for id in ids { views[id]?.alpha = 1 }
         guard drop, let change = document.move(d.range, to: d.target, depth: d.depth, place: place) else { return }
         show(change, animated: true)
@@ -303,7 +303,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return handle.hide()
         }
         let p = g.location(in: self)
-        if handle.isOver(p) || isOnFile(p) || foldMark(at: p) != nil || panel.isOpen && panel.frame.contains(p) || !bar.isHidden && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
+        if handle.isOver(p) || isOnFile(p) || foldMark(at: p) != nil || panel.isOpen && panel.frame.contains(p) || bar.isShown && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
         hover(g.location(in: self))
     }
 

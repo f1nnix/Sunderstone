@@ -14,6 +14,10 @@ extension BlockEditorView {
     /// Its height is the real one, and not a guess (for tests).
     public func isMeasured(_ i: Int) -> Bool { rows[i].exact }
 
+    /// The menu at the caret and the format bar (for tests).
+    public var menu: (isOpen: Bool, seen: CGFloat) { (panel.isShown, panel.seen) }
+    public var formatBar: (isOpen: Bool, seen: CGFloat) { (bar.isShown, bar.seen) }
+
     /// Whether the block is a view, and not drawn.
     func fileKind(_ b: NoteBlock) -> FileKind? {
         guard case .embed(let ref) = b.type else { return nil }

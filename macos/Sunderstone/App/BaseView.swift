@@ -644,7 +644,7 @@ private final class CardCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
-    private func shade() { Kit.fade(0.08) { self.contentView.backgroundColor = self.over ? self.style.row : self.style.background } }
+    private func shade() { Kit.fade(Motion.shade) { self.contentView.backgroundColor = self.over ? self.style.row : self.style.background } }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -696,7 +696,7 @@ private final class CardCell: UICollectionViewCell {
                     guard let self, target == want else { return }
                     picture.image = image
                     picture.alpha = 0
-                    Kit.fade(0.12) { self.picture.alpha = 1 }
+                    Kit.fade(Motion.appear) { self.picture.alpha = 1 }
                 }
             }
         }

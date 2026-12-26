@@ -197,8 +197,8 @@ public final class BlockEditorView: UIScrollView {
         stopEditing()
         place = nil
         shifts = [:]
-        panel.close()
-        bar.hide()
+        panel.vanish()
+        bar.vanish()
         finding = Finding()
         document.startFolding(own: position?.folds, all: foldsNotes)
         pointed = nil
@@ -742,7 +742,7 @@ public final class BlockEditorView: UIScrollView {
                 Motion.glide(f, to: to)
             } else if window != nil {
                 f.alpha = 0
-                Motion.fade(0.06) { f.alpha = 1 }
+                Motion.fade(Motion.shade) { f.alpha = 1 }
             }
         }
     }

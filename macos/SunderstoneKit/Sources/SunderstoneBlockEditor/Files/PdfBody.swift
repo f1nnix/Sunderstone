@@ -255,7 +255,7 @@ final class PdfBody: UIView, FileBody {
         NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: r)
         showNumber()
         // Its first tiles are drawn a moment later.
-        UIView.animate(withDuration: Motion.enabled ? 0.12 : 0, delay: 0.12, options: [.allowUserInteraction]) { self.picture.alpha = 0 } completion: { _ in
+        UIView.animate(withDuration: Motion.enabled ? Motion.fade : 0, delay: 0.12, options: [.allowUserInteraction]) { self.picture.alpha = 0 } completion: { _ in
             self.picture.isHidden = true
         }
     }

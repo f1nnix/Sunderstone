@@ -12,8 +12,9 @@ public struct EditorStyle: Sendable {
     private static let made = Locked(0)
 
     public let background, text, headings, dim, faint, accent, selection, fill, line, highlight, panel: UIColor
-    /// Behind the folders and around the page; a row under the pointer.
-    public let window, row: UIColor
+    /// Behind the folders and around the page; the picked row; a row under
+    /// the pointer.
+    public let window, row, over: UIColor
     /// The picked row of a panel: the panel is lighter than the page.
     public let picked: UIColor
     /// As icons have them, and as text does: darker on a light page.
@@ -57,6 +58,7 @@ public struct EditorStyle: Sendable {
         panel = color(\.panel)
         window = color(\.window)
         row = color(\.row)
+        over = color(\.over)
         picked = color(\.picked)
         let black = RGB(theme.light.text) ?? RGB(r: 0, g: 0, b: 0)
         let given = zip(theme.light.facets ?? [], theme.dark.facets ?? []).compactMap { l, d in RGB(l).flatMap { l in RGB(d).map { (l, $0) } } }

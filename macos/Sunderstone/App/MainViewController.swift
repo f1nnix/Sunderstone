@@ -25,6 +25,8 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
     private var nav: UINavigationController?
     private weak var palette: Palette?
     private let panelWidth: CGFloat = 264
+    /// The list, dragged or in a narrow window.
+    private static let narrowest: CGFloat = 180
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -77,7 +79,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         }
         listLine.width = { [weak self] in self?.list.view.frame.width ?? prefs.listWidth }
         listLine.drag = { [weak self] w in
-            prefs.listWidth = min(max(w, 180), 460)
+            prefs.listWidth = min(max(w, Self.narrowest), 460)
             self?.view.setNeedsLayout()
         }
     }
@@ -133,11 +135,11 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         // The note keeps enough: the list gives room first, then the
         // folders, and what still doesn't fit goes.
         func short() -> CGFloat { 340 - (b.width - pad - (foldersOn ? 2 * pad + fw : pad) - (listOn ? lw + 1 : 0) - (panelOn ? panelWidth : 0)) }
-        if short() > 0, listOn { lw = max(min(lw, 190), lw - short()) }
+        if short() > 0, listOn { lw = max(min(lw, Self.narrowest), lw - short()) }
         if short() > 0, foldersOn { fw = max(min(fw, 150), fw - short()) }
         if short() > 0, foldersOn {
             foldersOn = false
-            lw = min(p.listWidth.rounded(), max(190, lw - short()))
+            lw = min(p.listWidth.rounded(), max(Self.narrowest, lw - short()))
         }
         if short() > 0, panelOn { listOn = false }
         folders.view.frame = CGRect(x: foldersOn ? pad : -fw - pad, y: pad, width: fw, height: b.height - 2 * pad)
@@ -326,7 +328,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
             guard let before else { return }
             window.bringSubviewToFront(before)
             // The settings draw their new texts first.
-            DispatchQueue.main.async { Kit.fade(0.2) { before.alpha = 0 } done: { before.removeFromSuperview() } }
+            DispatchQueue.main.async { Kit.fade(Motion.leave) { before.alpha = 0 } done: { before.removeFromSuperview() } }
         }
         if sheet == nil { change() } else { dismiss(animated: false, completion: change) }
     }
@@ -467,12 +469,12 @@ final class ToastView: UIView {
         guard n?.0 != now else { return }
         isSaying = false
         now = n?.0
-        guard let n else { return Kit.fade(0.2) { self.alpha = 0 } }
+        guard let n else { return Kit.fade(Motion.leave) { self.alpha = 0 } }
         text.text = n.1
         superview?.bringSubviewToFront(self)
         place(in: area)
         UIAccessibility.post(notification: .announcement, argument: n.1)
-        Kit.fade(0.12) { self.alpha = 1 }
+        Kit.fade(Motion.appear) { self.alpha = 1 }
     }
 }
 

@@ -12,20 +12,27 @@ public import UIKit
     /// user wants the editor to follow it.
     public enum Mode: String, CaseIterable, Sendable { case always, system, never }
     public static var mode = Mode.always
-    static var enabled: Bool { mode != .never }
+    public static var enabled: Bool { mode != .never }
     static var still: Bool { mode == .never || (mode == .system && UIAccessibility.isReduceMotionEnabled) }
 
-    /// Blocks going to new places: a spring that doesn't bounce.
+    /// What goes to a new place, blocks and panels: a spring that doesn't bounce.
     static let settle = 0.21
     /// The caret and the selection.
     static let glide = 0.13
     static let typing = 0.08
-    static let fade = 0.1
+    /// A shade under the pointer and under what is picked.
+    public static let shade = 0.08
+    /// A colour, one text for another, what goes away.
+    public static let fade = 0.1
+    /// What floats, or stands over the text, comes.
+    public static let appear = 0.12
+    /// A message goes; the whole window is another.
+    public static let leave = 0.2
 
     /// Fast at first, then slowing: half of the way is behind in a frame or two.
     static let out = CAMediaTimingFunction(controlPoints: 0.16, 0.9, 0.3, 1)
 
-    static func move(_ body: @escaping () -> Void, done: ((Bool) -> Void)? = nil) {
+    public static func move(_ body: @escaping () -> Void, done: ((Bool) -> Void)? = nil) {
         guard !still else {
             body()
             done?(true)
@@ -34,8 +41,14 @@ public import UIKit
         UIView.animate(springDuration: settle, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: body, completion: done)
     }
 
-    static func fade(_ duration: Double = fade, _ body: @escaping () -> Void, done: ((Bool) -> Void)? = nil) {
+    public static func fade(_ duration: Double = fade, _ body: @escaping () -> Void, done: ((Bool) -> Void)? = nil) {
         UIView.animate(withDuration: enabled ? duration : 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: body, completion: done)
+    }
+
+    /// Something that wasn't there comes: from what it has just been given,
+    /// and not from how it was last seen.
+    static func come(_ body: @escaping () -> Void) {
+        UIView.animate(withDuration: enabled ? appear : 0, delay: 0, options: [.allowUserInteraction, .curveEaseOut], animations: body)
     }
 
     enum Curve { case glide, typing, settle }

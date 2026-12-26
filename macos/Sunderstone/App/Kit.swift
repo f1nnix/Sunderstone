@@ -2,6 +2,7 @@
 
 import SunderstoneBlockEditor
 import SunderstoneBlocks
+import SwiftUI
 import UIKit
 
 extension UIFont {
@@ -33,17 +34,62 @@ extension UIFont {
     }
 
     /// Changes places with the editor's own quick spring.
-    static func move(_ body: @escaping () -> Void, done: (() -> Void)? = nil) {
-        guard Motion.mode != .never, !(Motion.mode == .system && UIAccessibility.isReduceMotionEnabled) else {
-            body()
-            done?()
-            return
-        }
-        UIView.animate(springDuration: 0.24, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: body) { _ in done?() }
+    static func move(_ body: @escaping () -> Void, done: (() -> Void)? = nil) { Motion.move(body) { _ in done?() } }
+
+    static func fade(_ seconds: Double = Motion.fade, _ body: @escaping () -> Void, done: (() -> Void)? = nil) { Motion.fade(seconds, body) { _ in done?() } }
+
+    /// The same for a label's text and colour.
+    static func fade(_ seconds: Double = Motion.fade, _ label: UILabel, _ body: @escaping () -> Void) {
+        guard Motion.enabled, label.window != nil else { return body() }
+        UIView.transition(with: label, duration: seconds, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction], animations: body)
     }
 
-    static func fade(_ seconds: Double = 0.1, _ body: @escaping () -> Void, done: (() -> Void)? = nil) {
-        UIView.animate(withDuration: Motion.mode == .never ? 0 : seconds, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: body) { _ in done?() }
+    /// And for what SwiftUI draws.
+    static func fading(_ seconds: Double = Motion.fade) -> Animation? { Motion.enabled ? .easeOut(duration: seconds) : nil }
+}
+
+/// A strip between a pane's bar and its text. It comes and goes with a fade
+/// in its own place, and the text makes room for it.
+class Strip: UIView {
+    /// One that is going away is still seen for a moment, and isn't there any more.
+    private(set) var isShown = false
+    private var isNew = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        alpha = 0
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { isShown && super.point(inside: p, with: event) }
+
+    func come() {
+        guard !isShown else { return }
+        isShown = true
+        // Called back while it was going: on from there.
+        if isHidden {
+            isHidden = false
+            isNew = true
+        }
+        Kit.fade(Motion.appear) { self.alpha = 1 }
+    }
+
+    func go() {
+        guard isShown else { return }
+        isShown = false
+        Kit.fade { self.alpha = 0 } done: { if !self.isShown { self.isHidden = true } }
+    }
+
+    /// One that has just come isn't seen flying to its place.
+    func place(_ f: CGRect) {
+        guard isNew else { return frame = f }
+        isNew = false
+        UIView.performWithoutAnimation {
+            frame = f
+            layoutIfNeeded()
+        }
     }
 }
 
@@ -53,10 +99,16 @@ final class IconButton: UIControl {
     var action: () -> Void = {}
     var menu: (() -> UIMenu)? { didSet { isContextMenuInteractionEnabled = menu != nil; showsMenuAsPrimaryAction = menu != nil } }
     var shade = UIColor.clear
-    var isOn = false { didSet { lit() } }
-    private var over = false { didSet { lit() } }
-    override var isHighlighted: Bool { didSet { lit() } }
-    override var isEnabled: Bool { didSet { image.alpha = isEnabled ? 1 : 0.35 } }
+    var isOn = false { didSet { if isOn != oldValue { lit() } } }
+    private var over = false { didSet { if over != oldValue { lit() } } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { lit() } } }
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            Kit.fade { self.image.alpha = self.isEnabled ? 1 : 0.35 }
+            lit()
+        }
+    }
 
     init(_ icon: String, _ name: String, _ size: CGFloat = 13, action: @escaping () -> Void = {}) {
         self.action = action
@@ -84,7 +136,10 @@ final class IconButton: UIControl {
         lit()
     }
 
-    private func lit() { backgroundColor = (over && isEnabled) || isOn || isHighlighted ? shade : .clear }
+    private func lit() {
+        let color = (over && isEnabled) || isOn || isHighlighted ? shade : .clear
+        Kit.fade(Motion.shade) { self.backgroundColor = color }
+    }
     @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
     override func layoutSubviews() { image.frame = bounds }
     override func contextMenuInteraction(_ i: UIContextMenuInteraction, configurationForMenuAtLocation p: CGPoint) -> UIContextMenuConfiguration? {
@@ -132,8 +187,8 @@ class RowCell: UITableViewCell, UITextFieldDelegate {
     }
 
     private func shade() {
-        let color = isTarget ? style.selection : isPicked ? style.row : over ? style.row.withAlphaComponent(style.row.cgColor.alpha * 0.55) : .clear
-        Kit.fade(0.08) { self.back.backgroundColor = color }
+        let color = isTarget ? style.selection : isPicked ? style.row : over ? style.over : .clear
+        Kit.fade(Motion.shade) { self.back.backgroundColor = color }
     }
 
     func recolor() {

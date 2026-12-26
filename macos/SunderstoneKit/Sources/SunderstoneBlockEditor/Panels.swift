@@ -5,6 +5,10 @@ import SunderstoneBlocks
 import UIKit
 
 class Panel: UIView {
+    /// It's there for the user. One that is going away is still seen for a
+    /// moment, but takes no keys and no clicks.
+    private(set) var isShown = false
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = true
@@ -29,22 +33,36 @@ class Panel: UIView {
 
     private func recolor() { layer.borderColor = line.resolvedColor(with: traitCollection).cgColor }
 
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { isShown && super.point(inside: p, with: event) }
+
     /// Grows out of the text a little; the next key cuts it short.
     func appear() {
-        guard isHidden else { return }
-        isHidden = false
+        guard !isShown else { return }
+        isShown = true
         superview?.bringSubviewToFront(self)
+        // Called back while it was going: on from there.
+        guard isHidden else { return Motion.fade(Motion.appear) { self.alpha = 1 } }
+        isHidden = false
         alpha = 0
-        let still = Motion.still
-        transform = still ? .identity : CGAffineTransform(scaleX: 0.96, y: 0.96)
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+        if !Motion.still { transform = CGAffineTransform(scaleX: 0.96, y: 0.96) }
+        Motion.come {
             self.alpha = 1
             self.transform = .identity
         }
     }
 
     func disappear() {
-        guard !isHidden else { return }
+        guard isShown else { return }
+        isShown = false
+        Motion.fade { self.alpha = 0 } done: { _ in if !self.isShown { self.isHidden = true } }
+    }
+
+    /// How much of it is seen now (for tests).
+    var seen: CGFloat { isHidden ? 0 : CGFloat((layer.presentation() ?? layer).opacity) }
+
+    /// At once: the note under it is another.
+    func vanish() {
+        isShown = false
         layer.removeAllAnimations()
         transform = .identity
         isHidden = true
@@ -66,7 +84,7 @@ final class MenuPanel: Panel {
     private var start = 0
     /// Where a panel was closed with Esc.
     var dismissed: Int?
-    var isOpen: Bool { !isHidden }
+    var isOpen: Bool { isShown }
     var titles: [String] { items.map(\.title) }
 
     override init(frame: CGRect) {
@@ -265,7 +283,7 @@ final class BlockHandle: UIView {
     private func fade(_ to: CGFloat) {
         guard shown != (to > 0) else { return }
         shown = to > 0
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.alpha = to }
+        Motion.fade(shown ? Motion.appear : Motion.fade) { self.alpha = to }
     }
 
     func isUnder(_ p: CGPoint) -> Bool { shown && grip.frame.insetBy(dx: -4, dy: 0).contains(convert(p, from: superview)) }

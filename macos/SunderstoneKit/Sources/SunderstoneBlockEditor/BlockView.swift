@@ -124,7 +124,7 @@ final class BlockView: UIView {
     private var fold = FoldMark.State.none
     /// The pointer is on the block: its arrow is seen.
     var isPointed = false {
-        didSet { if isPointed != oldValue, fold != .none { Motion.fade(0.12) { self.placeMark() } } }
+        didSet { if isPointed != oldValue, fold != .none { Motion.fade(isPointed ? Motion.appear : Motion.fade) { self.placeMark() } } }
     }
     private static let phone = UIDevice.current.userInterfaceIdiom == .phone
 
@@ -383,7 +383,7 @@ private final class Tile: UIView {
     private func drawTable(_ t: TableLayout, _ visible: ClosedRange<CGFloat>) {
         let o = CGPoint(x: style.padX, y: style.padY)
         let box = CGRect(x: o.x, y: o.y, width: t.width, height: t.height)
-        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 7)
+        let shape = UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8)
         let c = UIGraphicsGetCurrentContext()
         c?.saveGState()
         shape.addClip()

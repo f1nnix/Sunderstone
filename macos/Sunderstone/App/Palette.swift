@@ -96,7 +96,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         layoutIfNeeded()
         box.alpha = 0
         box.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.985, y: 0.985)
-        Kit.fade(0.12) {
+        Kit.fade(Motion.appear) {
             self.box.alpha = 1
             self.box.transform = .identity
         }
@@ -104,7 +104,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
 
     func close() {
         onClose()
-        Kit.fade(0.09) { self.box.alpha = 0 } done: { self.removeFromSuperview() }
+        Kit.fade { self.box.alpha = 0 } done: { self.removeFromSuperview() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

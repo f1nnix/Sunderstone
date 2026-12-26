@@ -10,7 +10,7 @@ import UIKit
 final class NoteViewController: UIViewController, StoreObserver {
     let editor = BlockEditorView(style: Store.shared.style)
     private let store = Store.shared!
-    private let page = UIView()
+    let page = UIView()
     private let source = SourceView()
     private(set) lazy var base: BaseView = {
         let b = BaseView()
@@ -26,9 +26,9 @@ final class NoteViewController: UIViewController, StoreObserver {
         view.insertSubview(f, aboveSubview: page)
         return f
     }()
-    private let tabs = TabStrip()
-    private let banner = BannerView()
-    private let find = FindBar()
+    let tabs = TabStrip()
+    let banner = BannerView()
+    let find = FindBar()
     private let top = UIView()
     private let empty = UIStackView()
     private let emptyText = Kit.label(.row, .label)
@@ -110,7 +110,7 @@ final class NoteViewController: UIViewController, StoreObserver {
         }
         find.editor = editor
         find.onClose = { [weak self] in
-            self?.view.setNeedsLayout()
+            self?.makeRoom()
             self?.editor.focus()
         }
         banner.onAction = { [weak self] action in
@@ -194,32 +194,37 @@ final class NoteViewController: UIViewController, StoreObserver {
             search.frame.origin = CGPoint(x: b.width - 96, y: Kit.barTop)
             y = Kit.bar
         }
-        let many = store.tabs.count > 1 && !Kit.phone
-        tabs.isHidden = !many
-        if many {
-            tabs.frame = CGRect(x: 0, y: y, width: b.width, height: 32)
-            y += 32
-        }
-        if !find.isHidden {
-            find.frame = CGRect(x: 0, y: y, width: b.width, height: find.wanted)
-            y += find.wanted
-        }
-        if !banner.isHidden {
-            banner.frame = CGRect(x: 0, y: y, width: b.width, height: banner.wanted(b.width))
-            y += banner.frame.height
+        room = strips
+        for (s, h) in zip([tabs, find, banner], room) where h > 0 {
+            s.place(CGRect(x: 0, y: y, width: b.width, height: h))
+            y += h
         }
         // On a phone the text goes under the bars.
-        let under = Kit.phone && find.isHidden && banner.isHidden
+        let under = Kit.phone && room == [0, 0, 0]
         let f = CGRect(x: 0, y: under ? 0 : y, width: b.width, height: b.height - (under ? 0 : y))
         if page.frame != f { page.frame = f }
         if editor.frame != page.bounds { editor.frame = page.bounds }
         source.frame = page.bounds
         if let path = store.file {
-            let f = CGRect(x: 0, y: Kit.bar + (many ? 32 : 0), width: b.width, height: b.height - Kit.bar - (many ? 32 : 0))
+            let f = CGRect(x: 0, y: Kit.bar + room[0], width: b.width, height: b.height - Kit.bar - room[0])
             if Store.isBase(path) { base.frame = f } else { file.frame = f }
         }
         let size = empty.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         empty.frame = CGRect(x: (b.width - size.width) / 2, y: b.height * 0.4 - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// How high each strip over the text wants to be, and how high it was
+    /// when the text got its place.
+    private var strips: [CGFloat] { [tabs.isShown ? TabStrip.height : 0, find.isShown ? find.wanted : 0, banner.isShown ? banner.wanted(view.bounds.width) : 0] }
+    private var room: [CGFloat] = [0, 0, 0]
+
+    /// A strip came or went: the text is seen moving.
+    private func makeRoom() {
+        guard view.window != nil, strips != room else { return view.setNeedsLayout() }
+        Kit.move {
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        }
     }
 
     // MARK: State
@@ -258,8 +263,13 @@ final class NoteViewController: UIViewController, StoreObserver {
         forward.isEnabled = store.file == nil && w?.canGoForward ?? false
         more.isOn = store.prefs.showsInspector && !Kit.phone
         let baseName = store.file.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+        if store.tabs.count < 2 || Kit.phone { tabs.go() } else if !tabs.isShown {
+            tabs.come()
+            // The tabs go to their places in it.
+            tabs.place(CGRect(x: 0, y: Kit.bar, width: view.bounds.width, height: TabStrip.height))
+        }
         tabs.show(store.tabs.map { ($0.id, $0.id == w?.id && baseName != nil ? baseName! : $0.note?.title ?? tr("Новая вкладка")) }, active: w?.id)
-        view.setNeedsLayout()
+        defer { makeRoom() }
         if let path = store.file {
             // The note stays under it as it was.
             let writing = editor.isActive || source.isFirstResponder
@@ -267,9 +277,9 @@ final class NoteViewController: UIViewController, StoreObserver {
                 editor.rest()
                 source.resignFirstResponder()
             }
-            if !find.isHidden { find.close() }
+            if find.isShown { find.close() }
             page.isHidden = true
-            banner.isHidden = true
+            banner.show(nil)
             empty.isHidden = true
             title = baseName
             if Store.isBase(path) {
@@ -375,7 +385,7 @@ final class NoteViewController: UIViewController, StoreObserver {
         if isSource { source.show(text, name: note.title) }
         openTime = CACurrentMediaTime() - start
         if active, !Kit.phone { editor.focus() }
-        if !find.isHidden { find.again() }
+        if find.isShown { find.again() }
         onText()
     }
 
@@ -468,8 +478,8 @@ final class NoteViewController: UIViewController, StoreObserver {
             editor.isHidden = true
             source.becomeFirstResponder()
         }
-        find.isHidden = true
-        view.setNeedsLayout()
+        find.go()
+        makeRoom()
         showBarName()
         onText()
     }
@@ -479,11 +489,10 @@ final class NoteViewController: UIViewController, StoreObserver {
     func showFind(replace: Bool) {
         guard shown != nil, !isSource else { return }
         find.open(replace: replace)
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
+        makeRoom()
     }
 
-    func findNext(_ by: Int) { if find.isHidden { showFind(replace: false) } else { editor.findNext(by); find.count() } }
+    func findNext(_ by: Int) { if !find.isShown { showFind(replace: false) } else { editor.findNext(by); find.count() } }
 
     // MARK: The name
 
@@ -541,7 +550,7 @@ final class NoteViewController: UIViewController, StoreObserver {
         guard Kit.phone else { return }
         let on = isSource ? !source.showsName : !editor.showsTitle
         barName.isAccessibilityElement = on
-        Kit.fade(0.15) { self.barName.alpha = on ? 1 : 0 }
+        Kit.fade(on ? Motion.appear : Motion.fade) { self.barName.alpha = on ? 1 : 0 }
     }
 
     private func phoneMenu() -> [UIMenuElement] {
@@ -671,7 +680,8 @@ final class SourceView: UITextView, UITextViewDelegate {
 
 // MARK: - Tabs
 
-final class TabStrip: UIView {
+final class TabStrip: Strip {
+    static let height: CGFloat = 32
     private var tabs: [(id: UInt64, title: String)] = []
     private var views: [UInt64: TabView] = [:]
     private var active: UInt64?
@@ -697,7 +707,7 @@ final class TabStrip: UIView {
         self.active = active
         for (id, v) in views where !tabs.contains(where: { $0.id == id }) {
             views[id] = nil
-            v.removeFromSuperview()
+            Kit.fade { v.alpha = 0 } done: { v.removeFromSuperview() }
         }
         for t in tabs {
             let fresh = views[t.id] == nil
@@ -735,8 +745,8 @@ final class TabView: UIView {
     private let id: UInt64
     private var style = Store.shared.style
     private lazy var close = IconButton("xmark", tr("Закрыть вкладку"), 9) { [id] in Store.shared.close(tab: id) }
-    var isActive = false { didSet { shade() } }
-    private var over = false { didSet { shade() } }
+    var isActive = false { didSet { if isActive != oldValue { shade() } } }
+    private var over = false { didSet { if over != oldValue { shade() } } }
 
     init(id: UInt64) {
         self.id = id
@@ -746,7 +756,7 @@ final class TabView: UIView {
         title.textAlignment = .center
         addSubview(title)
         addSubview(close)
-        close.isHidden = true
+        close.alpha = 0
         isAccessibilityElement = false
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
@@ -761,9 +771,12 @@ final class TabView: UIView {
     }
 
     private func shade() {
-        title.textColor = isActive ? style.text : style.dim
-        backgroundColor = isActive ? style.row : over ? style.row.withAlphaComponent(style.row.cgColor.alpha * 0.5) : .clear
-        close.isHidden = !over && !Kit.phone
+        let color = isActive ? style.row : over ? style.over : .clear, ink = isActive ? style.text : style.dim
+        Kit.fade(Motion.shade) {
+            self.backgroundColor = color
+            self.close.alpha = self.over ? 1 : 0
+        }
+        if title.textColor != ink { Kit.fade(Motion.shade, title) { self.title.textColor = ink } }
     }
 
     @objc private func tap() { Store.shared.select(tab: id) }
@@ -777,7 +790,7 @@ final class TabView: UIView {
 
 // MARK: - What the core says about the note
 
-final class BannerView: UIView {
+final class BannerView: Strip {
     var onAction: (BannerAction) -> Void = { _ in }
     private let text = Kit.label(.rowSmall, .label)
     private let icon = UIImageView()
@@ -787,7 +800,6 @@ final class BannerView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        isHidden = true
         text.numberOfLines = 0
         icon.contentMode = .center
         addSubview(text)
@@ -807,8 +819,7 @@ final class BannerView: UIView {
     func show(_ b: Banner?) {
         guard b != now else { return }
         now = b
-        isHidden = b == nil
-        guard let b else { return }
+        guard let b else { return go() }
         text.text = Strings.banner(b.message)
         icon.image = Kit.symbol(b.symbol == .trash ? "trash" : b.symbol == .lock ? "lock" : "exclamationmark.triangle", 13)
         buttons.forEach { $0.removeFromSuperview() }
@@ -820,7 +831,8 @@ final class BannerView: UIView {
             addSubview(v)
             return v
         }
-        superview?.setNeedsLayout()
+        setNeedsLayout()
+        come()
     }
 
     private var side: CGFloat { buttons.reduce(0) { $0 + $1.intrinsicContentSize.width + 14 } }
@@ -848,7 +860,7 @@ final class BannerView: UIView {
 
 // MARK: - Finding in the note
 
-final class FindBar: UIView, UITextFieldDelegate {
+final class FindBar: Strip, UITextFieldDelegate {
     weak var editor: BlockEditorView?
     var onClose: () -> Void = {}
     private let field = Field(tr("Найти в заметке"))
@@ -860,12 +872,20 @@ final class FindBar: UIView, UITextFieldDelegate {
     private lazy var one = Self.text(tr("Заменить")) { [weak self] in self?.replace(all: false) }
     private lazy var all = Self.text(tr("Заменить все")) { [weak self] in self?.replace(all: true) }
     private let line = UIView()
-    private var replacing = false
+    /// The second line, for replacing.
+    private var replacing = false {
+        didSet {
+            guard replacing != oldValue else { return }
+            for v in [other, one, all] as [UIView] {
+                v.isHidden = false
+                Kit.fade(replacing ? Motion.appear : Motion.fade) { v.alpha = self.replacing ? 1 : 0 } done: { v.isHidden = !self.replacing }
+            }
+        }
+    }
     var wanted: CGFloat { replacing ? 72 : 38 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        isHidden = true
         number.textAlignment = .right
         for f in [field, other] {
             f.delegate = self
@@ -873,6 +893,10 @@ final class FindBar: UIView, UITextFieldDelegate {
         }
         field.addTarget(self, action: #selector(typed), for: .editingChanged)
         for v in [field, other, number, up, down, shut, one, all, line] as [UIView] { addSubview(v) }
+        for v in [other, one, all] as [UIView] {
+            v.isHidden = true
+            v.alpha = 0
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -895,7 +919,7 @@ final class FindBar: UIView, UITextFieldDelegate {
 
     func open(replace: Bool) {
         replacing = replace
-        isHidden = false
+        come()
         setNeedsLayout()
         field.becomeFirstResponder()
         field.selectAll(nil)
@@ -926,8 +950,8 @@ final class FindBar: UIView, UITextFieldDelegate {
     }
 
     func close() {
-        guard !isHidden else { return }
-        isHidden = true
+        guard isShown else { return }
+        go()
         editor?.endFind()
         onClose()
     }
@@ -948,7 +972,6 @@ final class FindBar: UIView, UITextFieldDelegate {
         up.frame.origin = CGPoint(x: field.frame.maxX + 6, y: 6)
         down.frame.origin = CGPoint(x: field.frame.maxX + 34, y: 6)
         shut.frame.origin = CGPoint(x: b.width - 36, y: 6)
-        for v in [other, one, all] as [UIView] { v.isHidden = !replacing }
         let widths = (one.intrinsicContentSize.width, all.intrinsicContentSize.width)
         other.frame = CGRect(x: 12, y: 40, width: min(w, b.width - widths.0 - widths.1 - 50), height: 26)
         one.frame = CGRect(x: other.frame.maxX + 10, y: 40, width: widths.0, height: 26)
@@ -962,6 +985,9 @@ final class Field: UITextField {
     var onEscape: () -> Void = {}
     var onArrow: ((Int) -> Void)?
     private let hint: String
+    /// The shade is a view of its own: one given to the field itself is
+    /// painted again by what the system puts into the field.
+    private let back = UIView()
 
     init(_ hint: String, plain: Bool = false) {
         self.hint = hint
@@ -974,7 +1000,10 @@ final class Field: UITextField {
         smartQuotesType = .no
         accessibilityLabel = hint
         if !plain {
-            layer.cornerRadius = 7
+            back.layer.cornerRadius = 7
+            back.layer.cornerCurve = .continuous
+            back.isUserInteractionEnabled = false
+            insertSubview(back, at: 0)
             leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1))
             leftViewMode = .always
         }
@@ -987,8 +1016,13 @@ final class Field: UITextField {
     func colors(_ s: EditorStyle) {
         textColor = s.text
         tintColor = s.accent
-        if !plain { backgroundColor = s.row }
+        back.backgroundColor = s.row
         attributedPlaceholder = NSAttributedString(string: hint, attributes: [.foregroundColor: s.faint])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if !plain { back.frame = bounds }
     }
 
     override var keyCommands: [UIKeyCommand]? {
