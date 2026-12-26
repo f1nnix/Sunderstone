@@ -14,7 +14,7 @@
 # can read, deleted right after.
 set -euo pipefail
 
-repo=${REPO:-f1nnix/Astrolith}
+repo=${REPO:-f1nnix/Sunderstone}
 openssl=/usr/bin/openssl
 
 private=

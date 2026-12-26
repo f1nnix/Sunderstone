@@ -1,0 +1,119 @@
+// Benchmark: the Rust Markdown model, highlighter and TeX over the FFI
+// against the Swift implementations they replaced (SunderstoneMarkdown and
+// SunderstoneHighlight as of f927b9c). Not built by anything; to run it:
+//
+//   1. core/build-apple.sh --release
+//   2. a scratch SwiftPM package (macOS 26) with
+//      - binaryTarget SunderstoneRustFFI: a copy of macos/SunderstoneKit/Frameworks/SunderstoneRustFFI.xcframework
+//      - SunderstoneRust, SunderstoneMarkdown, SunderstoneHighlight: copies of macos/SunderstoneKit/Sources/…
+//        (SunderstoneRust with the linker settings of macos/SunderstoneKit/Package.swift)
+//      - OldMarkdown, OldHighlight: `git show f927b9c:macos/SunderstoneKit/Sources/SunderstoneMarkdown/<file>`
+//        (and SunderstoneHighlight) for every file of those folders
+//      - executable Bench: this file as main.swift, depending on all of them
+//   3. swift build -c release && .build/release/Bench SampleVault
+//
+// Measured 2026-11-23 (M-series Mac, release; median of 200 runs):
+//   parse, editor path Markdown.parse(NSTextStorage.string as NSString):
+//     27 K UTF-16 units (632 lines)   old Swift 0.32 ms   Rust 0.36 ms (FFI part 0.27 ms)
+//     109 K units (2525 lines)        old Swift 1.28 ms   Rust 1.45 ms
+//   highlight, a 200-line Rust block: old Styler (re-highlights from the
+//     block's start per line) 24 ms in Swift, 57 ms per-line over FFI;
+//     the Styler now calls highlightLines once per block: 0.15 ms.
+//   renderTeX: old Swift 9 µs, Rust 2 µs.
+
+import AppKit
+import SunderstoneHighlight
+import SunderstoneMarkdown
+import SunderstoneRust
+import OldHighlight
+import OldMarkdown
+
+func load(_ dirs: [String]) -> String {
+    var text = ""
+    for dir in dirs {
+        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)!
+        for case let url as URL in files where url.pathExtension == "md" {
+            text += (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            text += "\n"
+        }
+    }
+    return text
+}
+
+@inline(never) func time(_ label: String, _ n: Int, _ body: () -> Int) -> Double {
+    var sink = body()
+    var samples: [Double] = []
+    for _ in 0..<n {
+        let start = DispatchTime.now().uptimeNanoseconds
+        sink &+= body()
+        samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+    }
+    samples.sort()
+    let median = samples[samples.count / 2]
+    print(String(format: "  %-44@ median %.3f ms  p90 %.3f ms  (%d)", label as NSString, median, samples[samples.count * 9 / 10], sink % 7))
+    return median
+}
+
+func same(_ a: SunderstoneMarkdown.Document, _ b: OldMarkdown.Document) -> Bool {
+    String(describing: a).replacingOccurrences(of: "SunderstoneMarkdown.", with: "") ==
+        String(describing: b).replacingOccurrences(of: "OldMarkdown.", with: "")
+}
+
+let args = CommandLine.arguments
+let base = load(Array(args.dropFirst()))
+print("corpus: \(base.utf16.count) UTF-16 units")
+for target in [1_600, 20_000, 40_000, 100_000] {
+    var text = ""
+    while text.utf16.count < target { text += base }
+    if target == 1_600 { text = String(base.prefix(1600)) }
+    let ns = text as NSString
+    let storage = NSTextStorage(string: text)
+    print("== \(ns.length) UTF-16 units, \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines; identical: \(same(SunderstoneMarkdown.Markdown.parse(ns), OldMarkdown.Markdown.parse(ns)))")
+    _ = time("old Swift Markdown.parse(NSString)", 200) { OldMarkdown.Markdown.parse(ns).lines.count }
+    _ = time("Rust Markdown.parse(NSTextStorage.string)", 200) { SunderstoneMarkdown.Markdown.parse(storage.string as NSString).lines.count }
+    _ = time("old Swift parse(NSTextStorage.string)", 200) { OldMarkdown.Markdown.parse(storage.string as NSString).lines.count }
+    _ = time("Rust Markdown.parse(String)", 200) { SunderstoneMarkdown.Markdown.parse(text).lines.count }
+    _ = time("  of which FFI (parse + pack + copy)", 200) { parseMarkdownPacked(text: text).count }
+}
+
+// Highlighting: a 200-line Rust block.
+let code = (0..<200).map { i in "    let value_\(i): Vec<u32> = items.iter().map(|x| x * \(i)).collect(); // step \(i)" }
+print("== highlight, \(code.count) lines of Rust")
+_ = time("old Swift, whole block", 200) {
+    var st = OldHighlight.HighlightState(); var n = 0
+    for l in code { n += OldHighlight.highlightLine(l, lang: "rust", state: &st).count }
+    return n
+}
+_ = time("Rust over FFI, whole block", 200) {
+    var st = SunderstoneHighlight.HighlightState(); var n = 0
+    for l in code { n += SunderstoneHighlight.highlightLine(l, lang: "rust", state: &st).count }
+    return n
+}
+// The editor's call shapes: line text as an NSString substring of the storage.
+let block = NSTextStorage(string: code.joined(separator: "\n"))
+let ns = block.string as NSString
+var ranges: [Range<Int>] = []
+var at = 0
+for l in code { let n = (l as NSString).length; ranges.append(at..<(at + n)); at += n + 1 }
+var units = [UInt16](repeating: 0, count: ns.length)
+units.withUnsafeMutableBufferPointer { ns.getCharacters($0.baseAddress!, range: NSRange(location: 0, length: ns.length)) }
+// Old Styler: re-highlight from the block's start for each line styled.
+_ = time("old Swift, old Styler pattern (n²/2 lines)", 10) {
+    var n = 0
+    for li in 0..<code.count { var st = OldHighlight.HighlightState(); for r in ranges[...li] { n += OldHighlight.highlightLine(ns.substring(with: NSRange(r)), lang: "rust", state: &st).count } }
+    return n
+}
+_ = time("Rust, old Styler pattern (n²/2 lines)", 10) {
+    var n = 0
+    for li in 0..<code.count { var st = SunderstoneHighlight.HighlightState(); for r in ranges[...li] { n += SunderstoneHighlight.highlightLine(ns.substring(with: NSRange(r)), lang: "rust", state: &st).count } }
+    return n
+}
+// New Styler: the block once per pass (highlightLines over the cached units).
+_ = time("Rust, new Styler: highlightLines once", 200) {
+    var st = SunderstoneHighlight.HighlightState()
+    return units.withUnsafeBufferPointer { SunderstoneHighlight.highlightLines(utf16: $0, lines: ranges, lang: "rust", state: &st) }.count
+}
+let tex = "\\frac{\\alpha + \\beta}{\\sqrt{x^2 + y_1}} \\leq \\sum_{i=0}^{n} \\mathbb{R}"
+print("== TeX: \(SunderstoneHighlight.renderTeX(tex)) / identical: \(SunderstoneHighlight.renderTeX(tex) == OldHighlight.renderTeX(tex))")
+_ = time("old Swift renderTeX", 2000) { OldHighlight.renderTeX(tex).count }
+_ = time("Rust renderTeX over FFI", 2000) { SunderstoneHighlight.renderTeX(tex).count }

@@ -1,32 +1,32 @@
 # CLAUDE.md
 
-Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files (an Obsidian vault opens as it is). One UIKit app, on the Mac through Mac Catalyst, over a Rust core.
+Sunderstone is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files (an Obsidian vault opens as it is). One UIKit app, on the Mac through Mac Catalyst, over a Rust core.
 
 ## Where things are
 
 - `core/`: the Rust core, Crux pattern: files, merging with the disk, links, search, tabs, settings. Its rules are in [core/README.md](core/README.md).
-- `macos/Astrolith/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
-- `macos/Astrolith/Share/`: the iPhone's share extension; what it hands over is taken in by `App/Incoming.swift`.
-- `macos/Astrolith/UITests/`: files inside notes, tried with real touches (simulator only).
-- `macos/AstrolithKit/`: the Swift package: the block editor (`AstrolithBlockEditor`), its model and the interface's texts (`AstrolithBlocks`), files (`AstrolithFiles`, `AstrolithCore`), what is shared (`AstrolithShare`), Markdown.
-- Generated, not in git, never edited: `macos/AstrolithKit/Frameworks/`, `macos/AstrolithKit/Sources/AstrolithRust/`.
+- `macos/Sunderstone/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
+- `macos/Sunderstone/Share/`: the iPhone's share extension; what it hands over is taken in by `App/Incoming.swift`.
+- `macos/Sunderstone/UITests/`: files inside notes, tried with real touches (simulator only).
+- `macos/SunderstoneKit/`: the Swift package: the block editor (`SunderstoneBlockEditor`), its model and the interface's texts (`SunderstoneBlocks`), files (`SunderstoneFiles`, `SunderstoneCore`), what is shared (`SunderstoneShare`), Markdown.
+- Generated, not in git, never edited: `macos/SunderstoneKit/Frameworks/`, `macos/SunderstoneKit/Sources/SunderstoneRust/`.
 
 ## Building and checking
 
 ```sh
 core/build-apple.sh --release                        # after a checkout and after any change in core/
 (cd core && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings)
-(cd macos/AstrolithKit && swift test)
-(cd macos/Astrolith && xcodebuild -project Astrolith.xcodeproj -scheme Astrolith -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/mac build)
+(cd macos/SunderstoneKit && swift test)
+(cd macos/Sunderstone && xcodebuild -project Sunderstone.xcodeproj -scheme Sunderstone -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ../build/mac build)
 ```
 
 Use rustup's cargo; Homebrew's has no iOS targets. `swift test` doesn't compile UIKit code, so also build the app for the Mac and for an iPhone.
 
-A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `ASTROLITH_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`, `ReportsFiles.swift`); what a finger does gets a UI test. For a change in how things look, take pictures with `ASTROLITH_SHOTS` and look at them, light and dark.
+A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `SUNDERSTONE_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`, `ReportsFiles.swift`); what a finger does gets a UI test. For a change in how things look, take pictures with `SUNDERSTONE_SHOTS` and look at them, light and dark.
 
 ## Rules
 
-- **Never test on the user's notes.** Give the app a copy of a folder in `ASTROLITH_VAULT` and a place of its own in `ASTROLITH_SUPPORT`: the scenario writes and deletes notes. Nothing from a real vault goes into the repository.
+- **Never test on the user's notes.** Give the app a copy of a folder in `SUNDERSTONE_VAULT` and a place of its own in `SUNDERSTONE_SUPPORT`: the scenario writes and deletes notes. Nothing from a real vault goes into the repository.
 - `.obsidian` is never written to. A block that wasn't edited is written back byte for byte.
 - Nothing scrolls by itself; changing modes moves no line.
 - Every change on screen is animated, and very fast (`Kit.move`, `Kit.fade`, `Motion`).

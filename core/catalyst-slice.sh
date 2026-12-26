@@ -1,5 +1,5 @@
 #!/bin/sh
-# Adds a Mac Catalyst slice (arm64) to AstrolithRustFFI.xcframework, for the
+# Adds a Mac Catalyst slice (arm64) to SunderstoneRustFFI.xcframework, for the
 # block editor's app. build-apple.sh runs it last; it needs nothing but the
 # xcframework's macOS slice.
 #
@@ -8,26 +8,26 @@
 # one and marked as built for Catalyst.
 set -eu
 cd "$(dirname "$0")"
-xcf=../macos/AstrolithKit/Frameworks/AstrolithRustFFI.xcframework
+xcf=../macos/SunderstoneKit/Frameworks/SunderstoneRustFFI.xcframework
 [ -d "$xcf" ] || { echo "error: no $xcf (run core/build-apple.sh)" >&2; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-lipo -thin arm64 "$xcf"/macos-*/libastrolith_ffi.a -output "$tmp/mac.a"
+lipo -thin arm64 "$xcf"/macos-*/libsunderstone_ffi.a -output "$tmp/mac.a"
 ld -r -arch arm64 -platform_version macos 26.0 26.0 -all_load "$tmp/mac.a" -o "$tmp/mac.o"
 vtool -set-build-version maccatalyst 26.0 26.0 -replace -output "$tmp/catalyst.o" "$tmp/mac.o"
 mkdir "$tmp/catalyst"
-ar rcs "$tmp/catalyst/libastrolith_ffi.a" "$tmp/catalyst.o"
+ar rcs "$tmp/catalyst/libsunderstone_ffi.a" "$tmp/catalyst.o"
 
 slices=
 for d in "$xcf"/*/; do
   case "$d" in *maccatalyst*) continue ;; esac
-  slices="$slices -library ${d}libastrolith_ffi.a -headers ${d}Headers"
+  slices="$slices -library ${d}libsunderstone_ffi.a -headers ${d}Headers"
 done
 headers=$(ls -d "$xcf"/macos-*/Headers)
 # shellcheck disable=SC2086
 xcodebuild -create-xcframework $slices \
-  -library "$tmp/catalyst/libastrolith_ffi.a" -headers "$headers" \
-  -output "$tmp/AstrolithRustFFI.xcframework" > /dev/null
+  -library "$tmp/catalyst/libsunderstone_ffi.a" -headers "$headers" \
+  -output "$tmp/SunderstoneRustFFI.xcframework" > /dev/null
 rm -rf "$xcf"
-mv "$tmp/AstrolithRustFFI.xcframework" "$xcf"
+mv "$tmp/SunderstoneRustFFI.xcframework" "$xcf"

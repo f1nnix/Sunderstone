@@ -1,6 +1,6 @@
 ---
 tags:
-  - astrolith
+  - sunderstone
   - getting-started
 aliases:
   - Start here
@@ -8,9 +8,9 @@ created: 2026-11-11
 status: draft
 rating: 5
 ---
-# Welcome to Astrolith
+# Welcome to Sunderstone
 
-Astrolith is a **native macOS** knowledge base that reads plain *Markdown* files. Everything you see here is ==live preview==: the markup hides itself when the caret leaves the element.
+Sunderstone is a **native macOS** knowledge base that reads plain *Markdown* files. Everything you see here is ==live preview==: the markup hides itself when the caret leaves the element.
 
 ## Links and tags
 
@@ -18,7 +18,7 @@ Astrolith is a **native macOS** knowledge base that reads plain *Markdown* files
 - Link to a heading: [[Formatting#Inline code]]
 - Unresolved link to a note that doesn't exist yet: [[Ideas backlog]]
 - External link: [Obsidian help](https://help.obsidian.md) and a bare URL https://www.apple.com
-- Tags: #astrolith #project/active #2026plan
+- Tags: #sunderstone #project/active #2026plan
 
 ## Tasks
 
@@ -55,7 +55,7 @@ Astrolith is a **native macOS** knowledge base that reads plain *Markdown* files
 
 ## Embedded image
 
-![[astrolith-logo.png|160]]
+![[sunderstone-logo.png|160]]
 
 ## Code
 

@@ -136,60 +136,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "astrolith-api"
-version = "0.5.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "astrolith-app"
-version = "0.5.0"
-dependencies = [
- "astrolith-api",
- "astrolith-markdown",
- "crux_core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "astrolith-ffi"
-version = "0.5.0"
-dependencies = [
- "astrolith-app",
- "astrolith-markdown",
- "astrolith-runtime",
- "env_logger",
- "log",
- "parking_lot",
- "serde_json",
- "tempfile",
- "uniffi",
-]
-
-[[package]]
-name = "astrolith-markdown"
-version = "0.5.0"
-
-[[package]]
-name = "astrolith-runtime"
-version = "0.5.0"
-dependencies = [
- "astrolith-api",
- "astrolith-app",
- "chrono",
- "crux_core",
- "libc",
- "log",
- "notify",
- "parking_lot",
- "serde_json",
- "tempfile",
- "trash",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1360,6 +1306,60 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "sunderstone-api"
+version = "0.5.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "sunderstone-app"
+version = "0.5.0"
+dependencies = [
+ "crux_core",
+ "serde",
+ "serde_json",
+ "sunderstone-api",
+ "sunderstone-markdown",
+]
+
+[[package]]
+name = "sunderstone-ffi"
+version = "0.5.0"
+dependencies = [
+ "env_logger",
+ "log",
+ "parking_lot",
+ "serde_json",
+ "sunderstone-app",
+ "sunderstone-markdown",
+ "sunderstone-runtime",
+ "tempfile",
+ "uniffi",
+]
+
+[[package]]
+name = "sunderstone-markdown"
+version = "0.5.0"
+
+[[package]]
+name = "sunderstone-runtime"
+version = "0.5.0"
+dependencies = [
+ "chrono",
+ "crux_core",
+ "libc",
+ "log",
+ "notify",
+ "parking_lot",
+ "serde_json",
+ "sunderstone-api",
+ "sunderstone-app",
+ "tempfile",
+ "trash",
+]
 
 [[package]]
 name = "syn"

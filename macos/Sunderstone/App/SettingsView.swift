@@ -1,0 +1,574 @@
+// The settings: the folder, the look, notes, keys.
+
+import SunderstoneBlockEditor
+import SunderstoneBlocks
+import SunderstoneRust
+import SwiftUI
+
+/// The parts of the state the settings show, for SwiftUI.
+@MainActor @Observable final class SettingsModel: StoreObserver {
+    private(set) var core = Store.shared.settings
+    private(set) var folder = Store.shared.root
+    private(set) var recents = Store.shared.vault.recents.vaults
+    private(set) var error = Store.shared.vault.error
+    private(set) var style = Store.shared.style
+    private(set) var count = 0
+    var theme: Theme { didSet { if theme != oldValue { save() } } }
+    var motion = Store.shared.prefs.motion { didSet { Store.shared.prefs.motion = motion } }
+    var showsProperties = Store.shared.prefs.showsProperties {
+        didSet {
+            Store.shared.prefs.showsProperties = showsProperties
+            Store.shared.tell(.settings)
+        }
+    }
+    var foldsNotes = Store.shared.prefs.foldsNotes {
+        didSet {
+            Store.shared.prefs.foldsNotes = foldsNotes
+            Store.shared.tell(.settings)
+        }
+    }
+    /// None: as the system has it.
+    var language = Keeps.language { didSet { if language != oldValue { Commands.speak(language) } } }
+    var templates = Keeps.defaults.string(forKey: "templates") ?? "" { didSet { Keeps.defaults.set(templates, forKey: "templates") } }
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    init() {
+        theme = Store.shared.style.theme
+        Store.shared.observe(self)
+        recount()
+    }
+
+    /// A colour being picked changes many times a second.
+    private func save() {
+        saving?.cancel()
+        let t = theme
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            if !Task.isCancelled { Store.shared.themes.save(t) }
+        }
+    }
+
+    private func recount() { count = folder == nil ? 0 : Store.shared.core.notesIn(folder: "", nested: true, order: .name).count }
+
+    func storeChanged(_ what: Store.Change) {
+        core = Store.shared.settings
+        folder = Store.shared.root
+        recents = Store.shared.vault.recents.vaults
+        error = Store.shared.vault.error
+        if what.contains(.look) {
+            style = Store.shared.style
+            if saving == nil || theme == style.theme { theme = style.theme }
+        }
+        if what.contains(.vault) { recount() }
+    }
+
+    func edit(_ e: SettingsEdit) { Store.shared.edit(e) }
+}
+
+struct SettingsView: View {
+    enum Page: String, CaseIterable, Identifiable {
+        case folder, look, notes, keys
+        var id: String { rawValue }
+        @MainActor var title: String {
+            switch self {
+            case .folder: tr("Папка")
+            case .look: tr("Вид · настройки")
+            case .notes: tr("Заметки")
+            case .keys: tr("Клавиши")
+            }
+        }
+        var icon: String {
+            switch self {
+            case .folder: "folder"
+            case .look: "paintpalette"
+            case .notes: "doc.text"
+            case .keys: "keyboard"
+            }
+        }
+    }
+    @State private var model = SettingsModel()
+    @State var page: Page = .folder
+    @State var path: [Page] = []
+    var close: () -> Void
+    var choose: () -> Void
+
+    var body: some View {
+        // In another language, every text is another.
+        let _ = model.language
+        Group {
+            if Kit.phone { phone } else { mac }
+        }
+        .tint(Color(model.style.accent))
+    }
+
+    private var phone: some View {
+        NavigationStack(path: $path) {
+            List(Page.allCases.filter { $0 != .keys }) { p in
+                NavigationLink(value: p) { Label(p.title, systemImage: p.icon) }.listRowBackground(Color(model.style.fill))
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(model.style.background))
+            .navigationDestination(for: Page.self) { form($0).navigationTitle($0.title).navigationBarTitleDisplayMode(.inline) }
+            .navigationTitle(tr("Настройки"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Готово"), action: close) } }
+        }
+    }
+
+    private var mac: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                ForEach(Page.allCases) { p in
+                    Button { page = p } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: p.icon).font(.system(size: 12))
+                            Text(p.title)
+                        }
+                        .foregroundStyle(Color(page == p ? model.style.text : model.style.dim))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Color(page == p ? model.style.row : .clear), in: .rect(cornerRadius: 7))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Color(model.style.dim)).frame(width: 26, height: 26).contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(tr("Закрыть"))
+            }
+            .padding(10)
+            Rectangle().fill(Color(model.style.line)).frame(height: 1)
+            form(page).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(Color(model.style.text))
+        .background(Color(model.style.background))
+    }
+
+    @ViewBuilder private func form(_ p: Page) -> some View {
+        switch p {
+        case .folder: FolderPage(model: model, choose: choose)
+        case .look: LookPage(model: model)
+        case .notes: NotesPage(model: model)
+        case .keys: KeysPage(style: model.style)
+        }
+    }
+}
+
+/// Forms on the editor's own colours.
+private struct PageStyle: ViewModifier {
+    var style: EditorStyle
+    func body(content: Content) -> some View {
+        content
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(Color(style.background))
+            .contentMargins(.top, Kit.phone ? 0 : 14, for: .scrollContent)
+    }
+}
+
+private struct FolderPage: View {
+    @Bindable var model: SettingsModel
+    var choose: () -> Void
+
+    var body: some View {
+        Form {
+            Group {
+            Section {
+                if let f = model.folder {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text((f as NSString).lastPathComponent).fontWeight(.semibold)
+                            Text((f as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).font(.caption).textSelection(.enabled)
+                        }
+                        Spacer()
+                        Text(tr("\(model.count) заметок")).foregroundStyle(.secondary)
+                    }
+                }
+                Button(tr("Выбрать другую…"), action: choose).foregroundStyle(Color(model.style.accent))
+                if let e = model.error { Text(e).foregroundStyle(.red) }
+            } header: {
+                Text(tr("Папка с заметками"))
+            } footer: {
+                Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            let others = model.recents.filter { $0.path != model.folder }
+            if !others.isEmpty {
+                Section(tr("Открывались раньше")) {
+                    ForEach(others) { r in
+                        HStack {
+                            Button { Task { await Store.shared.vault.open(r.location) } } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(r.name)
+                                    Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).font(.caption).lineLimit(1).truncationMode(.middle)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            Button(tr("Забыть"), systemImage: "xmark") { Store.shared.vault.forget(r) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            }
+            .listRowBackground(Color(model.style.fill))
+        }
+        .modifier(PageStyle(style: model.style))
+    }
+}
+
+private struct LookPage: View {
+    @Bindable var model: SettingsModel
+    private var families: [(String, String)] { [("system", tr("Системный")), ("serif", tr("С засечками")), ("rounded", tr("Скруглённый")), ("mono", tr("Моноширинный"))] }
+
+    var body: some View {
+        Form {
+            Group {
+            Section {
+                Picker(tr("Язык"), selection: $model.language) {
+                    Text(tr("Как в системе")).tag(Language?.none)
+                    ForEach(Language.allCases, id: \.self) { Text($0.name).tag(Language?.some($0)) }
+                }
+            } footer: {
+                if !Kit.phone, Language.now != Keeps.begun {
+                    Text(tr("Системные пункты меню сменят язык при следующем запуске.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                }
+            }
+            Section(tr("Светлый или тёмный")) {
+                Picker(tr("Вид"), selection: Binding(get: { model.core.theme }, set: { model.edit(.theme(theme: $0)) })) {
+                    Text(tr("Как в системе")).tag("system")
+                    Text(tr("Светлый")).tag("light")
+                    Text(tr("Тёмный")).tag("dark")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            Section(tr("Тема")) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], spacing: 10) {
+                    ForEach(Theme.ready, id: \.name) { t in Swatch(theme: t, isOn: model.theme.name == t.name, style: model.style) { model.theme = t } }
+                }
+                .padding(.vertical, 4)
+            }
+            Section(tr("Свои цвета")) {
+                colors(tr("Фон"), \.background)
+                colors(tr("Текст"), \.text)
+                colors(tr("Акцент"), \.accent)
+                optional(tr("Окно"), \.window)
+            }
+            Section(tr("Текст")) {
+                Picker(tr("Шрифт"), selection: own(\.font)) { fonts }
+                Picker(tr("Шрифт кода"), selection: own(\.codeFont)) { fonts }
+                number(tr("Размер"), own(\.size), 11...26, 0.5) { $0.formatted() }
+                number(tr("Высота строки"), own(\.lineHeight), 1.2...2.2, 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
+                number(tr("Ширина колонки"), own(\.columnWidth), 400...1200, 20) { $0.formatted() }
+            }
+            Section {
+                Picker(tr("Анимации"), selection: $model.motion) {
+                    Text(tr("Всегда")).tag(Motion.Mode.always)
+                    Text(tr("Как в системе")).tag(Motion.Mode.system)
+                    Text(tr("Выключены")).tag(Motion.Mode.never)
+                }
+            } footer: {
+                Text(tr("Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            }
+            .listRowBackground(Color(model.style.fill))
+        }
+        .modifier(PageStyle(style: model.style))
+    }
+
+    @ViewBuilder private var fonts: some View {
+        ForEach(families, id: \.0) { Text($0.1).tag($0.0) }
+        Divider()
+        ForEach(UIFont.familyNames.sorted().filter { !$0.hasPrefix(".") }, id: \.self) { Text($0).tag($0) }
+    }
+
+    /// Changes the theme and calls it the user's own.
+    private func own<T>(_ k: WritableKeyPath<Theme, T>) -> Binding<T> {
+        Binding(get: { model.theme[keyPath: k] }, set: {
+            var t = model.theme
+            t[keyPath: k] = $0
+            t.name = "Своя"
+            model.theme = t
+        })
+    }
+
+    private func number(_ title: String, _ v: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ show: @escaping (Double) -> String) -> some View {
+        Stepper(value: v, in: range, step: step) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(show(v.wrappedValue)).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+
+    private func color(_ k: WritableKeyPath<Theme, String>) -> Binding<Color> {
+        let text = own(k)
+        return Binding(get: { Color(UIColor(hex: text.wrappedValue) ?? .gray) }, set: { text.wrappedValue = UIColor($0).hex })
+    }
+
+    private func colors(_ title: String, _ k: WritableKeyPath<Theme.Colors, String>) -> some View {
+        let l: WritableKeyPath<Theme, Theme.Colors> = \.light, d: WritableKeyPath<Theme, Theme.Colors> = \.dark
+        return pair(title, color(l.appending(path: k)), color(d.appending(path: k)))
+    }
+
+    /// One the theme may leave to be computed.
+    private func optional(_ title: String, _ k: WritableKeyPath<Theme.Colors, String?>) -> some View {
+        func bind(_ c: WritableKeyPath<Theme, Theme.Colors>) -> Binding<Color> {
+            let v = own(c.appending(path: k))
+            return Binding(get: { Color(UIColor(hex: v.wrappedValue ?? model.theme[keyPath: c].background) ?? .gray) }, set: { v.wrappedValue = UIColor($0).hex })
+        }
+        return pair(title, bind(\.light), bind(\.dark))
+    }
+
+    private func pair(_ title: String, _ light: Binding<Color>, _ dark: Binding<Color>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Image(systemName: "sun.max").foregroundStyle(.secondary).font(.caption)
+            ColorPicker(tr("Светлый"), selection: light, supportsOpacity: false).labelsHidden()
+            Image(systemName: "moon").foregroundStyle(.secondary).font(.caption).padding(.leading, 10)
+            ColorPicker(tr("Тёмный"), selection: dark, supportsOpacity: false).labelsHidden()
+        }
+    }
+}
+
+private struct Swatch: View {
+    var theme: Theme
+    var isOn: Bool
+    var style: EditorStyle
+    var pick: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = scheme == .dark ? theme.dark : theme.light
+        Button(action: pick) {
+            VStack(spacing: 5) {
+                ZStack(alignment: .topLeading) {
+                    Color(UIColor(hex: c.window ?? c.background) ?? .gray)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Аа").font(Font(EditorStyle(theme: theme).font(size: 15, weight: .semibold))).foregroundStyle(Color(UIColor(hex: c.text) ?? .black))
+                        HStack(spacing: 2) {
+                            ForEach(c.facets ?? [c.accent], id: \.self) { Capsule().fill(Color(UIColor(hex: $0) ?? .blue)) }
+                        }
+                        .frame(width: c.facets == nil ? 26 : 40, height: 4)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Color(UIColor(hex: c.background) ?? .white), in: .rect(cornerRadius: 5))
+                    .padding(.leading, 22)
+                    .padding([.top, .trailing, .bottom], 5)
+                }
+                .frame(height: 58)
+                .clipShape(.rect(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(isOn ? style.accent : style.line), lineWidth: isOn ? 2 : 1))
+                Text(tr(named: theme.name)).font(.system(size: 12)).foregroundStyle(isOn ? .primary : .secondary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+private struct NotesPage: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Group {
+            Section {
+                Toggle(tr("Открывать заметки свёрнутыми"), isOn: $model.foldsNotes)
+            } footer: {
+                Text(tr("Сначала видны только верхние заголовки, пункты и выноски. Что вы раскроете, в этой заметке останется раскрытым.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            Section {
+                Toggle(tr("Показывать свойства в заметке"), isOn: $model.showsProperties)
+            } footer: {
+                Text(tr("Свойства всегда есть в правой панели. Если включить, они будут и над текстом заметки, под её названием.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            Section(tr("Новые заметки")) {
+                Picker(tr("Создавать"), selection: Binding(get: { model.core.newNoteLocation }, set: { model.edit(.newNoteLocation(location: $0)) })) {
+                    Text(tr("Рядом с открытой")).tag("current")
+                    Text(tr("В самом верху")).tag("root")
+                }
+            }
+            Section {
+                Picker(tr("Складывать"), selection: Binding(get: { model.core.attachmentLocation }, set: { model.edit(.attachmentLocation(location: $0)) })) {
+                    Text(tr("Рядом с заметкой")).tag("note")
+                    Text(tr("В папку внутри её папки")).tag("subfolder")
+                    Text(tr("В одну общую папку")).tag("folder")
+                }
+                if model.core.attachmentLocation != "note" { Line(tr("Папка"), model.core.attachmentsFolder) { model.edit(.attachmentsFolder(folder: $0)) } }
+            } header: {
+                Text(tr("Картинки и вложения"))
+            }
+            Section {
+                Line(tr("Папка"), model.core.dailyFolder) { model.edit(.dailyFolder(folder: $0)) }
+                Line(tr("Название"), model.core.dailyFormat) { model.edit(.dailyFormat(format: $0)) }
+                Line(tr("Шаблон"), model.core.dailyTemplate) { model.edit(.dailyTemplate(template: $0)) }
+            } header: {
+                Text(tr("Ежедневные заметки"))
+            } footer: {
+                Text(tr("Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            Section {
+                Line(tr("Папка"), model.templates, hint: Commands.templatesFolder) { model.templates = $0 }
+            } header: {
+                Text(tr("Шаблоны"))
+            } footer: {
+                Text(tr("В шаблонах работают {{date}}, {{time}} и {{title}}.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+            }
+            }
+            .listRowBackground(Color(model.style.fill))
+        }
+        .modifier(PageStyle(style: model.style))
+    }
+
+    /// A line of text, kept when the user is done with it.
+    private struct Line: View {
+        var title: String, value: String, hint: String, done: (String) -> Void
+        @State private var text = ""
+        @FocusState private var on: Bool
+
+        init(_ title: String, _ value: String, hint: String = "", done: @escaping (String) -> Void) { (self.title, self.value, self.hint, self.done) = (title, value, hint, done) }
+
+        var body: some View {
+            LabeledContent(title) {
+                TextField(hint.isEmpty ? tr("Нет · не задано") : hint, text: $text)
+                    .multilineTextAlignment(.trailing)
+                    .focused($on)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit(finish)
+                    .onChange(of: on) { if !on { finish() } }
+                    .onAppear { text = value }
+                    .onDisappear(perform: finish)
+                    .onChange(of: value) { if !on { text = value } }
+            }
+        }
+
+        private func finish() { if text != value { done(text.trimmingCharacters(in: .whitespaces)) } }
+    }
+}
+
+private struct KeysPage: View {
+    var style: EditorStyle
+    @State private var query = ""
+    @State private var editing: String?
+    @State private var changed = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                TextField(tr("Найти команду"), text: $query).textFieldStyle(.plain)
+                Button(tr("Вернуть исходные")) {
+                    Commands.resetKeys()
+                    changed += 1
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(style.accent))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    let q = query.lowercased()
+                    ForEach(Commands.all.filter { q.isEmpty || $0.title.lowercased().contains(q) }, id: \.id) { c in
+                        HStack {
+                            Image(systemName: c.icon).frame(width: 22).foregroundStyle(Color(style.dim)).font(.system(size: 12))
+                            Text(c.title)
+                            Spacer()
+                            if editing == c.id {
+                                KeyCatcher { combo in
+                                    if let combo {
+                                        if let other = Commands.holder(of: combo, except: c.id) { Commands.setKey(other.id, nil) }
+                                        Commands.setKey(c.id, combo)
+                                    }
+                                    editing = nil
+                                    changed += 1
+                                }
+                                .frame(width: 150, height: 22)
+                            } else {
+                                Button { editing = c.id } label: {
+                                    Text(Commands.key(c)?.shown ?? tr("Нет · не задано"))
+                                        .foregroundStyle(Color(Commands.key(c) == nil ? style.faint : style.text))
+                                        .padding(.horizontal, 8)
+                                        .frame(minWidth: 44, minHeight: 22)
+                                        .background(Color(style.row), in: .rect(cornerRadius: 5))
+                                }
+                                .buttonStyle(.plain)
+                                Button(tr("Без клавиши"), systemImage: "xmark") {
+                                    Commands.setKey(c.id, nil)
+                                    changed += 1
+                                }
+                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color(style.faint)).font(.system(size: 10))
+                                .opacity(Commands.key(c) == nil ? 0 : 1)
+                            }
+                        }
+                        .frame(height: 32)
+                        .padding(.horizontal, 20)
+                    }
+                }
+                .id(changed)
+                .padding(.bottom, 16)
+            }
+        }
+    }
+}
+
+/// Waits for a key with its modifiers; Esc gives up.
+private struct KeyCatcher: UIViewRepresentable {
+    var done: (KeyCombo?) -> Void
+
+    func makeUIView(context: Context) -> Catcher { Catcher(done) }
+    func updateUIView(_ v: Catcher, context: Context) {}
+
+    final class Catcher: UILabel {
+        private var done: ((KeyCombo?) -> Void)?
+        init(_ done: @escaping (KeyCombo?) -> Void) {
+            self.done = done
+            super.init(frame: .zero)
+            text = tr("Нажмите клавиши")
+            font = .systemFont(ofSize: 12)
+            textAlignment = .center
+            textColor = Store.shared.style.accent
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var canBecomeFirstResponder: Bool { true }
+        override func didMoveToWindow() {
+            guard window != nil else { return Keys.isRecording = false }
+            Keys.isRecording = true
+            DispatchQueue.main.async { self.becomeFirstResponder() }
+        }
+        override func resignFirstResponder() -> Bool {
+            finish(nil)
+            return super.resignFirstResponder()
+        }
+        private func finish(_ c: KeyCombo?) {
+            let d = done
+            done = nil
+            Keys.isRecording = false
+            d?(c)
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            guard let key = presses.first?.key else { return }
+            let named: [UIKeyboardHIDUsage: String] = [
+                .keyboardUpArrow: UIKeyCommand.inputUpArrow, .keyboardDownArrow: UIKeyCommand.inputDownArrow, .keyboardLeftArrow: UIKeyCommand.inputLeftArrow, .keyboardRightArrow: UIKeyCommand.inputRightArrow,
+                .keyboardReturnOrEnter: "\r", .keyboardTab: "\t", .keyboardDeleteOrBackspace: UIKeyCommand.inputDelete, .keyboardF1: UIKeyCommand.f1, .keyboardF2: UIKeyCommand.f2, .keyboardF3: UIKeyCommand.f3, .keyboardF4: UIKeyCommand.f4, .keyboardF5: UIKeyCommand.f5, .keyboardF6: UIKeyCommand.f6,
+            ]
+            if key.keyCode == .keyboardEscape { return finish(nil) }
+            let flags = key.modifierFlags.intersection([.command, .shift, .alternate, .control])
+            // The modifiers alone aren't a key yet.
+            if (UIKeyboardHIDUsage.keyboardLeftControl.rawValue...UIKeyboardHIDUsage.keyboardRightGUI.rawValue).contains(key.keyCode.rawValue) { return }
+            let input = named[key.keyCode] ?? Keys.input(key)
+            guard !input.isEmpty, !flags.isDisjoint(with: [.command, .control]) || input.hasPrefix("UIKeyInputF") else { return }
+            finish(KeyCombo(input: input, flags: flags))
+        }
+    }
+}
