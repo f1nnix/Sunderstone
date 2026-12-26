@@ -13,6 +13,19 @@
 		B10C00000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Astrolith.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10C00000000000000000036 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10C00000000000000000037 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Astrolith.entitlements; sourceTree = "<group>"; };
+		B10C00000000000000000050 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10C00000000000000000051 = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				SampleFiles.swift,
+			);
+			target = B10C00000000000000000053 /* UITests */;
+		};
+		B10C00000000000000000052 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
 		B10C00000000000000000038 = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -30,6 +43,9 @@
 		};
 		B10C00000000000000000006 = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B10C00000000000000000051,
+			);
 			path = App;
 			sourceTree = "<group>";
 		};
@@ -86,6 +102,7 @@
 			children = (
 				B10C00000000000000000006,
 				B10C00000000000000000039,
+				B10C00000000000000000052,
 				B10C00000000000000000003,
 				B10C00000000000000000037,
 				B10C00000000000000000008,
@@ -97,6 +114,7 @@
 			children = (
 				B10C00000000000000000004,
 				B10C00000000000000000036,
+				B10C00000000000000000050,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -149,11 +167,54 @@
 			productReference = B10C00000000000000000036;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B10C00000000000000000054 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10C00000000000000000055 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B10C00000000000000000015 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10C00000000000000000009;
+			remoteInfo = Astrolith;
+		};
+		B10C00000000000000000056 = {
+			isa = PBXTargetDependency;
+			target = B10C00000000000000000009 /* Astrolith */;
+			targetProxy = B10C00000000000000000055;
+		};
+		B10C00000000000000000053 /* UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10C00000000000000000057;
+			buildPhases = (
+				B10C00000000000000000054,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B10C00000000000000000056,
+			);
+			fileSystemSynchronizedGroups = (
+				B10C00000000000000000052,
+			);
+			name = UITests;
+			productName = UITests;
+			productReference = B10C00000000000000000050;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		B10C00000000000000000015 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					B10C00000000000000000053 = {
+						TestTargetID = B10C00000000000000000009;
+					};
+				};
 			};
 			buildConfigurationList = B10C00000000000000000020;
 			developmentRegion = en;
@@ -179,6 +240,7 @@
 			targets = (
 				B10C00000000000000000009,
 				B10C00000000000000000040,
+				B10C00000000000000000053,
 			);
 		};
 		B10C00000000000000000011 = {
@@ -328,6 +390,45 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		B10C00000000000000000058 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = md.astrolith.uitests;
+				PRODUCT_NAME = UITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Astrolith;
+			};
+			name = Debug;
+		};
+		B10C00000000000000000059 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = md.astrolith.uitests;
+				PRODUCT_NAME = UITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Astrolith;
+			};
+			name = Release;
+		};
+		B10C00000000000000000057 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10C00000000000000000058,
+				B10C00000000000000000059,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 		B10C00000000000000000046 = {
 			isa = XCConfigurationList;

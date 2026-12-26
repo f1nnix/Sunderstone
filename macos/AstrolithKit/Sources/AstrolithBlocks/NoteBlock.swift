@@ -19,7 +19,7 @@ public enum BlockType: Hashable, Sendable {
     case code(info: String)
     case image(ImageReference)
     /// `![[Note]]` or another file that isn't a picture.
-    case embed(target: String)
+    case embed(FileReference)
     case rule
     case table
     case math
@@ -66,8 +66,8 @@ public struct ImageReference: Hashable, Sendable {
     public var width: Int?
     public var height: Int?
 
-    static let extensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "bmp", "avif"]
-    static func isImage(_ target: String) -> Bool {
+    static let extensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "avif", "jxl", "svg"]
+    public static func isImage(_ target: String) -> Bool {
         guard let dot = target.lastIndex(of: ".") else { return false }
         return extensions.contains(target[target.index(after: dot)...].lowercased())
     }

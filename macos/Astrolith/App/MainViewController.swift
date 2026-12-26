@@ -196,7 +196,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         }
         if what.contains(.window) {
             view.setNeedsLayout()
-            view.window?.windowScene?.title = store.base.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? store.note?.title ?? store.root.map { ($0 as NSString).lastPathComponent } ?? "Astrolith"
+            view.window?.windowScene?.title = store.file.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? store.note?.title ?? store.root.map { ($0 as NSString).lastPathComponent } ?? "Astrolith"
             panel.refresh()
         }
         if what.contains(.files), panel.tab == .links { panel.later() }
@@ -366,8 +366,8 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
     func showNote() {
         guard let nav, nav.topViewController !== note else { return }
         if !nav.viewControllers.contains(list) { nav.pushViewController(list, animated: false) }
-        // From a note to a base by a link, and from it to a note: the one
-        // screen of notes goes over the base.
+        // From a note to a file by a link, and from it to a note: the one
+        // screen of notes goes over the file.
         if nav.viewControllers.contains(note) { nav.setViewControllers(nav.viewControllers.filter { $0 !== note }, animated: false) }
         nav.pushViewController(note, animated: true)
     }
@@ -376,15 +376,23 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
 
     /// The base on screen.
     var shownBase: BaseView? {
-        if let nav { return (nav.topViewController as? BaseScreen)?.base }
-        return store.base == nil ? nil : note.base
+        if let nav { return (nav.topViewController as? FileScreen)?.base }
+        return store.file.map(Store.isBase) == true ? note.base : nil
     }
 
-    func showBase(_ path: String) {
+    /// Any other file on screen.
+    var shownFile: FilePane? {
+        if let nav { return (nav.topViewController as? FileScreen)?.pane }
+        return store.file.map { !Store.isBase($0) } == true ? note.file : nil
+    }
+
+    func showFile(_ path: String, part: String?) {
         guard let nav else { return }
         if !nav.viewControllers.contains(list) { nav.pushViewController(list, animated: false) }
-        if nav.viewControllers.contains(where: { $0 is BaseScreen }) { nav.setViewControllers(nav.viewControllers.filter { !($0 is BaseScreen) }, animated: false) }
-        nav.pushViewController(BaseScreen(path), animated: true)
+        if nav.viewControllers.contains(where: { $0 is FileScreen }) { nav.setViewControllers(nav.viewControllers.filter { !($0 is FileScreen) }, animated: false) }
+        let screen = FileScreen(path, part: part)
+        screen.loadViewIfNeeded()
+        nav.pushViewController(screen, animated: true)
     }
 
     func showList() {

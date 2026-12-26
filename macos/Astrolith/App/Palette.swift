@@ -190,7 +190,7 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
             list += store.bases.compactMap { p in
                 let name = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
                 guard !low.isEmpty, name.lowercased().contains(low) else { return nil }
-                return Item(title: name, detail: (p as NSString).deletingLastPathComponent, icon: "tablecells") { [store] _ in store.openBase(p) }
+                return Item(title: name, detail: (p as NSString).deletingLastPathComponent, icon: "tablecells") { [store] _ in store.openFile(p) }
             }
         }
         if !full, !q.isEmpty, !hits.contains(where: { $0.name.lowercased() == q.lowercased() }) {

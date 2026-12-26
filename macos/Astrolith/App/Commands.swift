@@ -98,15 +98,15 @@ struct AppCommand {
         add(.file, 1, "file.open", tr("Открыть заметку…"), "magnifyingglass", "cmd+o", enabled: folder) { main?.palette(.notes) }
         add(.file, 1, "file.open-folder", tr("Открыть папку…"), "folder", "shift+cmd+o") { if let main { store.vault.choose(over: main) } }
         add(.file, 2, "file.save", tr("Сохранить"), "square.and.arrow.down", "cmd+s", enabled: note) { store.command("file.save") }
-        add(.file, 2, "file.close-tab", tr("Закрыть вкладку"), "xmark", "cmd+w", enabled: { store.tabs.count > 1 || hasNote || store.base != nil }) { closeTab() }
+        add(.file, 2, "file.close-tab", tr("Закрыть вкладку"), "xmark", "cmd+w", enabled: { store.tabs.count > 1 || hasNote || store.file != nil }) { closeTab() }
         add(.file, 3, "file.rename", tr("Переименовать"), "pencil", "f2", enabled: note) { main?.note.startRenaming() }
         add(.file, 3, "file.move", tr("Переместить…"), "folder", "shift+cmd+m", enabled: note) { if let p = store.note?.path { chooseFolder(for: p) } }
         add(.file, 3, "file.duplicate", tr("Дублировать заметку"), "doc.on.doc", enabled: note) { if let p = store.note?.path { duplicate(p) } }
         add(.file, 3, "file.copy-link", tr("Скопировать ссылку на заметку"), "link", "alt+cmd+c", enabled: note) { if let n = store.note { UIPasteboard.general.string = "[[\(n.title)]]" } }
-        add(.file, 3, "file.reveal", Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), "arrow.up.forward.app", "alt+cmd+r", enabled: note) { if let p = store.note?.path { store.files(.reveal(path: p)) } }
+        add(.file, 3, "file.reveal", Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), "arrow.up.forward.app", "alt+cmd+r", enabled: { hasNote || store.file != nil }) { if let p = store.file ?? store.note?.path { store.files(.reveal(path: p)) } }
         add(.file, 3, "file.trash", tr("Убрать в корзину"), "trash", enabled: note) { if let p = store.note?.path { trash(p) } }
 
-        add(.edit, 0, "edit.find", tr("Найти в заметке"), "magnifyingglass", "cmd+f", enabled: note) { main?.note.showFind(replace: false) }
+        add(.edit, 0, "edit.find", tr("Найти в заметке"), "magnifyingglass", "cmd+f", enabled: { hasNote || store.file != nil }) { if let f = main?.shownFile?.file { f.find() } else { main?.note.showFind(replace: false) } }
         add(.edit, 0, "edit.replace", tr("Найти и заменить"), "arrow.2.squarepath", "alt+cmd+f", enabled: note) { main?.note.showFind(replace: true) }
         add(.edit, 0, "edit.find-next", tr("Найти дальше"), "chevron.down", "cmd+g", enabled: note) { main?.note.findNext(1) }
         add(.edit, 0, "edit.find-previous", tr("Найти раньше"), "chevron.up", "shift+cmd+g", enabled: note) { main?.note.findNext(-1) }
@@ -194,7 +194,7 @@ struct AppCommand {
 
     /// The last tab only loses its note: the window stays.
     private static func closeTab() {
-        if store.base != nil { return store.closeBase() }
+        if store.file != nil { return store.closeFile() }
         if store.tabs.count > 1, let w = store.window { store.close(tab: w.id) } else { main?.closeWindow() }
     }
 

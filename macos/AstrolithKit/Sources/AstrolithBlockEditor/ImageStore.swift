@@ -9,7 +9,9 @@ import UIKit
 
 public final class ImageStore: @unchecked Sendable {
     /// Where the file of a link is. Called from any thread.
-    private let locate: @Sendable (String) -> URL?
+    let locate: @Sendable (String) -> URL?
+    /// What is known of the other files, by their links.
+    let files = Locked<[String: FileFacts?]>([:])
     private let sizes = Locked<[String: CGSize?]>([:])
     private let cache = NSCache<NSString, UIImage>()
     private let queue = DispatchQueue(label: "astrolith.images", qos: .userInitiated, attributes: .concurrent)
@@ -27,7 +29,9 @@ public final class ImageStore: @unchecked Sendable {
     func size(_ target: String) -> CGSize? {
         if let known = sizes.with({ $0[target] }) { return known }
         var size: CGSize?
-        if let url = locate(target), let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        if Self.isSvg(target) {
+            size = locate(target).flatMap(SvgPicture.init)?.size
+        } else if let url = locate(target), let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
             let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let w = p[kCGImagePropertyPixelWidth] as? CGFloat, let h = p[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0
         {
             let turned = (p[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
@@ -65,6 +69,12 @@ public final class ImageStore: @unchecked Sendable {
         let key = Self.key(target, size.width * scale) as String, pixels = max(size.width, size.height) * scale
         let locate = locate, cache = Locked(cache)
         queue.async {
+            if Self.isSvg(target) {
+                guard let ready = locate(target).flatMap(SvgPicture.init)?.image(size, scale: scale) else { return }
+                cache.with { $0.setObject(ready, forKey: key as NSString, cost: Int(size.width * size.height * scale * scale) * 4) }
+                Task { @MainActor in done(ready) }
+                return
+            }
             guard let url = locate(target), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                 let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
             else { return }
@@ -73,6 +83,8 @@ public final class ImageStore: @unchecked Sendable {
             Task { @MainActor in done(ready) }
         }
     }
+
+    private static func isSvg(_ target: String) -> Bool { target.lowercased().hasSuffix(".svg") }
 
     private static func key(_ target: String, _ pixels: CGFloat) -> NSString { "\(Int(pixels)) \(target)" as NSString }
 }

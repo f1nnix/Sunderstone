@@ -38,7 +38,7 @@ enum BlockText {
     static func make(_ rich: RichText, _ decorations: [Decoration], _ type: BlockType, _ style: EditorStyle, _ align: NSTextAlignment = .natural, colors: Bool = true) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for r in rich.runs { out.append(NSAttributedString(string: r.text, attributes: attributes(r.marks, r.span, type, style, align))) }
-        if colors, case .code(let info) = type { highlight(out, info, style) }
+        if colors, case .code(let info) = type { highlight(out, info, style, most: 60000) }
         for d in decorations {
             let range = NSRange(d.range)
             guard range.upperBound <= out.length else { continue }
@@ -52,9 +52,9 @@ enum BlockText {
     }
 
     /// The colours of a program's text.
-    private static func highlight(_ out: NSMutableAttributedString, _ info: String, _ style: EditorStyle) {
+    static func highlight(_ out: NSMutableAttributedString, _ info: String, _ style: EditorStyle, most: Int) {
         let lang = info.prefix { !$0.isWhitespace && $0 != "{" }.lowercased()
-        guard !lang.isEmpty, out.length > 0, out.length < 60000 else { return }
+        guard !lang.isEmpty, out.length > 0, out.length < most else { return }
         let units = Array(out.string.utf16)
         var lines: [Range<Int>] = [], from = 0
         for i in 0...units.count where i == units.count || units[i] == 0x0A {
@@ -238,7 +238,7 @@ final class Measurer {
         case .rule: return 22
         case .image(let ref): return images.shownSize(ref, width: width).height + 2 * style.padY
         case .table: return TableLayout.of(b, width: width, style).height + 2 * style.padY
-        case .embed: return style.cardHeight + 2 * style.padY
+        case .embed(let ref): return height(ref, width: width) + 2 * style.padY
         case .frontmatter: return CGFloat(EditorStyle.propertyRows(NoteProperty.read(b.text).count).lines) * style.propertyHeight + 12 + 2 * style.padY
         default: break
         }
@@ -250,7 +250,8 @@ final class Measurer {
     /// A quick guess, close enough for a scroll bar.
     func estimate(_ b: NoteBlock, column: CGFloat) -> CGFloat {
         switch b.type {
-        case .rule, .image, .embed, .frontmatter: return height(b, column: column)
+        case .rule, .image, .frontmatter: return height(b, column: column)
+        case .embed(let ref): return guess(ref, width: column - CGFloat(b.depth) * style.indentStep) + 2 * style.padY
         case .table: return CGFloat(max(1, b.text.utf8.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) })) * (style.lineHeight + style.cellPad.top + style.cellPad.bottom) + 2 * style.padY
         default: break
         }

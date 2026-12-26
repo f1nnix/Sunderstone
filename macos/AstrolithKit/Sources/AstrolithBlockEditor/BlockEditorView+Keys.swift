@@ -101,8 +101,23 @@ extension BlockEditorView: UIKeyInput {
     private func step(_ s: (change: BlockChange, place: Place?)?) {
         guard let s else { return }
         show(s.change, animated: true)
-        if let p = s.place { go(to: p) } else if let id = editedID, document.index(of: id) == nil { stopEditing() }
+        if let p = s.place {
+            // A task was ticked or a file's page changed far from the caret:
+            // the eye goes to what came back, not to the caret.
+            let head = switch p {
+            case .text(let id, _), .cell(let id, _, _), .blocks(_, let id): id
+            }
+            let away = !s.change.new.isEmpty && !s.change.new.contains { $0.id == head }
+            go(to: p, reveal: !away)
+            if away { glance(at: s.change.at) }
+        } else if let id = editedID, document.index(of: id) == nil { stopEditing() }
         changed()
+    }
+
+    /// Shows block `i` if no part of it is on the screen.
+    private func glance(at i: Int) {
+        let f = frame(i), top = contentOffset.y + adjustedContentInset.top, bottom = contentOffset.y + bounds.height - adjustedContentInset.bottom
+        if f.maxY - top < min(40, f.height) || bottom - f.minY < min(40, f.height) { reveal(f) }
     }
 
     // MARK: Navigating
@@ -128,7 +143,7 @@ extension BlockEditorView: UIKeyInput {
             let b = document.blocks[h]
             if b.type == .table { return goToCell(h, CellIndex(0, 0), end: true) }
             if b.type == .frontmatter { return onProperties() }
-            if case .embed(let target) = b.type { return onOpen(Self.embedded(target), false) }
+            if case .embed(let ref) = b.type { return onOpen(Self.embedded(ref.target), false) }
             guard b.type.isEditable else { return addParagraph(after: h, "") }
             let n = b.parsed.text.length
             go(to: .text(b.id, n..<n))

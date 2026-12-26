@@ -170,7 +170,7 @@ extension BlockEditorView {
         let list = document.blocks.indices.filter { i in
             switch document.blocks[i].type {
             case .image: found
-            case .embed: true
+            case .embed(let ref): images.shownKind(ref) == nil || images.isStale(ref)
             default: false
             }
         }

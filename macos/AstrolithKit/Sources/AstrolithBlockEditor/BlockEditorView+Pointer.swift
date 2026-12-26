@@ -65,6 +65,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
 
     public func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let v = touch.view else { return true }
+        if g.name != nil, file(taking: touch) { return false }
         if v.isDescendant(of: panel) || v.isDescendant(of: bar) { return false }
         if v.isDescendant(of: handle) { return g.name == "drag" }
         // ⌘-click opens a link of the block being edited too.
@@ -204,7 +205,8 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 c.cgContext.translateBy(x: v.frame.minX - area.minX, y: v.frame.minY - area.minY)
                 style.selection.resolvedColor(with: traitCollection).setFill()
                 UIBezierPath(roundedRect: v.bounds, cornerRadius: style.radius).fill()
-                v.layer.render(in: c.cgContext)
+                // A film or a page isn't in the layers themselves.
+                if v.file != nil { v.drawHierarchy(in: v.bounds, afterScreenUpdates: false) } else { v.layer.render(in: c.cgContext) }
                 c.cgContext.restoreGState()
             }
         }
@@ -293,7 +295,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return handle.hide()
         }
         let p = g.location(in: self)
-        if handle.isOver(p) || panel.isOpen && panel.frame.contains(p) || !bar.isHidden && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
+        if handle.isOver(p) || isOnFile(p) || panel.isOpen && panel.frame.contains(p) || !bar.isHidden && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
         hover(g.location(in: self))
     }
 
@@ -339,7 +341,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 ]),
             ])
         }
-        return UIMenu(children: [
+        return UIMenu(children: (range.count == 1 ? fileMenu(i) : []) + [
             kinds,
             action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(e.document.withSubtrees(r)) },
             action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },

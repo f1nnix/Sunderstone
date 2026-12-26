@@ -187,8 +187,8 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         list = all + files
     }
 
-    /// What the window shows: a note or a base.
-    private var shownPath: String? { store.base ?? store.note?.path }
+    /// What the window shows: a note or a file.
+    private var shownPath: String? { store.file ?? store.note?.path }
 
     /// The rows on screen, brought up to date in place.
     private func mark() {
@@ -234,7 +234,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
 
     private func step(_ by: Int) {
         // Past the files another program shows.
-        let shown = rows.indices.filter { Store.isNote(rows[$0].path) || Store.isBase(rows[$0].path) }
+        let shown = rows.indices.filter { Store.isNote(rows[$0].path) || FileKind(rows[$0].path).isShown }
         let now = shown.firstIndex { rows[$0].path == shownPath }
         guard !shown.isEmpty else { return }
         let i = shown[now.map { min(max($0 + by, 0), shown.count - 1) } ?? 0]
@@ -295,7 +295,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         let p = store.prefs, isPinned = p.local.pinned.contains(r.path)
         if Store.isBase(r.path) {
             return UIMenu(children: [
-                UIAction(title: tr("Открыть"), image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.store.openBase(r.path) },
+                UIAction(title: tr("Открыть"), image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.store.openFile(r.path) },
                 UIAction(title: isPinned ? tr("Открепить") : tr("Закрепить"), image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
                 UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\((r.path as NSString).lastPathComponent)]]" },
                 UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in
@@ -310,6 +310,11 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
                     self?.store.open(r.path, newTab: true)
                     self?.onOpen()
                 } : UIAction(title: tr("Открыть"), image: UIImage(systemName: "doc")) { [weak self] _ in self?.store.open(r.path) },
+            isNote ? nil : UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self, let root = store.root else { return }
+                let i = rows.firstIndex { $0.path == r.path }
+                FileHost.share([URL(filePath: root).appending(path: r.path)], from: i.flatMap { table.cellForRow(at: IndexPath(row: $0, section: 0)) } ?? view)
+            },
             UIAction(title: isPinned ? tr("Открепить") : tr("Закрепить"), image: UIImage(systemName: isPinned ? "pin.slash" : "pin")) { [weak self] _ in self?.pin(r.path) },
             UIMenu(options: .displayInline, children: [
                 UIAction(title: tr("Переименовать"), image: UIImage(systemName: "pencil")) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.rename(r.path) } },
@@ -319,7 +324,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
                 UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: r.path)) },
             ].compactMap(\.self)),
             UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.trash(r.path) },
-        ])
+        ].compactMap(\.self))
     }
 
     private func pin(_ path: String) {

@@ -5,9 +5,10 @@ One UIKit app; on the Mac it runs through Mac Catalyst (macOS 26, iOS 26 and lat
 | Path | What |
 | --- | --- |
 | `Astrolith/App/` | the app: window, folders, list, note, right panel, palette, settings, bases |
+| `Astrolith/UITests/` | files inside notes, tried with real touches in the simulator |
 | `Astrolith/Share/` | the iPhone's share extension: leaves what is shared in the App Group's box and opens the app |
 | `AstrolithKit/Sources/AstrolithBlockEditor` | the block editor's view: blocks, caret, selection, drag, undo, motion |
-| `AstrolithKit/Sources/AstrolithBlocks` | its model: a note as blocks, each with its piece of the file; tables; bases; merging. Also the texts of the whole interface: `Localizable.xcstrings` |
+| `AstrolithKit/Sources/AstrolithBlocks` | its model: a note as blocks, each with its piece of the file; tables; bases; canvases; links to files; merging. Also the texts of the whole interface: `Localizable.xcstrings` |
 | `AstrolithKit/Sources/AstrolithFiles` | the core's file system and watcher on iOS and Catalyst |
 | `AstrolithKit/Sources/AstrolithCore` | vault locations and folders, disk helpers |
 | `AstrolithKit/Sources/AstrolithShare` | that box, and how its contents become notes and files |
@@ -55,12 +56,20 @@ The app checks itself when it is started with these set. Always give it a **copy
 | `ASTROLITH_SUPPORT` | where it keeps its state, apart from the user's |
 | `ASTROLITH_APP_REPORT` | run the whole-app scenario and write the result to this file |
 | `ASTROLITH_REPORT`, `ASTROLITH_NOTES` | run the editor's checks on this folder of notes and write the result to this file |
-| `ASTROLITH_ONLY` | only these of the editor's checks |
+| `ASTROLITH_ONLY` | only these of the editor's checks; `files` with `ASTROLITH_APP_REPORT`: only files inside notes |
+| `ASTROLITH_PDFS` | a folder of PDFs to time the note with a hundred files on |
 | `ASTROLITH_SHOTS` | a folder for pictures |
+| `ASTROLITH_FILES` | which notes and files to take them of, with a vertical bar between |
 | `ASTROLITH_LANGUAGE` | `en`, `ru`, `uk`, `de`, `fr` or `nl`; Russian if not given, which the scenario needs |
 
 ```sh
 ASTROLITH_VAULT=/tmp/copy ASTROLITH_SUPPORT=/tmp/support ASTROLITH_APP_REPORT=/tmp/report.txt "build/mac/Build/Products/Release-maccatalyst/Astrolith.app/Contents/MacOS/Astrolith"
+```
+
+The UI tests make up their own notes. Several simulators share them:
+
+```sh
+xcodebuild -project Astrolith/Astrolith.xcodeproj -scheme Astrolith -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-worker-count 3 test
 ```
 
 ## Texts and languages

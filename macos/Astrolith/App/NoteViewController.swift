@@ -19,6 +19,13 @@ final class NoteViewController: UIViewController, StoreObserver {
         view.insertSubview(b, aboveSubview: page)
         return b
     }()
+    /// Any other file, in the same place.
+    private(set) lazy var file: FilePane = {
+        let f = FilePane()
+        f.isHidden = true
+        view.insertSubview(f, aboveSubview: page)
+        return f
+    }()
     private let tabs = TabStrip()
     private let banner = BannerView()
     private let find = FindBar()
@@ -62,9 +69,12 @@ final class NoteViewController: UIViewController, StoreObserver {
     /// The note that is on its way gets the caret.
     private var takesFocus = false
 
-    /// The keyboard comes to what is seen here, never to a note under a base.
+    /// The keyboard comes to what is seen here, never to a note under a file.
     func takeFocus() {
-        if !Kit.phone, store.base != nil { return base.focus() }
+        if !Kit.phone, let path = store.file {
+            if Store.isBase(path) { base.focus() } else { file.file?.focus() }
+            return
+        }
         guard shown != nil else { return }
         if isSource { source.becomeFirstResponder() } else { editor.focus() }
     }
@@ -203,7 +213,10 @@ final class NoteViewController: UIViewController, StoreObserver {
         if page.frame != f { page.frame = f }
         if editor.frame != page.bounds { editor.frame = page.bounds }
         source.frame = page.bounds
-        if store.base != nil { base.frame = CGRect(x: 0, y: Kit.bar + (many ? 32 : 0), width: b.width, height: b.height - Kit.bar - (many ? 32 : 0)) }
+        if let path = store.file {
+            let f = CGRect(x: 0, y: Kit.bar + (many ? 32 : 0), width: b.width, height: b.height - Kit.bar - (many ? 32 : 0))
+            if Store.isBase(path) { base.frame = f } else { file.frame = f }
+        }
         let size = empty.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         empty.frame = CGRect(x: (b.width - size.width) / 2, y: b.height * 0.4 - size.height / 2, width: size.width, height: size.height)
     }
@@ -236,12 +249,12 @@ final class NoteViewController: UIViewController, StoreObserver {
         guard store.snapshot.ready else { return }
         let w = store.window
         back.isEnabled = store.canGoBack
-        forward.isEnabled = store.base == nil && w?.canGoForward ?? false
+        forward.isEnabled = store.file == nil && w?.canGoForward ?? false
         more.isOn = store.prefs.showsInspector && !Kit.phone
-        let baseName = store.base.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+        let baseName = store.file.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
         tabs.show(store.tabs.map { ($0.id, $0.id == w?.id && baseName != nil ? baseName! : $0.note?.title ?? tr("Новая вкладка")) }, active: w?.id)
         view.setNeedsLayout()
-        if let path = store.base {
+        if let path = store.file {
             // The note stays under it as it was.
             let writing = editor.isActive || source.isFirstResponder
             if writing {
@@ -252,10 +265,19 @@ final class NoteViewController: UIViewController, StoreObserver {
             page.isHidden = true
             banner.isHidden = true
             empty.isHidden = true
-            base.isHidden = false
-            base.open(path)
             title = baseName
-            if writing { base.focus() }
+            if Store.isBase(path) {
+                if file.path != nil { file.close() }
+                file.isHidden = true
+                base.isHidden = false
+                base.open(path, view: store.filePart)
+                if writing { base.focus() }
+            } else {
+                if base.path != nil { base.close() }
+                base.isHidden = true
+                file.isHidden = false
+                file.open(path, part: store.filePart)
+            }
             return
         }
         if store.isPhone == false, base.path != nil {
@@ -263,6 +285,10 @@ final class NoteViewController: UIViewController, StoreObserver {
             base.isHidden = true
             base.close()
             if focused { editor.focus() }
+        }
+        if store.isPhone == false, file.path != nil {
+            file.isHidden = true
+            file.close()
         }
         guard let note = w?.note else {
             if shown != nil {
@@ -364,21 +390,7 @@ final class NoteViewController: UIViewController, StoreObserver {
     }
 
     private func images(_ note: NoteSnapshot) -> ImageStore {
-        let core = store.core, dir = URL(filePath: note.absPath).deletingLastPathComponent(), root = store.root.map { URL(filePath: $0) }
-        @Sendable func plain(_ s: String) -> String { s.split(separator: "#", maxSplits: 1).first.map(String.init) ?? s }
-        return ImageStore(
-            note: { target in core.notePath(plain(target)).flatMap { core.noteStart(path: $0, limit: 200) } },
-            locate: { target in
-                guard !target.contains("://") else { return nil }
-                let t = plain(target.removingPercentEncoding ?? target)
-                if let p = core.resolveFile(target: t) { return URL(filePath: p) }
-                // A file so new that the core hasn't it yet.
-                for base in [dir, root].compactMap(\.self) {
-                    let u = base.appending(path: t)
-                    if !t.isEmpty, FileManager.default.fileExists(atPath: u.path(percentEncoded: false)) { return u }
-                }
-                return nil
-            })
+        store.images(near: URL(filePath: note.absPath))
     }
 
     /// A new version of the text shown.
@@ -473,7 +485,7 @@ final class NoteViewController: UIViewController, StoreObserver {
 
     /// The name is the first block of the text: the caret goes there.
     func startRenaming() {
-        guard shown != nil, store.base == nil || Kit.phone else { return }
+        guard shown != nil, store.file == nil || Kit.phone else { return }
         if isSource { toggleSource() }
         editor.editTitle()
     }

@@ -34,7 +34,11 @@ extension BlockEditorView {
     func link(at p: CGPoint) -> EditorLink? {
         guard let i = block(at: p.y, near: false) else { return nil }
         let b = document.blocks[i]
-        if case .embed(let target) = b.type { return textFrame(i).insetBy(dx: -8, dy: 0).contains(p) ? Self.embedded(target) : nil }
+        if case .embed(let ref) = b.type {
+            // A file that is seen is picked by a click; a card opens.
+            guard fileKind(b)?.isShown != true, !isOnFile(p) else { return nil }
+            return textFrame(i).insetBy(dx: -8, dy: 0).contains(p) ? Self.embedded(ref.target) : nil
+        }
         var cell: CellIndex?
         if b.type == .table {
             let t = tableLayout(i), f = frame(i), q = CGPoint(x: p.x - f.minX - style.padX + shift(i), y: p.y - f.minY - style.padY)

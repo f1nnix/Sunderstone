@@ -58,33 +58,33 @@ final class NotesFolder {
 /// goes through the same commands as the menu, and is checked on the disk.
 @MainActor final class AppScenario {
     private let path: String
-    private var lines: [String] = []
+    var lines: [String] = []
     private var failed = 0
-    private var store: Store { Store.shared }
-    private var main: MainViewController { Commands.main! }
-    private var editor: BlockEditorView { main.note.editor }
-    private var root: URL { URL(filePath: store.root!) }
+    var store: Store { Store.shared }
+    var main: MainViewController { Commands.main! }
+    var editor: BlockEditorView { main.note.editor }
+    var root: URL { URL(filePath: store.root!) }
 
     init(_ path: String) { self.path = path }
 
-    private func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
         if !ok { failed += 1 }
         lines.append((ok ? "ok   " : "FAIL ") + name + (ok ? "" : "  — " + detail()))
         write()
     }
 
-    private func number(_ name: String, _ v: [Double], _ unit: String = "ms") {
+    func number(_ name: String, _ v: [Double], _ unit: String = "ms") {
         let s = v.sorted()
         guard !s.isEmpty else { return }
         lines.append(String(format: "     %@: median %.1f, max %.1f %@ (%d)", name, s[s.count / 2], s.last!, unit, s.count))
         write()
     }
 
-    private func write() { try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8) }
+    func write() { try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8) }
 
     /// Waits for something to come true, at most this long.
     @discardableResult
-    private func until(_ seconds: Double = 4, _ c: () -> Bool) async -> Bool {
+    func until(_ seconds: Double = 4, _ c: () -> Bool) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < end {
             if c() { return true }
@@ -93,11 +93,11 @@ final class NotesFolder {
         return c()
     }
 
-    private func rest(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
-    private func url(_ p: String) -> URL { root.appending(path: p) }
-    private func read(_ p: String) -> String? { try? String(contentsOf: url(p), encoding: .utf8) }
-    private func has(_ p: String) -> Bool { FileManager.default.fileExists(atPath: url(p).path(percentEncoded: false)) }
-    private func put(_ p: String, _ s: String) {
+    func rest(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    func url(_ p: String) -> URL { root.appending(path: p) }
+    func read(_ p: String) -> String? { try? String(contentsOf: url(p), encoding: .utf8) }
+    func has(_ p: String) -> Bool { FileManager.default.fileExists(atPath: url(p).path(percentEncoded: false)) }
+    func put(_ p: String, _ s: String) {
         try? FileManager.default.createDirectory(at: url(p).deletingLastPathComponent(), withIntermediateDirectories: true)
         #if targetEnvironment(macCatalyst)
             try? s.write(to: url(p), atomically: true, encoding: .utf8)
@@ -106,7 +106,7 @@ final class NotesFolder {
             NSFileCoordinator().coordinate(writingItemAt: url(p), options: .forReplacing, error: nil) { try? s.write(to: $0, atomically: true, encoding: .utf8) }
         #endif
     }
-    private func open(_ p: String, newTab: Bool = false) async -> Bool {
+    func open(_ p: String, newTab: Bool = false) async -> Bool {
         store.open(p, newTab: newTab)
         let open = await until { self.main.note.shown?.path == p }
         // A phone shows one screen of three.
@@ -118,9 +118,9 @@ final class NotesFolder {
     }
 
     /// `block`: from the first one under the name.
-    private func caret(_ block: Int, _ at: Int = 0) { editor.go(to: .text(editor.document.blocks[editor.document.bodyStart + block].id, at..<at)) }
+    func caret(_ block: Int, _ at: Int = 0) { editor.go(to: .text(editor.document.blocks[editor.document.bodyStart + block].id, at..<at)) }
 
-    private func type(_ s: String) {
+    func type(_ s: String) {
         for c in s {
             guard let f = main.view.window?.firstKeyInput else { return }
             f.insertText(String(c))
@@ -129,6 +129,11 @@ final class NotesFolder {
 
     func run() async {
         await until(20) { self.store.snapshot.ready && self.store.root != nil }
+        if ProcessInfo.processInfo.environment["ASTROLITH_ONLY"] == "files" {
+            await until { self.store.core.notePath("Вторая") != nil }
+            await embeddedFiles()
+            return done()
+        }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
         await until { self.main.note.shown != nil }
         lines.append(String(format: "     from start to the note: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -148,9 +153,14 @@ final class NotesFolder {
         await places()
         await looking()
         await bases()
+        await embeddedFiles()
         await looks()
         await languages()
         await leaving()
+        done()
+    }
+
+    private func done() {
         lines.append(failed == 0 ? "ALL OK" : "\(failed) FAILED")
         write()
         exit(0)
@@ -186,7 +196,7 @@ final class NotesFolder {
         guard await open("проверка/Вторая.md") || true else { return }
         let before = store.window?.note?.path
         let start = CACurrentMediaTime()
-        store.openBase("проверка/Проба.base")
+        store.openFile("проверка/Проба.base")
         guard let view = main.shownBase else { return check("a base opens", false) }
         func names() -> [String] { view.answer?.groups.flatMap(\.rows).map(\.name) ?? [] }
         check("a base shows its notes", await until { names() == ["Три", "Два", "Раз"] }, "\(names())")
@@ -201,7 +211,7 @@ final class NotesFolder {
         store.send(.activated)
         check("a base follows its notes", await until(12) { names().count == 3 }, "\(names())")
         view.onOpen("проверка/база/Раз.md", false)
-        check("a note opens from a base", await until { self.main.note.shown?.path == "проверка/база/Раз.md" && self.store.base == nil })
+        check("a note opens from a base", await until { self.main.note.shown?.path == "проверка/база/Раз.md" && self.store.file == nil })
         if Kit.phone {
             await until { self.main.isShowingNote }
             await rest(700)
@@ -213,15 +223,15 @@ final class NotesFolder {
             await rest(500)
         } else {
             Commands.run("go.back")
-            check("back to the base", store.base == "проверка/Проба.base" && !main.note.base.isHidden)
+            check("back to the base", store.file == "проверка/Проба.base" && !main.note.base.isHidden)
             Commands.run("go.back")
-            check("back past the base", await until { self.store.base == nil && self.main.note.shown?.path == before && self.main.note.base.isHidden }, "\(store.base ?? "") \(main.note.shown?.path ?? "")")
+            check("back past the base", await until { self.store.file == nil && self.main.note.shown?.path == before && self.main.note.base.isHidden }, "\(store.file ?? "") \(main.note.shown?.path ?? "")")
         }
         // The user's own, if the copy has them.
         var times: [Double] = []
         for b in store.bases where !b.hasPrefix("проверка") {
             let start = CACurrentMediaTime()
-            store.openBase(b)
+            store.openFile(b)
             guard let v = main.shownBase else { continue }
             let ok = await until(6) { v.path == b && v.answer != nil }
             check("base " + b, ok && v.answer?.error == nil, v.answer?.error ?? "nothing")
@@ -237,7 +247,7 @@ final class NotesFolder {
             }
         }
         number("a view of the user's bases", times)
-        store.closeBase()
+        store.closeFile()
         check("a base changes no file", read("проверка/Проба.base")?.hasPrefix("filters:") == true)
     }
 
@@ -725,10 +735,34 @@ final class NotesFolder {
         try? i.pngData()?.write(to: dir.appending(path: String(format: "%02d %@.png", n, name)))
     }
 
+    /// Notes from top to bottom, a screen at a time, and other files as they
+    /// are: for blocks that hold files (ASTROLITH_FILES, with `|` between).
+    private func files(_ list: [String]) async {
+        for path in list {
+            store.open(path)
+            if Store.isNote(path) { main.showNote() }
+            await shot((path as NSString).lastPathComponent, 1600)
+            guard Store.isNote(path) else {
+                if Kit.phone { main.showList(); await rest(600) }
+                continue
+            }
+            let e = main.note.editor
+            for _ in 0..<12 {
+                let y = e.contentOffset.y, most = e.contentSize.height - e.bounds.height + e.adjustedContentInset.bottom
+                guard y < most - 1 else { break }
+                e.setContentOffset(CGPoint(x: 0, y: min(most, y + e.bounds.height * 0.75)), animated: false)
+                await shot((path as NSString).lastPathComponent, 1300)
+            }
+        }
+        store.quit()
+        exit(0)
+    }
+
     func run() async {
         for _ in 0..<200 where store.root == nil { await rest(20) }
         await rest(700)
         let env = ProcessInfo.processInfo.environment
+        if let list = env["ASTROLITH_FILES"] { return await files(list.split(separator: "|").map(String.init)) }
         if Kit.phone { await shot("list") }
         if let p = env["ASTROLITH_NOTE"] {
             store.open(p)
@@ -800,13 +834,13 @@ final class NotesFolder {
                 main.showList()
                 await rest(600)
             }
-            store.openBase(b)
+            store.openFile(b)
             await shot("base", 1500)
             for name in ["Все рецепты", "По кухням"] {
                 main.shownBase?.choose(named: name)
                 await shot("base " + name, 700)
             }
-            if Kit.phone { main.showList() } else { store.closeBase() }
+            if Kit.phone { main.showList() } else { store.closeFile() }
             await rest(500)
         }
         for p in SettingsView.Page.allCases where !(Kit.phone && p == .keys) {
@@ -834,4 +868,30 @@ extension UIView {
         for v in subviews { if let k = v.firstKeyInput { return k } }
         return nil
     }
+}
+
+/// How long the main thread was busy without a break: what a finger feels.
+@MainActor final class Stalls {
+    private var began: CFTimeInterval = 0
+    private(set) var worst: Double = 0
+    private var observer: CFRunLoopObserver?
+
+    init() {
+        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, a in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                if a == .afterWaiting { self.began = now } else if self.began > 0 { self.worst = max(self.worst, (now - self.began) * 1000) }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    /// The longest since the last time it was asked, in ms.
+    func take() -> Double {
+        defer { worst = 0 }
+        return worst
+    }
+
+    func stop() { if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) } }
 }

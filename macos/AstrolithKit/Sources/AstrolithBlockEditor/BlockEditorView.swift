@@ -62,6 +62,12 @@ public final class BlockEditorView: UIScrollView {
     private var generation = 0
 
     var views: [NoteBlock.ID: BlockView] = [:]
+    /// The files shown, and those that just left the screen; the latest last.
+    var fileViews: [NoteBlock.ID: FileBlockView] = [:]
+    var fileOrder: [NoteBlock.ID] = []
+    /// Waiting for the note to stand still, or for a file from iCloud.
+    var wakes = false, waitsForFiles = false
+    private(set) var lastTiled: CFTimeInterval = 0
     private var pool: [BlockView] = []
     let textView = EditTextView()
     let caretView = CaretView()
@@ -181,6 +187,7 @@ public final class BlockEditorView: UIScrollView {
         measurer = Measurer(style: style, images: images)
         for (_, v) in views { recycle(v) }
         views.removeAll()
+        dropFiles()
         clearFills()
         rows = []
         column = 0
@@ -229,7 +236,7 @@ public final class BlockEditorView: UIScrollView {
         p.head = p.head.map { $0 + document.fileOffset }
         let top = start ? 0 : min(max(p.top, 0), rows.count - 1)
         // Exact heights on screen first, so that the place is exact too.
-        measure(top..<min(rows.count, top + 40))
+        measureScreen(from: top)
         var y = tops[top] + CGFloat(p.offset)
         if let under = p.under {
             y += CGFloat(under) - knownTop
@@ -280,7 +287,7 @@ public final class BlockEditorView: UIScrollView {
         rows = document.blocks.map { Row(height: measurer.estimate($0, column: column), exact: false) }
         retop(from: 0)
         if had {
-            measure(top..<min(rows.count, top + 40))
+            measureScreen(from: top)
             scroll(to: tops[top] + offset, .keeping)
         }
         for (_, v) in views { recycle(v) }
@@ -303,7 +310,12 @@ public final class BlockEditorView: UIScrollView {
     private func fitContent(keeping: Bool) {
         let end = rows.isEmpty ? 0 : tops[rows.count - 1] + rows[rows.count - 1].height
         var height = end + max(120, bounds.height * 0.4)
-        if keeping { height = max(height, contentOffset.y + bounds.height - adjustedContentInset.bottom) }
+        if keeping {
+            let seen = contentOffset.y + bounds.height - adjustedContentInset.bottom
+            // Pulled past its end by a finger, the note springs back: that
+            // is no place to keep, or every throw would make it longer.
+            height = max(height, isTracking || isDragging || isDecelerating || bySpring ? min(seen, contentSize.height) : seen)
+        }
         let size = CGSize(width: bounds.width, height: height)
         if contentSize != size { contentSize = size }
     }
@@ -335,6 +347,17 @@ public final class BlockEditorView: UIScrollView {
     }
     /// While blocks are sent to new places: the caret goes with them.
     private(set) var settling = false
+
+    /// What will be on the screen when block `top` is the first one there.
+    private func measureScreen(from top: Int) {
+        var list: [(Int, CGFloat)] = [], y: CGFloat = 0
+        for i in top..<rows.count {
+            guard y < bounds.height + 600 else { break }
+            if !rows[i].exact { list.append((i, measurer.height(document.blocks[i], column: column))) }
+            y += list.last?.0 == i ? list.last!.1 : rows[i].height
+        }
+        if !list.isEmpty { setHeights(list) }
+    }
 
     func measure(_ range: Range<Int>) {
         let list = range.filter { !rows[$0].exact }.map { ($0, measurer.height(document.blocks[$0], column: column)) }
@@ -435,6 +458,11 @@ public final class BlockEditorView: UIScrollView {
             if b.type == .table { views[b.id]?.shift = shift(i) }
             if let v = views[b.id], v.isTall { v.follow((bounds.minY - f.minY)...(bounds.maxY - f.minY)) }
         }
+        if lastPlaced != contentOffset.y {
+            lastPlaced = contentOffset.y
+            lastTiled = CACurrentMediaTime()
+        }
+        placeFiles(range)
         placeFills()
         placeFound()
         if let id = editedID, let i = document.index(of: id) {
@@ -449,6 +477,8 @@ public final class BlockEditorView: UIScrollView {
             maskEdited(i)
         }
     }
+
+    private var lastPlaced: CGFloat = -1
 
     @discardableResult
     private func makeView(_ i: Int, _ frame: CGRect) -> BlockView {
@@ -471,6 +501,7 @@ public final class BlockEditorView: UIScrollView {
         v.layer.removeAllAnimations()
         v.isEdited = false
         v.editedCell = nil
+        v.letGo()
         if pool.count < 60 { pool.append(v) } else { v.removeFromSuperview() }
     }
 
@@ -774,10 +805,15 @@ public final class BlockEditorView: UIScrollView {
         guard abs(y - knownY) > 0.01 else { return }
         let user = isTracking || isDragging || isDecelerating || isScrollAnimating || CACurrentMediaTime() - lastUserScroll < 1
         log(Scroll(reason: user ? .user : .unknown, from: knownY, to: y))
-        if user, y < knownY { fitContent(keeping: true) }
+        if user, y < knownY {
+            bySpring = true
+            fitContent(keeping: true)
+            bySpring = false
+        }
         knownY = y
     }
     var lastUserScroll: CFTimeInterval = 0
+    private var bySpring = false
 
     /// UIKit calls this to show the caret of a text view. The editor does it
     /// itself, and only when the caret is off the screen.

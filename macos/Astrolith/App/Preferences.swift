@@ -59,6 +59,8 @@ enum Source: Codable, Hashable {
     }
     /// The theme of folders that have no file of their own.
     var theme: Theme { didSet { defaults.set(try? JSONEncoder().encode(theme), forKey: "theme") } }
+    /// How PDFs and recordings are looked at.
+    var files: FileOptions { didSet { defaults.set(try? JSONEncoder().encode(files), forKey: "files") } }
     /// Keys the user chose, by command; an empty one: no key.
     var keys: [String: String] { didSet { defaults.set(keys, forKey: "keys") } }
 
@@ -77,6 +79,7 @@ enum Source: Codable, Hashable {
         listWidth = defaults.double(forKey: "listWidth")
         motion = defaults.string(forKey: "motion").flatMap(Motion.Mode.init) ?? .always
         theme = defaults.data(forKey: "theme").flatMap { try? JSONDecoder().decode(Theme.self, from: $0) } ?? .standard
+        files = defaults.data(forKey: "files").flatMap { try? JSONDecoder().decode(FileOptions.self, from: $0) } ?? FileOptions()
         keys = defaults.dictionary(forKey: "keys") as? [String: String] ?? [:]
         Motion.mode = motion
     }

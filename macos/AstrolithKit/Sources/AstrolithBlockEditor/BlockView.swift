@@ -11,6 +11,8 @@ final class BlockView: UIView {
     /// block much higher than the screen. A layer of a whole long table
     /// would take hundreds of megabytes and many frames.
     private var tiles: [Int: Tile] = [:]
+    /// The file of an embed, on loan from the editor.
+    private(set) weak var file: FileBlockView?
     private static let tile: CGFloat = 600
     private let picture = CALayer()
     private(set) var block: NoteBlock?
@@ -176,7 +178,28 @@ final class BlockView: UIView {
 
     /// The fill is the editor's; this is for the screen reader.
     var isSelected = false {
-        didSet { if isSelected != oldValue { accessibilityTraits = isSelected ? .selected : [] } }
+        didSet {
+            guard isSelected != oldValue else { return }
+            accessibilityTraits = isSelected ? .selected : []
+            file?.isPicked = isSelected
+        }
+    }
+
+    func hold(_ f: FileBlockView) {
+        file?.removeFromSuperview()
+        file = f
+        addSubview(f)
+        // Its buttons and text are there for the screen reader, too.
+        isAccessibilityElement = false
+    }
+
+    func letGo() {
+        guard let f = file else { return }
+        file = nil
+        isAccessibilityElement = true
+        guard f.superview === self else { return }
+        f.sleep()
+        f.removeFromSuperview()
     }
 
     private func without(_ body: () -> Void) {
@@ -395,7 +418,7 @@ private final class Tile: UIView {
             style.fill.setFill()
             UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
         case .frontmatter: drawProperties(NoteProperty.read(b.text), box)
-        case .embed(let target): drawCard(target, box)
+        case .embed(let ref): if images?.shownKind(ref) == nil { drawCard(ref.target, box) }
         case .rule:
             style.line.setFill()
             UIRectFill(CGRect(x: x, y: (full.height / 2).rounded(), width: box.width, height: 1))

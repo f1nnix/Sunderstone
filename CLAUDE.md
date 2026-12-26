@@ -7,6 +7,7 @@ Astrolith is a native Markdown notes app for the Mac and the iPhone, over a plai
 - `core/`: the Rust core, Crux pattern: files, merging with the disk, links, search, tabs, settings. Its rules are in [core/README.md](core/README.md).
 - `macos/Astrolith/App/`: the app's windows and screens. The Xcode project takes every file in the folder by itself.
 - `macos/Astrolith/Share/`: the iPhone's share extension; what it hands over is taken in by `App/Incoming.swift`.
+- `macos/Astrolith/UITests/`: files inside notes, tried with real touches (simulator only).
 - `macos/AstrolithKit/`: the Swift package: the block editor (`AstrolithBlockEditor`), its model and the interface's texts (`AstrolithBlocks`), files (`AstrolithFiles`, `AstrolithCore`), what is shared (`AstrolithShare`), Markdown.
 - Generated, not in git, never edited: `macos/AstrolithKit/Frameworks/`, `macos/AstrolithKit/Sources/AstrolithRust/`.
 
@@ -21,7 +22,7 @@ core/build-apple.sh --release                        # after a checkout and afte
 
 Use rustup's cargo; Homebrew's has no iOS targets. `swift test` doesn't compile UIKit code, so also build the app for the Mac and for an iPhone.
 
-A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `ASTROLITH_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`). For a change in how things look, take pictures with `ASTROLITH_SHOTS` and look at them, light and dark.
+A change in the app or the editor isn't done until the app's own scenario says `ALL OK`, on the Mac and in the iOS simulator: `ASTROLITH_APP_REPORT` and the other variables are in [macos/README.md](macos/README.md). New behaviour gets a check there (`Reports.swift`, `ReportsFiles.swift`); what a finger does gets a UI test. For a change in how things look, take pictures with `ASTROLITH_SHOTS` and look at them, light and dark.
 
 ## Rules
 

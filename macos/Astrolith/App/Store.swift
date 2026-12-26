@@ -83,6 +83,7 @@ import UIKit
         vault.store = self
         makeStyle()
         apply(snapshot, initial: true)
+        setUpFiles()
     }
 
     func observe(_ o: any StoreObserver) { observers.add(o) }
@@ -98,12 +99,14 @@ import UIKit
 
     var root: String? { snapshot.vault?.root }
     var window: WindowSnapshot? { snapshot.activeWindow.flatMap { id in snapshot.windows.first { $0.id == id } } ?? snapshot.windows.first }
-    /// None while a base is over it.
-    var note: NoteSnapshot? { base == nil ? window?.note : nil }
+    /// None while a file is over it.
+    var note: NoteSnapshot? { file == nil ? window?.note : nil }
     var tabs: [WindowSnapshot] { snapshot.windows }
 
-    /// The base shown in place of the note, on the Mac.
-    private(set) var base: String?
+    /// The base or another file shown in place of the note, on the Mac.
+    private(set) var file: String?
+    /// The page or the view its link asked for.
+    private(set) var filePart: String?
     /// The base a note was opened from: Back returns to it.
     private var cameFrom: (base: String, note: String)?
     /// Back brought it: the next one goes past it.
@@ -149,49 +152,50 @@ import UIKit
             about: [name.pathExtension.uppercased(), size ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
-    func openBase(_ path: String, back: Bool = false) {
+    func openFile(_ path: String, part: String? = nil, back: Bool = false) {
         flush()
-        if isPhone { return Commands.main?.showBase(path) ?? () }
-        guard base != path else { return }
-        base = path
+        if isPhone { return Commands.main?.showFile(path, part: part) ?? () }
+        guard file != path || part != nil else { return }
+        file = path
+        filePart = part
         cameBack = back
         tell(.window)
+        filePart = nil
     }
 
-    func closeBase() {
-        guard base != nil else { return }
-        base = nil
+    func closeFile() {
+        guard file != nil else { return }
+        file = nil
         tell(.window)
     }
 
     /// A note of the base shown.
     func openFromBase(_ path: String, newTab: Bool) {
-        let from = base
+        let from = file
         open(path, newTab: newTab)
         if let from, !newTab { cameFrom = (from, path) }
     }
 
-    var canGoBack: Bool { base != nil ? !cameBack || window?.canGoBack == true : isFromBase || window?.canGoBack == true }
+    var canGoBack: Bool { file != nil ? !cameBack || window?.canGoBack == true : isFromBase || window?.canGoBack == true }
     private var isFromBase: Bool { cameFrom != nil && cameFrom?.note == window?.note?.path }
 
     func goBack() {
-        if base != nil {
+        if file != nil {
             if cameBack { command("go.back") }
-            return closeBase()
+            return closeFile()
         }
         if isFromBase, let b = cameFrom?.base {
             cameFrom = nil
-            return openBase(b, back: true)
+            return openFile(b, back: true)
         }
         command("go.back")
     }
 
     func open(_ path: String, newTab: Bool = false, at goal: Goal? = nil) {
-        if Self.isBase(path) { return openBase(path) }
-        if !Self.isNote(path), let root { return Files.open(URL(filePath: root).appending(path: path)) }
+        if !Self.isNote(path), let root { return openFile(at: URL(filePath: root).appending(path: path)) }
         flush()
-        let over = base != nil
-        base = nil
+        let over = file != nil
+        file = nil
         defer { if over { tell(.window) } }
         self.goal = goal
         goalPath = path
@@ -212,15 +216,14 @@ import UIKit
         let name = String(parts[0])
         if core.resolveNote(target: name) == nil, let file = core.resolveFile(target: name) {
             goal = nil
-            if Self.isBase(file), let root, file.hasPrefix(root + "/") { return openBase(String(file.dropFirst(root.count + 1))) }
-            return Files.open(URL(filePath: file))
+            return openFile(at: URL(filePath: file), part: parts.count > 1 ? String(parts[1]) : nil)
         }
         if let note, core.notePath(name) == note.path { return tell(.window) }
         send(.window(window: w.id, input: .openLink(target: name, newWindow: newTab)))
     }
 
     func select(tab id: UInt64) {
-        guard id != window?.id else { return closeBase() }
+        guard id != window?.id else { return closeFile() }
         flush()
         send(.window(window: id, input: .focused))
     }
@@ -274,8 +277,8 @@ import UIKit
         if initial || next.indexVersion != old.indexVersion || next.searchVersion != old.searchVersion || what.contains(.vault) { findLoose() }
         // Whatever opened a note, it's to be seen.
         let was = old.windows.first { $0.id == old.activeWindow }?.note?.id, now = next.windows.first { $0.id == next.activeWindow }?.note?.id
-        if base != nil, was != now || what.contains(.vault) {
-            base = nil
+        if file != nil, was != now || what.contains(.vault) {
+            file = nil
             what.insert(.window)
         }
         if initial || next.noticesVersion != old.noticesVersion {

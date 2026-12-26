@@ -164,11 +164,15 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
 
     // MARK: State
 
-    func open(_ path: String) {
-        guard path != self.path else { return }
+    /// Inside a block of a note, which has its name already.
+    var isInNote = false { didSet { colors() } }
+    private var hasTitle: Bool { !Kit.phone && !isInNote }
+
+    func open(_ path: String, view: String? = nil) {
+        guard path != self.path || view != nil else { return }
         self.path = path
         title.text = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        chosen = store.prefs.local.baseViews?[path]
+        chosen = view ?? store.prefs.local.baseViews?[path]
         again = nil
         picked = nil
         answer = nil
@@ -249,6 +253,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         guard let answer, let path, i != answer.view else { return }
         chosen = answer.base.views[i].name
         again = nil
+        if isInNote { return ask() }
         store.prefs.local.baseViews = (store.prefs.local.baseViews ?? [:]).merging([path: chosen!]) { $1 }
         ask()
     }
@@ -261,7 +266,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     private func colors() {
         style = store.style
         backgroundColor = style.background
-        title.isHidden = Kit.phone
+        title.isHidden = !hasTitle
         title.font = style.titleFont
         title.textColor = style.titleColor
         number.textColor = style.faint
@@ -333,7 +338,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         let b = bounds, pad: CGFloat = Kit.phone ? 10 : 12
         guard b.width > 0 else { return }
         let nw = number.intrinsicContentSize.width + pad + 8
-        let under = Kit.phone ? 0 : (title.font.lineHeight + 16).rounded()
+        let under = !hasTitle ? 0 : (title.font.lineHeight + 16).rounded()
         title.frame = CGRect(x: pad + 9, y: 6, width: b.width - 2 * (pad + 9), height: under - 12)
         strip.frame = CGRect(x: 0, y: under, width: b.width - nw, height: stripHeight)
         number.frame = CGRect(x: b.width - nw, y: under, width: nw - pad - 4, height: stripHeight)
@@ -705,37 +710,5 @@ private final class CardCell: UICollectionViewCell {
         let h = min(title.sizeThatFits(CGSize(width: w, height: 100)).height, Self.titleHeight)
         title.frame = CGRect(x: 10, y: size.height + 9, width: w, height: h)
         for (i, l) in lines.enumerated() { l.frame = CGRect(x: 10, y: size.height + 9 + Self.titleHeight + 4 + CGFloat(i) * Self.lineHeight, width: w, height: Self.lineHeight) }
-    }
-}
-
-/// A base on a phone: a screen between the list and the note.
-final class BaseScreen: UIViewController {
-    let base = BaseView()
-    private let path: String
-
-    init(_ path: String) {
-        self.path = path
-        super.init(nibName: nil, bundle: nil)
-        title = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        navigationItem.largeTitleDisplayMode = .never
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = Store.shared.style.background
-        view.addSubview(base)
-        base.onOpen = { path, _ in
-            Store.shared.open(path)
-            Commands.main?.showNote()
-        }
-        base.open(path)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let top = view.safeAreaInsets.top
-        base.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
     }
 }

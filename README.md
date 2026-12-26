@@ -19,6 +19,7 @@
 - **Block editor** — no Markdown marks on screen; ⌘/ shows the source.
 - **Everything linked** — `[[links]]` follow a renamed note.
 - **Extended Markdown** — tasks, tables, callouts, code, images, templates, Obsidian bases.
+- **Files in place** — PDFs, films, sound, tables, code and canvases open inside a note.
 
 <p align="center">
   <img src="docs/iphone.png" width="760" alt="Astrolith on the iPhone: folders, the list of notes, and a note.">
