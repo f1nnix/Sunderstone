@@ -213,7 +213,14 @@ enum Keeps {
 
     static let support = test.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.applicationSupportDirectory.appending(path: "Sunderstone", directoryHint: .isDirectory)
     private static let domain = test == nil ? Bundle.main.bundleIdentifier ?? "" : "com.sunderstone.app.test"
-    nonisolated(unsafe) static let defaults = test == nil ? UserDefaults.standard : UserDefaults(suiteName: domain)!
+    nonisolated(unsafe) static let defaults: UserDefaults = {
+        guard let test else { return .standard }
+        let own = UserDefaults(suiteName: domain)!
+        // An empty place is a new test: what the one before it chose is no
+        // concern of it.
+        if (try? FileManager.default.contentsOfDirectory(atPath: test))?.isEmpty ?? true { own.removePersistentDomain(forName: domain) }
+        return own
+    }()
 
     // MARK: The language
 

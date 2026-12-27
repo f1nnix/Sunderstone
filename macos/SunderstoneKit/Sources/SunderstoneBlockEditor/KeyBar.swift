@@ -13,6 +13,20 @@ final class KeyBar: UIInputView {
     ]
 
     private var row = UIStackView()
+    /// The first button goes from one mode to the other.
+    private var mode: UIButton? { row.arrangedSubviews.first as? UIButton }
+    private var isEditing = true
+
+    func show(editing: Bool) {
+        guard editing != isEditing, let mode else { return }
+        isEditing = editing
+        UIView.transition(with: mode, duration: Motion.enabled ? Motion.fade : 0, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            mode.setImage(Self.icon(editing ? "square.dashed" : "pencil"), for: .normal)
+        }
+        mode.accessibilityLabel = editing ? tr("Выделить блок") : tr("Править")
+    }
+
+    private static func icon(_ name: String) -> UIImage? { UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16)) }
 
     func colors(_ s: EditorStyle) { for b in row.arrangedSubviews { b.tintColor = s.text } }
 
@@ -28,14 +42,14 @@ final class KeyBar: UIInputView {
                 guard let editor else { return }
                 if let command { editor.perform(command == .escape && editor.editedID == nil ? .enter : command) } else { editor.leave() }
             })
-            b.setImage(UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16)), for: .normal)
+            b.setImage(Self.icon(icon), for: .normal)
             b.tintColor = editor.style.text
             b.accessibilityLabel = name
             return b
         })
         // What the `…` beside a block has with a mouse.
         let more = UIButton(type: .system)
-        more.setImage(UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16)), for: .normal)
+        more.setImage(Self.icon("ellipsis"), for: .normal)
         more.tintColor = editor.style.text
         more.accessibilityLabel = tr("Действия с блоком")
         more.showsMenuAsPrimaryAction = true
@@ -71,6 +85,10 @@ extension BlockEditorView {
         stopEditing()
         place = nil
         paintSelection()
+        giveKeyboardUp()
+    }
+
+    public func giveKeyboardUp() {
         _ = textView.resignFirstResponder()
         _ = resignFirstResponder()
     }

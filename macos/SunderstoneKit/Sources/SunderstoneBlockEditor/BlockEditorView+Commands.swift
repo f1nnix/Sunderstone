@@ -184,11 +184,13 @@ extension BlockEditorView {
     /// The caret or the picked block gets the keyboard.
     public func focus() {
         if let p = place { return go(to: p, reveal: false) }
-        // Without a caret yet, it goes to what is on the screen: the note
-        // stays where it is.
-        let low = contentOffset.y + bounds.height
-        guard let i = document.blocks.indices.dropFirst(max(topBlock, document.bodyStart)).first(where: { tops[$0] >= contentOffset.y - 1 && !rows[$0].hidden && canWrite($0) && document.blocks[$0].type != .table }), tops[i] < low else { return startWriting() }
-        go(to: .text(document.blocks[i].id, 0..<0), reveal: false)
+        guard document.textStart < rows.count else { return startWriting() }
+        // Nothing is picked yet: the first block that begins on the screen,
+        // so that the note stays where it is.
+        let top = max(topBlock, document.textStart), low = contentOffset.y + bounds.height
+        let i = (top..<rows.count).first { tops[$0] >= contentOffset.y - 1 && !rows[$0].hidden }.flatMap { tops[$0] < low ? $0 : nil } ?? document.shown(top)
+        let b = document.blocks[i]
+        go(to: hasNothingToPick(i) ? .text(b.id, 0..<0) : .blocks(anchor: b.id, head: b.id), reveal: false)
     }
 
     /// Neither mode: just reading.

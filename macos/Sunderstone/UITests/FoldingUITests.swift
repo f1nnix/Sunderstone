@@ -45,7 +45,7 @@ import XCTest
 
     func testArrowsWorkWhileWriting() {
         openTrip()
-        paragraph("Дорога").tap()
+        write(in: paragraph("Дорога"))
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("!")
         // The text view is there now, with the arrow beside it.

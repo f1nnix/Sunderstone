@@ -134,6 +134,7 @@ final class NotesFolder {
             if only == "files" { await embeddedFiles() }
             if only == "folding" { await code(); await folding() }
             if only == "motion" { await motion() }
+            if only == "modes" { await modes() }
             return done()
         }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -148,6 +149,7 @@ final class NotesFolder {
         check("notes written by another program are seen", await until { self.store.core.notesIn(folder: "проверка", nested: false, order: .name).count == 2 })
         await opening()
         await writing()
+        await modes()
         await code()
         await naming()
         await outside()
@@ -367,7 +369,7 @@ final class NotesFolder {
         type("Имя: а/б")
         caret(1, 2)
         check("what a file's name can't have is written another way", await shown("Имя- а-б"), "\(editor.title) \(main.note.shown?.path ?? "")")
-        check("the caret stays in the text", editor.position.block == 1 && editor.position.caret == [2, 2], "\(editor.position)")
+        check("the caret stays in the text", editor.place == .text(editor.document.blocks[editor.document.bodyStart + 1].id, 2..<2), "\(String(describing: editor.place))")
         check("the text is as it was", read(at("Имя- а-б")) == "Текст.\n\nЕщё.\n", read(at("Имя- а-б")) ?? "none")
         // Another note comes while the name is being written.
         editor.editTitle()
@@ -456,7 +458,7 @@ final class NotesFolder {
             main.showNote()
             await rest(900)
         }
-        check("a note opened from the list doesn't take the keyboard", !editor.isActive && editor.position.caret != nil && (Kit.phone || main.list.isFocused), "\(editor.isActive) \(editor.position)")
+        check("a note opened from the list doesn't take the keyboard", !editor.isActive && editor.position.block != nil && (Kit.phone || main.list.isFocused), "\(editor.isActive) \(editor.position)")
         _ = await open(was)
         Commands.rename("проверка/Вторая.md", to: "Новая вторая")
         check("renamed", await until { self.has("проверка/Новая вторая.md") && !self.has("проверка/Вторая.md") })
@@ -814,6 +816,8 @@ final class NotesFolder {
         }
         if let b = main.note.editor.document.blocks.first(where: { $0.type == .paragraph && $0.text.count > 20 }) {
             let e = main.note.editor
+            e.go(to: .blocks(anchor: b.id, head: b.id))
+            await shot("picked", 500)
             e.go(to: .text(b.id, 5..<5))
             for c in " /" { main.view.firstKeyInput?.insertText(String(c)) }
             await shot("menu")

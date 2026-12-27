@@ -1,5 +1,6 @@
 // The block editor (docs/tz-v1.md, section 5): a note as blocks, in one of
 // two modes. Navigating selects whole blocks; editing puts a caret in one.
+// A note is come to navigating: writing in it takes one step more.
 //
 // The scroll view lays the blocks out itself. Every block has a height
 // before it is seen, and heights found later never move what is on screen.
@@ -112,13 +113,16 @@ public final class BlockEditorView: UIScrollView {
     var sideways: (id: NoteBlock.ID, from: CGFloat)?
     /// The caret goes back to its place, but whoever has the keyboard keeps it.
     private var isQuiet = false
+    /// The note was just opened, or its screen left: where the user was is
+    /// known, but no block looks picked until they come to the text.
+    private(set) var isAsleep = false
     /// Off the screen, or just coming back to it: the system would give the
     /// keyboard back to it by itself, over another note.
     public var isResting = false {
         didSet {
             guard isResting else { return }
-            _ = textView.resignFirstResponder()
-            _ = resignFirstResponder()
+            fallAsleep()
+            giveKeyboardUp()
         }
     }
     var hovered: NoteBlock.ID?
@@ -219,6 +223,7 @@ public final class BlockEditorView: UIScrollView {
         layOutAll()
         scrollLog.removeAll()
         isQuiet = true
+        isAsleep = true
         if let position { restore(position) } else { scroll(to: -adjustedContentInset.top, .opening) }
         isQuiet = false
         layoutIfNeeded()
@@ -231,13 +236,12 @@ public final class BlockEditorView: UIScrollView {
         func index(_ id: NoteBlock.ID) -> Int { document.index(of: id) ?? 0 }
         var p = EditorPosition(top: top, offset: tops.isEmpty ? 0 : Double(contentOffset.y - tops[top]))
         switch place {
-        case .text(let id, let r): p.block = index(id); p.caret = [r.lowerBound, r.upperBound]
-        case .cell(let id, let at, let r): p.block = index(id); p.caret = [r.lowerBound, r.upperBound]; p.cell = [at.row, at.column]
-        case .blocks(let a, let h): p.block = index(a); p.head = index(h)
+        case .text(let id, _), .cell(let id, _, _): (p.block, p.head) = (index(id), index(id))
+        case .blocks(let a, let h): (p.block, p.head) = (index(a), index(h))
         case nil: break
         }
         // The next time there's no need to be in the name again.
-        if let b = p.block, b < document.bodyStart { (p.block, p.head, p.caret) = (nil, nil, nil) }
+        if let b = p.block, b < document.bodyStart { (p.block, p.head) = (nil, nil) }
         // Counted as the file has them, whatever is shown over the text.
         let over = document.fileOffset
         p.top -= over
@@ -271,20 +275,11 @@ public final class BlockEditorView: UIScrollView {
         }
         scroll(to: start ? -knownTop : max(y, -knownTop), .opening)
         guard let b = p.block, document.blocks.indices.contains(b) else { return }
-        let block = document.blocks[b]
-        guard !document.isHidden(b), canWrite(b) || !document.isFolded(b) else {
-            let i = document.shown(b), seen = document.blocks[i], n = seen.parsed.text.length
-            return go(to: canWrite(i) ? .text(seen.id, n..<n) : .blocks(anchor: seen.id, head: seen.id), reveal: false)
-        }
-        if let c = p.caret, c.count == 2, let at = p.cell, at.count == 2, block.type == .table {
-            go(to: .cell(block.id, CellIndex(at[0], at[1]), min(c[0], c[1])..<max(c[0], c[1])), reveal: false)
-        } else if let c = p.caret, c.count == 2, block.type.isEditable {
-            let n = block.parsed.text.length
-            go(to: .text(block.id, min(c[0], n)..<min(max(c[0], c[1]), n)), reveal: false)
-        } else {
-            let head = p.head.flatMap { document.blocks.indices.contains($0) ? document.blocks[document.shown($0)].id : nil } ?? block.id
-            go(to: .blocks(anchor: block.id, head: head), reveal: false)
-        }
+        // The block, also when its text was being written. A folded one is in
+        // what it's folded into.
+        func seen(_ i: Int) -> NoteBlock.ID { document.blocks[document.shown(i)].id }
+        let head = p.head.flatMap { document.blocks.indices.contains($0) ? $0 : nil } ?? b
+        go(to: .blocks(anchor: seen(b), head: seen(head)), reveal: false)
     }
 
     // MARK: Heights
@@ -583,7 +578,7 @@ public final class BlockEditorView: UIScrollView {
         v.editedCell = b.id == editedID ? editedCell : nil
         v.isPointed = b.id == pointed
         v.show(b, style, images, size: self.frame(i).size, fold: foldState(i))
-        v.isSelected = selection?.contains(i) ?? false
+        v.isSelected = picked?.contains(i) ?? false
         if v.superview == nil { insertSubview(v, belowSubview: textView) }
         views[b.id] = v
         return v
@@ -671,6 +666,18 @@ public final class BlockEditorView: UIScrollView {
         return min(i, j)...(document.whole(min(i, j)..<(max(i, j) + 1)).upperBound - 1)
     }
 
+    /// Those that look so.
+    public var picked: ClosedRange<Int>? { isAsleep ? nil : selection }
+
+    /// The user went away from the note; they come back to it navigating.
+    private func fallAsleep() {
+        guard let p = place else { return }
+        stopEditing()
+        if editsText(p) { place = .blocks(anchor: p.id, head: p.id) }
+        isAsleep = true
+        paintSelection()
+    }
+
     private func editsText(_ p: Place) -> Bool { if case .blocks = p { false } else { true } }
 
     /// Goes to a place in the note: into a block's text, or to whole blocks.
@@ -680,6 +687,8 @@ public final class BlockEditorView: UIScrollView {
         case .text(let id, _), .cell(let id, _, _), .blocks(_, let id): id
         }
         if let i = document.index(of: head) { unfold(toShow: i, inside: editsText(new) && !readOnly) }
+        if !isQuiet { isAsleep = false }
+        defer { keyBar?.show(editing: editedID != nil) }
         switch new {
         case .cell(let id, let at, let range):
             guard let i = document.index(of: id) else { return }
@@ -710,7 +719,7 @@ public final class BlockEditorView: UIScrollView {
     }
 
     func paintSelection() {
-        let range = selection
+        let range = picked
         var on: [Int] = []
         for (id, v) in views {
             let i = range == nil ? nil : document.index(of: id)
@@ -765,7 +774,7 @@ public final class BlockEditorView: UIScrollView {
 
     /// The fills follow their blocks: into new places, on and off the screen.
     private func placeFills() {
-        guard let range = selection else { return }
+        guard let range = picked else { return }
         for (id, f) in fills {
             if views[id] != nil, let i = document.index(of: id), range.contains(i) {
                 let to = frame(i)
@@ -971,9 +980,6 @@ public struct EditorPosition: Codable, Sendable, Equatable {
     public var offset: Double
     public var block: Int?
     public var head: Int?
-    public var caret: [Int]?
-    /// The cell of a table the caret is in.
-    public var cell: [Int]?
     /// The note's name was over its text.
     var named: Bool?
     /// The height of the bar that was over the note.

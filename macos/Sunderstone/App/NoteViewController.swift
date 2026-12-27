@@ -378,13 +378,14 @@ final class NoteViewController: UIViewController, StoreObserver {
         observed = note.version
         dirty = false
         let position = store.prefs.local.places[note.path]
-        // At the start the caret is where it was left, as if the app had never been closed.
-        let active = editor.isActive || takesFocus || openTime == 0 && position?.caret != nil
+        // At the start the block that was left is picked, and the arrows go on from it.
+        let active = editor.isActive || takesFocus || openTime == 0 && position?.block != nil
         takesFocus = false
         editor.open(document, images: images(note), at: position)
         if isSource { source.show(text, name: note.title) }
         openTime = CACurrentMediaTime() - start
-        if active, !Kit.phone { editor.focus() }
+        // On a phone the keyboard doesn't stay over another note.
+        if Kit.phone { editor.giveKeyboardUp() } else if active { editor.focus() }
         if find.isShown { find.again() }
         onText()
     }

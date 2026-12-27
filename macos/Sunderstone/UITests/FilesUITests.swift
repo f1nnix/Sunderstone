@@ -99,6 +99,14 @@ import XCTest
     func paragraph(_ s: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", s)).firstMatch }
     var page: String { button("Перейти к странице…", of: "Книга.pdf").value as? String ?? "" }
 
+    /// The first touch picks a block, the second one writes in it.
+    func write(in e: XCUIElement, at x: CGFloat = 0.5) {
+        let there = e.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+        there.tap()
+        wait("the block is picked") { e.isSelected }
+        there.tap()
+    }
+
     func wait(_ what: String, _ seconds: TimeInterval = 5, _ test: @escaping () -> Bool) {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
@@ -237,7 +245,7 @@ import XCTest
         openNote()
         let p = paragraph("Абзац под книгой.")
         reveal(p)
-        p.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        write(in: p, at: 0.95)
         app.typeText(" Дописано.")
         wait("it's in the file, and nothing else changed", 8) { self.saved == Self.text.replacingOccurrences(of: "под книгой.", with: "под книгой. Дописано.") }
     }

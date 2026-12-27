@@ -114,6 +114,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return onOpen(link, g.modifierFlags.contains(.command))
         }
         click(p, extend: g.modifierFlags.contains(.shift))
+        shape(at: p)
     }
 
     private func repeatsClick(_ p: CGPoint) -> Bool {
@@ -130,7 +131,17 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         textView.selectedTextRange = word
     }
 
-    func click(_ p: CGPoint, extend: Bool = false) {
+    /// An empty block is only there to be written in.
+    func hasNothingToPick(_ i: Int) -> Bool { document.blocks[i].type.isEditable && document.blocks[i].text.isEmpty }
+
+    /// Whether a click on block `i` puts the caret in it. The first one only
+    /// picks the block; who writes already goes on writing.
+    private func clickWrites(_ i: Int) -> Bool {
+        let id = document.blocks[i].id
+        return !readOnly && (editedID != nil || hasNothingToPick(i) || !isAsleep && place == .blocks(anchor: id, head: id))
+    }
+
+    public func click(_ p: CGPoint, extend: Bool = false) {
         guard let i = block(at: p.y) else { return }
         panel.close()
         goalX = nil
@@ -140,7 +151,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             go(to: .blocks(anchor: b.id, head: b.id), reveal: false)
             return onProperties()
         }
-        if extend, let place {
+        if extend, !isAsleep, let place {
             let anchor = if case .blocks(let a, _) = place { a } else { place.id }
             return go(to: .blocks(anchor: anchor, head: b.id), reveal: false)
         }
@@ -151,6 +162,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return show(Edit(change: document.replace(end..<end, with: [new], before: place, after: to), place: to))
         }
         if case .task = b.type, p.x < textFrame(i).minX - 2, p.y < frame(i).minY + style.lineHeight + 2, p.x > frame(i).minX { return toggleTasks(i..<(i + 1)) }
+        guard clickWrites(i) else { return go(to: .blocks(anchor: b.id, head: b.id), reveal: false) }
         if b.type == .table {
             let t = tableLayout(i), f = frame(i), q = CGPoint(x: p.x - f.minX - style.padX + shift(i), y: p.y - f.minY - style.padY)
             guard q.x >= -8, q.x <= t.width + 8 else { return go(to: .blocks(anchor: b.id, head: b.id), reveal: false) }
@@ -302,8 +314,14 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return handle.hide()
         }
         let p = g.location(in: self)
-        if handle.isOver(p) || isOnFile(p) || foldMark(at: p) != nil || panel.isOpen && panel.frame.contains(p) || bar.isShown && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ document.blocks[$0].type.isEditable || document.blocks[$0].type == .table }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
-        hover(g.location(in: self))
+        shape(at: p)
+        hover(p)
+    }
+
+    /// The pointer says what a click here does: opens a link, writes, or
+    /// picks the block.
+    private func shape(at p: CGPoint) {
+        if handle.isOver(p) || isOnFile(p) || foldMark(at: p) != nil || panel.isOpen && panel.frame.contains(p) || bar.isShown && bar.frame.contains(p) { Pointer.arrow.set() } else if link(at: p) != nil { Pointer.hand.set() } else if block(at: p.y).map({ (document.blocks[$0].type.isEditable || document.blocks[$0].type == .table) && clickWrites($0) }) ?? false, abs(p.x - frame(0).midX) < column / 2 + 20 { Pointer.text.set() } else { Pointer.arrow.set() }
     }
 
     func hover(_ p: CGPoint) {
