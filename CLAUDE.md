@@ -37,5 +37,5 @@ A change in the app or the editor isn't done until the app's own scenario says `
 
 ## Commits and releases
 
-- One short subject line in plain English, saying what the app does now. No body and no trailers.
+- One short subject line in plain English, saying what the app does now. No body; a commit made with Claude Code ends with its `Co-Authored-By` line.
 - Pushes to `main` are tested, built and signed by GitHub Actions; a tag `v<MARKETING_VERSION>` is also notarized and released (`macos/package.sh`, `.github/workflows/ci.yml`).
