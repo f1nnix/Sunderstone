@@ -62,14 +62,13 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
         box.layer.shadowOffset = CGSize(width: 0, height: 12)
         addSubview(box)
         field.colors(s)
-        field.font = .systemFont(ofSize: Kit.phone ? 17 : 15)
         field.delegate = self
         field.returnKeyType = .go
         field.clearButtonMode = Kit.phone ? .whileEditing : .never
         field.addTarget(self, action: #selector(typed), for: .editingChanged)
         field.onEscape = { [weak self] in self?.close() }
         field.onArrow = { [weak self] in self?.move($0) }
-        icon.image = Kit.symbol(mode == .commands ? "command" : "magnifyingglass", Kit.phone ? 17 : 14)
+        icon.image = Kit.symbol(mode == .commands ? "command" : "magnifyingglass", Kit.sized(Kit.phone ? 17 : 14))
         icon.tintColor = s.dim
         icon.contentMode = .center
         line.backgroundColor = s.line
@@ -112,18 +111,18 @@ final class Palette: UIView, UITextFieldDelegate, UITableViewDataSource, UITable
 
     // MARK: Layout
 
-    private var rowHeight: CGFloat { (mode == .text ? 48 : 32) + (Kit.phone ? 12 : 0) }
+    private var rowHeight: CGFloat { Kit.touched((mode == .text ? 48 : 32) + (Kit.phone ? 12 : 0)) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let phone = Kit.phone, b = bounds, w = phone ? b.width - 16 : min(600, b.width - 40), head: CGFloat = phone ? 50 : 46
+        let phone = Kit.phone, b = bounds, w = phone ? b.width - 16 : min(600, b.width - 40), head = Kit.touched(phone ? 50 : 46), lead = Kit.sized(24)
         let y = phone ? safeAreaInsets.top + 6 : max(24, (b.height * 0.14).rounded())
         let room = b.height - y - max(bottom, 24) - 8
         let want = items.isEmpty ? (none.text?.isEmpty == false ? 60 : 0) : CGFloat(items.count) * rowHeight + 12
         let h = head + min(want, min(room - head, phone ? 1000 : 400))
         box.frame = CGRect(x: (b.width - w) / 2, y: y, width: w, height: h)
-        icon.frame = CGRect(x: 12, y: 0, width: 24, height: head)
-        field.frame = CGRect(x: 44, y: 0, width: w - 56, height: head)
+        icon.frame = CGRect(x: 12, y: 0, width: lead, height: head)
+        field.frame = CGRect(x: lead + 20, y: 0, width: w - lead - 32, height: head)
         line.frame = CGRect(x: 0, y: head - 1, width: w, height: 1)
         line.isHidden = h <= head
         table.frame = CGRect(x: 0, y: head, width: w, height: max(0, h - head))
@@ -309,11 +308,11 @@ final class PaletteCell: RowCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = contentView.bounds, two = !below.isHidden, h: CGFloat = two ? 22 : b.height
-        icon.frame = CGRect(x: 12, y: two ? 4 : 0, width: 24, height: h)
+        let b = contentView.bounds, two = !below.isHidden, h: CGFloat = two ? Kit.sized(22) : b.height, lead = Kit.sized(24), x = lead + 20
+        icon.frame = CGRect(x: 12, y: two ? 4 : 0, width: lead, height: h)
         let w = min(detail.intrinsicContentSize.width, (b.width - 60) * 0.45)
         detail.frame = CGRect(x: b.width - w - 16, y: two ? 4 : 0, width: w, height: h)
-        title.frame = CGRect(x: 44, y: two ? 4 : 0, width: max(20, detail.frame.minX - 54), height: h)
-        below.frame = CGRect(x: 44, y: 24, width: b.width - 60, height: b.height - 28)
+        title.frame = CGRect(x: x, y: two ? 4 : 0, width: max(20, detail.frame.minX - x - 10), height: h)
+        below.frame = CGRect(x: x, y: h + 2, width: b.width - x - 16, height: b.height - h - 6)
     }
 }

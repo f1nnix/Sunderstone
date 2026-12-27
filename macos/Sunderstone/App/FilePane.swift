@@ -68,7 +68,7 @@ final class FilePane: UIView, StoreObserver {
         super.layoutSubviews()
         file?.frame = bounds
         if bounds.width > 40, let file { DispatchQueue.main.async { file.wake() } }
-        none.frame = CGRect(x: 24, y: bounds.height * 0.4, width: bounds.width - 48, height: 44)
+        none.frame = CGRect(x: 24, y: bounds.height * 0.4, width: bounds.width - 48, height: max(44, Kit.sized(44)))
     }
 }
 

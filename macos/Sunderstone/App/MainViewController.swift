@@ -187,6 +187,7 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
             welcome.colors(s)
             toast.colors(s)
             nav?.navigationBar.tintColor = s.accent
+            nav?.navigationBar.titleTextAttributes = Kit.scale == 1 ? nil : [.font: UIFont.bar]
             nav?.toolbar.tintColor = s.accent
         }
         if what.contains(.vault) {
@@ -444,7 +445,7 @@ final class ToastView: UIView {
 
     func place(in area: CGRect) {
         self.area = area
-        let s = text.sizeThatFits(CGSize(width: min(420, area.width - 60), height: 100))
+        let s = text.sizeThatFits(CGSize(width: min(420, area.width - 60), height: Kit.sized(100)))
         bounds = CGRect(x: 0, y: 0, width: s.width + 28, height: s.height + 18)
         center = CGPoint(x: area.midX, y: area.maxY - bounds.height / 2 - 22)
         text.frame = bounds.insetBy(dx: 14, dy: 9)
@@ -490,8 +491,8 @@ final class WelcomeView: UIView {
     var onChoose: () -> Void = {}
     private let stack = UIStackView()
     private let recents = UIStackView()
-    private let name = Kit.label(.systemFont(ofSize: 26, weight: .semibold), .label, "Sunderstone")
-    private let about = Kit.label(.systemFont(ofSize: Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."))
+    private let name = Kit.label(Kit.font(26, .semibold), .label, "Sunderstone")
+    private let about = Kit.label(Kit.font(Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."))
     private let error = Kit.label(.row, .label)
     private let wait = UIActivityIndicatorView(style: .medium)
     private var choose = UIButton(), sample = UIButton(type: .system)
@@ -507,7 +508,6 @@ final class WelcomeView: UIView {
         choose.addAction(UIAction { [weak self] _ in self?.onChoose() }, for: .touchUpInside)
         sample.preferredBehavioralStyle = .pad
         sample.setTitle(tr("Посмотреть на примере"), for: .normal)
-        sample.titleLabel?.font = .row
         sample.addAction(UIAction { _ in Task { await Store.shared.vault.openSample() } }, for: .touchUpInside)
         recents.axis = .vertical
         recents.spacing = 2
@@ -529,6 +529,7 @@ final class WelcomeView: UIView {
         about.textColor = s.dim
         error.textColor = s.error
         sample.tintColor = s.dim
+        sample.titleLabel?.font = .row
         var c = UIButton.Configuration.filled()
         c.title = tr("Выбрать папку…")
         c.baseBackgroundColor = s.accent
@@ -536,7 +537,8 @@ final class WelcomeView: UIView {
         c.cornerStyle = .fixed
         c.background.cornerRadius = Corner.floating
         c.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 18, bottom: 9, trailing: 18)
-        c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: Kit.phone ? 17 : 14, weight: .medium); return a }
+        let font = Kit.font(Kit.phone ? 17 : 14, .medium)
+        c.titleTextAttributesTransformer = .init { var a = $0; a.font = font; return a }
         choose.configuration = c
         show(Store.shared.vault)
     }

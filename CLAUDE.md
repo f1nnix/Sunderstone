@@ -30,6 +30,7 @@ A change in the app or the editor isn't done until the app's own scenario says `
 - `.obsidian` is never written to. A block that wasn't edited is written back byte for byte.
 - Nothing scrolls by itself; changing modes moves no line.
 - Every change on screen is animated, and very fast (`Kit.move`, `Kit.fade`, `Motion`).
+- Sizes on screen go through `Kit.sized`, `Kit.font`, `Kit.label` and `EditorStyle.scaled`: on iOS all of them can follow the size of the text.
 - The same code and behaviour on the Mac and the iPhone. No web view, no plugins, no sync of its own.
 - Every text the user sees is `tr("…")`: Russian in the code, with English, Ukrainian, German, French and Dutch in `Localizable.xcstrings`. A test fails if one is missing. Long texts must fit on an iPhone, German and French above all.
 - State goes through `Keeps`, not `UserDefaults.standard`, so tests stay apart from the user's settings.

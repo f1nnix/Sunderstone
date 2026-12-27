@@ -45,7 +45,7 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         table.dropDelegate = self
         table.dragInteractionEnabled = true
         table.register(FolderCell.self, forCellReuseIdentifier: "f")
-        table.rowHeight = Kit.phone ? 46 : 28
+        table.rowHeight = Self.rowHeight
         table.step = { [weak self] in self?.step($0) }
         table.enter = { [weak self] in self?.onPick() }
         table.side = { [weak self] in self?.side($0) }
@@ -79,6 +79,8 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
         status.frame = CGRect(x: 72, y: 4, width: b.width - 84, height: 26)
     }
 
+    private static var rowHeight: CGFloat { Kit.touched(Kit.phone ? 46 : 28) }
+
     // MARK: State
 
     func storeChanged(_ what: Store.Change) {
@@ -87,7 +89,7 @@ final class FoldersViewController: UIViewController, StoreObserver, UITableViewD
             settings.colors(store.style)
             add.colors(store.style)
             status.textColor = store.style.faint
-            table.reloadData()
+            table.redraw(rows: Self.rowHeight)
         }
         if what.contains(.notices) {
             let n = store.vault.missing
@@ -404,7 +406,7 @@ extension FoldersViewController.Row {
 
 final class FolderCell: RowCell {
     private let icon = UIImageView()
-    private let count = Kit.label(Kit.phone ? .rowSmall : .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .label)
+    private let count = Kit.label(Kit.phone ? .rowSmall : .monospacedDigitSystemFont(ofSize: Kit.sized(12), weight: .regular), .label)
     private let arrow = UIButton(type: .custom)
     private var depth = 0
     /// Of the icon; nil: grey, and the accent when picked.
@@ -415,7 +417,6 @@ final class FolderCell: RowCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         icon.contentMode = .center
         count.textAlignment = .right
-        arrow.setImage(Kit.symbol("chevron.right", Kit.smallIcon, .semibold), for: .normal)
         arrow.accessibilityLabel = tr("Вложенные папки")
         arrow.addAction(UIAction { [weak self] _ in self?.toggle() }, for: .touchUpInside)
         for v in [icon, count, arrow] { contentView.addSubview(v) }
@@ -435,6 +436,7 @@ final class FolderCell: RowCell {
         arrow.tintColor = style.faint
         arrow.isHidden = open == nil
         if let open {
+            arrow.setImage(Kit.symbol("chevron.right", Kit.smallIcon, .semibold), for: .normal)
             let t = open ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
             if arrow.transform != t { window == nil ? arrow.transform = t : Kit.move { self.arrow.transform = t } }
         }
@@ -447,19 +449,19 @@ final class FolderCell: RowCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = contentView.bounds, big = Kit.phone, x = (big ? 16 : 6) + CGFloat(depth) * 16
-        let w = min(count.intrinsicContentSize.width, 60)
+        let b = contentView.bounds, big = Kit.phone, x = (big ? 16 : 6) + CGFloat(depth) * Kit.sized(16)
+        let w = min(count.intrinsicContentSize.width, Kit.sized(60)), room = Kit.sized(big ? 26 : 20)
         count.frame = CGRect(x: b.width - w - (big ? 40 : 10), y: 0, width: w, height: b.height)
         if big {
-            icon.frame = CGRect(x: x, y: 0, width: 26, height: b.height)
-            title.frame = CGRect(x: x + 36, y: 8, width: count.frame.minX - x - 44, height: b.height - 16)
+            icon.frame = CGRect(x: x, y: 0, width: room, height: b.height)
+            title.frame = CGRect(x: x + room + 10, y: 8, width: count.frame.minX - x - room - 18, height: b.height - 16)
             arrow.bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
             arrow.center = CGPoint(x: b.width - 20, y: b.midY)
         } else {
             arrow.bounds = CGRect(x: 0, y: 0, width: 16, height: 28)
             arrow.center = CGPoint(x: x + 8, y: b.midY)
-            icon.frame = CGRect(x: x + 16, y: 0, width: 20, height: b.height)
-            title.frame = CGRect(x: x + 42, y: 5, width: max(20, count.frame.minX - x - 48), height: b.height - 10)
+            icon.frame = CGRect(x: x + 16, y: 0, width: room, height: b.height)
+            title.frame = CGRect(x: x + room + 22, y: 5, width: max(20, count.frame.minX - x - room - 28), height: b.height - 10)
         }
     }
 }

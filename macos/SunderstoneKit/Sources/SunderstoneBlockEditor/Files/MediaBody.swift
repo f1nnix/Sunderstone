@@ -133,13 +133,14 @@ final class AudioBody: UIView, FileBody {
     private var ends: (any NSObjectProtocol)?
     private var length: Double?
     private var isSeeking = false
+    private var style: EditorStyle
 
     init(_ ref: FileReference, _ facts: FileFacts, _ style: EditorStyle) {
         self.ref = ref
         self.facts = facts
+        self.style = style
         length = facts.seconds
         super.init(frame: .zero)
-        for l in [now, all] { l.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular) }
         all.textAlignment = .right
         now.text = Sound.time(ref.start ?? 0)
         all.text = Sound.time(length ?? .nan)
@@ -163,16 +164,18 @@ final class AudioBody: UIView, FileBody {
         slider.minimumTrackTintColor = s.accent
         slider.maximumTrackTintColor = s.line
         slider.thumbTintColor = s.accent
-        now.textColor = s.dim
-        all.textColor = s.dim
+        style = s
+        for l in [now, all] { (l.font, l.textColor) = (s.digits, s.dim) }
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         let h = bounds.height, w = bounds.width
         button.frame = FileButton.place(8, h)
-        now.frame = CGRect(x: 44, y: 0, width: 52, height: h)
-        all.frame = CGRect(x: w - 66, y: 0, width: 54, height: h)
-        slider.frame = CGRect(x: 98, y: (h - 30) / 2, width: max(20, w - 172), height: 30)
+        let time = style.scaled(54)
+        now.frame = CGRect(x: 44, y: 0, width: time - 2, height: h)
+        all.frame = CGRect(x: w - 12 - time, y: 0, width: time, height: h)
+        slider.frame = CGRect(x: 44 + time, y: (h - 30) / 2, width: max(20, w - 64 - 2 * time), height: 30)
     }
 
     /// Its length isn't in every header.

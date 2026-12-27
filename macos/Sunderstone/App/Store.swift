@@ -314,14 +314,17 @@ import UIKit
 
     @discardableResult
     private func makeStyle() -> Bool {
-        let theme = themes.theme ?? prefs.theme, zoom = min(max(settings.textScale, 0.5), 2)
-        guard theme != style.theme || zoom != madeZoom else { return false }
-        madeZoom = zoom
-        style = EditorStyle(theme: theme, zoom: zoom, phone: isPhone)
+        let theme = themes.theme ?? prefs.theme, zoom = min(max(settings.textScale, 0.5), 2), linked = prefs.linksSizes && Kit.canLink
+        guard theme != style.theme || zoom != madeZoom || linked != madeLinked else { return false }
+        (madeZoom, madeLinked) = (zoom, linked)
+        let scale = style.scale
+        style = EditorStyle(theme: theme, zoom: zoom, phone: isPhone, linked: linked)
+        if style.scale != scale { NotificationCenter.default.post(name: Kit.resized, object: nil) }
         return true
     }
-    private var madeZoom = 0.0
+    private var madeZoom = 0.0, madeLinked = false
 
+    /// The theme, or what is made of it, is another.
     func themeMoved() { if makeStyle() { tell(.look) } }
 
     /// Light, dark or as the system has it.

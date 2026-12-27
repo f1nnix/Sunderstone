@@ -30,7 +30,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         table.dragDelegate = self
         table.dragInteractionEnabled = true
         table.register(NoteCell.self, forCellReuseIdentifier: "n")
-        table.rowHeight = Kit.phone ? 64 : 50
+        table.rowHeight = Self.rowHeight
         table.step = { [weak self] in self?.step($0) }
         table.enter = { [weak self] in self?.onRight() }
         table.side = { [weak self] in $0 > 0 ? self?.onRight() : self?.onLeft() }
@@ -67,8 +67,10 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             table.frame = CGRect(x: 0, y: Kit.bar, width: b.width, height: b.height - Kit.bar)
             table.contentInset.bottom = 8
         }
-        empty.frame = CGRect(x: 16, y: Kit.phone ? b.midY - 40 : 90, width: b.width - 32, height: 24)
+        empty.frame = CGRect(x: 16, y: Kit.phone ? b.midY - 40 : 90, width: b.width - 32, height: max(24, Kit.sized(24)))
     }
+
+    private static var rowHeight: CGFloat { Kit.touched(Kit.phone ? 64 : 50) }
 
     // MARK: State
 
@@ -80,7 +82,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
             empty.textColor = s.faint
             side.colors(s)
             sort.colors(s)
-            table.reloadData()
+            table.redraw(rows: Self.rowHeight)
         }
         if what.contains(.list) || what.contains(.vault) {
             reload()
@@ -370,8 +372,7 @@ final class NoteCell: RowCell {
 
     override init(style: CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        title.font = .rowBold
-        pin.image = Kit.symbol("pin.fill", Kit.smallIcon)
+        title.face = { .rowBold }
         pin.contentMode = .center
         line.isHidden = !Kit.phone
         for v in [start, pin, line] as [UIView] { contentView.addSubview(v) }
@@ -383,6 +384,7 @@ final class NoteCell: RowCell {
         title.text = name
         title.textColor = style.text
         pin.isHidden = !pinned
+        if pinned { pin.image = Kit.symbol("pin.fill", Kit.smallIcon) }
         pin.tintColor = style.faint
         line.backgroundColor = style.line
         // The date a little darker than the text after it.
@@ -394,10 +396,10 @@ final class NoteCell: RowCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = contentView.bounds, big = Kit.phone, x: CGFloat = 16, w = b.width - 2 * x
-        title.frame = CGRect(x: x, y: big ? 10 : 7, width: w - (pin.isHidden ? 0 : 16), height: big ? 22 : 18)
-        pin.frame = CGRect(x: b.width - x - 12, y: title.frame.minY, width: 12, height: title.frame.height)
-        start.frame = CGRect(x: x, y: big ? 33 : 26, width: w, height: big ? 20 : 17)
+        let b = contentView.bounds, big = Kit.phone, x: CGFloat = 16, w = b.width - 2 * x, mark = Kit.sized(12)
+        title.frame = CGRect(x: x, y: Kit.sized(big ? 10 : 7), width: w - (pin.isHidden ? 0 : mark + 4), height: Kit.sized(big ? 22 : 18))
+        pin.frame = CGRect(x: b.width - x - mark, y: title.frame.minY, width: mark, height: title.frame.height)
+        start.frame = CGRect(x: x, y: Kit.sized(big ? 33 : 26), width: w, height: Kit.sized(big ? 20 : 17))
         line.frame = CGRect(x: x, y: b.height - 0.5, width: b.width - x, height: 0.5)
     }
 }

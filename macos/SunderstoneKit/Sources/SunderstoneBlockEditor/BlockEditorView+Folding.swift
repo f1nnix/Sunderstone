@@ -205,19 +205,25 @@ extension BlockEditorView {
 final class FoldMark: UIImageView {
     enum State { case none, open, folded }
     static let width: CGFloat = 12
-    private static let arrow = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .bold))
+    private static func arrow(_ scale: CGFloat) -> UIImage? { UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5 * scale, weight: .bold)) }
+    private static let usual = arrow(1)
+    private var scale: CGFloat = 1
 
     init() {
-        super.init(image: Self.arrow)
+        super.init(image: Self.usual)
         contentMode = .center
         isAccessibilityElement = false
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ state: State, at center: CGPoint, _ color: UIColor, alpha: CGFloat) {
+    func show(_ state: State, at center: CGPoint, _ color: UIColor, alpha: CGFloat, scale: CGFloat) {
         let turn: CGAffineTransform = state == .folded ? .identity : CGAffineTransform(rotationAngle: .pi / 2)
         if bounds.size.width != Self.width { bounds = CGRect(x: 0, y: 0, width: Self.width, height: Self.width) }
+        if scale != self.scale {
+            self.scale = scale
+            image = scale == 1 ? Self.usual : Self.arrow(scale)
+        }
         if self.center != center { self.center = center }
         if transform != turn { transform = turn }
         tintColor = color

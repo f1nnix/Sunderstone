@@ -104,7 +104,7 @@ struct InspectorView: View {
         }
         .foregroundStyle(Color(s.text))
         .tint(Color(s.accent))
-        .font(.system(size: Kit.phone ? 17 : 13))
+        .font(Font(UIFont.row))
     }
 
     private func tab(_ t: Commands.Inspector, _ icon: String, _ name: String) -> some View {
@@ -142,7 +142,7 @@ struct InspectorView: View {
                             .foregroundStyle(Color(model.current == h.id ? s.accent : h.level == low ? s.text : s.dim))
                             .padding(.leading, CGFloat(h.level - low) * 14 + 10)
                             .padding(.trailing, 8)
-                            .frame(maxWidth: .infinity, minHeight: Kit.phone ? 40 : 26, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: Kit.touched(Kit.phone ? 40 : 26), alignment: .leading)
                             .contentShape(.rect)
                     }
                     .buttonStyle(RowButtonStyle(style: s))
@@ -165,7 +165,7 @@ struct InspectorView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             if n == 0 || model.links[n - 1].path != l.path { Text(l.name).fontWeight(.semibold).lineLimit(1) }
-                            Text(l.text).foregroundStyle(Color(s.dim)).lineLimit(3).font(.system(size: Kit.phone ? 15 : 12))
+                            Text(l.text).foregroundStyle(Color(s.dim)).lineLimit(3).font(Font(UIFont.rowSmall))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -254,11 +254,11 @@ private struct PropertyRow: View {
                 Button(tr("Удалить свойство"), systemImage: "trash", role: .destructive) { set(nil) }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: PropertyKind(property.value).icon).font(.system(size: Kit.phone ? 12 : 10)).frame(width: 14)
+                    Image(systemName: PropertyKind(property.value).icon).font(.system(size: Kit.sized(Kit.phone ? 12 : 10))).frame(width: Kit.sized(14))
                     Text(property.key).lineLimit(1)
                 }
                 .foregroundStyle(Color(style.dim))
-                .font(.system(size: Kit.phone ? 15 : 12))
+                .font(Font(UIFont.rowSmall))
                 .contentShape(.rect)
             }
             .menuStyle(.button)
@@ -294,7 +294,7 @@ private struct PropertyRow: View {
                 }
                 TextField(tr("Добавить"), text: $item, prompt: placeholder(tr("Добавить"), style))
                     .textFieldStyle(.plain)
-                    .frame(width: 80)
+                    .frame(width: Kit.sized(80))
                     .onSubmit {
                         let new = item.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                         if !new.isEmpty { set(.list(all + new)) }

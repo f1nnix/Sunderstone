@@ -15,6 +15,12 @@ import SwiftUI
     private(set) var count = 0
     var theme: Theme { didSet { if theme != oldValue { save() } } }
     var motion = Store.shared.prefs.motion { didSet { Store.shared.prefs.motion = motion } }
+    var linksSizes = Store.shared.prefs.linksSizes {
+        didSet {
+            Store.shared.prefs.linksSizes = linksSizes
+            Store.shared.themeMoved()
+        }
+    }
     var showsProperties = Store.shared.prefs.showsProperties {
         didSet {
             Store.shared.prefs.showsProperties = showsProperties
@@ -109,11 +115,23 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color(model.style.host))
-            .navigationDestination(for: Page.self) { form($0).navigationTitle($0.title).navigationBarTitleDisplayMode(.inline) }
+            .navigationDestination(for: Page.self) { p in form(p).navigationTitle(p.title).navigationBarTitleDisplayMode(.inline).toolbar { barTitle(p.title) } }
             .navigationTitle(tr("Настройки"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Готово"), action: close) } }
+            .toolbar {
+                barTitle(tr("Настройки"))
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Готово"), action: close).font(Kit.scale == 1 ? nil : .system(size: UIFont.bar.pointSize)) }
+            }
         }
+        .font(Kit.scale == 1 ? nil : Kit.text(.body))
+        .dynamicTypeSize(Kit.scale == 1 ? systems : Kit.nearest)
+    }
+
+    @Environment(\.dynamicTypeSize) private var systems
+
+    /// The system's own title has one size.
+    @ToolbarContentBuilder private func barTitle(_ title: String) -> some ToolbarContent {
+        if Kit.scale != 1 { ToolbarItem(placement: .principal) { Text(title).font(Font(UIFont.bar)).lineLimit(1) } }
     }
 
     private var mac: some View {
@@ -145,7 +163,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(Kit.fading(), value: page)
         }
-        .font(.system(size: 13))
+        .font(.system(size: Kit.sized(13)))
         .background(Color(model.style.host))
     }
 
@@ -160,7 +178,10 @@ struct SettingsView: View {
 }
 
 /// The name over a group.
-@MainActor private func name(_ title: String, _ style: EditorStyle) -> Text { Text(title).foregroundStyle(Color(Kit.phone ? style.dim : style.text)) }
+@MainActor private func name(_ title: String, _ style: EditorStyle) -> Text {
+    let t = Text(title).foregroundStyle(Color(Kit.phone ? style.dim : style.text))
+    return Kit.phone && Kit.scale != 1 ? t.font(Kit.text(.headline)) : t
+}
 
 @MainActor private func group<C: View>(_ title: String, _ style: EditorStyle, @ViewBuilder _ content: () -> C) -> some View {
     Section { content() } header: { name(title, style) }
@@ -190,7 +211,7 @@ private struct FolderPage: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text((f as NSString).lastPathComponent).fontWeight(.semibold)
-                            Text((f as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(.caption).textSelection(.enabled)
+                            Text((f as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(Kit.text(.caption)).textSelection(.enabled)
                         }
                         Spacer()
                         Text(tr("\(model.count) заметок")).foregroundStyle(Color(model.style.dim))
@@ -201,7 +222,7 @@ private struct FolderPage: View {
             } header: {
                 name(tr("Папка с заметками"), model.style)
             } footer: {
-                Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             let others = model.recents.filter { $0.path != model.folder }
             if !others.isEmpty {
@@ -211,7 +232,7 @@ private struct FolderPage: View {
                             Button { Task { await Store.shared.vault.open(r.location) } } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.name)
-                                    Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(.caption).lineLimit(1).truncationMode(.middle)
+                                    Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color(model.style.dim)).font(Kit.text(.caption)).lineLimit(1).truncationMode(.middle)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(.rect)
@@ -243,7 +264,7 @@ private struct LookPage: View {
                 }
             } footer: {
                 if !Kit.phone, Language.now != Keeps.begun {
-                    Text(tr("Системные пункты меню сменят язык при следующем запуске.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                    Text(tr("Системные пункты меню сменят язык при следующем запуске.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
                 }
             }
             group(tr("Светлый или тёмный"), model.style) {
@@ -256,7 +277,7 @@ private struct LookPage: View {
                 .labelsHidden()
             }
             group(tr("Тема"), model.style) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Kit.sized(120)), spacing: 10)], spacing: 10) {
                     ForEach(Theme.ready, id: \.name) { t in Swatch(theme: t, isOn: model.theme.name == t.name, style: model.style) { model.theme = t } }
                 }
                 .padding(.vertical, 4)
@@ -267,12 +288,18 @@ private struct LookPage: View {
                 colors(tr("Акцент"), \.accent)
                 optional(tr("Окно"), \.background)
             }
-            group(tr("Текст"), model.style) {
+            Section {
                 Picker(tr("Шрифт"), selection: own(\.font)) { fonts }
                 Picker(tr("Шрифт кода"), selection: own(\.codeFont)) { fonts }
                 number(tr("Размер"), own(\.size), 11...26, 0.5) { $0.formatted() }
+                    .background(StaysPut(ofSwitch: false, linked: model.linksSizes))
+                if Kit.canLink { Toggle(tr("Связать размеры"), isOn: $model.linksSizes).background(StaysPut(ofSwitch: true, linked: model.linksSizes)) }
                 number(tr("Высота строки"), own(\.lineHeight), 1.2...2.2, 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
-                number(tr("Ширина колонки"), own(\.columnWidth), 400...1200, 20) { $0.formatted() }
+                number(tr("Ширина колонки"), own(\.columnWidth), 400...1200, 20) { ($0 * model.style.scale).rounded().formatted() }
+            } header: {
+                name(tr("Текст"), model.style)
+            } footer: {
+                if Kit.canLink { Text(tr("Если связать размеры, вместе с текстом заметки пропорционально меняются списки, папки, панели и отступы.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout)) }
             }
             Section {
                 Picker(tr("Анимации"), selection: $model.motion) {
@@ -281,7 +308,7 @@ private struct LookPage: View {
                     Text(tr("Выключены")).tag(Motion.Mode.never)
                 }
             } footer: {
-                Text(tr("Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             }
             .listRowBackground(Color(model.style.fill))
@@ -338,10 +365,74 @@ private struct LookPage: View {
         HStack {
             Text(title)
             Spacer()
-            Image(systemName: "sun.max").foregroundStyle(Color(model.style.dim)).font(.caption)
+            Image(systemName: "sun.max").foregroundStyle(Color(model.style.dim)).font(Kit.text(.caption))
             ColorPicker(tr("Светлый"), selection: light, supportsOpacity: false).labelsHidden()
-            Image(systemName: "moon").foregroundStyle(Color(model.style.dim)).font(.caption).padding(.leading, 10)
+            Image(systemName: "moon").foregroundStyle(Color(model.style.dim)).font(Kit.text(.caption)).padding(.leading, 10)
             ColorPicker(tr("Тёмный"), selection: dark, supportsOpacity: false).labelsHidden()
+        }
+    }
+}
+
+/// Keeps its row under the finger while the rows above change their heights
+/// with the size: the next touch must find the same button.
+private struct StaysPut: UIViewRepresentable {
+    /// The row of the switch; otherwise that of the size itself.
+    var ofSwitch: Bool
+    var linked: Bool
+
+    func makeUIView(context: Context) -> Mark { Mark(ofSwitch, linked) }
+    func updateUIView(_ v: Mark, context: Context) { v.linked = linked }
+
+    final class Mark: UIView {
+        private let ofSwitch: Bool
+        var linked: Bool
+        private var kept: (list: UICollectionView, row: IndexPath, y: CGFloat)?
+        private var watch: NSKeyValueObservation?
+        private var stop: Task<Void, Never>?
+
+        init(_ ofSwitch: Bool, _ linked: Bool) {
+            (self.ofSwitch, self.linked) = (ofSwitch, linked)
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            NotificationCenter.default.addObserver(self, selector: #selector(resized), name: Kit.resized, object: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        /// Told before the rows are drawn anew.
+        @objc private func resized() {
+            guard (Store.shared.prefs.linksSizes != linked) == ofSwitch, window != nil else { return }
+            var v: UIView? = superview
+            while v != nil, !(v is UICollectionViewCell) { v = v?.superview }
+            guard let cell = v as? UICollectionViewCell else { return }
+            while v != nil, !(v is UICollectionView) { v = v?.superview }
+            guard let list = v as? UICollectionView, let row = list.indexPath(for: cell) else { return }
+            kept = (list, row, cell.center.y - list.contentOffset.y)
+            if Motion.enabled, let old = list.snapshotView(afterScreenUpdates: false) {
+                old.isUserInteractionEnabled = false
+                old.frame = list.frame
+                list.superview?.insertSubview(old, aboveSubview: list)
+                UIView.animate(withDuration: Motion.fade, animations: { old.alpha = 0 }, completion: { _ in old.removeFromSuperview() })
+            }
+            // Rows are measured as they come on the screen, so it takes a few turns.
+            watch = list.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.hold() } }
+            stop?.cancel()
+            stop = Task { [weak self] in
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(16))
+                    if Task.isCancelled { return }
+                    self?.hold()
+                }
+                self?.watch = nil
+                self?.kept = nil
+            }
+        }
+
+        private func hold() {
+            guard let (list, row, y) = kept, !list.isTracking, let now = list.layoutAttributesForItem(at: row) else { return }
+            let inset = list.adjustedContentInset, most = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
+            let to = min(max(now.center.y - y, -inset.top), most)
+            if abs(list.contentOffset.y - to) > 0.5 { list.contentOffset.y = to }
         }
     }
 }
@@ -375,7 +466,7 @@ private struct Swatch: View {
                 .frame(height: 58)
                 .clipShape(.rect(cornerRadius: Corner.block))
                 .overlay(RoundedRectangle(cornerRadius: Corner.block).strokeBorder(Color(isOn ? style.accent : style.line), lineWidth: isOn ? 2 : 1))
-                Text(tr(named: theme.name)).font(.system(size: 12)).foregroundStyle(Color(isOn ? style.text : style.dim))
+                Text(tr(named: theme.name)).font(.system(size: max(11, Kit.sized(12)))).foregroundStyle(Color(isOn ? style.text : style.dim))
             }
             .contentShape(.rect)
         }
@@ -393,12 +484,12 @@ private struct NotesPage: View {
             Section {
                 Toggle(tr("Открывать заметки свёрнутыми"), isOn: $model.foldsNotes)
             } footer: {
-                Text(tr("Сначала видны только верхние заголовки, пункты и выноски. Что вы раскроете, в этой заметке останется раскрытым.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("Сначала видны только верхние заголовки, пункты и выноски. Что вы раскроете, в этой заметке останется раскрытым.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             Section {
                 Toggle(tr("Показывать свойства в заметке"), isOn: $model.showsProperties)
             } footer: {
-                Text(tr("Свойства всегда есть в правой панели. Если включить, они будут и над текстом заметки, под её названием.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("Свойства всегда есть в правой панели. Если включить, они будут и над текстом заметки, под её названием.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             group(tr("Новые заметки"), model.style) {
                 Picker(tr("Создавать"), selection: Binding(get: { model.core.newNoteLocation }, set: { model.edit(.newNoteLocation(location: $0)) })) {
@@ -423,14 +514,14 @@ private struct NotesPage: View {
             } header: {
                 name(tr("Ежедневные заметки"), model.style)
             } footer: {
-                Text(tr("Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             Section {
                 Line(tr("Папка"), model.templates, hint: Commands.templatesFolder) { model.templates = $0 }
             } header: {
                 name(tr("Шаблоны"), model.style)
             } footer: {
-                Text(tr("В шаблонах работают {{date}}, {{time}} и {{title}}.")).foregroundStyle(Color(Store.shared.style.dim)).font(.callout)
+                Text(tr("В шаблонах работают {{date}}, {{time}} и {{title}}.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             }
             .listRowBackground(Color(model.style.fill))

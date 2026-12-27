@@ -5,11 +5,13 @@ import SunderstoneBlocks
 import SwiftUI
 import UIKit
 
-extension UIFont {
-    static let row = UIFont.systemFont(ofSize: Kit.phone ? 17 : 13)
-    static let rowBold = UIFont.systemFont(ofSize: Kit.phone ? 17 : 13, weight: .semibold)
-    static let rowSmall = UIFont.systemFont(ofSize: Kit.phone ? 15 : 12)
-    static let caption = UIFont.systemFont(ofSize: Kit.phone ? 13 : 11, weight: .medium)
+@MainActor extension UIFont {
+    static var row: UIFont { Kit.font(Kit.phone ? 17 : 13) }
+    static var rowBold: UIFont { Kit.font(Kit.phone ? 17 : 13, .semibold) }
+    static var rowSmall: UIFont { Kit.font(Kit.phone ? 15 : 12) }
+    static var caption: UIFont { Kit.font(Kit.phone ? 13 : 11, .medium) }
+    /// The name in a phone's bar, which is of one height whatever the text.
+    static var bar: UIFont { .systemFont(ofSize: min(Kit.sized(17), 22), weight: .semibold) }
 }
 
 @MainActor enum Kit {
@@ -23,15 +25,62 @@ extension UIFont {
     /// An icon's button, in a bar or a strip.
     static let button = phone ? CGSize(width: 44, height: 36) : CGSize(width: 28, height: 26)
     /// Icons: in a bar, in a row, and the small ones, arrows and crosses.
-    nonisolated static let barIcon: CGFloat = phone ? 17 : 13, rowIcon: CGFloat = phone ? 17 : 12.5, smallIcon: CGFloat = phone ? 12 : 9
+    nonisolated static let barIcon: CGFloat = phone ? 17 : 13
+    static var rowIcon: CGFloat { sized(phone ? 17 : 12.5) }
+    static var smallIcon: CGFloat { sized(phone ? 12 : 9) }
+
+    // MARK: Sizes that follow the text
+
+    /// Whether the sizes can be linked: not on a Mac.
+    static let canLink = !mac
+    /// Told when `scale` is another; labels take their new fonts by themselves.
+    static let resized = Notification.Name("Sunderstone.resized")
+    /// By how much the interface is larger than usual. The text can go
+    /// further than rows and bars could follow.
+    static var scale: CGFloat { min(max(Store.shared?.style.scale ?? 1, 0.75), 2) }
+    /// A size of the usual interface, to halves of a point.
+    static func sized(_ v: CGFloat) -> CGFloat { scale == 1 ? v : (v * scale * 2).rounded() / 2 }
+    /// The same for a row that is touched: never less than a finger needs.
+    static func touched(_ v: CGFloat) -> CGFloat { phone ? max(sized(v), min(v, 44)) : sized(v) }
+    /// Nothing gets too small to be read.
+    static func font(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont { .systemFont(ofSize: max(sized(size), min(size, 11)), weight: weight) }
+
+    /// The system's own text sizes, which follow the size set for the whole
+    /// phone, and the linked ones as well.
+    static func text(_ style: Font.TextStyle) -> Font {
+        guard scale != 1 else { return .system(style) }
+        let system: UIFont.TextStyle = switch style {
+        case .caption: .caption1
+        case .callout: .callout
+        case .headline: .headline
+        default: .body
+        }
+        return .system(size: max(sized(UIFont.preferredFont(forTextStyle: system).pointSize), 11), weight: style == .headline ? .semibold : .regular)
+    }
+
+    /// For what takes its size only from the system, such as the choice in a
+    /// menu: the system's size nearest to the linked one.
+    static var nearest: DynamicTypeSize {
+        let usual = UIFont.preferredFont(forTextStyle: .body).pointSize, all: [(DynamicTypeSize, UIContentSizeCategory)] = [
+            (.xSmall, .extraSmall), (.small, .small), (.medium, .medium), (.large, .large), (.xLarge, .extraLarge), (.xxLarge, .extraExtraLarge), (.xxxLarge, .extraExtraExtraLarge),
+            (.accessibility1, .accessibilityMedium), (.accessibility2, .accessibilityLarge), (.accessibility3, .accessibilityExtraLarge),
+            (.accessibility4, .accessibilityExtraExtraLarge), (.accessibility5, .accessibilityExtraExtraExtraLarge)]
+        func off(_ c: UIContentSizeCategory) -> CGFloat { abs(UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: c)).pointSize - usual * scale) }
+        return all.min { off($0.1) < off($1.1) }!.0
+    }
+
+    /// Draws a view anew at another size: as a short fade, if it's seen.
+    static func redraw(_ view: UIView, _ body: @escaping () -> Void) {
+        guard Motion.enabled, view.window != nil else { return body() }
+        UIView.transition(with: view, duration: Motion.fade, options: [.transitionCrossDissolve, .allowUserInteraction], animations: body)
+    }
 
     static func symbol(_ name: String, _ size: CGFloat = barIcon, _ weight: UIImage.SymbolWeight = .regular) -> UIImage? {
         UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
     }
 
-    static func label(_ font: UIFont, _ color: UIColor, _ text: String = "") -> UILabel {
-        let l = UILabel()
-        l.font = font
+    static func label(_ font: @autoclosure @escaping () -> UIFont, _ color: UIColor, _ text: String = "") -> SizedLabel {
+        let l = SizedLabel(font)
         l.textColor = color
         l.text = text
         return l
@@ -50,6 +99,25 @@ extension UIFont {
 
     /// And for what SwiftUI draws.
     static func fading(_ seconds: Double = Motion.fade) -> Animation? { Motion.enabled ? .easeOut(duration: seconds) : nil }
+}
+
+/// A label that knows which font it has, and takes it anew when the sizes change.
+final class SizedLabel: UILabel {
+    var face: () -> UIFont { didSet { font = face() } }
+
+    init(_ face: @escaping () -> UIFont) {
+        self.face = face
+        super.init(frame: .zero)
+        font = face()
+        NotificationCenter.default.addObserver(self, selector: #selector(resize), name: Kit.resized, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func resize() {
+        font = face()
+        superview?.setNeedsLayout()
+    }
 }
 
 /// A strip between a pane's bar and its text. It comes and goes with a fade
@@ -279,6 +347,20 @@ final class RowTable: UITableView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Its rows in a new look, `height` high: what was at the top stays there.
+    func redraw(rows height: CGFloat) {
+        guard height != rowHeight else { return reloadData() }
+        let from = contentOffset.y + adjustedContentInset.top, was = rowHeight
+        Kit.redraw(self) {
+            self.rowHeight = height
+            self.reloadData()
+            guard from > 0, was > 0 else { return }
+            self.layoutIfNeeded()
+            let most = max(0, self.contentSize.height + self.adjustedContentInset.bottom + self.adjustedContentInset.top - self.bounds.height)
+            self.contentOffset.y = min(from / was * height, most) - self.adjustedContentInset.top
+        }
+    }
 
     override var keyCommands: [UIKeyCommand]? {
         func k(_ input: String, _ a: Selector) -> UIKeyCommand {

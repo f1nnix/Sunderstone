@@ -135,6 +135,7 @@ final class NotesFolder {
             if only == "folding" { await code(); await folding() }
             if only == "motion" { await motion() }
             if only == "modes" { await modes() }
+            if only == "sizes" { await linkedSizes() }
             return done()
         }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -162,6 +163,7 @@ final class NotesFolder {
         await bases()
         await embeddedFiles()
         await looks()
+        await linkedSizes()
         await languages()
         await leaving()
         done()

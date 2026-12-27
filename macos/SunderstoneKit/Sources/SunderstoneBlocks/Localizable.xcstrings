@@ -2707,6 +2707,48 @@
         }
       }
     },
+    "Если связать размеры, вместе с текстом заметки пропорционально меняются списки, папки, панели и отступы." : {
+      "extractionState" : "manual",
+      "generatesSymbol" : false,
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если связать размеры, вместе с текстом заметки пропорционально меняются списки, папки, панели и отступы."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With sizes linked, lists, folders, panels and spacing change in proportion to the text of a note."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо зв’язати розміри, разом із текстом нотатки пропорційно змінюються списки, папки, панелі та відступи."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sind die Größen gekoppelt, ändern sich Listen, Ordner, Leisten und Abstände im Verhältnis zum Text der Notiz."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si les tailles sont liées, les listes, les dossiers, les panneaux et les espacements changent en proportion du texte de la note."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zijn de groottes gekoppeld, dan veranderen lijsten, mappen, panelen en afstanden in verhouding tot de tekst van de notitie."
+          }
+        }
+      }
+    },
     "Ещё %lld" : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
@@ -9507,6 +9549,48 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Eigen"
+          }
+        }
+      }
+    },
+    "Связать размеры" : {
+      "extractionState" : "manual",
+      "generatesSymbol" : false,
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Связать размеры"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link Sizes"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зв’язати розміри"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Größen koppeln"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lier les tailles"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koppel groottes"
           }
         }
       }

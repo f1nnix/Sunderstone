@@ -151,11 +151,12 @@ final class BlockView: UIView {
         guard let block else { return }
         if case .callout(let header) = block.type {
             let color = style.callout(BlockDrawing.kind(header)).title
-            return mark.show(fold, at: CGPoint(x: size.width - style.padX - 18, y: style.padY + 10 + style.lineHeight / 2), color, alpha: fold == .none ? 0 : 0.75)
+            return mark.show(fold, at: CGPoint(x: size.width - style.padX - 18, y: style.padY + style.boxTop + style.lineHeight / 2), color, alpha: fold == .none ? 0 : 0.75, scale: style.scale)
         }
-        // A finger can't look for it, so there it's always seen.
+        // A finger can't look for it, so there it's always seen. The margin
+        // is as wide as it was.
         let seen = fold == .folded || Self.phone || isPointed
-        mark.show(fold, at: CGPoint(x: -FoldMark.width / 2 + 2, y: style.padY + style.text(block.type).lineHeight / 2), fold == .folded ? style.dim : style.faint, alpha: fold != .none && seen ? 1 : 0)
+        mark.show(fold, at: CGPoint(x: -FoldMark.width / 2 + 2, y: style.padY + style.text(block.type).lineHeight / 2), fold == .folded ? style.dim : style.faint, alpha: fold != .none && seen ? 1 : 0, scale: min(style.scale, 1.35))
     }
 
     /// The next change of the block is seen as a short fade.
@@ -419,7 +420,7 @@ private final class Tile: UIView {
             let base = ((t.lineHeight - font.ascender + font.descender) / 2 + font.ascender).rounded()
             NSAttributedString(string: tr("Без названия"), attributes: [.font: font, .foregroundColor: style.faint]).draw(at: CGPoint(x: x, y: y + base - font.ascender))
         case .bullet:
-            let dot = CGRect(x: x + 3, y: y + line / 2 - 3, width: 6, height: 6)
+            let r = 3 * style.scale, dot = CGRect(x: x + r, y: y + line / 2 - r, width: 2 * r, height: 2 * r)
             if b.depth % 2 == 0 {
                 style.text.setFill()
                 UIBezierPath(ovalIn: dot).fill()
@@ -432,25 +433,25 @@ private final class Tile: UIView {
             let s = NSAttributedString(string: b.marker, attributes: [.font: font, .foregroundColor: style.text])
             let w = s.size().width
             let base = ((line - font.ascender + font.descender) / 2 + font.ascender).rounded()
-            s.draw(at: CGPoint(x: min(x, x + style.markerWidth - 4 - w), y: y + base - font.ascender))
+            s.draw(at: CGPoint(x: min(x, x + style.markerWidth - style.scaled(4) - w), y: y + base - font.ascender))
         case .task(let state):
             // A square on the first level, a circle on the next one.
-            let size: CGFloat = 14
+            let k = style.scale, size = 14 * k
             let box = CGRect(x: x - 1, y: y + (line - size) / 2, width: size, height: size)
-            let shape = { (r: CGRect, inset: CGFloat) in b.depth % 2 == 0 ? UIBezierPath(roundedRect: r, cornerRadius: Corner.mark - inset) : UIBezierPath(ovalIn: r) }
+            let shape = { (r: CGRect, inset: CGFloat) in b.depth % 2 == 0 ? UIBezierPath(roundedRect: r, cornerRadius: Corner.mark * k - inset) : UIBezierPath(ovalIn: r) }
             if state == " " {
                 style.faint.setStroke()
-                let p = shape(box.insetBy(dx: 0.75, dy: 0.75), 0.75)
-                p.lineWidth = 1.5
+                let half = 0.75 * k, p = shape(box.insetBy(dx: half, dy: half), half)
+                p.lineWidth = 2 * half
                 p.stroke()
             } else {
                 style.accent.setFill()
                 shape(box, 0).fill()
                 let p = UIBezierPath()
-                p.move(to: CGPoint(x: box.minX + 3.9, y: box.minY + 7.3))
-                p.addLine(to: CGPoint(x: box.minX + 6.1, y: box.minY + 9.5))
-                p.addLine(to: CGPoint(x: box.minX + 10.1, y: box.minY + 4.9))
-                p.lineWidth = 1.6
+                p.move(to: CGPoint(x: box.minX + 3.9 * k, y: box.minY + 7.3 * k))
+                p.addLine(to: CGPoint(x: box.minX + 6.1 * k, y: box.minY + 9.5 * k))
+                p.addLine(to: CGPoint(x: box.minX + 10.1 * k, y: box.minY + 4.9 * k))
+                p.lineWidth = 1.6 * k
                 p.lineCapStyle = .round
                 p.lineJoinStyle = .round
                 style.host.setStroke()
@@ -458,14 +459,14 @@ private final class Tile: UIView {
             }
         case .quote:
             style.text.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: 4, height: box.height), cornerRadius: 2).fill()
+            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: 4 * style.scale, height: box.height), cornerRadius: 2 * style.scale).fill()
         case .callout(let header):
             let look = style.callout(Self.kind(header))
             look.fill.setFill()
             UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
             let font = style.font(size: style.bodySize, weight: .semibold)
             NSAttributedString(string: Self.title(header), attributes: [.font: font, .foregroundColor: look.title])
-                .draw(with: CGRect(x: x + 14, y: y + 10 + (line - font.lineHeight) / 2, width: box.width - 14 - (b.text.isEmpty ? 14 : 34), height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                .draw(with: CGRect(x: x + style.boxSide, y: y + style.boxTop + (line - font.lineHeight) / 2, width: box.width - style.boxSide - (b.text.isEmpty ? style.boxSide : 20 + style.boxSide), height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         case .code, .math:
             style.fill.setFill()
             UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
@@ -480,7 +481,7 @@ private final class Tile: UIView {
             style.fill.setFill()
             UIBezierPath(roundedRect: CGRect(x: x, y: y, width: box.width, height: min(box.height, 44)), cornerRadius: Corner.block).fill()
             NSAttributedString(string: ref.target, attributes: [.font: font, .foregroundColor: style.dim])
-                .draw(with: CGRect(x: x + 14, y: y + 22 - font.lineHeight / 2, width: box.width - 28, height: 20), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                .draw(with: CGRect(x: x + 14, y: y + 22 - font.lineHeight / 2, width: box.width - 28, height: max(20, font.lineHeight + 1)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         default:
             break
         }
@@ -497,11 +498,11 @@ private final class Tile: UIView {
         shape.stroke()
         let missing = start == nil && !(images?.has(target) ?? false) && !target.contains("://")
         let icon = start != nil ? "doc.text" : target.contains("://") ? "link" : missing ? "questionmark.square.dashed" : "paperclip"
-        if let i = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16))?.withTintColor(style.dim, renderingMode: .alwaysOriginal) {
-            i.draw(at: CGPoint(x: box.minX + 24 - i.size.width / 2, y: box.midY - i.size.height / 2))
+        if let i = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16 * style.scale))?.withTintColor(style.dim, renderingMode: .alwaysOriginal) {
+            i.draw(at: CGPoint(x: box.minX + 24 * style.scale - i.size.width / 2, y: box.midY - i.size.height / 2))
         }
         let title = style.font(size: style.bodySize, weight: .medium), small = style.font(size: style.bodySize - 2, weight: .regular)
-        let x = box.minX + 46, w = box.width - 60, top = box.minY + 11
+        let lead = style.scaled(46), x = box.minX + lead, w = box.width - lead - 14, top = box.minY + style.scaled(11)
         func put(_ s: String, _ font: UIFont, _ color: UIColor, _ y: CGFloat, _ line: CGFloat) {
             NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
                 .draw(with: CGRect(x: x, y: y + (line - font.lineHeight) / 2, width: w, height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
@@ -516,7 +517,7 @@ private final class Tile: UIView {
         style.fill.setFill()
         UIBezierPath(roundedRect: box, cornerRadius: Corner.block).fill()
         let font = style.font(size: style.bodySize - 1.5, weight: .regular), h = style.propertyHeight
-        let names = min(box.width * 0.32, 150)
+        let names = min(box.width * 0.32, style.scaled(150))
         func put(_ s: String, _ color: UIColor, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
             guard w > 10 else { return }
             NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])

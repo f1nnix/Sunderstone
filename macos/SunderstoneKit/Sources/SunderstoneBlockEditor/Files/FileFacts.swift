@@ -125,17 +125,20 @@ public struct FileFacts: Equatable, Sendable {
 
 /// The parts of a file's block.
 enum FileLook {
-    /// The strip with the name and the buttons.
-    static let strip: CGFloat = 36
     /// Over the edge that changes the height.
     static let least: CGFloat = 120, most: CGFloat = 3000
-    static let sound: CGFloat = 46
 
     static func width(_ ref: FileReference, in width: CGFloat) -> CGFloat { ref.width.map { min(max(CGFloat($0), min(220, width)), width) } ?? width }
 
     /// The tallest a block gets by itself: on a phone the note must still
     /// be seen around it, or there's nothing to scroll it by.
     static func tallest(_ width: CGFloat) -> CGFloat { min(620, (width * 1.2).rounded()) }
+}
+
+extension EditorStyle {
+    /// The strip with a file's name and buttons; a recording under it.
+    var strip: CGFloat { max(36, scaled(36)) }
+    var sound: CGFloat { max(46, scaled(46)) }
 }
 
 extension ImageStore {
@@ -174,9 +177,9 @@ extension Measurer {
         if images.files.with({ $0[ref.path] }) != nil { return height(ref, width: width) }
         let width = FileLook.width(ref, in: width)
         guard ref.kind.isShown else { return style.cardHeight }
-        if ref.kind == .audio { return FileLook.strip + FileLook.sound }
+        if ref.kind == .audio { return style.strip + style.sound }
         if let asked = ref.shownHeight { return min(max(CGFloat(asked), FileLook.least), FileLook.most) }
-        return FileLook.strip + (ref.kind == .pdf ? FileLook.tallest(width) : ref.kind == .video ? (width * 9 / 16).rounded() : 360)
+        return style.strip + (ref.kind == .pdf ? FileLook.tallest(width) : ref.kind == .video ? (width * 9 / 16).rounded() : 360)
     }
 
     /// The block of a file: its strip and what is in it.
@@ -188,12 +191,12 @@ extension Measurer {
         let inside: CGFloat = switch kind {
         case .pdf, .video: min(((facts.ratio ?? 1) * width).rounded(), tallest)
         case .canvas: min(max(((facts.ratio ?? 0.5) * width).rounded() + 24, 180), tallest)
-        case .audio: FileLook.sound
+        case .audio: style.sound
         case .table: min(CGFloat(max(1, facts.rows)) * SheetView.rowHeight(style) + 1, 360)
         case .text: min(lines(facts.start, width) + 2 * TextBody.pad, 360)
         default: min(380, tallest)
         }
-        return FileLook.strip + inside
+        return style.strip + inside
     }
 
     /// The height of a program's text, as `TextBody` shows it.

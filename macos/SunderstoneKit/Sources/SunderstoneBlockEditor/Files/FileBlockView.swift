@@ -177,7 +177,7 @@ public final class FileBlockView: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
-        let w = bounds.width, h = hasStrip ? FileLook.strip : 0
+        let w = bounds.width, h = hasStrip ? style.strip : 0
         body.frame = CGRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
         grip.frame = CGRect(x: (w - 80) / 2, y: bounds.height - 12, width: 80, height: 12)
         guard hasStrip else { return }
@@ -211,7 +211,7 @@ public final class FileBlockView: UIView {
     func takes(_ p: CGPoint) -> Bool {
         if grip.superview != nil, grip.frame.contains(p) { return true }
         guard hasStrip else { return (body as? CardBody)?.takes(convert(p, to: body)) ?? false }
-        if p.y >= FileLook.strip { return true }
+        if p.y >= style.strip { return true }
         return strip.subviews.contains { ($0 is UIControl) && !$0.isHidden && $0.alpha > 0 && $0.frame.insetBy(dx: 0, dy: -4).contains(p) }
     }
 
@@ -301,7 +301,7 @@ final class FileButton: UIControl {
         set {
             if label == nil {
                 let l = UILabel()
-                l.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                l.font = digits
                 l.textAlignment = .center
                 addSubview(l)
                 label = l
@@ -313,11 +313,15 @@ final class FileButton: UIControl {
         }
     }
 
-    override func sizeThatFits(_ s: CGSize) -> CGSize { label.map { CGSize(width: ceil($0.intrinsicContentSize.width) + 12, height: 24) } ?? Self.size }
+    private var digits = EditorStyle.plain.digits
+
+    override func sizeThatFits(_ s: CGSize) -> CGSize { label.map { CGSize(width: ceil($0.intrinsicContentSize.width) + 12, height: max(24, ceil($0.font.lineHeight) + 8)) } ?? Self.size }
 
     func colors(_ s: EditorStyle) {
         tintColor = s.dim
         shade = s.row
+        digits = s.digits
+        label?.font = digits
         lit()
     }
 

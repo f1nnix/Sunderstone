@@ -122,8 +122,10 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     private var waiting = false
     private var style = Store.shared.style
     var onOpen: (_ path: String, _ newTab: Bool) -> Void = { _, _ in }
-    private var rowHeight: CGFloat { Kit.phone ? 44 : 32 }
-    private let stripHeight: CGFloat = Kit.phone ? 46 : 38, headHeight: CGFloat = Kit.phone ? 34 : 28
+    private var rowHeight: CGFloat { Kit.touched(Kit.phone ? 44 : 32) }
+    private var stripHeight: CGFloat { Kit.touched(Kit.phone ? 46 : 38) }
+    private var headHeight: CGFloat { Kit.touched(Kit.phone ? 34 : 28) }
+    private static var groupHeight: CGFloat { Kit.touched(Kit.phone ? 38 : 32) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -144,7 +146,6 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         table.dataSource = self
         table.delegate = self
         table.register(BaseCell.self, forCellReuseIdentifier: "b")
-        table.rowHeight = rowHeight
         table.step = { [weak self] in self?.step($0) }
         table.enter = { [weak self] in if let self, let p = picked { open(p, newTab: false) } }
         table.side = { if $0 < 0, !Kit.phone { Commands.main?.focus(.list) } }
@@ -189,7 +190,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
     func storeChanged(_ what: Store.Change) {
         if what.contains(.look) {
             colors()
-            show()
+            Kit.redraw(self) { self.show() }
         }
         guard what.contains(.files), path != nil, !waiting else { return }
         waiting = true
@@ -267,7 +268,8 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         style = store.style
         backgroundColor = style.host
         title.isHidden = !hasTitle
-        title.font = style.titleFont
+        title.face = { [style] in style.titleFont }
+        table.rowHeight = rowHeight
         title.textColor = style.titleColor
         number.textColor = style.faint
         message.textColor = style.dim
@@ -314,18 +316,18 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
 
     /// Columns as wide as what is in them, up to a point.
     private func measure(_ a: BaseReader.Answer, _ v: Base.View) {
-        let rows = a.groups.lazy.flatMap(\.rows).prefix(300)
+        let rows = a.groups.lazy.flatMap(\.rows).prefix(300), bold = UIFont.rowBold, plain = UIFont.row, caption = UIFont.caption
         widths = []
         right = []
         for (i, p) in v.order.enumerated() {
-            var w = (a.base.title(p) as NSString).size(withAttributes: [.font: UIFont.caption]).width + 14, numbers = true, any = false
+            var w = (a.base.title(p) as NSString).size(withAttributes: [.font: caption]).width + 14, numbers = true, any = false
             for r in rows {
                 let value = r.values[i]
                 if case .number = value { any = true } else if !value.isEmpty { numbers = false }
-                if case .check = value { w = max(w, 20) } else { w = max(w, (value.shown as NSString).size(withAttributes: [.font: i == 0 ? UIFont.rowBold : UIFont.row]).width) }
+                if case .check = value { w = max(w, Kit.sized(20)) } else { w = max(w, (value.shown as NSString).size(withAttributes: [.font: i == 0 ? bold : plain]).width) }
             }
             right.append(numbers && any)
-            widths.append(v.widths[p].map { CGFloat($0) } ?? min(max(w + 24, 56), i == 0 ? (Kit.phone ? 220 : 380) : (Kit.phone ? 200 : 260)).rounded(.up))
+            widths.append(v.widths[p].map { Kit.sized(CGFloat($0)) } ?? min(max(w + 24, 56), Kit.sized(i == 0 ? (Kit.phone ? 220 : 380) : (Kit.phone ? 200 : 260))).rounded(.up))
         }
     }
 
@@ -386,7 +388,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
             flow.sectionInset = UIEdgeInsets(top: 4, left: gap, bottom: gap, right: gap)
         }
         flow.sectionHeadersPinToVisibleBounds = false
-        flow.headerReferenceSize = answer?.groups.first?.title == nil ? .zero : CGSize(width: b.width, height: 34)
+        flow.headerReferenceSize = answer?.groups.first?.title == nil ? .zero : CGSize(width: b.width, height: Kit.touched(34))
     }
     private var columns: [(x: CGFloat, w: CGFloat)] = []
     private var picture = CGSize.zero
@@ -435,7 +437,7 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
         return c
     }
 
-    func tableView(_ t: UITableView, heightForHeaderInSection s: Int) -> CGFloat { answer?.groups[s].title == nil ? 0 : Kit.phone ? 38 : 32 }
+    func tableView(_ t: UITableView, heightForHeaderInSection s: Int) -> CGFloat { answer?.groups[s].title == nil ? 0 : Self.groupHeight }
 
     func tableView(_ t: UITableView, viewForHeaderInSection s: Int) -> UIView? {
         guard let g = answer?.groups[s], let title = g.title else { return nil }
@@ -490,17 +492,24 @@ final class BaseView: UIView, StoreObserver, UITableViewDataSource, UITableViewD
 /// A view of a base. The one that is shown is lit; the others are under the
 /// pointer. As wide as if it were lit, so that a choice moves nothing.
 final class PillView: UIControl {
-    private static let medium = UIFont.systemFont(ofSize: Kit.phone ? 15 : 12, weight: .medium)
+    private static var medium: UIFont { Kit.font(Kit.phone ? 15 : 12, .medium) }
     private let label = Kit.label(.rowSmall, .label)
-    let name: String, size: CGSize
-    var style = Store.shared.style { didSet { lit() } }
+    let name: String
+    private(set) var size = CGSize.zero
+    var style = Store.shared.style {
+        didSet {
+            measure()
+            lit()
+        }
+    }
     var isOn = false { didSet { if isOn != oldValue { lit() } } }
     private var over = false { didSet { if over != oldValue { lit() } } }
 
     init(_ name: String) {
         self.name = name
-        size = CGSize(width: ((name as NSString).size(withAttributes: [.font: Self.medium]).width + 18).rounded(.up), height: Kit.phone ? 32 : 24)
-        super.init(frame: CGRect(origin: .zero, size: size))
+        super.init(frame: .zero)
+        measure()
+        frame.size = size
         label.text = name
         label.textAlignment = .center
         addSubview(label)
@@ -513,12 +522,17 @@ final class PillView: UIControl {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func measure() { size = CGSize(width: ((name as NSString).size(withAttributes: [.font: Self.medium]).width + 18).rounded(.up), height: Kit.sized(Kit.phone ? 32 : 24)) }
+
     private func lit() {
         accessibilityTraits = isOn ? [.button, .selected] : .button
         let color = isOn ? style.row : over ? style.over : .clear, font = isOn ? Self.medium : .rowSmall, ink = isOn ? style.text : style.dim
         Kit.fade(Motion.shade) { self.backgroundColor = color }
         guard label.font != font || label.textColor != ink else { return }
-        Kit.fade(Motion.shade, label) { (self.label.font, self.label.textColor) = (font, ink) }
+        Kit.fade(Motion.shade, label) {
+            self.label.face = { font }
+            self.label.textColor = ink
+        }
     }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
@@ -556,9 +570,9 @@ private final class HeadCell: UIControl {
     }
 
     override func layoutSubviews() {
-        let room = bounds.width - 16 - (arrow.isHidden ? 0 : 12), w = min(title.intrinsicContentSize.width, max(0, room))
+        let room = bounds.width - 16 - (arrow.isHidden ? 0 : Kit.sized(10) + 2), w = min(title.intrinsicContentSize.width, max(0, room)), mark = Kit.sized(10)
         title.frame = CGRect(x: isRight ? bounds.width - 8 - w : 8, y: 0, width: w, height: bounds.height)
-        arrow.frame = CGRect(x: isRight ? title.frame.minX - 13 : title.frame.maxX + 3, y: 0, width: 10, height: bounds.height)
+        arrow.frame = CGRect(x: isRight ? title.frame.minX - 3 - mark : title.frame.maxX + 3, y: 0, width: mark, height: bounds.height)
     }
 }
 
@@ -583,7 +597,7 @@ private final class BaseCell: RowCell {
         self.right = right
         line.backgroundColor = style.line.withAlphaComponent(style.line.cgColor.alpha * 0.6)
         while labels.count < count {
-            let l = Kit.label(labels.isEmpty ? .rowBold : .row, .label)
+            let isName = labels.isEmpty, l = Kit.label(isName ? .rowBold : .row, .label)
             labels.append(l)
             contentView.addSubview(l)
         }
@@ -650,7 +664,7 @@ private final class GroupHeader: UICollectionReusableView {
     override func layoutSubviews() {
         let x: CGFloat = Kit.phone ? 18 : 20, w = min(title.intrinsicContentSize.width, max(0, (superview?.superview?.bounds.width ?? bounds.width) - 90))
         title.frame = CGRect(x: x, y: 2, width: w, height: bounds.height - 2)
-        number.frame = CGRect(x: title.frame.maxX + 8, y: 2, width: 60, height: bounds.height - 2)
+        number.frame = CGRect(x: title.frame.maxX + 8, y: 2, width: Kit.sized(60), height: bounds.height - 2)
     }
 }
 
@@ -663,7 +677,8 @@ private final class CardCell: UICollectionViewCell {
     private var style = Store.shared.style
     private var size = CGSize.zero
     private var over = false { didSet { if over != oldValue { shade() } } }
-    private static let lineHeight: CGFloat = Kit.phone ? 20 : 17, titleHeight: CGFloat = Kit.phone ? 42 : 34
+    private static var lineHeight: CGFloat { Kit.sized(Kit.phone ? 20 : 17) }
+    private static var titleHeight: CGFloat { Kit.sized(Kit.phone ? 42 : 34) }
 
     static func textHeight(_ lines: Int) -> CGFloat { 9 + titleHeight + (lines > 0 ? 4 + CGFloat(lines) * lineHeight : 0) + 9 }
 

@@ -100,28 +100,31 @@ final class MenuPanel: Panel {
 
     func open(_ items: [Item], under caret: CGRect, in view: UIScrollView, start: Int) {
         let same = isOpen && items.map(\.title) == titles && self.start == start
+        let row = max(28, style.scaled(28)), width = min(style.scaled(250), view.bounds.width - 12)
         self.items = items
         self.start = start
         if !same {
             picked = 0
             buttons.forEach { $0.removeFromSuperview() }
+            let font = UIFont.systemFont(ofSize: max(11, style.scaled(13)))
             buttons = items.enumerated().map { n, item in
                 var c = UIButton.Configuration.plain()
                 c.title = item.title
-                c.image = Self.icon(item.icon)
+                if style.scale != 1 { c.titleLineBreakMode = .byTruncatingTail }
+                c.image = Self.icon(item.icon, style.scale)
                 c.imagePadding = 9
                 c.baseForegroundColor = style.text
                 let icon = style.dim
                 c.imageColorTransformer = .init { _ in icon }
                 c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
-                c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 13); return a }
+                c.titleTextAttributesTransformer = .init { var a = $0; a.font = font; return a }
                 let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in
                     self?.picked = n
                     self?.pick()
                 })
                 b.preferredBehavioralStyle = .pad
                 b.contentHorizontalAlignment = .leading
-                b.frame = CGRect(x: 5, y: 5 + CGFloat(n) * 28, width: 240, height: 28)
+                b.frame = CGRect(x: 5, y: 5 + CGFloat(n) * row, width: width - 10, height: row)
                 b.isPointerInteractionEnabled = true
                 b.cornerConfiguration = .uniformCorners(radius: .fixed(Corner.item))
                 b.backgroundColor = n == 0 ? style.picked : .clear
@@ -130,21 +133,21 @@ final class MenuPanel: Panel {
             }
             list.contentOffset = .zero
         }
-        let full = CGFloat(items.count) * 28 + 10, height = min(full, 290)
+        let full = CGFloat(items.count) * row + 10, height = min(full, 290)
         let below = view.bounds.maxY - view.adjustedContentInset.bottom - caret.maxY
         let y = below > height + 12 ? caret.maxY + 6 : caret.minY - height - 6
-        let x = min(caret.minX - 8, view.bounds.maxX - 260)
+        let x = min(caret.minX - 8, view.bounds.maxX - width - 10)
         transform = .identity
-        frame = CGRect(x: max(6, x), y: y, width: 250, height: height)
+        frame = CGRect(x: max(6, x), y: y, width: width, height: height)
         list.frame = bounds
-        list.contentSize = CGSize(width: 250, height: full)
+        list.contentSize = CGSize(width: width, height: full)
         appear()
     }
 
     /// Icons of one width, so that the titles stand in a column.
-    private static func icon(_ name: String) -> UIImage? {
-        guard let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5)) else { return nil }
-        let size = CGSize(width: 20, height: 18)
+    private static func icon(_ name: String, _ scale: CGFloat) -> UIImage? {
+        guard let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5 * scale)) else { return nil }
+        let size = CGSize(width: 20 * scale, height: 18 * scale)
         return UIGraphicsImageRenderer(size: size).image { _ in
             symbol.draw(at: CGPoint(x: (size.width - symbol.size.width) / 2, y: (size.height - symbol.size.height) / 2))
         }.withRenderingMode(.alwaysTemplate)

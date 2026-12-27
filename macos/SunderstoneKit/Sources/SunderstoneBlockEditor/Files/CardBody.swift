@@ -13,9 +13,11 @@ final class CardBody: UIView, FileBody {
     private let share = FileButton("square.and.arrow.up", tr("Поделиться…"))
     private let reveal: FileButton
     private var asked = false
+    private var style: EditorStyle
 
     init(_ facts: FileFacts, _ style: EditorStyle) {
         self.facts = facts
+        self.style = style
         reveal = FileButton("folder", UIDevice.current.userInterfaceIdiom == .mac ? tr("Показать в Finder") : tr("Показать в «Файлах»"))
         super.init(frame: .zero)
         picture.contentMode = .center
@@ -32,6 +34,8 @@ final class CardBody: UIView, FileBody {
     func takes(_ p: CGPoint) -> Bool { [share, reveal].contains { $0.frame.insetBy(dx: -2, dy: -6).contains(p) } }
 
     func colors(_ s: EditorStyle) {
+        style = s
+        setNeedsLayout()
         backgroundColor = .clear
         name.font = s.font(size: s.bodySize, weight: .medium)
         name.textColor = s.text
@@ -40,7 +44,7 @@ final class CardBody: UIView, FileBody {
         for b in [share, reveal] { b.colors(s) }
         guard picture.contentMode == .center else { return }
         picture.tintColor = s.dim
-        picture.image = UIImage(systemName: facts.isHere ? Self.icon(facts.url.pathExtension.lowercased()) : "icloud.and.arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16))
+        picture.image = UIImage(systemName: facts.isHere ? Self.icon(facts.url.pathExtension.lowercased()) : "icloud.and.arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16 * s.scale))
     }
 
     private static func icon(_ ext: String) -> String {
@@ -61,15 +65,16 @@ final class CardBody: UIView, FileBody {
 
     override func layoutSubviews() {
         let h = bounds.height, w = bounds.width
-        picture.frame = CGRect(x: 8, y: 8, width: 32, height: h - 16)
+        let lead = 8 + style.scaled(38)
+        picture.frame = CGRect(x: 8, y: 8, width: lead - 14, height: h - 16)
         var x = w - 8
         for v in [reveal, share] {
             x -= FileButton.step
             v.frame = FileButton.place(x, h)
         }
         let line = name.font.lineHeight.rounded(.up), small = about.font.lineHeight.rounded(.up), top = ((h - line - small - 2) / 2).rounded()
-        name.frame = CGRect(x: 46, y: top, width: max(0, x - 54), height: line)
-        about.frame = CGRect(x: 46, y: top + line + 2, width: max(0, x - 54), height: small)
+        name.frame = CGRect(x: lead, y: top, width: max(0, x - lead - 8), height: line)
+        about.frame = CGRect(x: lead, y: top + line + 2, width: max(0, x - lead - 8), height: small)
     }
 
     /// A document's first page, small, when the system can draw one.

@@ -63,18 +63,22 @@ public struct EditorStyle: Sendable {
     public let codeSize: CGFloat
     public let codeLineHeight: CGFloat
     public let columnWidth: CGFloat
-    public let indentStep: CGFloat = 26
+    /// How much larger than usual everything beside the text is: as much as
+    /// the text, when the user has linked the sizes, or 1.
+    public let scale: CGFloat
+    public let indentStep: CGFloat
     /// From an item's edge to its text.
-    public let markerWidth: CGFloat = 26
+    public let markerWidth: CGFloat
     /// Around a block's text; the fill of a selected block covers it.
     public let padX: CGFloat = 7
     public let padY: CGFloat = 1
     public let topMargin: CGFloat
     /// Inside a cell of a table.
-    let cellPad = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+    let cellPad: UIEdgeInsets
 
-    /// `zoom`: of the text; `phone`: a little larger, as phones have it.
-    public init(theme: Theme = .standard, zoom: CGFloat = 1, phone: Bool = false) {
+    /// `zoom`: of the text; `phone`: a little larger, as phones have it;
+    /// `linked`: all other sizes follow that of the text.
+    public init(theme: Theme = .standard, zoom: CGFloat = 1, phone: Bool = false, linked: Bool = false) {
         self.theme = theme
         serial = Self.made.with { $0 += 1; return $0 }
         let l = Shades(theme.light, dark: false), d = Shades(theme.dark, dark: true)
@@ -109,9 +113,19 @@ public struct EditorStyle: Sendable {
         lineHeight = (bodySize * theme.lineHeight).rounded()
         codeSize = ((bodySize - 2) * 2).rounded() / 2
         codeLineHeight = (codeSize * 1.54).rounded()
-        columnWidth = (theme.columnWidth * max(1, zoom)).rounded()
+        let scale = linked ? bodySize / (Theme.standard.size + (phone ? 1 : 0)) : 1
+        self.scale = scale
+        func scaled(_ v: CGFloat) -> CGFloat { Self.scaled(v, scale) }
+        columnWidth = (theme.columnWidth * (linked ? scale : max(1, zoom))).rounded()
+        indentStep = scaled(26)
+        markerWidth = scaled(26)
+        cellPad = UIEdgeInsets(top: scaled(6), left: scaled(10), bottom: scaled(6), right: scaled(10))
         topMargin = phone ? 20 : 40
     }
+
+    /// A size of the usual text, to halves of a point.
+    public func scaled(_ v: CGFloat) -> CGFloat { Self.scaled(v, scale) }
+    private static func scaled(_ v: CGFloat, _ by: CGFloat) -> CGFloat { by == 1 ? v : (v * by * 2).rounded() / 2 }
 
     /// For views that have none yet.
     static let plain = EditorStyle()
@@ -178,12 +192,15 @@ public struct EditorStyle: Sendable {
         }
     }
 
+    /// Small numbers that change in place: pages, the time.
+    var digits: UIFont { .monospacedDigitSystemFont(ofSize: max(11, scaled(12)), weight: .regular) }
+
     /// The note's name, for what shows one outside the editor.
     public var titleFont: UIFont { font(size: text(.title).size, weight: .bold) }
     public var titleColor: UIColor { headings }
 
     /// The card of an embedded note or file; a line of the properties.
-    var cardHeight: CGFloat { lineHeight + smallLine + 22 }
+    var cardHeight: CGFloat { lineHeight + smallLine + scaled(22) }
     var smallLine: CGFloat { (bodySize * 1.35).rounded() }
     var propertyHeight: CGFloat { (bodySize * 1.75).rounded() }
 
@@ -252,20 +269,25 @@ public struct EditorStyle: Sendable {
     func inset(_ type: BlockType) -> UIEdgeInsets {
         switch type {
         case .bullet, .ordered, .task: UIEdgeInsets(top: 0, left: markerWidth, bottom: 0, right: 0)
-        case .quote: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0)
-        case .callout: UIEdgeInsets(top: calloutHead - 10, left: 14, bottom: 10, right: 14)
-        case .code, .math, .frontmatter: UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        case .quote: UIEdgeInsets(top: 0, left: boxSide, bottom: 0, right: 0)
+        case .callout: UIEdgeInsets(top: calloutHead - boxTop, left: boxSide, bottom: boxTop, right: boxSide)
+        case .code, .math, .frontmatter: UIEdgeInsets(top: boxTop, left: boxSide, bottom: boxTop, right: boxSide)
         default: .zero
         }
     }
 
+    /// Between a filled block's edge and its text.
+    var boxSide: CGFloat { scaled(14) }
+    var boxTop: CGFloat { scaled(10) }
+
     /// A callout's title with the space around it: all of a folded one.
-    var calloutHead: CGFloat { lineHeight + 20 }
+    var calloutHead: CGFloat { lineHeight + 2 * boxTop }
 
     /// Empty space over a block. Folded headings stand closer together: they
     /// are a list of what is in the note.
-    func space(above type: BlockType, after previous: BlockType?, listed: Bool = false) -> CGFloat {
-        guard let previous else { return 0 }
+    func space(above type: BlockType, after previous: BlockType?, listed: Bool = false) -> CGFloat { previous.map { scaled(Self.space(type, $0, listed)) } ?? 0 }
+
+    private static func space(_ type: BlockType, _ previous: BlockType, _ listed: Bool) -> CGFloat {
         if previous == .title { return 14 }
         if listed, case .heading(let above) = previous, case .heading(let level) = type, level >= above { return level == 1 ? 14 : 10 }
         switch type {

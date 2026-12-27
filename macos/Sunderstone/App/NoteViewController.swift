@@ -65,7 +65,7 @@ final class NoteViewController: UIViewController, StoreObserver {
     /// Its next name, asked of the core.
     private var renaming: (to: String, until: Task<Void, Never>)?
     /// On a phone: the name in the bar, when the one in the text is out of sight.
-    private let barName = Kit.label(.systemFont(ofSize: 17, weight: .semibold), .label)
+    private let barName = Kit.label(.bar, .label)
     /// The note that is on its way gets the caret.
     private var takesFocus = false
 
@@ -215,7 +215,7 @@ final class NoteViewController: UIViewController, StoreObserver {
 
     /// How high each strip over the text wants to be, and how high it was
     /// when the text got its place.
-    private var strips: [CGFloat] { [tabs.isShown ? TabStrip.height : 0, find.isShown ? find.wanted : 0, banner.isShown ? banner.wanted(view.bounds.width) : 0] }
+    private var strips: [CGFloat] { [tabs.isShown ? TabStrip.height : 0, find.isShown ? find.wanted(view.bounds.width) : 0, banner.isShown ? banner.wanted(view.bounds.width) : 0] }
     private var room: [CGFloat] = [0, 0, 0]
 
     /// A strip came or went: the text is seen moving.
@@ -234,7 +234,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             let s = store.style
             view.backgroundColor = s.host
             page.backgroundColor = s.host
-            if editor.style.theme != s.theme || editor.style.bodySize != s.bodySize { editor.style = s }
+            if editor.style.theme != s.theme || editor.style.bodySize != s.bodySize || editor.style.scale != s.scale { editor.style = s }
             for b in [side, back, forward, search, new, more] { b.colors(s) }
             barName.textColor = s.text
             emptyText.textColor = s.faint
@@ -242,6 +242,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             banner.colors(s)
             find.colors(s)
             source.colors(s)
+            view.setNeedsLayout()
         }
         if what.contains(.settings), editor.document.showsFrontmatter != store.prefs.showsProperties {
             editor.showProperties(store.prefs.showsProperties)
@@ -633,7 +634,7 @@ final class SourceView: UITextView, UITextViewDelegate {
     @objc private func tapped() { onName() }
 
     func colors(_ s: EditorStyle) {
-        title.font = s.titleFont
+        title.face = { s.titleFont }
         title.textColor = s.titleColor
         font = .monospacedSystemFont(ofSize: s.codeSize, weight: .regular)
         textColor = s.text
@@ -682,7 +683,7 @@ final class SourceView: UITextView, UITextViewDelegate {
 // MARK: - Tabs
 
 final class TabStrip: Strip {
-    static let height: CGFloat = 32
+    static var height: CGFloat { max(32, Kit.sized(32)) }
     private var tabs: [(id: UInt64, title: String)] = []
     private var views: [UInt64: TabView] = [:]
     private var active: UInt64?
@@ -732,7 +733,7 @@ final class TabStrip: Strip {
 
     private func place(_ i: Int) -> CGRect {
         let w = min(200, (bounds.width - 12) / CGFloat(max(1, tabs.count)))
-        return CGRect(x: 6 + CGFloat(i) * w, y: 2, width: w - 4, height: 26)
+        return CGRect(x: 6 + CGFloat(i) * w, y: 2, width: w - 4, height: Self.height - 6)
     }
 
     override func layoutSubviews() {
@@ -783,7 +784,7 @@ final class TabView: UIView {
     @objc private func hover(_ g: UIHoverGestureRecognizer) { over = g.state == .began || g.state == .changed }
 
     override func layoutSubviews() {
-        close.frame = CGRect(x: 4, y: 4, width: 18, height: 18)
+        close.frame = CGRect(x: 4, y: (bounds.height - 18) / 2, width: 18, height: 18)
         title.frame = CGRect(x: 24, y: 0, width: max(0, bounds.width - 48), height: bounds.height)
     }
 }
@@ -813,7 +814,11 @@ final class BannerView: Strip {
         backgroundColor = s.fill
         text.textColor = s.text
         icon.tintColor = s.dim
-        for b in buttons { b.tintColor = s.accent }
+        for b in buttons {
+            b.tintColor = s.accent
+            b.titleLabel?.font = .rowSmall
+        }
+        setNeedsLayout()
     }
 
     func show(_ b: Banner?) {
@@ -836,12 +841,13 @@ final class BannerView: Strip {
     }
 
     private var side: CGFloat { buttons.reduce(0) { $0 + $1.intrinsicContentSize.width + 14 } }
+    private var high: CGFloat { max(24, Kit.sized(24)) }
 
     func wanted(_ width: CGFloat) -> CGFloat {
         let own = width - 44 - 16
         let one = own - side
         let narrow = one < 200
-        return text.sizeThatFits(CGSize(width: narrow ? own : one, height: 400)).height + 16 + (narrow ? 30 : 0)
+        return text.sizeThatFits(CGSize(width: narrow ? own : one, height: 400)).height + 16 + (narrow ? high + 6 : 0)
     }
 
     override func layoutSubviews() {
@@ -852,7 +858,7 @@ final class BannerView: Strip {
         var x = narrow ? 44 : bounds.width - 16 - side + 14
         for b in buttons {
             let w = b.intrinsicContentSize.width
-            b.frame = CGRect(x: x, y: narrow ? h + 12 : (bounds.height - 24) / 2, width: w, height: 24)
+            b.frame = CGRect(x: x, y: narrow ? h + 12 : (bounds.height - high) / 2, width: w, height: high)
             x += w + 14
         }
     }
@@ -882,7 +888,13 @@ final class FindBar: Strip, UITextFieldDelegate {
             }
         }
     }
-    var wanted: CGFloat { replacing ? 72 : 38 }
+    func wanted(_ width: CGFloat) -> CGFloat { CGFloat(replacing ? tight(width) ? 3 : 2 : 1) * (high + 8) + 4 }
+    /// Of a field.
+    private var high: CGFloat { max(26, Kit.sized(26)) }
+    /// How much the buttons leave of their line.
+    private func left(_ width: CGFloat) -> CGFloat { width - one.intrinsicContentSize.width - all.intrinsicContentSize.width - 50 }
+    /// With large text the buttons go under the field.
+    private func tight(_ width: CGFloat) -> Bool { left(width) < 110 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -914,7 +926,11 @@ final class FindBar: Strip, UITextFieldDelegate {
         number.textColor = s.dim
         for f in [field, other] { f.colors(s) }
         for b in [up, down, shut] { b.colors(s) }
-        for b in [one, all] { b.tintColor = s.accent }
+        for b in [one, all] {
+            b.tintColor = s.accent
+            b.titleLabel?.font = .rowSmall
+        }
+        setNeedsLayout()
     }
 
     func open(replace: Bool) {
@@ -964,20 +980,20 @@ final class FindBar: Strip, UITextFieldDelegate {
     }
 
     override func layoutSubviews() {
-        let b = bounds, size = Kit.button, y = 19 - size.height / 2
+        let b = bounds, size = Kit.button, h = high, y = h / 2 + 6 - size.height / 2, count = Kit.sized(70), below = h + 14
         // On a phone the buttons are larger, and stand side by side.
         let w = min(b.width - (Kit.phone ? 20 + 3 * size.width : 140), 420)
-        field.frame = CGRect(x: 12, y: 6, width: w, height: 26)
-        number.frame = CGRect(x: field.frame.maxX - 78, y: 6, width: 70, height: 26)
-        number.isHidden = w < 170
+        field.frame = CGRect(x: 12, y: 6, width: w, height: h)
+        number.frame = CGRect(x: field.frame.maxX - count - 8, y: 6, width: count, height: h)
+        number.isHidden = w < count + 100
         bringSubviewToFront(number)
         up.frame.origin = CGPoint(x: field.frame.maxX + 6, y: y)
         down.frame.origin = CGPoint(x: up.frame.maxX, y: y)
         shut.frame.origin = CGPoint(x: b.width - size.width - (Kit.phone ? 2 : 8), y: y)
-        let widths = (one.intrinsicContentSize.width, all.intrinsicContentSize.width)
-        other.frame = CGRect(x: 12, y: 40, width: min(w, b.width - widths.0 - widths.1 - 50), height: 26)
-        one.frame = CGRect(x: other.frame.maxX + 10, y: 40, width: widths.0, height: 26)
-        all.frame = CGRect(x: one.frame.maxX + 12, y: 40, width: widths.1, height: 26)
+        let tight = tight(b.width), row = tight ? below + h + 8 : below
+        other.frame = CGRect(x: 12, y: below, width: tight ? b.width - 24 : min(w, left(b.width)), height: h)
+        one.frame = CGRect(x: tight ? 12 : other.frame.maxX + 10, y: row, width: one.intrinsicContentSize.width, height: h)
+        all.frame = CGRect(x: one.frame.maxX + (tight ? 20 : 12), y: row, width: all.intrinsicContentSize.width, height: h)
         line.frame = CGRect(x: 0, y: b.height - 1, width: b.width, height: 1)
     }
 }
@@ -994,7 +1010,6 @@ final class Field: UITextField {
     init(_ hint: String, plain: Bool = false) {
         self.hint = hint
         super.init(frame: .zero)
-        font = .row
         focusEffect = nil
         autocorrectionType = .no
         autocapitalizationType = .none
@@ -1009,12 +1024,16 @@ final class Field: UITextField {
             leftViewMode = .always
         }
         self.plain = plain
+        font = face
     }
     private var plain = false
+    /// The one of the search is a little larger.
+    private var face: UIFont { plain ? Kit.font(Kit.phone ? 17 : 15) : .row }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func colors(_ s: EditorStyle) {
+        font = face
         textColor = s.text
         tintColor = s.accent
         back.backgroundColor = s.row

@@ -48,6 +48,9 @@ enum Source: Codable, Hashable {
     /// The note's properties over its text, too; they are always in the
     /// panel on the right.
     var showsProperties: Bool { didSet { defaults.set(showsProperties, forKey: "showsProperties") } }
+    /// The size of the text is that of the whole interface. Of this device: the
+    /// theme with the size itself is in the folder, for all of them.
+    var linksSizes: Bool { didSet { defaults.set(linksSizes, forKey: "linksSizes") } }
     /// Notes the user never folded are opened folded.
     var foldsNotes: Bool { didSet { defaults.set(foldsNotes, forKey: "foldsNotes") } }
     var inspectorTab: Int { didSet { defaults.set(inspectorTab, forKey: "inspectorTab") } }
@@ -76,6 +79,7 @@ enum Source: Codable, Hashable {
         showsList = defaults.bool(forKey: "showsList")
         showsInspector = defaults.bool(forKey: "showsInspector")
         showsProperties = defaults.bool(forKey: "showsProperties")
+        linksSizes = defaults.bool(forKey: "linksSizes")
         foldsNotes = defaults.bool(forKey: "foldsNotes")
         inspectorTab = defaults.integer(forKey: "inspectorTab")
         foldersWidth = defaults.double(forKey: "foldersWidth")
