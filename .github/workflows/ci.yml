@@ -45,8 +45,9 @@ env:
 jobs:
   app:
     name: Tests, Mac and iPhone builds
-    # The one image with Xcode 27.
-    runs-on: xcode-27
+    # The Mac mini, in ~/actions-runners. A pull request may be a stranger's
+    # code, so it goes to the one image of GitHub with Xcode 27.
+    runs-on: ${{ github.event_name == 'pull_request' && 'xcode-27' || 'mac-mini' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
