@@ -222,7 +222,7 @@ private struct FolderPage: View {
             } header: {
                 name(tr("Папка с заметками"), model.style)
             } footer: {
-                Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
+                Text(tr("Заметки — обычные файлы Markdown в этой папке. С ней одновременно могут работать и другие программы: их настройки не меняются.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             let others = model.recents.filter { $0.path != model.folder }
             if !others.isEmpty {
@@ -308,7 +308,7 @@ private struct LookPage: View {
                     Text(tr("Выключены")).tag(Motion.Mode.never)
                 }
             } footer: {
-                Text(tr("Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
+                Text(tr("Движения короткие. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             }
             .listRowBackground(Color(model.style.fill))
@@ -514,7 +514,7 @@ private struct NotesPage: View {
             } header: {
                 name(tr("Ежедневные заметки"), model.style)
             } footer: {
-                Text(tr("Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
+                Text(tr("Название пишется по образцу YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
             Section {
                 Line(tr("Папка"), model.templates, hint: Commands.templatesFolder) { model.templates = $0 }

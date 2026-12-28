@@ -1,5 +1,4 @@
-//! Version counters for the big parts of the view (Translocator's
-//! `tl-ffi/src/versions.rs`).
+//! Version counters for the big parts of the view.
 //!
 //! The core hands out its tree, rows, commands, keys, settings and notices
 //! as shared `Arc`s and replaces an `Arc` whenever what it holds changes,

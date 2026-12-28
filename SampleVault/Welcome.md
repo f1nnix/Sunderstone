@@ -17,12 +17,12 @@ Sunderstone is a **native macOS** knowledge base that reads plain *Markdown* fil
 - Internal link: [[Formatting]] and with an alias: [[Tables|table showcase]]
 - Link to a heading: [[Formatting#Inline code]]
 - Unresolved link to a note that doesn't exist yet: [[Ideas backlog]]
-- External link: [Obsidian help](https://help.obsidian.md) and a bare URL https://www.apple.com
+- External link: [Markdown help](https://commonmark.org/help) and a bare URL https://example.com
 - Tags: #sunderstone #project/active #2026plan
 
 ## Tasks
 
-- [x] Install Xcode
+- [x] Pick a name
 - [ ] Write the editor
 	- [ ] asdfasdfasdaasdfasf
 	- [ ] Tables

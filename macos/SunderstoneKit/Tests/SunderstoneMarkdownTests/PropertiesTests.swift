@@ -3,7 +3,7 @@ import Testing
 
 // Ported from crates/markdown/src/properties.rs.
 
-@Test func readsObsidianShapes() {
+@Test func readsTheUsualShapes() {
     let text =
         "---\nchecklist: true\nstatus: active\ntags:\n  - home\n  - \"trip\"\naliases: [One, 'Two']\ncreated: 2026-11-13\norder: 3\nempty:\n---\n# Body\nchecklist: false\n"
     let p = parseProperties(text)

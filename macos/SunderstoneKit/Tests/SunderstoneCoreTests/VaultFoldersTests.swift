@@ -38,7 +38,7 @@ private func folder(_ name: String) throws -> URL {
         VaultFolders.place(of: path, local: local, device: device)
     }
     let cloud = "/private/var/mobile/Library/Mobile Documents"
-    #expect(place("\(cloud)/iCloud~md~obsidian/Documents/Vault") == "iCloud Drive ▸ Obsidian")
+    #expect(place("\(cloud)/iCloud~com~example~writer/Documents/Vault") == "iCloud Drive ▸ Writer")
     #expect(place("\(cloud)/iCloud~com~sunderstone~Sunderstone/Documents/Notes") == "iCloud Drive ▸ Sunderstone")
     #expect(place("\(cloud)/com~apple~CloudDocs/Vault") == "iCloud Drive")
     #expect(place("\(cloud)/com~apple~CloudDocs/Notes/Vault") == "iCloud Drive ▸ Notes")

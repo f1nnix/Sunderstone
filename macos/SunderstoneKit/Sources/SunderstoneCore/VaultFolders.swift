@@ -61,8 +61,8 @@ public enum VaultFolders {
     }
 
     /// Where the folder at `path` is, as Files names it: "iCloud Drive ▸
-    /// Obsidian", "On My iPhone ▸ Sunderstone", or "Files" for other places
-    /// (a provider such as OpenCloud). The vault's own folder isn't part of
+    /// Writer", "On My iPhone ▸ Sunderstone", or "Files" for other places
+    /// (another provider's). The vault's own folder isn't part of
     /// it. `local` is the app's Documents folder; `device` "iPhone" or
     /// "iPad".
     public static func place(of path: String, local: String, device: String) -> String {
@@ -73,7 +73,7 @@ public enum VaultFolders {
             let container = parts[i + 1]
             var rest = Array(parts[(i + 2)...])
             if container != "com~apple~CloudDocs" {
-                // An app's own folder (iCloud~md~obsidian/Documents): its name.
+                // An app's own folder (iCloud~com~example~writer/Documents): its name.
                 shown.append(container == "iCloud~com~sunderstone~Sunderstone" ? "Sunderstone" : appName(container))
                 if rest.first == "Documents" { rest.removeFirst() }
             }
@@ -101,7 +101,7 @@ public enum VaultFolders {
         return parts[(i + 3)...].joined(separator: "/")
     }
 
-    /// "iCloud~md~obsidian" → "Obsidian".
+    /// "iCloud~com~example~writer" → "Writer".
     static func appName(_ container: String) -> String {
         let last = container.split(separator: "~").last.map(String.init) ?? container
         return last.prefix(1).uppercased() + last.dropFirst()

@@ -478,7 +478,7 @@ fn platform_trash(_path: &Path) -> io::Result<()> {
 // ----- scan -------------------------------------------------------------------------------
 
 /// Names a vault does not show (Swift `isHidden`): dot files and folders
-/// (`.git`, `.obsidian`, `.trash`, temporary files) and `node_modules`.
+/// (`.git`, `.trash`, temporary files) and `node_modules`.
 pub fn is_hidden(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }

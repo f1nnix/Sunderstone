@@ -142,7 +142,7 @@ enum BaseDates {
 
     static func shown(_ d: Date, time: Bool) -> String { Language.dates(time ? "dMMMyyyyHHmm" : "dMMMyyyy").string(from: d) }
 
-    /// `YYYY-MM-DD HH:mm`, as moment.js has it.
+    /// A pattern such as `YYYY-MM-DD HH:mm`.
     static func format(_ d: Date, _ f: String) -> String {
         let out = DateFormatter()
         out.locale = Language.locale

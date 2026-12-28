@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-/// One key press with modifiers, written GPUI style: modifiers in the order
+/// One key press with modifiers, as it is written: modifiers in the order
 /// `fn-ctrl-alt-cmd-shift-`, then the key name (`enter`, `left`, `f2`, `[`, `-` …).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct KeyStroke {

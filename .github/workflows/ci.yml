@@ -5,8 +5,8 @@
 # "Run workflow" with the box ticked notarizes without a release.
 #
 # Signing reads five secrets of the repository (Settings, Secrets and
-# variables, Actions), named as in Translocator. Without them the image is
-# signed for the runner only, and a tag fails.
+# variables, Actions), as below. Without them the image is signed for
+# the runner only, and a tag fails.
 #
 #   MACOS_CERTIFICATE           the "Developer ID Application" certificate
 #                               with its key, a .p12 in base64

@@ -15,7 +15,7 @@
 
 ## ✨ Features
 
-- **Plain files** — a folder of `.md`. An Obsidian vault opens as it is.
+- **Plain files** — a folder of `.md`, opened as it is.
 - **Block editor** — no Markdown marks on screen; ⌘/ shows the source.
 - **Everything linked** — `[[links]]` follow a renamed note.
 - **Extended Markdown** — tasks, tables, callouts, code, images, templates, Obsidian bases.

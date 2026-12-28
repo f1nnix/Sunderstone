@@ -12,7 +12,7 @@ fn list(items: &[&str]) -> Value {
 }
 
 #[test]
-fn reads_obsidian_shapes() {
+fn reads_the_usual_shapes() {
     let text_ = "---\nchecklist: true\nstatus: active\ntags:\n  - home\n  - \"trip\"\naliases: [One, 'Two']\ncreated: 2026-11-13\norder: 3\nempty:\n---\n# Body\nchecklist: false\n";
     let p = parse_properties(text_);
     assert!(p.is_true("checklist"));

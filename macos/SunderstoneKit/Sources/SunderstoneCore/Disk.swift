@@ -12,8 +12,8 @@
 //   "safe save" that also keeps the file's creation date, permissions and
 //   extended attributes (Finder tags).
 // * Reads and writes can be coordinated (NSFileCoordinator, `coordinated`):
-//   on iOS vaults live in iCloud Drive or File Provider folders (OpenCloud
-//   and the like), where coordination downloads a file that is only a
+//   on iOS vaults live in iCloud Drive or File Provider folders,
+//   where coordination downloads a file that is only a
 //   placeholder before it is read and tells the provider about a write.
 //   Off by default: the notes themselves go through the core, which the iOS
 //   app coordinates (`CoordinatedFiles`).

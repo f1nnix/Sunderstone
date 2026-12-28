@@ -15,8 +15,8 @@ public protocol LinkResolver: Sendable {
     func resolveFile(_ target: String) -> URL?
 }
 
-/// Names a vault does not show: dot files and folders (`.git`, `.obsidian`,
-/// `.trash`, temporary files) and `node_modules`.
+/// Names a vault does not show: dot files and folders (`.git`, `.trash`,
+/// temporary files) and `node_modules`.
 func isHidden(_ name: String) -> Bool {
     name.hasPrefix(".") || name == "node_modules"
 }

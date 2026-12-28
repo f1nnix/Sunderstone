@@ -366,7 +366,7 @@ pub fn attachments_dir(note: Option<&str>, location: &str, folder: &str) -> Stri
     }
 }
 
-/// `Pasted image 20261117183045.png`, as Obsidian names them.
+/// `Pasted image 20261117183045.png`: by when it was pasted.
 pub fn pasted_image_name(now: &crate::capabilities::LocalTime, ext: &str) -> String {
     format!(
         "Pasted image {:04}{:02}{:02}{:02}{:02}{:02}.{ext}",

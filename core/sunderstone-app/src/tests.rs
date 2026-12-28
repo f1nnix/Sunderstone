@@ -539,7 +539,7 @@ fn vault() -> Vec<(&'static str, &'static str)> {
         ("Projects/Old.md", "one\ntwo\nthree\nfour\n"),
         ("Projects/img.png", "PNG"),
         ("Other.md", "See [[Old]] and [[old#Head|alias]] and ![[Old]] but not [[Older]].\n"),
-        (".obsidian/app.json", "{}"),
+        (".editor/app.json", "{}"),
     ]
 }
 

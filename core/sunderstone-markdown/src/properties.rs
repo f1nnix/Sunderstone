@@ -1,7 +1,7 @@
-//! Note properties: the YAML frontmatter at the top of a note, as Obsidian
-//! reads it (the Properties view). Swift `Properties.swift`.
+//! Note properties: the YAML frontmatter at the top of a note. Swift
+//! `Properties.swift`.
 //!
-//! Only the shapes Obsidian itself writes are understood: `key: value`
+//! Only the usual shapes are understood: `key: value`
 //! scalars (text, numbers, `true`/`false`, dates), inline lists `[a, b]` and
 //! block lists (`key:` followed by `  - item` lines). That covers what notes
 //! hold in practice; anything else is kept as text.
@@ -55,8 +55,7 @@ pub struct Properties {
 }
 
 impl Properties {
-    /// The value of `key` (keys compare ASCII-case-insensitively, as in
-    /// Obsidian).
+    /// The value of `key` (keys compare ASCII-case-insensitively).
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.entries.iter().find(|e| e.key.eq_ignore_ascii_case(key)).map(|e| &e.value)
     }

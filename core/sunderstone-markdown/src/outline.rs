@@ -1,5 +1,5 @@
-//! Outlines: a note's list items as blocks, Logseq-style, over plain
-//! Markdown (spec-editor.md "Outliner").
+//! Outlines: a note's list items as blocks, over plain Markdown
+//! (spec-editor.md "Outliner").
 //!
 //! A **block** is a list item: its line, its continuation lines (indented
 //! text right below it, no blank line between) and its children (deeper

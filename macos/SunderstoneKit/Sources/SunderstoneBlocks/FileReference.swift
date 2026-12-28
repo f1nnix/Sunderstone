@@ -1,5 +1,5 @@
 // A file in a note: `![[Report.pdf#page=3&height=400]]`. What it is goes by
-// its extension; what follows `#` is written as Obsidian writes it.
+// its extension; what follows `#` says how it is shown.
 
 public import Foundation
 

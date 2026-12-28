@@ -17,7 +17,7 @@
 // All ranges in this API are UTF-16 offsets into the **line** string that was
 // parsed (add the line's start to get document offsets).
 
-/// Task lines in the Obsidian Tasks format (Rust `sunderstone_markdown::tasks`).
+/// Task lines (Rust `sunderstone_markdown::tasks`).
 ///
 /// The types live in this namespace because a top-level `Task` would shadow
 /// Swift Concurrency's `Task` in every file that imports SunderstoneMarkdown.

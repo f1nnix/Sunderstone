@@ -3,7 +3,7 @@
 //
 // A vault on iOS is a folder the app may reach only while it holds its
 // security scope (a folder picked in Files: iCloud Drive, On My iPhone, a
-// File Provider such as OpenCloud), or one of its own (On My iPhone ▸
+// File Provider), or one of its own (On My iPhone ▸
 // Sunderstone, iCloud Drive ▸ Sunderstone). iCloud Drive and File Providers want
 // every read and write coordinated (NSFileCoordinator): a coordinated read
 // waits for the provider's writes and downloads a file that is only in the
@@ -16,7 +16,7 @@
 // names, so nothing is done twice). The Trash is the exception: iOS has
 // none for most such folders, so an item goes to the system's (iCloud
 // Drive's Recently Deleted) where the volume has one, else to the vault's
-// own `.trash`, as Obsidian does. Scans and stamps are metadata-only
+// own `.trash`. Scans and stamps are metadata-only
 // reads: they never download a vault's attachments.
 //
 // `PresenterWatcher` stands in for the core's FSEvents watcher: a file

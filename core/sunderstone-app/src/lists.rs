@@ -430,8 +430,8 @@ fn unescape(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
-/// A note's tags without `#`, as Obsidian reads them: in its text and in
-/// `tags:` of its front matter, each once, as first written.
+/// A note's tags without `#`: in its text and in `tags:` of its front
+/// matter, each once, as first written.
 pub fn tags(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -599,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn tags_are_read_as_obsidian_does() {
+    fn tags_are_read_in_the_text_and_the_properties() {
         assert_eq!(tags("---\ntags:\n  - Работа\n  - b/c\n---\nтекст #дом, `#код` a#b #123 #работа\n```\n#нет\n```\n## Заголовок\n"), ["Работа", "b/c", "дом"]);
         let (index, corpus) = vault(&[("a.md", "#x/y"), ("b.md", "#X #z"), ("c.md", "нет")]);
         let all = all_tags(&index, &corpus);

@@ -33,7 +33,7 @@ A shell says what differs from the core's defaults in `StartOptions` (FFI), whic
 - **The core does no I/O.** No `std::fs`, no clock, no threads, no randomness in `sunderstone-app`. It asks through effects; answers come back as events. Today's date, `now` and random seeds arrive in events.
 - **Effects are typed operations** (`impl crux_core::capability::Operation` with an `Output`), derive `Clone, Debug, PartialEq, Serialize, Deserialize`. Request/response with `Command::request_from_shell(op).then_send(..)`, notifications with `Command::notify_shell(op)`, streams with `stream_from_shell` (watchers).
 - **One funnel for answers:** `Event::Shell(Box<Reply>)`; a `Reply` carries the output plus the context needed to apply it (path, window id, generation). Stale answers are dropped by generation counters.
-- **Area modules are free functions** `fn(model: &mut Model, …, out: &mut Out)` pushing commands into `Out` (see Translocator's `tl-app/src/lib.rs`). `update` always ends with `render()`.
+- **Area modules are free functions** `fn(model: &mut Model, …, out: &mut Out)` pushing commands into `Out`. `update` always ends with `render()`.
 - **The view model is cheap to build:** big data behind `Arc`, unchanged data keeps its `Arc` so the FFI can version by pointer identity.
 - **No panics.** Sorting uses total orders (fall back to the path, then raw bytes); no `unwrap` on data from disk or from the shell. A panic in `update` poisons crux's model lock; the runtime then aborts with a report.
 - **Ids** come from one counter in the model; anything random from a seed passed in `Event::Start`.
@@ -42,7 +42,7 @@ A shell says what differs from the core's defaults in `StartOptions` (FFI), whic
 ## Tests
 
 - `sunderstone-markdown`: the Swift tests ported one for one (same names in snake_case, same UTF-16 expectations).
-- `sunderstone-app`: module tests through `model::update` + `Out`, and journeys against an in-memory shell (a map of files) that answers effects, out of order where generations matter (see Translocator `tl-app/src/tests.rs`).
+- `sunderstone-app`: module tests through `model::update` + `Out`, and journeys against an in-memory shell (a map of files) that answers effects, out of order where generations matter.
 - `sunderstone-runtime`: integration tests on temp folders.
 
 Build: `cargo test --offline` in `core/` (crates are cached; ask before adding a dependency that is not). The Apple apps: `core/build-apple.sh [--release]` builds `sunderstone-ffi` for macOS (and iOS when those Rust targets are installed, and Mac Catalyst) into `macos/SunderstoneKit/Frameworks/SunderstoneRustFFI.xcframework` and writes the Swift bindings (module `SunderstoneRust`) to `macos/SunderstoneKit/Sources/SunderstoneRust/`; both are generated, not in git.

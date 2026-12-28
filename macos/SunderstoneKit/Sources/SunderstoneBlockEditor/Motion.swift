@@ -1,15 +1,15 @@
 // How things move (docs/tz-v1.md, section 7): at once, but not in one jump.
 // Everything is where it belongs the moment a key is pressed; what the eye
 // sees catches up within a tenth of a second or two, and the next key never
-// waits for it. The times are Craft's, measured frame by frame.
+// waits for it.
 
 #if canImport(UIKit)
 public import UIKit
 
 @MainActor public enum Motion {
     /// The user's choice. The movements are short and small, so they are
-    /// there with the system's Reduce Motion too (as in Craft), unless the
-    /// user wants the editor to follow it.
+    /// there with the system's Reduce Motion too, unless the user
+    /// wants the editor to follow it.
     public enum Mode: String, CaseIterable, Sendable { case always, system, never }
     public static var mode = Mode.always
     public static var enabled: Bool { mode != .never }

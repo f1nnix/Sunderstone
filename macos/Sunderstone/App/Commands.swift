@@ -277,7 +277,8 @@ struct AppCommand {
 
     // MARK: Templates
 
-    /// The folder of the user's templates: Obsidian's, if it has one.
+    /// The folder of the user's templates: the one chosen here, else the one
+    /// in Obsidian's settings, if the vault has them.
     static var templatesFolder: String {
         if let own = Keeps.defaults.string(forKey: "templates"), !own.isEmpty { return own }
         if let root = store.root, let data = try? Data(contentsOf: URL(filePath: root).appending(path: ".obsidian/templates.json")),
@@ -294,8 +295,7 @@ struct AppCommand {
     }
 }
 
-/// `{{date}}`, `{{date:YYYY-MM-DD}}`, `{{time}}` and `{{title}}`, as in
-/// Obsidian.
+/// `{{date}}`, `{{date:YYYY-MM-DD}}`, `{{time}}` and `{{title}}`.
 enum Template {
     static func fill(_ text: String, title: String, date: Date) -> String {
         var out = "", rest = text[...]
@@ -314,7 +314,7 @@ enum Template {
         return out + rest
     }
 
-    /// Patterns of Moment.js, which Obsidian's templates have.
+    /// Patterns such as `YYYY-MM-DD HH:mm`; `[text]` is kept as it is.
     static func format(_ date: Date, _ pattern: String) -> String {
         let f = DateFormatter()
         f.locale = Language.locale

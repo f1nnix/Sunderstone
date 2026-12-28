@@ -15,8 +15,8 @@
 //! most recently modified first, then by path.
 //!
 //! Live embeds. A line that is only `![[note#^id]]` (the block the id
-//! ends: the list item with what is nested in it, or the paragraph, as in
-//! Obsidian; an id alone on its line names the block before it),
+//! ends: the list item with what is nested in it, or the paragraph;
+//! an id alone on its line names the block before it),
 //! `![[note#Heading]]` (the section, heading included, up to the next
 //! heading of the same or a higher level) or `![[note]]` (the note without
 //! its frontmatter) shows that part of the note as it is now: the pane's

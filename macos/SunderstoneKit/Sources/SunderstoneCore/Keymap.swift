@@ -6,7 +6,7 @@
 // A shortcut taken by the stronger layer is removed from the weaker one
 // wherever both would apply, so a key always does one thing.
 
-/// One key press with modifiers. Written like the Rust app (GPUI syntax):
+/// One key press with modifiers. Written as in the core:
 /// modifiers in the order `fn-ctrl-alt-cmd-shift-`, then the key name
 /// (`enter`, `left`, `f2`, `[`, `-` …).
 public struct KeyStroke: Hashable, Sendable, CustomStringConvertible {

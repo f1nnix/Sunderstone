@@ -492,7 +492,7 @@ final class WelcomeView: UIView {
     private let stack = UIStackView()
     private let recents = UIStackView()
     private let name = Kit.label(Kit.font(26, .semibold), .label, "Sunderstone")
-    private let about = Kit.label(Kit.font(Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."))
+    private let about = Kit.label(Kit.font(Kit.phone ? 16 : 14), .label, tr("Выберите папку с заметками Markdown. Подойдёт и та, что уже есть."))
     private let error = Kit.label(.row, .label)
     private let wait = UIActivityIndicatorView(style: .medium)
     private var choose = UIButton(), sample = UIButton(type: .system)

@@ -35,7 +35,7 @@
 //!   `sunderstone` command line): the user's context, panes, notifications and
 //!   approvals of their tool calls.
 //!
-//! Conventions: `core/README.md`. Pattern: the Translocator core (`tl-app`).
+//! Conventions: `core/README.md`.
 
 pub mod agents;
 pub mod attachments;

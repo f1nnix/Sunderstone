@@ -3,7 +3,7 @@
 #if canImport(UIKit)
 public import UIKit
 
-/// How files are looked at: the same in every note, as in Obsidian.
+/// How files are looked at: the same in every note.
 public struct FileOptions: Codable, Equatable, Sendable {
     public enum Fit: String, Codable, CaseIterable, Sendable { case width, page }
     public enum Pages: String, Codable, CaseIterable, Sendable { case scroll, single, two }

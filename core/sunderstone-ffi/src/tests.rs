@@ -62,7 +62,7 @@ fn files() -> Vec<(&'static str, &'static str)> {
         ("Welcome.md", "Hello\n"),
         ("Projects/Old.md", "one\ntwo\nthree\n"),
         ("Other.md", "See [[Old]].\n"),
-        (".obsidian/app.json", "{}"),
+        (".editor/app.json", "{}"),
     ]
 }
 
@@ -990,7 +990,7 @@ fn a_shell_brings_its_own_files_and_watcher_and_opens_the_vault_itself() {
     // Another device's change, as the shell's presenter hears it.
     std::fs::write(vault.join("Welcome.md"), "From the Mac\n").unwrap();
     let sink = watcher.sinks.lock()[0].clone();
-    sink.changed(false, vec![welcome.clone(), vault.join(".obsidian/app.json").to_str().unwrap().into()]);
+    sink.changed(false, vec![welcome.clone(), vault.join(".editor/app.json").to_str().unwrap().into()]);
     let s = f.wait("the change", |s| note_of(s).is_some_and(|n| n.version > note.version));
     let n = note_of(&s).unwrap();
     assert_eq!(f.core.note_text(n.id).as_deref(), Some("From the Mac\n"));

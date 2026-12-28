@@ -148,7 +148,7 @@ public struct EditorStyle: Sendable {
     /// standard one's: it has to be seen for what it is.
     public var error: UIColor { ink(.coral) ?? Self.plain.ink(.coral)! }
 
-    /// By what a callout is for, in Obsidian's words.
+    /// By what a callout is for.
     func callout(_ kind: String) -> (title: UIColor, fill: UIColor) {
         let f: Facet = switch kind {
         case "tip", "hint", "important": .pink

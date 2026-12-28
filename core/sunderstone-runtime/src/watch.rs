@@ -224,7 +224,7 @@ pub(crate) fn classify(event: &notify::Event) -> Kind {
     }
 }
 
-/// Inside a hidden folder or a hidden file (`.git`, `.obsidian`, `.trash`,
+/// Inside a hidden folder or a hidden file (`.git`, `.trash`,
 /// the runtime's own temporary files, `node_modules`): not shown, and noisy.
 /// Except panes and scripts: a `.sunderstone` folder of a visible folder, its
 /// `panes` and `scripts` folders and the visible files in those (agents

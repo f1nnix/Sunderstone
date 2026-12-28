@@ -81,12 +81,12 @@ fn wikilinks() {
 
 #[test]
 fn links_and_images() {
-    let mut t = "[Obsidian help](https://help.obsidian.md) x";
+    let mut t = "[Markdown help](https://docs.example.org) x";
     let mut sp = spans(t);
-    assert_eq!(sp[0].kind, link("https://help.obsidian.md"));
-    assert_eq!(sp[0].content, "Obsidian help");
+    assert_eq!(sp[0].kind, link("https://docs.example.org"));
+    assert_eq!(sp[0].content, "Markdown help");
     assert_eq!(sp.len(), 1, "no bare URL inside the link destination");
-    assert_eq!(marks(t, 0), ["[", "](https://help.obsidian.md)"]);
+    assert_eq!(marks(t, 0), ["[", "](https://docs.example.org)"]);
     assert_eq!(spans("[t](<a b> \"title\")")[0].kind, link("a b"));
     assert_eq!(spans("[t](u \"title\")")[0].kind, link("u"));
     assert_eq!(spans("[t](u 'title')")[0].kind, link("u"));

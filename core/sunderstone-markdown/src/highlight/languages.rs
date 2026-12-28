@@ -45,7 +45,7 @@ fn by_name(name: &str) -> Option<Lang> {
         "php" => Lang::Code(&PHP),
         "cs" | "csharp" | "c#" => Lang::Code(&CSHARP),
         "bash" | "sh" | "shell" | "zsh" | "fish" | "console" | "shellscript" | "ksh" => Lang::Code(&SHELL),
-        // Dataview queries read like SQL (TABLE … FROM … WHERE).
+        // Queries over notes (TABLE … FROM … WHERE) read like SQL.
         "sql" | "mysql" | "postgres" | "postgresql" | "sqlite" | "plsql" | "tsql" | "dataview" => Lang::Code(&SQL),
         "json" | "jsonc" | "json5" => Lang::Json,
         "yaml" | "yml" => Lang::Yaml,

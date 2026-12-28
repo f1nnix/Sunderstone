@@ -1,7 +1,6 @@
-// Note properties: the YAML frontmatter at the top of a note, as Obsidian
-// reads it (the Properties view).
+// Note properties: the YAML frontmatter at the top of a note.
 //
-// Only the shapes Obsidian itself writes are understood: `key: value`
+// Only the usual shapes are understood: `key: value`
 // scalars (text, numbers, `true`/`false`, dates), inline lists `[a, b]` and
 // block lists (`key:` followed by `  - item` lines). That covers what notes
 // hold in practice; anything else is kept as text.
@@ -55,8 +54,7 @@ public struct Properties: Sendable, Hashable {
         self.entries = entries
     }
 
-    /// The value of `key` (keys compare ASCII-case-insensitively, as in
-    /// Obsidian).
+    /// The value of `key` (keys compare ASCII-case-insensitively).
     public func get(_ key: String) -> Value? {
         entries.first { equalIgnoringASCIICase($0.key, key) }?.value
     }

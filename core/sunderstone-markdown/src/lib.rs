@@ -4,8 +4,8 @@
 //!
 //! * [`parse`] / [`parse_utf16`] turn a note into a line-oriented
 //!   [`Document`]. Ranges are UTF-16 offsets into the whole text.
-//! * [`tasks`] reads and edits task lines in the Obsidian Tasks format
-//!   (ranges are UTF-16 offsets into the line).
+//! * [`tasks`] reads and edits task lines (ranges are UTF-16 offsets into
+//!   the line).
 //! * [`properties`] reads and edits a note's frontmatter.
 //! * [`highlight`] tokenizes lines of fenced code (ranges are UTF-16 offsets
 //!   into the line); [`tex`] approximates TeX with Unicode text.

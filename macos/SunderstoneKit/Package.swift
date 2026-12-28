@@ -43,7 +43,7 @@ let package = Package(
                 .linkedLibrary("objc"),
             ]
         ),
-        // The Obsidian-flavoured Markdown model: parse (Rust, over SunderstoneRust), tasks, properties.
+        // The Markdown model: parse (Rust, over SunderstoneRust), tasks, properties.
         .target(name: "SunderstoneMarkdown", dependencies: ["SunderstoneRust"], swiftSettings: strict),
         // Code-block syntax highlighting and TeX → Unicode (Rust, over SunderstoneRust).
         .target(name: "SunderstoneHighlight", dependencies: ["SunderstoneRust"], swiftSettings: strict),

@@ -516,8 +516,8 @@ fn the_agent_command_setting_names_the_program() {
     shell.advance(1000);
     assert!(!shell.store["settings.json"].contains("agent_command"));
     // A string is split at spaces.
-    let s = settings::Settings::from_json(r#"{"agent_command": "codex exec {prompt}"}"#).unwrap();
-    assert_eq!(s.agent_command(), ["codex", "exec", "{prompt}"]);
+    let s = settings::Settings::from_json(r#"{"agent_command": "helper exec {prompt}"}"#).unwrap();
+    assert_eq!(s.agent_command(), ["helper", "exec", "{prompt}"]);
     assert_eq!(settings::Settings::from_json(r#"{"agent_command": [1]}"#).unwrap().agent_command()[0], "claude");
 }
 

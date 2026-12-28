@@ -1783,44 +1783,44 @@
         }
       }
     },
-    "Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian." : {
+    "Выберите папку с заметками Markdown. Подойдёт и та, что уже есть." : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите папку с заметками Markdown. Подойдёт и хранилище Obsidian."
+            "value" : "Выберите папку с заметками Markdown. Подойдёт и та, что уже есть."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose a folder of Markdown notes. An Obsidian vault works too."
+            "value" : "Choose a folder of Markdown notes. One you already have works too."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виберіть папку з нотатками Markdown. Підійде і сховище Obsidian."
+            "value" : "Виберіть папку з нотатками Markdown. Підійде й та, що вже є."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle einen Ordner mit Markdown-Notizen. Auch ein Obsidian-Vault geht."
+            "value" : "Wähle einen Ordner mit Markdown-Notizen. Auch ein vorhandener geht."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez un dossier de notes Markdown. Un coffre Obsidian convient aussi."
+            "value" : "Choisissez un dossier de notes Markdown. Un dossier existant convient aussi."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kies een map met Markdown-notities. Een kluis van Obsidian kan ook."
+            "value" : "Kies een map met Markdown-notities. Een bestaande map kan ook."
           }
         }
       }
@@ -2371,44 +2371,44 @@
         }
       }
     },
-    "Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу." : {
+    "Движения короткие. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу." : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Движения короткие, как в Craft. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу."
+            "value" : "Движения короткие. «Как в системе» выключает их вместе с «Уменьшением движения». Тема лежит в папке заметок, в .sunderstone/theme.json: её можно менять и там, вид обновится сразу."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Motion is short, as in Craft. “System” turns it off along with Reduce Motion. The theme is in the notes folder, in .sunderstone/theme.json: change it there and the look updates at once."
+            "value" : "Motion is short. “System” turns it off along with Reduce Motion. The theme is in the notes folder, in .sunderstone/theme.json: change it there and the look updates at once."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Рухи короткі, як у Craft. «Як у системі» вимикає їх разом зі «Зменшенням руху». Тема лежить у папці нотаток, у .sunderstone/theme.json: її можна змінювати й там, вигляд оновиться одразу."
+            "value" : "Рухи короткі. «Як у системі» вимикає їх разом зі «Зменшенням руху». Тема лежить у папці нотаток, у .sunderstone/theme.json: її можна змінювати й там, вигляд оновиться одразу."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bewegungen sind kurz, wie in Craft. „System“ schaltet sie zusammen mit „Bewegung reduzieren“ aus. Das Thema liegt im Notizordner in .sunderstone/theme.json: Änderungen dort sind sofort zu sehen."
+            "value" : "Bewegungen sind kurz. „System“ schaltet sie zusammen mit „Bewegung reduzieren“ aus. Das Thema liegt im Notizordner in .sunderstone/theme.json: Änderungen dort sind sofort zu sehen."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les mouvements sont courts, comme dans Craft. « Système » les désactive avec « Réduire les animations ». Le thème se trouve dans le dossier des notes, dans .sunderstone/theme.json : modifiez-le là et l’apparence change aussitôt."
+            "value" : "Les mouvements sont courts. « Système » les désactive avec « Réduire les animations ». Le thème se trouve dans le dossier des notes, dans .sunderstone/theme.json : modifiez-le là et l’apparence change aussitôt."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bewegingen zijn kort, zoals in Craft. ‘Systeem’ zet ze uit samen met ‘Verminder beweging’. Het thema staat in de notitiemap, in .sunderstone/theme.json: pas het daar aan en je ziet het meteen."
+            "value" : "Bewegingen zijn kort. ‘Systeem’ zet ze uit samen met ‘Verminder beweging’. Het thema staat in de notitiemap, in .sunderstone/theme.json: pas het daar aan en je ziet het meteen."
           }
         }
       }
@@ -3463,44 +3463,44 @@
         }
       }
     },
-    "Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются." : {
+    "Заметки — обычные файлы Markdown в этой папке. С ней одновременно могут работать и другие программы: их настройки не меняются." : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Заметки — обычные файлы Markdown в этой папке. С ней одновременно может работать Obsidian: его настройки в .obsidian не меняются."
+            "value" : "Заметки — обычные файлы Markdown в этой папке. С ней одновременно могут работать и другие программы: их настройки не меняются."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notes are plain Markdown files in this folder. Obsidian can use it at the same time: its settings in .obsidian are never changed."
+            "value" : "Notes are plain Markdown files in this folder. Other apps can use it at the same time: their settings are never changed."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нотатки — звичайні файли Markdown у цій папці. З нею одночасно може працювати Obsidian: його параметри в .obsidian не змінюються."
+            "value" : "Нотатки — звичайні файли Markdown у цій папці. З нею одночасно можуть працювати й інші програми: їхні параметри не змінюються."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notizen sind einfache Markdown-Dateien in diesem Ordner. Obsidian kann ihn gleichzeitig verwenden: Seine Einstellungen in .obsidian werden nie geändert."
+            "value" : "Notizen sind einfache Markdown-Dateien in diesem Ordner. Andere Programme können ihn gleichzeitig verwenden: Ihre Einstellungen werden nie geändert."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les notes sont de simples fichiers Markdown dans ce dossier. Obsidian peut l’utiliser en même temps : ses réglages dans .obsidian ne sont jamais modifiés."
+            "value" : "Les notes sont de simples fichiers Markdown dans ce dossier. D’autres apps peuvent l’utiliser en même temps : leurs réglages ne sont jamais modifiés."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notities zijn gewone Markdown-bestanden in deze map. Obsidian kan er tegelijk mee werken: de instellingen in .obsidian blijven zoals ze zijn."
+            "value" : "Notities zijn gewone Markdown-bestanden in deze map. Andere apps kunnen er tegelijk mee werken: hun instellingen blijven zoals ze zijn."
           }
         }
       }
@@ -4807,44 +4807,44 @@
         }
       }
     },
-    "Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке." : {
+    "Название пишется по образцу YYYY-MM-DD. Шаблон — путь к заметке в этой папке." : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Название пишется как в Obsidian: YYYY-MM-DD. Шаблон — путь к заметке в этой папке."
+            "value" : "Название пишется по образцу YYYY-MM-DD. Шаблон — путь к заметке в этой папке."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The name is written as in Obsidian: YYYY-MM-DD. The template is the path to a note in this folder."
+            "value" : "The name follows a pattern such as YYYY-MM-DD. The template is the path to a note in this folder."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Назва пишеться як в Obsidian: YYYY-MM-DD. Шаблон — шлях до нотатки в цій папці."
+            "value" : "Назва пишеться за зразком YYYY-MM-DD. Шаблон — шлях до нотатки в цій папці."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Name wird wie in Obsidian geschrieben: YYYY-MM-DD. Die Vorlage ist der Pfad zu einer Notiz in diesem Ordner."
+            "value" : "Der Name folgt einem Muster wie YYYY-MM-DD. Die Vorlage ist der Pfad zu einer Notiz in diesem Ordner."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le nom s’écrit comme dans Obsidian : YYYY-MM-DD. Le modèle est le chemin d’une note de ce dossier."
+            "value" : "Le nom suit un format comme YYYY-MM-DD. Le modèle est le chemin d’une note de ce dossier."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "De naam schrijf je zoals in Obsidian: YYYY-MM-DD. Het sjabloon is het pad naar een notitie in deze map."
+            "value" : "De naam volgt een patroon zoals YYYY-MM-DD. Het sjabloon is het pad naar een notitie in deze map."
           }
         }
       }
@@ -8720,37 +8720,37 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Начало\n\nКаждая заметка здесь — обычный файл Markdown в папке. Их можно открывать и в Obsidian, и в любом редакторе.\n\n## Два режима\n\n- Клик по тексту ставит курсор, **Esc** выделяет блок целиком\n- Стрелки ходят по блокам, Return или любая буква возвращает к правке\n- Tab вкладывает пункт, ⌥⌘↑ и ⌥⌘↓ перемещают\n\n## Попробуйте\n\n- [ ] Набрать `/` в пустой строке\n- [ ] Перетащить блок за ручку слева\n- [ ] Открыть [[Поездка]]"
+            "value" : "# Начало\n\nКаждая заметка здесь — обычный файл Markdown в папке. Их можно открывать и в любом другом редакторе.\n\n## Два режима\n\n- Первый клик выделяет блок, второй ставит курсор, **Esc** снова выделяет блок\n- Стрелки ходят по блокам, Return или любая буква начинает правку\n- Tab вкладывает пункт, ⌥⌘↑ и ⌥⌘↓ перемещают\n\n## Попробуйте\n\n- [ ] Набрать `/` в пустой строке\n- [ ] Перетащить блок за ручку слева\n- [ ] Открыть [[Поездка]]"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Start\n\nEvery note here is a plain Markdown file in a folder. You can open them in Obsidian and in any editor too.\n\n## Two modes\n\n- A click in the text places the cursor, **Esc** selects the whole block\n- The arrows move between blocks, Return or any letter goes back to editing\n- Tab indents an item, ⌥⌘↑ and ⌥⌘↓ move it\n\n## Try it\n\n- [ ] Type `/` on an empty line\n- [ ] Drag a block by the handle on its left\n- [ ] Open [[Trip]]"
+            "value" : "# Start\n\nEvery note here is a plain Markdown file in a folder. You can open them in any other editor too.\n\n## Two modes\n\n- The first click selects a block, the second places the cursor, **Esc** selects the block again\n- The arrows move between blocks, Return or any letter starts editing\n- Tab indents an item, ⌥⌘↑ and ⌥⌘↓ move it\n\n## Try it\n\n- [ ] Type `/` on an empty line\n- [ ] Drag a block by the handle on its left\n- [ ] Open [[Trip]]"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Початок\n\nКожна нотатка тут — звичайний файл Markdown у папці. Їх можна відкривати і в Obsidian, і в будь-якому редакторі.\n\n## Два режими\n\n- Клік по тексту ставить курсор, **Esc** виділяє блок цілком\n- Стрілки ходять по блоках, Return або будь-яка літера повертає до правки\n- Tab вкладає пункт, ⌥⌘↑ і ⌥⌘↓ переміщують\n\n## Спробуйте\n\n- [ ] Набрати `/` у порожньому рядку\n- [ ] Перетягнути блок за ручку ліворуч\n- [ ] Відкрити [[Поїздка]]"
+            "value" : "# Початок\n\nКожна нотатка тут — звичайний файл Markdown у папці. Їх можна відкривати і в будь-якому іншому редакторі.\n\n## Два режими\n\n- Перший клік виділяє блок, другий ставить курсор, **Esc** знову виділяє блок\n- Стрілки ходять по блоках, Return або будь-яка літера починає правку\n- Tab вкладає пункт, ⌥⌘↑ і ⌥⌘↓ переміщують\n\n## Спробуйте\n\n- [ ] Набрати `/` у порожньому рядку\n- [ ] Перетягнути блок за ручку ліворуч\n- [ ] Відкрити [[Поїздка]]"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Start\n\nJede Notiz hier ist eine einfache Markdown-Datei in einem Ordner. Du kannst sie auch in Obsidian und in jedem Editor öffnen.\n\n## Zwei Modi\n\n- Ein Klick in den Text setzt den Cursor, **Esc** wählt den ganzen Block aus\n- Die Pfeiltasten gehen von Block zu Block, Return oder ein Buchstabe führt zurück zum Bearbeiten\n- Tab rückt einen Punkt ein, ⌥⌘↑ und ⌥⌘↓ bewegen ihn\n\n## Probier es aus\n\n- [ ] In einer leeren Zeile `/` eingeben\n- [ ] Einen Block am Griff links ziehen\n- [ ] [[Reise]] öffnen"
+            "value" : "# Start\n\nJede Notiz hier ist eine einfache Markdown-Datei in einem Ordner. Du kannst sie auch in jedem anderen Editor öffnen.\n\n## Zwei Modi\n\n- Der erste Klick wählt einen Block aus, der zweite setzt den Cursor, **Esc** wählt den Block wieder aus\n- Die Pfeiltasten gehen von Block zu Block, Return oder ein Buchstabe beginnt das Bearbeiten\n- Tab rückt einen Punkt ein, ⌥⌘↑ und ⌥⌘↓ bewegen ihn\n\n## Probier es aus\n\n- [ ] In einer leeren Zeile `/` eingeben\n- [ ] Einen Block am Griff links ziehen\n- [ ] [[Reise]] öffnen"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Accueil\n\nChaque note est ici un simple fichier Markdown dans un dossier. Vous pouvez aussi les ouvrir dans Obsidian et dans n’importe quel éditeur.\n\n## Deux modes\n\n- Un clic dans le texte place le curseur, **Esc** sélectionne le bloc entier\n- Les flèches passent d’un bloc à l’autre, Retour ou une lettre ramène à l’édition\n- Tab met un élément en retrait, ⌥⌘↑ et ⌥⌘↓ le déplacent\n\n## Essayez\n\n- [ ] Taper `/` sur une ligne vide\n- [ ] Faire glisser un bloc par la poignée à gauche\n- [ ] Ouvrir [[Voyage]]"
+            "value" : "# Accueil\n\nChaque note est ici un simple fichier Markdown dans un dossier. Vous pouvez aussi les ouvrir dans n’importe quel autre éditeur.\n\n## Deux modes\n\n- Le premier clic sélectionne un bloc, le deuxième place le curseur, **Esc** sélectionne de nouveau le bloc\n- Les flèches passent d’un bloc à l’autre, Retour ou une lettre commence l’édition\n- Tab met un élément en retrait, ⌥⌘↑ et ⌥⌘↓ le déplacent\n\n## Essayez\n\n- [ ] Taper `/` sur une ligne vide\n- [ ] Faire glisser un bloc par la poignée à gauche\n- [ ] Ouvrir [[Voyage]]"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "# Begin\n\nElke notitie hier is een gewoon Markdown-bestand in een map. Je kunt ze ook openen in Obsidian en in elke andere editor.\n\n## Twee modi\n\n- Een klik in de tekst zet de cursor neer, **Esc** selecteert het hele blok\n- De pijltoetsen gaan van blok naar blok, met Return of een letter ga je terug naar het bewerken\n- Tab laat een onderdeel inspringen, ⌥⌘↑ en ⌥⌘↓ verplaatsen het\n\n## Probeer het\n\n- [ ] Typ `/` op een lege regel\n- [ ] Sleep een blok aan de greep links\n- [ ] Open [[Reis]]"
+            "value" : "# Begin\n\nElke notitie hier is een gewoon Markdown-bestand in een map. Je kunt ze ook openen in elke andere editor.\n\n## Twee modi\n\n- De eerste klik selecteert een blok, de tweede zet de cursor neer, **Esc** selecteert het blok weer\n- De pijltoetsen gaan van blok naar blok, Return of een letter begint het bewerken\n- Tab laat een onderdeel inspringen, ⌥⌘↑ en ⌥⌘↓ verplaatsen het\n\n## Probeer het\n\n- [ ] Typ `/` op een lege regel\n- [ ] Sleep een blok aan de greep links\n- [ ] Open [[Reis]]"
           }
         }
       }

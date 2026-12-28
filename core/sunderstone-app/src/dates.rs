@@ -1,4 +1,4 @@
-//! Date patterns in the moment.js style daily notes are named with
+//! Date patterns, which daily notes are named with
 //! (`YYYY-MM-DD`, `YYYY/MM/YYYY-MM-DD`, `dddd, D MMMM YYYY`, `[week] WW`): a day (or a
 //! moment) formatted, and a day parsed back, as the Daily Notes plugin of
 //! earlier versions did (so its vaults' names still parse).

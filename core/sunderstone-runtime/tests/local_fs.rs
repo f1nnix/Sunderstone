@@ -70,7 +70,7 @@ fn scan_lists_visible_files_and_folders() {
     d.write("Notes/c.md", "");
     d.write("Notes/Deep/d.md", "");
     d.write(".hidden.md", "");
-    d.write(".obsidian/app.json", "");
+    d.write(".editor/app.json", "");
     d.write("node_modules/x/index.js", "");
     d.write("Notes/.git/HEAD", "");
     let FsOutput::Scanned(entries) = run(FsOp::Scan { root: d.s("") }) else { panic!() };

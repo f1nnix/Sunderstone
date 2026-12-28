@@ -1,9 +1,9 @@
 //! Blocks across notes (spec-editor.md "Outliner"): links to a block
 //! (`[[note#^id]]`, Copy Block Link) and where they lead.
 //!
-//! A block's id is Obsidian's: ` ^id` at the end of its last own line (the
-//! item's line or its last continuation line; a paragraph's last line). It
-//! is written only when something links to the block.
+//! A block's id is ` ^id` at the end of its last own line (the item's line
+//! or its last continuation line; a paragraph's last line). It is written
+//! only when something links to the block.
 
 use sunderstone_markdown::outline::{self, Outline};
 

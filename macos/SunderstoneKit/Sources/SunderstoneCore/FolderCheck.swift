@@ -1,6 +1,6 @@
 // Trying a folder before it becomes a vault. A folder from Files can be
-// anywhere: iCloud Drive, On My iPhone, or a File Provider (OpenCloud and
-// the like), and some providers can't keep notes: read-only ones, ones that
+// anywhere: iCloud Drive, On My iPhone, or a File Provider,
+// and some providers can't keep notes: read-only ones, ones that
 // can't remove a file, ones whose server is far away. So the app does what
 // it will do with notes, once, with a small hidden file: lists the folder,
 // saves the file, reads it back and removes it. A provider that fails shows

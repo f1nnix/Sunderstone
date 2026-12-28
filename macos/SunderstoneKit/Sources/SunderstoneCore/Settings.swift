@@ -45,7 +45,7 @@ public struct Settings: Equatable, Sendable {
     public var newNoteLocation = "current"
     /// Where pasted and dropped files go: "note" (the note's own folder),
     /// "folder" (`attachmentsFolder`, relative to the vault) or "subfolder"
-    /// (`attachmentsFolder` inside the note's folder), as Obsidian offers.
+    /// (`attachmentsFolder` inside the note's folder).
     public var attachmentLocation = "note"
     /// The folder for "folder" and "subfolder".
     public var attachmentsFolder = "Attachments"

@@ -1,10 +1,10 @@
-// SunderstoneMarkdown: the Obsidian-flavoured Markdown syntax model for the Sunderstone
+// SunderstoneMarkdown: the Markdown syntax model for the Sunderstone
 // editor.
 //
 // * `Markdown.parse` turns a note into a line-oriented `Document`. The parser
 //   is the Rust core's (core/sunderstone-markdown), reached through SunderstoneRust:
 //   the document crosses packed (`PackedDocument`) and is decoded here.
-// * `Tasks` reads and edits task lines in the Obsidian Tasks format.
+// * `Tasks` reads and edits task lines.
 // * `Properties` / `parseProperties` read and edit a note's frontmatter.
 //
 // Every range in the model is a `Range<Int>` of UTF-16 code units into the

@@ -1,6 +1,6 @@
 // A pipe table of a note. Its lines are kept as they are written; a change
 // touches the cells it is about. A table whose columns stand in line in the
-// file (as Obsidian writes them) is kept in line.
+// file is kept in line.
 
 import Foundation
 

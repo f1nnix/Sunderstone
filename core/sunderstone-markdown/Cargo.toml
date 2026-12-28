@@ -1,6 +1,6 @@
 [package]
 name = "sunderstone-markdown"
-description = "Sunderstone's Markdown model: the Obsidian-flavoured parser, Tasks lines, properties, code highlighting and TeX, with UTF-16 offsets"
+description = "Sunderstone's Markdown model: the parser, task lines, properties, code highlighting and TeX, with UTF-16 offsets"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

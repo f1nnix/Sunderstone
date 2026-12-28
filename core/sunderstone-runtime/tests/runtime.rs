@@ -782,7 +782,7 @@ fn a_shells_watcher_stands_in_for_notify() {
     // dropped (but panes), the paths under the root as the core named it.
     let real = std::fs::canonicalize(&f.root).unwrap();
     watcher.sink(0).changed(true, &[f.s("a.md"), f.s(".git/index"), real.join("b/c.md").to_str().unwrap().into()]);
-    watcher.sink(0).changed(false, &[f.s(".sunderstone/panes/Today.md"), f.s(".obsidian/app.json")]);
+    watcher.sink(0).changed(false, &[f.s(".sunderstone/panes/Today.md"), f.s(".editor/app.json")]);
     watcher.sink(0).changed(false, &[f.s(".a.md.sunderstone-1-2.tmp")]);
     watcher.sink(0).resync();
     let view = f.wait("the shell's news", |v| v.answers("watch").len() >= 3);

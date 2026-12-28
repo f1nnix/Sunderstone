@@ -3,7 +3,7 @@
 //
 // iOS has no FSEvents: a file presenter (`PresenterVaultMonitor`) hears the
 // changes made through file coordination, which is how iCloud Drive, File
-// Provider extensions (OpenCloud and the like) and the Files app write. It
+// Provider extensions and the Files app write. It
 // only says *that* something changed and where; the Rust core then looks at
 // the disk itself (rescans the tree, compares the open notes' stamps), so
 // coalesced, reordered or missed notifications cannot leave it out of date.

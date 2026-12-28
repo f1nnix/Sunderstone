@@ -1,8 +1,8 @@
 // Where a vault is, as the app remembers it between launches.
 //
 // macOS opens any folder by its path. iOS can't: a folder outside the app
-// comes from the Files picker (iCloud Drive, On My iPhone, a File Provider
-// such as OpenCloud) and is remembered as a bookmark, which survives renames
+// comes from the Files picker (iCloud Drive, On My iPhone, a File
+// Provider) and is remembered as a bookmark, which survives renames
 // and relaunches and carries the permission to open it. The vaults the app
 // makes itself, in its own folder (On My iPhone ▸ Sunderstone) or its iCloud
 // container (iCloud Drive ▸ Sunderstone, a plain folder on a Mac too), are

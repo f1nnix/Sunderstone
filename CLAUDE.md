@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Sunderstone is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files (an Obsidian vault opens as it is). One UIKit app, on the Mac through Mac Catalyst, over a Rust core.
+Sunderstone is a native Markdown notes app for the Mac and the iPhone, over a plain folder of `.md` files, opened as it is. One UIKit app, on the Mac through Mac Catalyst, over a Rust core.
 
 ## Where things are
 
@@ -27,7 +27,7 @@ A change in the app or the editor isn't done until the app's own scenario says `
 ## Rules
 
 - **Never test on the user's notes.** Give the app a copy of a folder in `SUNDERSTONE_VAULT` and a place of its own in `SUNDERSTONE_SUPPORT`: the scenario writes and deletes notes. Nothing from a real vault goes into the repository.
-- `.obsidian` is never written to. A block that wasn't edited is written back byte for byte.
+- Hidden folders of other programs are never written to. A block that wasn't edited is written back byte for byte.
 - Nothing scrolls by itself; changing modes moves no line.
 - Every change on screen is animated, and very fast (`Kit.move`, `Kit.fade`, `Motion`).
 - Sizes on screen go through `Kit.sized`, `Kit.font`, `Kit.label` and `EditorStyle.scaled`: on iOS all of them can follow the size of the text.
@@ -35,6 +35,7 @@ A change in the app or the editor isn't done until the app's own scenario says `
 - Every text the user sees is `tr("…")`: Russian in the code, with English, Ukrainian, German, French and Dutch in `Localizable.xcstrings`. A test fails if one is missing. Long texts must fit on an iPhone, German and French above all.
 - State goes through `Keeps`, not `UserDefaults.standard`, so tests stay apart from the user's settings.
 - Comments say why, in plain words; no comment repeats the code.
+- No product that served as a reference is named in the code, the comments, the texts or the commits. Claude may be; so may Obsidian, but only where its files are read (bases, canvases, tasks, templates).
 
 ## Commits and releases
 

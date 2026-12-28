@@ -1,4 +1,4 @@
-// A PDF: pages that scroll inside the block, as in Obsidian.
+// A PDF: pages that scroll inside the block.
 //
 // A note may have dozens of them, so while it scrolls only a picture of the
 // page is there; the reader itself takes its place when the note stands still.

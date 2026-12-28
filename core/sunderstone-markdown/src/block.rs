@@ -704,8 +704,8 @@ impl<'a> BlockParser<'a> {
             self.push_bare(i, LineKind::Blank, &ctx);
             return i + 1;
         }
-        // A construct indented under a list item is that item's content
-        // (Logseq's blocks): its lines get the item's continuation level.
+        // A construct indented under a list item is that item's
+        // content: its lines get the item's continuation level.
         let under = if !list.is_empty() && cols >= 2 { Some(governing_level(list, cols)) } else { None };
         let first = self.lines.len();
         if quote_prefix(b, s, e).is_some() {

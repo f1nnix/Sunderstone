@@ -1,5 +1,5 @@
-// The look (docs/tz-v1.md, section 7), done as in Rex: a few colours for the
-// light and the dark, and every other shade is computed from them. Kept in
+// The look (docs/tz-v1.md, section 7): a few colours for the light and the
+// dark, and every other shade is computed from them. Kept in
 // `.sunderstone/theme.json` of the notes' folder.
 
 #if canImport(UIKit)

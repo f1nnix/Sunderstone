@@ -75,12 +75,12 @@ import Testing
 }
 
 @Test func linksAndImages() {
-    var t = "[Obsidian help](https://help.obsidian.md) x"
+    var t = "[Markdown help](https://docs.example.org) x"
     var sp = spans(t)
-    #expect(sp[0].kind == .link(url: "https://help.obsidian.md"))
-    #expect(sp[0].content == "Obsidian help")
+    #expect(sp[0].kind == .link(url: "https://docs.example.org"))
+    #expect(sp[0].content == "Markdown help")
     #expect(sp.count == 1, "no bare URL inside the link destination")
-    #expect(marks(t, 0) == ["[", "](https://help.obsidian.md)"])
+    #expect(marks(t, 0) == ["[", "](https://docs.example.org)"])
     #expect(spans("[t](<a b> \"title\")")[0].kind == .link(url: "a b"))
     #expect(spans("[t](u \"title\")")[0].kind == .link(url: "u"))
     #expect(spans("[t](u 'title')")[0].kind == .link(url: "u"))
