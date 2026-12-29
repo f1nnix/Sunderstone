@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 sunderstone-api.workspace = true
+sunderstone-lock.workspace = true
 sunderstone-markdown.workspace = true
 crux_core.workspace = true
 serde.workspace = true

@@ -243,6 +243,22 @@ pub struct NoteView {
     /// The latest answers to the editor's attach requests, oldest first:
     /// insert the text of a request the editor is waiting for.
     pub attached: Vec<Attached>,
+    /// The note is private: `text` is the front matter alone until it's
+    /// open.
+    pub private: Option<PrivateView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrivateView {
+    pub open: bool,
+    /// What opens it.
+    pub kind: sunderstone_lock::Kind,
+    /// Being opened, closed or made an ordinary note.
+    pub busy: bool,
+    /// Why it stayed closed the last time.
+    pub refused: Option<sunderstone_lock::Fail>,
+    /// How many times it did: the same answer again is a new one.
+    pub refusals: u64,
 }
 
 impl PartialEq for NoteView {
@@ -260,6 +276,7 @@ impl PartialEq for NoteView {
             && self.unsaved == o.unsaved
             && self.abs_path == o.abs_path
             && self.attached == o.attached
+            && self.private == o.private
     }
 }
 
@@ -534,6 +551,7 @@ fn note_view(n: &Note) -> NoteView {
         read_only: n.read_only,
         unsaved: n.dirty(),
         attached: n.attached.clone(),
+        private: n.private.as_ref().map(|p| PrivateView { open: p.is_open(), kind: p.kind, busy: n.is_locking(), refused: n.refused, refusals: n.refusals }),
     }
 }
 

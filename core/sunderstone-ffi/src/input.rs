@@ -8,6 +8,7 @@
 use sunderstone_app as app;
 use sunderstone_app::{NoteId, NoticeId, PaneId, WindowId};
 
+use crate::locks::LockInput;
 use crate::snapshot::NoteEdit;
 
 /// Everything the UI tells the core.
@@ -45,6 +46,8 @@ pub enum Input {
     Editor { note: u64, input: EditorInput },
     Sidebar { input: SidebarInput },
     Files { input: FileInput },
+    /// A private note: encrypted, opened, closed.
+    Lock { input: LockInput },
     Switcher { input: SwitcherInput },
     Settings { edit: SettingsEdit },
     Keys { edit: KeysEdit },
@@ -224,6 +227,7 @@ impl From<Input> for app::Event {
             Input::Editor { note, input } => E::Editor(NoteId(note), input.into()),
             Input::Sidebar { input } => E::Sidebar(input.into()),
             Input::Files { input } => E::Files(input.into()),
+            Input::Lock { input } => E::Lock(input.into()),
             Input::Switcher { input } => E::Switcher(input.into()),
             Input::Settings { edit } => E::Settings(edit.into()),
             Input::Keys { edit } => E::Keys(edit.into()),

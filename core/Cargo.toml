@@ -4,6 +4,7 @@
 resolver = "3"
 members = [
     "sunderstone-api",
+    "sunderstone-lock",
     "sunderstone-markdown",
     "sunderstone-app",
     "sunderstone-runtime",
@@ -18,6 +19,7 @@ publish = false
 
 [workspace.dependencies]
 sunderstone-api = { path = "sunderstone-api" }
+sunderstone-lock = { path = "sunderstone-lock" }
 sunderstone-markdown = { path = "sunderstone-markdown" }
 sunderstone-app = { path = "sunderstone-app" }
 sunderstone-runtime = { path = "sunderstone-runtime" }

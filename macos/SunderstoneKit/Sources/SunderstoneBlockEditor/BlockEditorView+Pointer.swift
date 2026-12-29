@@ -53,7 +53,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         let p = g.location(in: self)
         guard let i = block(at: p.y, near: false) else { return false }
         // The name stays where it is; a mouse selects its text.
-        if i < document.bodyStart { return !readOnly && document.blocks[i].id != editedID && g is UIPanGestureRecognizer && textFrame(i).insetBy(dx: -20, dy: -style.topMargin).contains(p) }
+        if i < document.bodyStart { return !isFixed(i) && document.blocks[i].id != editedID && g is UIPanGestureRecognizer && textFrame(i).insetBy(dx: -20, dy: -style.topMargin).contains(p) }
         // In the block being edited the same movement selects text.
         return document.blocks[i].id != editedID || !textView.frame.insetBy(dx: -4, dy: 0).contains(p)
     }
@@ -66,7 +66,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let v = touch.view else { return true }
         if g.name != nil, file(taking: touch) { return false }
-        if v.isDescendant(of: panel) || v.isDescendant(of: bar) { return false }
+        if v.isDescendant(of: panel) || v.isDescendant(of: bar) || foot.map(v.isDescendant) == true { return false }
         if v.isDescendant(of: handle) { return g.name == "drag" }
         // ⌘-click opens a link of the block being edited too.
         if g.name == "click", pressed.contains(.command) && link(at: touch.location(in: self)) != nil || foldMark(at: touch.location(in: self)) != nil { return true }
@@ -138,7 +138,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
     /// picks the block; who writes already goes on writing.
     private func clickWrites(_ i: Int) -> Bool {
         let id = document.blocks[i].id
-        return !readOnly && (editedID != nil || hasNothingToPick(i) || !isAsleep && place == .blocks(anchor: id, head: id))
+        return !isFixed(i) && (editedID != nil || hasNothingToPick(i) || !isAsleep && place == .blocks(anchor: id, head: id))
     }
 
     public func click(_ p: CGPoint, extend: Bool = false) {
@@ -147,7 +147,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         goalX = nil
         // What is written under a folded heading would be in it.
         let b = document.blocks[i], last = document.shown(after: i) == nil && !(document.isFolded(i) && !b.type.isList && canWrite(i))
-        if b.type == .frontmatter, p.y <= frame(i).maxY, !readOnly {
+        if b.type == .frontmatter, p.y <= frame(i).maxY, !readOnly || isLocked {
             go(to: .blocks(anchor: b.id, head: b.id), reveal: false)
             return onProperties()
         }
@@ -156,12 +156,12 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return go(to: .blocks(anchor: anchor, head: b.id), reveal: false)
         }
         // Under the last block: a new paragraph to write in.
-        if last, p.y > frame(i).maxY + 12, !(b.type == .paragraph && b.text.isEmpty) {
+        if last, !readOnly, p.y > frame(i).maxY + 12, !(b.type == .paragraph && b.text.isEmpty) {
             let new = NoteBlock(.paragraph), to = Place.text(new.id, 0..<0)
             let end = rows.count
             return show(Edit(change: document.replace(end..<end, with: [new], before: place, after: to), place: to))
         }
-        if case .task = b.type, p.x < textFrame(i).minX - 2, p.y < frame(i).minY + style.lineHeight + 2, p.x > frame(i).minX { return toggleTasks(i..<(i + 1)) }
+        if case .task = b.type, !readOnly, p.x < textFrame(i).minX - 2, p.y < frame(i).minY + style.lineHeight + 2, p.x > frame(i).minX { return toggleTasks(i..<(i + 1)) }
         guard clickWrites(i) else { return go(to: .blocks(anchor: b.id, head: b.id), reveal: false) }
         if b.type == .table {
             let t = tableLayout(i), f = frame(i), q = CGPoint(x: p.x - f.minX - style.padX + shift(i), y: p.y - f.minY - style.padY)
@@ -330,7 +330,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             return handle.hide()
         }
         hovered = document.blocks[i].id
-        guard i >= document.bodyStart else {
+        guard i >= document.bodyStart, !readOnly else {
             pointed = nil
             return handle.hide()
         }

@@ -1,7 +1,8 @@
 //! The text of every note, for full-text search ([`crate::search`]): read
 //! in the background once the vault is scanned (a few notes at a time),
 //! kept current by the watcher and by the notes open in windows (their
-//! text as the core has it). It fills `Model::corpus`.
+//! text as the core has it). It fills `Model::corpus`. Of a private note,
+//! open or not, only what its file shows anyone gets here: the front matter.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -106,13 +107,23 @@ pub fn watched(model: &mut Model, changed: &[String], out: &mut Out) {
 /// Notes open in windows: their text now.
 pub fn refresh(model: &mut Model, out: &mut Out) {
     let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
-    let changed: Vec<(String, Arc<String>)> = model
+    let changed: Vec<(String, Arc<String>, Arc<String>)> = model
         .notes
         .iter()
         .filter(|n| n.root == root && !n.discarded && !n.read_only)
         .filter(|n| model.reader.from_open.get(&n.path) != Some(&(Arc::as_ptr(&n.text) as usize)))
-        .map(|n| (n.path.clone(), n.text.clone()))
+        .map(|n| (n.path.clone(), n.text.clone(), n.public()))
         .collect();
+    let private: Vec<(String, Option<bool>)> = model
+        .notes
+        .iter()
+        .filter(|n| n.root == root && !n.discarded)
+        .map(|n| (n.path.clone(), n.private.as_ref().map(|_| model.open_keys.get(&n.path).is_some())))
+        .filter(|(p, state)| model.corpus.private(p) != *state)
+        .collect();
+    for (path, state) in private {
+        Arc::make_mut(&mut model.corpus).set_private(&path, state);
+    }
     let dates: Vec<(String, i128)> = model
         .notes
         .iter()
@@ -123,9 +134,9 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
     for (path, ns) in dates {
         Arc::make_mut(&mut model.corpus).set_date(&path, ns);
     }
-    for (path, text) in changed {
+    for (path, text, public) in changed {
         model.reader.from_open.insert(path.clone(), Arc::as_ptr(&text) as usize);
-        Arc::make_mut(&mut model.corpus).set(&path, &text);
+        Arc::make_mut(&mut model.corpus).set(&path, &public);
     }
     pump(model, out);
 }
@@ -153,8 +164,11 @@ pub fn reply(model: &mut Model, reply: ReadReply, out: &mut Out) {
             // A note open in a window gives its text itself.
             let open = model.notes.iter().any(|n| n.path == reply.path && !n.discarded);
             if !open {
+                let front = sunderstone_lock::parts(&file.text).map(|p| p.front.to_string());
+                let state = front.as_ref().map(|_| model.open_keys.get(&reply.path).is_some());
                 let corpus = Arc::make_mut(&mut model.corpus);
-                corpus.set(&reply.path, &Arc::new(file.text));
+                corpus.set_private(&reply.path, state);
+                corpus.set(&reply.path, &Arc::new(front.unwrap_or(file.text)));
                 corpus.set_date(&reply.path, file.stamp.mtime_ns);
             }
         }

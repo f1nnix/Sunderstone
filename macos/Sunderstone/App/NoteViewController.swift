@@ -68,6 +68,28 @@ final class NoteViewController: UIViewController, StoreObserver {
     private let barName = Kit.label(.bar, .label)
     /// The note that is on its way gets the caret.
     private var takesFocus = false
+    /// The editor has a private note without its text.
+    private(set) var isClosed = false
+    /// They are all there is to see of a locked note.
+    private var showsProperties: Bool { store.prefs.showsProperties || isClosed }
+    /// What stands in place of that text, and what it was last told of.
+    private(set) lazy var locked: LockedView = {
+        let v = LockedView()
+        v.onFinger = { [weak self] in self?.unlock() }
+        v.onText = { [weak self] in self?.unlock(with: $0) }
+        v.onCode = { [weak self] in
+            self?.locked.show(.code)
+            self?.locked.focus()
+        }
+        return v
+    }()
+    private var lockSeen: (id: UInt64, version: UInt64, refusals: UInt64)?
+    /// The system is asking for the finger.
+    private var isAsking = false
+    /// The code that was typed: kept on this device if it opens the note.
+    private var typed: LockKeys?
+    /// This note is to be opened as soon as it's shown.
+    private var opensNext: String?
 
     /// The keyboard comes to what is seen here, never to a note under a file.
     func takeFocus() {
@@ -76,10 +98,10 @@ final class NoteViewController: UIViewController, StoreObserver {
             return
         }
         guard shown != nil else { return }
-        if isSource { source.becomeFirstResponder() } else { editor.focus() }
+        if isClosed, locked.field != nil { locked.focus() } else if isSource { source.becomeFirstResponder() } else { editor.focus() }
     }
 
-    var isFocused: Bool { editor.isActive || source.isFirstResponder || base.isFocused }
+    var isFocused: Bool { editor.isActive || locked.field?.isFirstResponder == true || source.isFirstResponder || base.isFocused }
 
     func focus(on path: String?) {
         guard !Kit.phone, !isSource else { return }
@@ -137,6 +159,7 @@ final class NoteViewController: UIViewController, StoreObserver {
         editor.onTitleShown = { [weak self] in self?.showBarName() }
         source.onNameShown = { [weak self] in self?.showBarName() }
         editor.onProperties = { Commands.show(inspector: .properties) }
+        editor.onUnlock = { [weak self] in self?.unlock() }
         editor.onOpen = { [weak self] link, newTab in
             guard let self else { return }
             switch link {
@@ -242,10 +265,11 @@ final class NoteViewController: UIViewController, StoreObserver {
             banner.colors(s)
             find.colors(s)
             source.colors(s)
+            locked.colors(s)
             view.setNeedsLayout()
         }
-        if what.contains(.settings), editor.document.showsFrontmatter != store.prefs.showsProperties {
-            editor.showProperties(store.prefs.showsProperties)
+        if what.contains(.settings), editor.document.showsFrontmatter != showsProperties {
+            editor.showProperties(showsProperties)
             for d in kept.values { _ = d.showFrontmatter(store.prefs.showsProperties) }
         }
         if what.contains(.settings), editor.foldsNotes != store.prefs.foldsNotes {
@@ -254,7 +278,11 @@ final class NoteViewController: UIViewController, StoreObserver {
             for d in kept.values { d.changeStart(all: store.prefs.foldsNotes) }
         }
         if !what.isDisjoint(with: [.window, .vault]) { apply() }
-        if what.contains(.files) { editor.lookAgain() }
+        if what.contains(.files) {
+            editor.lookAgain()
+            // Of a note that was locked meanwhile nothing stays.
+            for p in kept.keys where store.core.notePrivate(path: p) == false { forget(p) }
+        }
     }
 
     private func apply() {
@@ -311,6 +339,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             if shown != nil {
                 keep()
                 shown = nil
+                (isClosed, editor.isLocked, editor.foot) = (false, false, nil)
                 editor.open(BlockDocument(text: ""), images: ImageStore { _ in nil })
                 onText()
             }
@@ -325,7 +354,9 @@ final class NoteViewController: UIViewController, StoreObserver {
         page.isHidden = false
         title = note.title
         barName.text = note.title
-        editor.readOnly = note.readOnly
+        let closed = note.private?.open == false
+        editor.isLocked = closed
+        editor.readOnly = note.readOnly || closed
         if note.id != shown?.id {
             keep()
             show(note)
@@ -335,8 +366,9 @@ final class NoteViewController: UIViewController, StoreObserver {
                 shown?.path = note.path
             }
             take(name: note.title)
-            if note.version != observed { moved(note) }
+            if note.version != observed || closed != isClosed { moved(note) }
         }
+        showLock(note)
         banner.show(note.banner)
         for a in note.attached where requests.contains(a.request) {
             requests.remove(a.request)
@@ -365,22 +397,27 @@ final class NoteViewController: UIViewController, StoreObserver {
         let start = CACurrentMediaTime()
         let text = store.core.noteText(note: note.id) ?? ""
         let document: BlockDocument
+        isClosed = note.private?.open == false
+        if isClosed {
+            forget(note.path)
+            leaveSource()
+        }
         if let k = kept.removeValue(forKey: note.path) {
             document = k
             if document.text != text { _ = document.merge(text) }
             _ = document.setTitle(note.title)
             order.removeAll { $0 == note.path }
         } else {
-            document = BlockDocument(text: text, title: note.title, showsFrontmatter: store.prefs.showsProperties)
+            document = BlockDocument(text: text, title: note.title, showsFrontmatter: showsProperties)
         }
         shown = (note.id, note.path)
         called = note.title
         seen = note.version
         observed = note.version
         dirty = false
-        let position = store.prefs.local.places[note.path]
+        let position = isClosed ? nil : store.prefs.local.places[note.path]
         // At the start the block that was left is picked, and the arrows go on from it.
-        let active = editor.isActive || takesFocus || openTime == 0 && position?.block != nil
+        let active = editor.isActive || locked.field?.isFirstResponder == true || takesFocus || openTime == 0 && position?.block != nil
         takesFocus = false
         editor.open(document, images: images(note), at: position)
         if isSource { source.show(text, name: note.title) }
@@ -400,11 +437,17 @@ final class NoteViewController: UIViewController, StoreObserver {
         let path = renaming?.to ?? shown.path
         renaming?.until.cancel()
         renaming = nil
+        guard !isClosed else { return }
         store.prefs.leave(path, at: editor.position)
         kept[path] = editor.document
         order.removeAll { $0 == path }
         order.append(path)
         if order.count > 12 { kept[order.removeFirst()] = nil }
+    }
+
+    private func forget(_ path: String) {
+        kept[path] = nil
+        order.removeAll { $0 == path }
     }
 
     private func images(_ note: NoteSnapshot) -> ImageStore {
@@ -414,16 +457,34 @@ final class NoteViewController: UIViewController, StoreObserver {
     /// A new version of the text shown.
     private func moved(_ note: NoteSnapshot) {
         observed = note.version
-        let known = note.kind == .load || (seen == note.editsFrom && !dirty)
+        let known = !dirty && (note.kind == .load || seen == note.editsFrom)
         // It isn't for the text the editor has: the core merges the two.
         guard known else { return handOver() }
-        let text = store.core.noteText(note: note.id) ?? ""
-        editor.merge(text)
-        if isSource { source.take(text) }
+        let text = store.core.noteText(note: note.id) ?? "", closed = note.private?.open == false
+        if closed != isClosed {
+            isClosed = closed
+            turn(note, text)
+        } else {
+            editor.merge(text)
+            if isSource { source.take(text) }
+        }
         seen = note.version
         dirty = false
         if note.kind == .edit { store.send(.editor(note: note.id, input: .applied(version: note.version))) }
         onText()
+    }
+
+    /// The text went, or came. Another document takes the place of the one in
+    /// the editor: nothing in it leads back to the text that was.
+    private func turn(_ note: NoteSnapshot, _ text: String) {
+        if isClosed {
+            leaveSource()
+            if find.isShown { find.close() }
+        }
+        let document = BlockDocument(text: text, title: note.title, showsFrontmatter: showsProperties)
+        let active = isFocused, position = isClosed ? nil : store.prefs.local.places[note.path]
+        Kit.redraw(editor) { self.editor.open(document, images: self.images(note), at: position) }
+        if Kit.phone { view.endEditing(true) } else if active { editor.focus() }
     }
 
     var text: String { isSource ? source.text : editor.document.text }
@@ -457,13 +518,23 @@ final class NoteViewController: UIViewController, StoreObserver {
         handOver()
         // Nobody wants a note without a name because of a look at another app.
         if !editor.isNaming || !Commands.fileName(editor.title).isEmpty { editor.finishTitle() }
-        if let shown { store.prefs.leave(renaming?.to ?? shown.path, at: editor.position) }
+        if let shown, !isClosed { store.prefs.leave(renaming?.to ?? shown.path, at: editor.position) }
     }
 
     // MARK: The file as it is
 
+    /// A locked note has no source to show.
+    private func leaveSource() {
+        guard isSource else { return }
+        isSource = false
+        source.isHidden = true
+        source.text = ""
+        editor.isHidden = false
+        showBarName()
+    }
+
     func toggleSource() {
-        guard shown != nil else { return }
+        guard shown != nil, !isClosed else { return }
         if isSource {
             let text = source.text ?? ""
             isSource = false
@@ -486,10 +557,119 @@ final class NoteViewController: UIViewController, StoreObserver {
         onText()
     }
 
+    // MARK: A private note
+
+    /// What stands in place of the text, as the core has it.
+    private func showLock(_ note: NoteSnapshot) {
+        guard let p = note.private, !p.open else {
+            let opened = lockSeen?.id == note.id
+            lockSeen = nil
+            guard editor.foot != nil else { return }
+            editor.foot = nil
+            locked.empty()
+            if opened {
+                keepTyped()
+                if !Kit.phone { editor.focus() }
+            }
+            return
+        }
+        if lockSeen?.id != note.id || lockSeen?.version != note.version {
+            if lockSeen?.id != note.id {
+                locked.empty()
+                typed = nil
+            }
+            lockSeen = (note.id, note.version, p.refusals)
+            face(p)
+        }
+        if editor.foot == nil { editor.foot = locked }
+        locked.work(p.busy || isAsking)
+        if let seen = lockSeen?.refusals, p.refusals > seen, !p.busy {
+            lockSeen?.refusals = p.refusals
+            refused(p)
+        }
+        if opensNext == note.path {
+            opensNext = nil
+            // The note is seen first.
+            DispatchQueue.main.async { self.unlock() }
+        }
+    }
+
+    private func face(_ p: PrivateNote) {
+        switch p.kind {
+        case .password: locked.show(.password)
+        case .key:
+            if let r = store.locks.reader, store.locks.hasAny { return locked.show(.finger(r)) }
+            locked.show(.code)
+            if store.locks.reader != nil { locked.say(tr("Ключа от этой заметки здесь ещё нет. Введите код один раз.")) }
+        case .other: locked.show(.shut(tr("Заметку зашифровала другая программа, своим способом. Здесь её не открыть.")))
+        }
+    }
+
+    private func refused(_ p: PrivateNote) {
+        typed = nil
+        switch p.refused {
+        case .wrong, nil:
+            switch locked.face {
+            case .password: locked.say(tr("Пароль не подошёл"), shake: true)
+            case .code: locked.say(tr("Код от другого ключа"), shake: true)
+            default:
+                locked.show(.code)
+                locked.say(tr("Ключа от этой заметки здесь ещё нет. Введите код один раз."))
+            }
+            locked.focus()
+        case .damaged: locked.show(.shut(tr("Зашифрованный текст в файле повреждён. Прежняя версия файла могла остаться в резервной копии.")))
+        case .unknown: locked.show(.shut(tr("Заметку зашифровала другая программа, своим способом. Здесь её не открыть.")))
+        }
+    }
+
+    /// Opens the note shown: by the finger, or with the field that is there.
+    func unlock() {
+        guard let note = store.note, note.id == shown?.id, let p = note.private, !p.open, !p.busy, !isAsking else { return }
+        guard case .finger = locked.face else { return locked.focus() }
+        isAsking = true
+        locked.say(nil)
+        locked.work(true)
+        Task {
+            let answer: Result<[String: String], Locks.Fault>
+            do throws(Locks.Fault) { answer = .success(try await store.locks.codes(tr("открыть приватную заметку"))) } catch { answer = .failure(error) }
+            isAsking = false
+            guard let now = store.note, now.id == note.id, now.private?.open == false else { return }
+            switch answer {
+            case .success(let codes): store.lock(.open(path: now.path, with: .keys(codes: Array(codes.values))))
+            case .failure(let fault):
+                locked.work(false)
+                if case .changed = fault { locked.show(.code) } else { locked.offersCode = true }
+                locked.say(fault.text)
+                if case .changed = fault { locked.focus() }
+            }
+        }
+    }
+
+    /// As soon as it's shown.
+    func unlock(next path: String) { if isClosed, shown?.path == path { unlock() } else { opensNext = path } }
+
+    /// With what was typed.
+    private func unlock(with text: String) {
+        guard let shown, isClosed else { return }
+        guard locked.face == .code else { return store.lock(.open(path: shown.path, with: .password(password: text))) }
+        guard let keys = lockKeys(code: text) else { return locked.say(tr("Это не код восстановления: он начинается с AGE-SECRET-KEY-1"), shake: true) }
+        typed = keys
+        store.lock(.open(path: shown.path, with: .keys(codes: [keys.code])))
+    }
+
+    /// The code opened the note: from now on the finger is enough.
+    private func keepTyped() {
+        guard let keys = typed else { return }
+        typed = nil
+        guard let r = store.locks.reader, (try? store.locks.keep(keys)) != nil else { return }
+        if store.locks.folderKey == nil { store.locks.folderKey = keys.publicKey }
+        Commands.main?.say(tr("Теперь заметки этой папки открывает \(r.name)"))
+    }
+
     // MARK: Finding
 
     func showFind(replace: Bool) {
-        guard shown != nil, !isSource else { return }
+        guard shown != nil, !isSource, !isClosed else { return }
         find.open(replace: replace)
         makeRoom()
     }
@@ -561,6 +741,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             UIMenu(options: .displayInline, children: [a(tr("Содержание"), "list.bullet.indent", "view.outline"), a(tr("Ссылки сюда"), "link", "view.backlinks"), a(tr("Свойства"), "tag", "view.properties")]),
             UIMenu(options: .displayInline, children: [a(tr("Найти в заметке"), "magnifyingglass", "edit.find"), a(isSource ? tr("Блоки") : tr("Исходный Markdown"), "curlybraces", "view.source")]),
             UIMenu(options: .displayInline, children: foldMenu.map { [$0] } ?? []),
+            UIMenu(options: .displayInline, children: store.note.map { Commands.lockMenu($0.path, $0.private?.open) } ?? []),
             UIMenu(options: .displayInline, children: [
                 a(tr("Переименовать"), "pencil", "file.rename"), a(tr("Переместить…"), "folder", "file.move"),
                 UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
@@ -599,6 +780,12 @@ final class NoteViewController: UIViewController, StoreObserver {
         for v in [editor, source] as [UIScrollView] {
             v.contentInset.bottom = covered
             v.verticalScrollIndicatorInsets.bottom = covered
+        }
+        if isClosed {
+            Kit.move {
+                self.editor.setNeedsLayout()
+                self.editor.layoutIfNeeded()
+            }
         }
     }
 }

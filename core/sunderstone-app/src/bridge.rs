@@ -647,7 +647,8 @@ fn state(model: &Model) -> Value {
 /// The active note's selection: UTF-16 offsets, its first line (1-based)
 /// and its text (capped).
 fn selection(n: &crate::notes::Note) -> Option<Value> {
-    let (anchor, head) = n.selection?;
+    // Nothing of a private note's text goes to an agent.
+    let (anchor, head) = n.selection.filter(|_| n.private.is_none())?;
     let units: Vec<u16> = n.text.encode_utf16().collect();
     let len = units.len();
     let (mut start, mut end) = ((anchor.min(head) as usize).min(len), (anchor.max(head) as usize).min(len));

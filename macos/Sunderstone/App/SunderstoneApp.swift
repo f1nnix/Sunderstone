@@ -128,9 +128,53 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) { Store.shared?.flush() }
-    func sceneDidEnterBackground(_ scene: UIScene) { Store.shared?.leave() }
-    func sceneWillEnterForeground(_ scene: UIScene) { Store.shared?.comeBack() }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        Store.shared?.leave()
+        #if !targetEnvironment(macCatalyst)
+            left = .now
+            cover()
+        #endif
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        Store.shared?.comeBack()
+        #if !targetEnvironment(macCatalyst)
+            uncover()
+        #endif
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) { Store.shared?.comeBack() }
+
+    #if !targetEnvironment(macCatalyst)
+        /// When the app went away; after a minute private notes are locked.
+        var left: ContinuousClock.Instant?
+        private(set) var covering: UIView?
+
+        /// The system keeps a picture of the window on the disk while the app
+        /// is away: an open private note and a recovery code stay out of it.
+        private func cover() {
+            guard covering == nil, let window, let store = Store.shared, store.note?.private?.open == true || Commands.main?.presentedViewController != nil else { return }
+            let v = UIView(frame: window.bounds)
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            v.backgroundColor = store.style.host
+            window.addSubview(v)
+            covering = v
+        }
+
+        private func uncover() {
+            let long = left.map { $0.duration(to: .now) > .seconds(60) } ?? false
+            left = nil
+            if long { Store.shared?.lock(.closeAll) }
+            guard let v = covering else { return }
+            covering = nil
+            Task {
+                // Not before the text is gone.
+                if long { for _ in 0..<100 where Store.shared?.note?.private?.open == true { try? await Task.sleep(for: .milliseconds(20)) } }
+                Kit.fade(Motion.fade, { v.alpha = 0 }, done: { v.removeFromSuperview() })
+            }
+        }
+    #endif
+
     func sceneDidDisconnect(_ scene: UIScene) {
         Store.shared?.leave()
         // The one window is the app.

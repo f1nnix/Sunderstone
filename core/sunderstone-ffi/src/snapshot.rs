@@ -31,6 +31,7 @@ use sunderstone_app as app;
 use sunderstone_app::view::ViewModel;
 
 use crate::input::{BannerAction, SwitcherKind};
+use crate::locks::PrivateNote;
 use crate::versions::{Tracker, addr, list_key};
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -459,6 +460,8 @@ pub struct NoteSnapshot {
     /// (a few, oldest first): insert the text of each request the editor
     /// is still waiting for, once.
     pub attached: Vec<AttachedLinks>,
+    /// Set for a private note: closed, its text here is its front matter.
+    pub private: Option<PrivateNote>,
 }
 
 /// The answer to `EditorInput::Attach`.
@@ -873,6 +876,7 @@ fn note(n: &app::view::NoteView) -> NoteSnapshot {
         read_only: n.read_only,
         unsaved: n.unsaved,
         attached: n.attached.iter().map(|a| AttachedLinks { request: a.request, text: a.text.clone() }).collect(),
+        private: n.private.as_ref().map(Into::into),
     }
 }
 

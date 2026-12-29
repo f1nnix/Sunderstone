@@ -216,7 +216,7 @@ extension BlockEditorView {
 
     /// Markdown where the user is: links to attached files, a template.
     public func insert(_ markdown: String) {
-        guard !markdown.isEmpty else { return }
+        guard !markdown.isEmpty, !readOnly else { return }
         // Not into the note's name, but right under it.
         if let p = place, let i = document.index(of: p.id), i < document.bodyStart, selection.map({ $0.count == 1 }) ?? true { return show(document.paste(markdown, after: 0..<1, before: place)) }
         switch place {
@@ -236,7 +236,7 @@ extension BlockEditorView {
 
     /// The caret at the end of the note, or at its start when it's empty.
     public func startWriting() {
-        guard !document.blocks.isEmpty else { return }
+        guard !document.blocks.isEmpty, !readOnly else { return }
         let end = document.shown(document.blocks.count - 1), last = document.blocks[end]
         if canWrite(end) {
             let n = last.parsed.text.length

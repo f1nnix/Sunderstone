@@ -23,6 +23,8 @@ pub struct NoteRow {
     /// Milliseconds since the Unix epoch.
     pub modified_ms: Option<i64>,
     pub created_ms: Option<i64>,
+    /// The note is private; is it open?
+    pub private: Option<bool>,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,6 +97,7 @@ fn row(n: &NoteEntry, corpus: &Corpus) -> NoteRow {
         folder: n.folder().to_string(),
         modified_ms: corpus.date(&n.path).and_then(ms),
         created_ms: n.birth_ns.and_then(ms),
+        private: corpus.private(&n.path),
     }
 }
 
@@ -107,12 +110,19 @@ impl Core {
         lists::notes_in(&view.index, &view.corpus, &folder, nested, order.into()).into_iter().map(|n| row(n, &view.corpus)).collect()
     }
 
+    /// The note at `path` is private (and open or not); `None`: it isn't.
+    pub fn note_private(&self, path: String) -> Option<bool> {
+        let view = self.view();
+        view.corpus.private(view.index.spelled(&path))
+    }
+
     /// The start of the text of the note at `path`, without markup, about
     /// `limit` characters; `None` until the core has read it.
     pub fn note_start(&self, path: String, limit: u32) -> Option<String> {
         let view = self.view();
-        let title = view.index.note(&path)?.stem.clone();
-        view.corpus.text(&path).map(|t| lists::start(t, &title, limit as usize))
+        let note = view.index.note(view.index.spelled(&path))?;
+        let title = note.stem.clone();
+        view.corpus.text(&note.path).map(|t| lists::start(t, &title, limit as usize))
     }
 
     /// The files with `extension` (no dot, lowercase), by path.

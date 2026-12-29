@@ -74,6 +74,9 @@ pub struct Corpus {
     docs: HashMap<String, Arc<Doc>>,
     /// When each note was last changed (nanoseconds since the Unix epoch).
     dates: HashMap<String, i128>,
+    /// The private notes, and whether each is open. Their texts here are
+    /// their front matter, open or not.
+    private: HashMap<String, bool>,
     /// Moves whenever a text comes, changes or goes.
     pub version: u64,
     /// Every note was read once: what no text says, no note says.
@@ -109,8 +112,24 @@ impl Corpus {
         self.dates.get(path).copied()
     }
 
+    /// The note at `path` is private (and open), or `None`: is not.
+    pub fn set_private(&mut self, path: &str, state: Option<bool>) {
+        let before = match state {
+            Some(open) => self.private.insert(path.to_string(), open),
+            None => self.private.remove(path),
+        };
+        if before != state {
+            self.version += 1;
+        }
+    }
+
+    pub fn private(&self, path: &str) -> Option<bool> {
+        self.private.get(path).copied()
+    }
+
     pub fn remove(&mut self, path: &str) {
         self.dates.remove(path);
+        self.private.remove(path);
         if self.docs.remove(path).is_some() {
             self.version += 1;
         }
@@ -121,6 +140,7 @@ impl Corpus {
         let before = self.docs.len();
         self.docs.retain(|p, _| keep(p));
         self.dates.retain(|p, _| keep(p));
+        self.private.retain(|p, _| keep(p));
         if self.docs.len() != before {
             self.version += 1;
         }
@@ -146,6 +166,7 @@ impl Corpus {
     pub fn clear(&mut self) {
         self.whole = false;
         self.dates.clear();
+        self.private.clear();
         if !self.docs.is_empty() {
             self.docs.clear();
             self.version += 1;
@@ -186,6 +207,12 @@ impl Corpus {
         for p in dated {
             if let (Some(ns), Some(new)) = (self.dates.remove(&p), crate::paths::remap(&p, from, to)) {
                 self.dates.insert(new, ns);
+            }
+        }
+        let private: Vec<String> = self.private.keys().filter(|p| crate::paths::remap(p, from, to).is_some()).cloned().collect();
+        for p in private {
+            if let (Some(open), Some(new)) = (self.private.remove(&p), crate::paths::remap(&p, from, to)) {
+                self.private.insert(new, open);
             }
         }
         self.version += 1;

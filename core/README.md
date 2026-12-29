@@ -10,7 +10,8 @@ It can do more than the app uses: agent runs, folder scripts, panes and the API 
 |---|---|---|
 | `sunderstone-markdown` | Parser, Tasks lines, properties, code highlighting, TeX. Port of Swift `SunderstoneMarkdown` + `SunderstoneHighlight`. | — |
 | `sunderstone-api` | The API's registry: every operation agents and scripts can ask (`OPS`: name, parameters, read-only, destructive, remote), and what is built from it: the command line's parsing and help, the MCP protocol and tools, the agents' list of tools. Does no operation itself. | — |
-| `sunderstone-app` | The Crux core: all app state and behaviour, the API's operations included (`bridge`). | api, markdown, crux_core |
+| `sunderstone-lock` | Private notes: a file's open front matter and its text as an [age](https://age-encryption.org/v1) file in a code block; encrypting and decrypting with a password or keys. | age |
+| `sunderstone-app` | The Crux core: all app state and behaviour, the API's operations included (`bridge`). | api, lock, markdown, crux_core |
 | `sunderstone-runtime` | Carries out the core's effects: files, watching, timers, settings storage, agent runs and folder scripts (child processes), the bridge's socket and remote access (MCP over HTTP). | api, app |
 | `sunderstone-ffi` | UniFFI bridge for Swift: `Core`, `Host`, `Snapshot`, sync helpers for the editor (Markdown, highlighting, link queries on the core's index), and the file system and watcher a shell can bring (`files.rs`: iOS) (`build-apple.sh` makes the xcframework and bindings). | app, runtime, markdown |
 

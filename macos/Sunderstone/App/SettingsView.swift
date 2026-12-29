@@ -33,6 +33,8 @@ import SwiftUI
             Store.shared.tell(.settings)
         }
     }
+    /// None: asked each time.
+    var lockWay = Store.shared.prefs.lockWay { didSet { Store.shared.prefs.lockWay = lockWay } }
     /// None: as the system has it.
     var language = Keeps.language { didSet { if language != oldValue { Commands.speak(language) } } }
     var templates = Keeps.defaults.string(forKey: "templates") ?? "" { didSet { Keeps.defaults.set(templates, forKey: "templates") } }
@@ -516,6 +518,7 @@ private struct NotesPage: View {
             } footer: {
                 Text(tr("Название пишется по образцу YYYY-MM-DD. Шаблон — путь к заметке в этой папке.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
             }
+            PrivateSection(model: model)
             Section {
                 Line(tr("Папка"), model.templates, hint: Commands.templatesFolder) { model.templates = $0 }
             } header: {
@@ -527,6 +530,44 @@ private struct NotesPage: View {
             .listRowBackground(Color(model.style.fill))
         }
         .modifier(PageStyle(style: model.style))
+    }
+
+    /// How notes are locked, and the code that opens them elsewhere.
+    private struct PrivateSection: View {
+        @Bindable var model: SettingsModel
+        @State private var code: String?
+        @State private var fault: String?
+        private var locks: Locks { Store.shared.locks }
+
+        var body: some View {
+            Section {
+                Picker(tr("Защищать"), selection: $model.lockWay) {
+                    Text(tr("Каждый раз спрашивать")).tag(LockWay?.none)
+                    if let r = locks.reader { Text(r.name).tag(LockWay?.some(.finger)) }
+                    Text(tr("Своим паролем")).tag(LockWay?.some(.password))
+                }
+                if let key = locks.folderKey, locks.has(key) {
+                    if let code { CodeBox(code: code, style: model.style).transition(.opacity) } else {
+                        Button(tr("Показать код восстановления…")) { show(key) }.foregroundStyle(Color(model.style.accent))
+                    }
+                    if let fault { Text(fault).foregroundStyle(Color(model.style.error)).font(Kit.text(.callout)) }
+                }
+            } header: {
+                name(tr("Приватные заметки"), model.style)
+            } footer: {
+                Text(tr("Шифруется текст заметки. Название и свойства остаются открытыми, чтобы её можно было найти.")).foregroundStyle(Color(Store.shared.style.dim)).font(Kit.text(.callout))
+            }
+            .animation(Kit.fading(), value: code)
+        }
+
+        private func show(_ key: String) {
+            Task {
+                do throws(Locks.Fault) {
+                    code = try await locks.codes(tr("показать код восстановления"))[key]
+                    fault = nil
+                } catch { fault = error.text }
+            }
+        }
     }
 
     /// A line of text, kept when the user is done with it.

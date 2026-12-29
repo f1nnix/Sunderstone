@@ -249,6 +249,9 @@ pub fn shell_answered(model: &mut Model, serial: u64, result: Result<Option<Edit
 /// An editor's answer as `editor.*` gives it.
 fn editor_json(model: &Model, window: WindowId, s: &EditorState) -> Answer {
     let note = notes::find(model, s.note).ok_or_else(|| error(FAILED, "The editor’s note closed meanwhile"))?;
+    if note.private.is_some() {
+        return Err(error(FAILED, "The note is private"));
+    }
     let truncated = s.text.chars().count() > super::SELECTION_CAP;
     let text: String = if truncated { s.text.chars().take(super::SELECTION_CAP).collect() } else { s.text.clone() };
     Ok(json!({
@@ -286,7 +289,16 @@ pub(super) fn read_now(model: &mut Model, p: &Pending, rel: &str, out: &mut Out)
 fn open_text(model: &Model, rel: &str) -> Option<Value> {
     let root = &model.vault.as_ref()?.root;
     let n = model.notes.iter().find(|n| n.root == *root && n.path == rel && !n.discarded)?;
-    Some(json!({ "path": n.path, "abs_path": n.abs(), "text": n.text.as_str(), "unsaved": n.dirty() }))
+    Some(text_json(&n.path, &n.abs(), &n.public(), n.private.is_some(), n.dirty()))
+}
+
+/// `text`: of a private note its front matter, and `private` says so.
+fn text_json(path: &str, abs: &str, text: &str, private: bool, unsaved: bool) -> Value {
+    let mut said = json!({ "path": path, "abs_path": abs, "text": text, "unsaved": unsaved });
+    if private {
+        said["private"] = json!(true);
+    }
+    said
 }
 
 /// A note file read for `note.read`.
@@ -301,7 +313,11 @@ pub(super) fn note_read(model: &mut Model, pending: u64, answer_out: FsOutput, o
     let abs = model.vault.as_ref().map(|v| v.abs(rel)).unwrap_or_default();
     let a = match answer_out {
         FsOutput::Read(file) if file.lossy => Err(error(FAILED, format!("“{rel}” isn’t UTF-8 text"))),
-        FsOutput::Read(file) => Ok(json!({ "path": rel, "abs_path": abs, "text": file.text, "unsaved": false })),
+        FsOutput::Read(file) => {
+            let private = sunderstone_lock::parts(&file.text);
+            let text = private.map_or(file.text.as_str(), |p| p.front);
+            Ok(text_json(rel, &abs, text, private.is_some(), false))
+        }
         FsOutput::NotFound => Err(error(FAILED, format!("There’s no note “{rel}” in the vault"))),
         FsOutput::Failed(why) => Err(error(FAILED, format!("Couldn’t read “{rel}”: {why}"))),
         other => Err(error(FAILED, format!("Couldn’t read “{rel}”: {other:?}"))),

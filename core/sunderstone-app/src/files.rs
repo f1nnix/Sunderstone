@@ -694,6 +694,7 @@ fn start_links(model: &mut Model, old: &str, new: &str, out: &mut Out) {
     let job = LinkJob { id: model.ids.job(), root: vault.root.clone(), olds, new: new.into(), queue, first, in_flight: 0, written: Vec::new(), moves: Vec::new() };
     model.files.links.push(job);
     pump_links(model, out);
+    crate::locks::relink(model, old, new, out);
 }
 
 fn pump_links(model: &mut Model, out: &mut Out) {

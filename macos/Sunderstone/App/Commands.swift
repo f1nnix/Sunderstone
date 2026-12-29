@@ -26,6 +26,8 @@ struct AppCommand {
     private static var store: Store { Store.shared }
     private static var hasFolder: Bool { store.root != nil }
     private static var hasNote: Bool { store.note != nil }
+    /// Of a locked note the text isn't here.
+    private static var hasText: Bool { hasNote && store.note?.private?.open != false }
 
     private(set) static var all: [AppCommand] = make()
     private static var byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
@@ -86,7 +88,7 @@ struct AppCommand {
         func add(_ menu: AppCommand.Menu, _ part: Int, _ id: String, _ title: String, _ icon: String, _ key: String? = nil, hidden: Bool = false, enabled: @escaping @MainActor () -> Bool = { true }, on: @escaping @MainActor () -> Bool = { false }, _ run: @escaping @MainActor () -> Void) {
             list.append(AppCommand(id: id, title: title, menu: menu, part: part, icon: icon, key: key, isHidden: hidden, enabled: enabled, isOn: on, run: run))
         }
-        let folder: @MainActor () -> Bool = { hasFolder }, note: @MainActor () -> Bool = { hasNote }
+        let folder: @MainActor () -> Bool = { hasFolder }, note: @MainActor () -> Bool = { hasNote }, text: @MainActor () -> Bool = { hasText }
 
         add(.app, 0, "app.settings", tr("Настройки…"), "gearshape", "cmd+,") { main?.showSettings() }
 
@@ -94,7 +96,7 @@ struct AppCommand {
         add(.file, 0, "file.new-folder", tr("Новая папка"), "folder.badge.plus", "shift+cmd+n", enabled: folder) { main?.newFolder() }
         add(.file, 0, "file.new-tab", tr("Новая вкладка"), "plus.square.on.square", "cmd+t", enabled: folder) { newTab() }
         add(.file, 0, "daily.today", tr("Заметка на сегодня"), "calendar", "shift+cmd+return", enabled: folder) { store.command("daily.today") }
-        add(.file, 0, "file.template", tr("Вставить шаблон…"), "doc.badge.plus", enabled: note) { main?.palette(.templates) }
+        add(.file, 0, "file.template", tr("Вставить шаблон…"), "doc.badge.plus", enabled: text) { main?.palette(.templates) }
         add(.file, 1, "file.open", tr("Открыть заметку…"), "magnifyingglass", "cmd+o", enabled: folder) { main?.palette(.notes) }
         add(.file, 1, "file.open-folder", tr("Открыть папку…"), "folder", "shift+cmd+o") { if let main { store.vault.choose(over: main) } }
         add(.file, 2, "file.save", tr("Сохранить"), "square.and.arrow.down", "cmd+s", enabled: note) { store.command("file.save") }
@@ -104,12 +106,16 @@ struct AppCommand {
         add(.file, 3, "file.duplicate", tr("Дублировать заметку"), "doc.on.doc", enabled: note) { if let p = store.note?.path { duplicate(p) } }
         add(.file, 3, "file.copy-link", tr("Скопировать ссылку на заметку"), "link", "alt+cmd+c", enabled: note) { if let n = store.note { UIPasteboard.general.string = "[[\(n.title)]]" } }
         add(.file, 3, "file.reveal", Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), "arrow.up.forward.app", "alt+cmd+r", enabled: { hasNote || store.file != nil }) { if let p = store.file ?? store.note?.path { store.files(.reveal(path: p)) } }
-        add(.file, 3, "file.trash", tr("Убрать в корзину"), "trash", enabled: note) { if let p = store.note?.path { trash(p) } }
+        add(.file, 4, "file.protect", tr("Защитить…"), "lock", enabled: { hasNote && store.note?.private == nil && store.note?.readOnly == false }) { if let p = store.note?.path { protect(p) } }
+        add(.file, 4, "file.lock", tr("Запереть"), "lock", "ctrl+cmd+l", enabled: { store.note?.private?.open == true }) { if let p = store.note?.path { store.lock(.close(path: p)) } }
+        add(.file, 4, "file.unlock", tr("Отпереть"), "lock.open", enabled: { store.note?.private?.open == false }) { if let p = store.note?.path { unlock(p) } }
+        add(.file, 4, "file.unprotect", tr("Снять защиту"), "lock.slash", enabled: { store.note?.private?.open == true }) { if let p = store.note?.path { store.lock(.unprotect(path: p)) } }
+        add(.file, 5, "file.trash", tr("Убрать в корзину"), "trash", enabled: note) { if let p = store.note?.path { trash(p) } }
 
-        add(.edit, 0, "edit.find", tr("Найти в заметке"), "magnifyingglass", "cmd+f", enabled: { hasNote || store.file != nil }) { if let f = main?.shownFile?.file { f.find() } else { main?.note.showFind(replace: false) } }
-        add(.edit, 0, "edit.replace", tr("Найти и заменить"), "arrow.2.squarepath", "alt+cmd+f", enabled: note) { main?.note.showFind(replace: true) }
-        add(.edit, 0, "edit.find-next", tr("Найти дальше"), "chevron.down", "cmd+g", enabled: note) { main?.note.findNext(1) }
-        add(.edit, 0, "edit.find-previous", tr("Найти раньше"), "chevron.up", "shift+cmd+g", enabled: note) { main?.note.findNext(-1) }
+        add(.edit, 0, "edit.find", tr("Найти в заметке"), "magnifyingglass", "cmd+f", enabled: { hasText || store.file != nil }) { if let f = main?.shownFile?.file { f.find() } else { main?.note.showFind(replace: false) } }
+        add(.edit, 0, "edit.replace", tr("Найти и заменить"), "arrow.2.squarepath", "alt+cmd+f", enabled: text) { main?.note.showFind(replace: true) }
+        add(.edit, 0, "edit.find-next", tr("Найти дальше"), "chevron.down", "cmd+g", enabled: text) { main?.note.findNext(1) }
+        add(.edit, 0, "edit.find-previous", tr("Найти раньше"), "chevron.up", "shift+cmd+g", enabled: text) { main?.note.findNext(-1) }
         add(.edit, 0, "go.find-in-notes", tr("Искать во всех заметках"), "text.magnifyingglass", "shift+cmd+f", enabled: folder) { main?.palette(.text) }
 
         let keys: [EditorCommand: String] = [
@@ -136,7 +142,7 @@ struct AppCommand {
         add(.view, 1, "view.outline", tr("Содержание"), "list.bullet.indent", "shift+cmd+j", enabled: note) { show(inspector: .outline) }
         add(.view, 1, "view.backlinks", tr("Ссылки сюда"), "link", enabled: note) { show(inspector: .links) }
         add(.view, 1, "view.properties", tr("Свойства"), "tag", enabled: note) { show(inspector: .properties) }
-        add(.view, 2, "view.source", tr("Исходный Markdown"), "curlybraces", "cmd+/", enabled: note, on: { main?.note.isSource ?? false }) { main?.note.toggleSource() }
+        add(.view, 2, "view.source", tr("Исходный Markdown"), "curlybraces", "cmd+/", enabled: text, on: { main?.note.isSource ?? false }) { main?.note.toggleSource() }
         add(.view, 3, "view.zoom-in", tr("Крупнее"), "plus.magnifyingglass", "cmd+=") { zoom(1.1) }
         add(.view, 3, "view.zoom-out", tr("Мельче"), "minus.magnifyingglass", "cmd+-") { zoom(1 / 1.1) }
         add(.view, 3, "view.zoom-reset", tr("Обычный размер"), "1.magnifyingglass", "cmd+0") { store.edit(.textScale(scale: 1)) }
@@ -245,6 +251,32 @@ struct AppCommand {
         store.files(.trash(path: path))
         store.prefs.local.pinned.removeAll { $0 == path }
         if Kit.phone, main?.isShowingNote == true { main?.showList() }
+    }
+
+    // MARK: Private notes
+
+    /// What can be done with the lock of a note; `open` is nil for an ordinary
+    /// one. `short`: a row's menu, which has to fit on a phone.
+    static func lockMenu(_ path: String, _ open: Bool?, short: Bool = false) -> [UIMenuElement] {
+        func a(_ title: String, _ icon: String, _ run: @escaping @MainActor () -> Void) -> UIAction { UIAction(title: title, image: UIImage(systemName: icon)) { _ in run() } }
+        return switch open {
+        case nil: [a(tr("Защитить…"), "lock") { protect(path) }]
+        case true?: [a(tr("Запереть"), "lock") { store.lock(.close(path: path)) }] + (short ? [] : [a(tr("Снять защиту"), "lock.slash") { store.lock(.unprotect(path: path)) }])
+        case false?: [a(tr("Отпереть"), "lock.open") { unlock(path) }]
+        }
+    }
+
+    /// Asks how, unless the way is chosen for good and needs nothing more.
+    static func protect(_ path: String) {
+        let locks = store.locks
+        if store.prefs.lockWay == .finger, locks.reader != nil, let key = locks.folderKey, locks.has(key) { return store.lock(.protect(path: path, to: .key(publicKey: key))) }
+        main?.askHow(toLock: path)
+    }
+
+    static func unlock(_ path: String) {
+        main?.note.unlock(next: path)
+        if store.note?.path != path { store.open(path) }
+        main?.showNote()
     }
 
     static func duplicate(_ path: String) {

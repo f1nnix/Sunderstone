@@ -37,13 +37,24 @@
 //! caret ([`Content::caret`]) for the editor to put once it has applied the
 //! edits. The commands that need the editor's selection come as
 //! [`EditorInput::Run`], with the editor's text.
+//!
+//! Private notes. In the file such a note is its front matter and one block
+//! with the rest, encrypted ([`sunderstone_lock`]). While it is closed the
+//! core and the editor have the front matter alone, and a save puts it back
+//! over the block as that was. Opened, `text` and `base` are the whole text,
+//! so merging works as for any note, and only what goes to the disk is
+//! encrypted: the note itself, and a conflict's copy. What is asked of the
+//! lock waits its turn among the note's file work ([`crate::locks::Ask`]).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::attachments::{self, Attached, Attachment};
 use crate::capabilities::*;
+use sunderstone_lock::{self as lock, Fail, Hidden, Key, Kind, To, With};
+
 use crate::ids::NoteId;
+use crate::locks::{self, Ask};
 use crate::merge::{self, Reconcile, TextEdit};
 use crate::model::{Model, Reply};
 use crate::paths::{self, extension, file_name, parent, stem, utf16_len};
@@ -178,13 +189,91 @@ enum Io {
     Stat,
     /// Reading to merge.
     Read,
-    Write { text: Arc<String> },
+    Write { text: Arc<String>, state: Written },
     /// A conflict: asking the time for the copy's name.
-    Time { theirs: Arc<String> },
+    Time { theirs: Theirs },
     /// A conflict: writing the other version next to the note.
-    Copy { theirs: Arc<String> },
+    Copy { theirs: Theirs },
     /// Use Other: reading the conflict copy.
     Other { copy: String },
+    /// Something is being encrypted or opened.
+    Lock(Locking),
+}
+
+/// What a write leaves the note.
+#[derive(Debug)]
+enum Written {
+    /// As it was; the block a private one has in the file now.
+    AsWas(Option<Arc<String>>),
+    /// Private from now on.
+    Protected { block: Arc<String>, key: Key, to: To },
+    /// Not private any more.
+    Bare,
+}
+
+/// What is being encrypted or opened, and why.
+#[derive(Debug)]
+enum Locking {
+    /// The note becomes private.
+    Protect { text: Arc<String>, to: To },
+    /// A save of an open note.
+    Save { text: Arc<String>, expect: Option<Stamp> },
+    /// The user opens the note.
+    Open,
+    /// The file of an open note changed.
+    Theirs { front: String, block: String, raw: Arc<String> },
+    /// The other version, before it's kept beside the note.
+    Copy { theirs: Arc<String> },
+    /// Use Other: the copy was private too.
+    Other { copy: String, front: String },
+}
+
+/// The other side of a merge.
+#[derive(Clone, Debug)]
+struct Theirs {
+    text: Arc<String>,
+    /// The file as it was on disk, if that is where it's from: a private
+    /// note's copy is kept as it was, encrypted.
+    raw: Option<Arc<String>>,
+}
+
+/// What a private note has beside its text.
+#[derive(Debug)]
+pub struct Private {
+    pub kind: Kind,
+    /// The encrypted text as the file has it.
+    block: Arc<String>,
+    /// Open: the text `block` holds, front matter aside. Unchanged, it
+    /// needn't be encrypted again.
+    sealed: Arc<String>,
+    /// Open: what the next text is encrypted with.
+    key: Option<Key>,
+}
+
+impl Private {
+    fn closed(block: &str) -> Private {
+        Private { kind: lock::kind(block), block: Arc::new(block.to_string()), sealed: Arc::default(), key: None }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// The block for `text`, if the file's still holds it.
+    fn block_of(&self, text: &str) -> Option<Arc<String>> {
+        (!self.is_open() || body(text) == body(&self.sealed)).then(|| self.block.clone())
+    }
+}
+
+/// A note's text without its front matter.
+fn body(text: &str) -> &str {
+    &text[lock::front(text).len()..]
+}
+
+/// A note's text put together again.
+fn join(front: &str, body: &str) -> String {
+    let gap = if front.is_empty() || front.ends_with('\n') || body.is_empty() { "" } else { "\n" };
+    format!("{front}{gap}{body}")
 }
 
 /// One open note.
@@ -240,6 +329,15 @@ pub struct Note {
     /// The editor has text it hasn't handed over yet (`EditorInput::Edited`
     /// came after the last hand-over or load).
     pub typing: bool,
+    /// The note is private.
+    pub private: Option<Private>,
+    /// What was asked of its lock, in order.
+    locks: VecDeque<Ask>,
+    /// Why it last stayed closed, and how many times it did.
+    pub refused: Option<Fail>,
+    pub refusals: u64,
+    /// The file isn't what the note is, though the texts are the same.
+    must_write: bool,
 }
 
 /// Looking for a missing note by its contents among notes of its name.
@@ -251,7 +349,11 @@ struct Resolving {
 
 impl Note {
     pub fn new(id: NoteId, root: &str, path: &str, file: NoteFile, caret: Option<u32>) -> Note {
-        let text = Arc::new(file.text);
+        let (private, text) = match lock::parts(&file.text) {
+            Some(p) => (Some(Private::closed(p.block)), p.front.to_string()),
+            None => (None, file.text),
+        };
+        let text = Arc::new(text);
         Note {
             id,
             root: root.to_string(),
@@ -280,6 +382,11 @@ impl Note {
             resolving: None,
             attached: Vec::new(),
             selection: None,
+            private,
+            locks: VecDeque::new(),
+            refused: None,
+            refusals: 0,
+            must_write: false,
         }
     }
 
@@ -289,7 +396,40 @@ impl Note {
 
     /// The editor has text the file hasn't.
     pub fn dirty(&self) -> bool {
-        !Arc::ptr_eq(&self.base, &self.text) && *self.base != *self.text
+        self.must_write || !Arc::ptr_eq(&self.base, &self.text) && *self.base != *self.text
+    }
+
+    /// Private, and its text isn't here.
+    pub fn is_closed(&self) -> bool {
+        self.private.as_ref().is_some_and(|p| !p.is_open())
+    }
+
+    /// The key of an open private note.
+    pub fn key(&self) -> Option<&Key> {
+        self.private.as_ref()?.key.as_ref()
+    }
+
+    /// Something was asked of its lock and isn't done.
+    pub fn is_locking(&self) -> bool {
+        !self.locks.is_empty() || matches!(self.io, Io::Lock(Locking::Protect { .. } | Locking::Open) | Io::Write { state: Written::Protected { .. } | Written::Bare, .. })
+    }
+
+    /// What anyone but its editor may see of the text: of a private note
+    /// the front matter, open or not.
+    pub fn public(&self) -> Arc<String> {
+        match self.private {
+            Some(_) => Arc::new(lock::front(&self.text).to_string()),
+            None => self.text.clone(),
+        }
+    }
+
+    /// `raw` is the file the note was last read from or written to.
+    fn is_file(&self, raw: &str) -> bool {
+        match (&self.private, lock::parts(raw)) {
+            (None, None) => *raw == **self.base,
+            (Some(p), Some(f)) => *f.block == **p.block && f.front == lock::front(&self.base),
+            _ => false,
+        }
     }
 
     /// Nothing under way and nothing asked for.
@@ -300,11 +440,12 @@ impl Note {
             && self.asked.is_none()
             && self.resolving.is_none()
             && self.pending_copy.is_none()
+            && self.locks.is_empty()
     }
 
     /// A write (or the copy before one) is under way.
     pub fn writing(&self) -> bool {
-        matches!(self.io, Io::Write { .. } | Io::Time { .. } | Io::Copy { .. })
+        matches!(self.io, Io::Write { .. } | Io::Time { .. } | Io::Copy { .. } | Io::Lock(Locking::Protect { .. } | Locking::Save { .. } | Locking::Copy { .. }))
     }
 
     /// The note can be written now (not read-only, not deleted, not discarded).
@@ -365,6 +506,22 @@ impl Note {
         self.synced = self.content.version;
     }
 
+    /// The editor loads `text` whole, in place of what it has. What it
+    /// typed on top of that and hasn't handed over yet is merged in when it
+    /// comes ([`text_changed`]).
+    fn load(&mut self, text: Arc<String>) {
+        self.content.version += 1;
+        self.content.kind = ContentKind::Load;
+        self.content.edits_from = self.content.version;
+        self.content.edits = Arc::new(Vec::new());
+        self.content.caret = None;
+        self.outstanding.push_back((self.content.version, self.text.clone()));
+        self.edits_base = text.clone();
+        self.synced = self.content.version;
+        self.selection = None;
+        self.text = text;
+    }
+
     /// A new editor shows the note: it loads the text whole.
     pub fn reload(&mut self) {
         self.content.version += 1;
@@ -384,6 +541,13 @@ impl Note {
         out.fs(op, move |o| Reply::Note(id, NoteReply { op: n, answer: NoteAnswer::Fs(o) }));
     }
 
+    fn lock(&mut self, op: LockOp, what: Locking, out: &mut Out) {
+        self.op += 1;
+        self.io = Io::Lock(what);
+        let (id, n) = (self.id, self.op);
+        out.lock(op, move |o| Reply::Note(id, NoteReply { op: n, answer: NoteAnswer::Lock(o) }));
+    }
+
     fn start_check(&mut self, out: &mut Out) {
         match self.stamp {
             Some(_) => self.fs(FsOp::Stat { path: self.abs() }, Io::Stat, out),
@@ -397,11 +561,31 @@ impl Note {
 
     fn start_write(&mut self, expect: Option<Stamp>, out: &mut Out) {
         let text = self.text.clone();
-        let op = FsOp::Write { path: self.abs(), text: (*text).clone(), format: self.format, expect };
-        self.fs(op, Io::Write { text }, out);
+        let Some(p) = &self.private else {
+            return self.write((*text).clone(), text, Written::AsWas(None), expect, out);
+        };
+        match (p.block_of(&text), p.key.clone()) {
+            (Some(block), _) => self.write(lock::compose(lock::front(&text), &block), text, Written::AsWas(Some(block)), expect, out),
+            (None, Some(key)) => self.lock(LockOp::Relock { text: Hidden::from(body(&text)), key }, Locking::Save { text, expect }, out),
+            // A closed note always has its block.
+            (None, None) => {}
+        }
     }
 
-    fn start_conflict(&mut self, theirs: Arc<String>, out: &mut Out) {
+    /// Writes `raw`, the file of `text`.
+    fn write(&mut self, raw: String, text: Arc<String>, state: Written, expect: Option<Stamp>, out: &mut Out) {
+        let op = FsOp::Write { path: self.abs(), text: raw, format: self.format, expect };
+        self.fs(op, Io::Write { text, state }, out);
+    }
+
+    fn start_conflict(&mut self, theirs: Theirs, out: &mut Out) {
+        if let (None, Some(key)) = (&theirs.raw, self.key().cloned()) {
+            return self.lock(LockOp::Relock { text: Hidden::from(body(&theirs.text)), key }, Locking::Copy { theirs: theirs.text }, out);
+        }
+        let theirs = match (&self.private, theirs) {
+            (Some(p), Theirs { text, raw: None }) => Theirs { raw: Some(Arc::new(lock::compose(lock::front(&text), &p.block))), text },
+            (_, theirs) => theirs,
+        };
         self.op += 1;
         self.io = Io::Time { theirs };
         let (id, n) = (self.id, self.op);
@@ -451,11 +635,14 @@ impl Note {
             None => {}
         }
         if let Some(theirs) = self.pending_copy.take() {
-            return self.start_conflict(theirs, out);
+            return self.start_conflict(Theirs { text: theirs, raw: None }, out);
         }
         if self.want_check {
             self.want_check = false;
             return self.start_check(out);
+        }
+        if self.turn_key(out) {
+            return;
         }
         if self.want_save {
             self.want_save = false;
@@ -473,8 +660,105 @@ impl Note {
         }
     }
 
+    /// Asks something of the note's lock.
+    pub fn ask_lock(&mut self, ask: Ask) {
+        self.locks.push_back(ask);
+    }
+
+    /// The next thing asked of the lock; false if there is nothing to wait
+    /// for (a save may go first).
+    fn turn_key(&mut self, out: &mut Out) -> bool {
+        while let Some(ask) = self.locks.pop_front() {
+            match (ask, self.private.as_ref().map(Private::is_open)) {
+                (Ask::Close, Some(true)) => {
+                    if self.dirty() && self.writable() {
+                        self.locks.push_front(Ask::Close);
+                        self.want_save = true;
+                        return false;
+                    }
+                    // Text that can't be saved stays where the user sees it.
+                    if !self.dirty() {
+                        self.close();
+                    }
+                }
+                (Ask::Open(with), Some(false)) => {
+                    let Some(p) = &self.private else { continue };
+                    let block = (*p.block).clone();
+                    self.refused = None;
+                    self.lock(LockOp::Open { block, with }, Locking::Open, out);
+                    return true;
+                }
+                (ask @ (Ask::Protect(_) | Ask::Unprotect), _) if self.stamp.is_none() => {
+                    // Not sure what is on disk: read first.
+                    self.locks.push_front(ask);
+                    self.start_read(out);
+                    return true;
+                }
+                (Ask::Protect(to), None) if self.writable() => {
+                    // Never written as it is first, even with text to save.
+                    self.want_save = false;
+                    let text = self.text.clone();
+                    self.lock(LockOp::Lock { text: Hidden::from(body(&text)), to: to.clone() }, Locking::Protect { text, to }, out);
+                    return true;
+                }
+                (Ask::Relink { old, new }, Some(true)) if self.writable() => {
+                    if let Some(text) = crate::index::rewrite_links(&self.text, &old, &new) {
+                        self.replace(Arc::new(text));
+                        self.want_save = true;
+                    }
+                }
+                (Ask::Unprotect, Some(true)) if self.writable() => {
+                    self.want_save = false;
+                    let text = self.text.clone();
+                    self.write((*text).clone(), text, Written::Bare, self.stamp, out);
+                    return true;
+                }
+                // Done already, or it can't be.
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The text goes: the editor gets the front matter, and nothing here
+    /// remembers the rest.
+    fn close(&mut self) {
+        let front = Arc::new(lock::front(&self.text).to_string());
+        self.private = self.private.take().map(|p| Private::closed(&p.block));
+        self.turn(front);
+        for (_, text) in &mut self.outstanding {
+            *text = Arc::new(lock::front(text).to_string());
+        }
+    }
+
+    /// The text comes: `text` is what was encrypted.
+    pub fn opened(&mut self, text: &str, key: Key) {
+        let base = Arc::new(join(lock::front(&self.base), text));
+        let now = if self.dirty() { Arc::new(join(lock::front(&self.text), text)) } else { base.clone() };
+        if let Some(p) = &mut self.private {
+            p.key = Some(key);
+            p.sealed = base.clone();
+        }
+        self.refused = None;
+        self.base = base;
+        self.load(now);
+    }
+
+    /// The note is `text` now, on disk and in the editor.
+    fn turn(&mut self, text: Arc<String>) {
+        self.base = text.clone();
+        self.pending_copy = None;
+        self.load(text);
+    }
+
     /// The file as read now, brought in (Swift `NoteSync.check`).
     fn took(&mut self, file: NoteFile, out: &mut Out) {
+        let halves = lock::parts(&file.text).map(|p| (p.front.to_string(), p.block.to_string()));
+        if self.typing && !self.dirty() && self.stamp.is_some() && halves.is_some() != self.private.is_some() {
+            // The editor would lose what it hasn't handed over: the next
+            // check finds the file changed again.
+            return;
+        }
         self.stamp = Some(file.stamp);
         self.format = file.format;
         self.missing = false;
@@ -486,26 +770,137 @@ impl Note {
             // The file came back.
             self.issue = None;
         }
-        if file.text == *self.base {
+        let raw = Arc::new(file.text);
+        match (self.private.as_mut(), halves) {
+            (None, None) => self.merge_in(Theirs { text: raw, raw: None }, out),
+            (None, Some((front, block))) => {
+                // Made private elsewhere.
+                if self.dirty() {
+                    return self.start_conflict(Theirs { text: Arc::new(front), raw: Some(raw) }, out);
+                }
+                self.private = Some(Private::closed(&block));
+                self.close();
+                self.turn(Arc::new(front));
+            }
+            (Some(p), Some((front, block))) => {
+                if *p.block == block {
+                    let text = Arc::new(join(&front, body(&p.sealed)));
+                    return self.merge_in(Theirs { text, raw: Some(raw) }, out);
+                }
+                match p.key.clone() {
+                    Some(key) => self.lock(LockOp::Open { block: block.clone(), with: With::Key(key) }, Locking::Theirs { front, block, raw }, out),
+                    None => {
+                        *p = Private::closed(&block);
+                        self.merge_in(Theirs { text: Arc::new(front), raw: Some(raw) }, out);
+                    }
+                }
+            }
+            (Some(p), None) => {
+                // Not private any more, elsewhere.
+                let closed = !p.is_open();
+                self.private = None;
+                if closed {
+                    let text = merge::merge(&self.base, &self.text, &raw).map_or_else(|| raw.clone(), Arc::new);
+                    self.want_save = *text != *raw;
+                    self.load(text);
+                    self.base = raw;
+                } else {
+                    self.merge_in(Theirs { text: raw, raw: None }, out);
+                }
+            }
+        }
+    }
+
+    /// The other side's text into the note.
+    fn merge_in(&mut self, theirs: Theirs, out: &mut Out) {
+        if *theirs.text == *self.base {
             return;
         }
-        let theirs = Arc::new(file.text);
-        match merge::reconcile(&self.base, &self.text, &theirs) {
+        let other = theirs.text.clone();
+        match merge::reconcile(&self.base, &self.text, &other) {
             Reconcile::Nothing => {
-                self.base = if *theirs == *self.text { self.text.clone() } else { theirs };
+                self.base = if *other == *self.text { self.text.clone() } else { other };
             }
             Reconcile::TakeTheirs => {
-                self.replace(theirs.clone());
+                self.replace(other);
                 self.base = self.text.clone();
             }
             Reconcile::Merged(text) => {
                 // Put the combined text on disk right away; theirs is safe in the base.
                 self.replace(Arc::new(text));
-                self.base = theirs;
+                self.base = other;
                 self.want_save = true;
             }
             Reconcile::Conflict => self.start_conflict(theirs, out),
         }
+    }
+
+    /// Something was encrypted or opened.
+    fn unlocked(&mut self, what: Locking, answer: LockOutput, out: &mut Out) {
+        match (what, answer) {
+            (Locking::Protect { text, to }, LockOutput::Locked { block, key }) => {
+                let raw = lock::compose(lock::front(&text), &block);
+                self.write(raw, text, Written::Protected { block: Arc::new(block), key, to }, self.stamp, out);
+            }
+            (Locking::Save { text, expect }, LockOutput::Locked { block, .. }) => {
+                let raw = lock::compose(lock::front(&text), &block);
+                self.write(raw, text, Written::AsWas(Some(Arc::new(block))), expect, out);
+            }
+            (Locking::Copy { theirs }, LockOutput::Locked { block, .. }) => {
+                let raw = Arc::new(lock::compose(lock::front(&theirs), &block));
+                self.start_conflict(Theirs { text: theirs, raw: Some(raw) }, out);
+            }
+            (Locking::Protect { .. } | Locking::Save { .. } | Locking::Copy { .. }, answer) => {
+                let why = match answer {
+                    LockOutput::Failed(why) => why,
+                    _ => "unexpected answer".into(),
+                };
+                self.locks.clear();
+                self.issue = Some(Issue::SaveFailed(why));
+            }
+            (Locking::Open, LockOutput::Opened { text, key }) => self.opened(text.as_str(), key),
+            (Locking::Open, answer) => {
+                self.refused = Some(match answer {
+                    LockOutput::Closed(why) => why,
+                    _ => Fail::Damaged,
+                });
+                self.refusals += 1;
+                self.locks.clear();
+            }
+            (Locking::Theirs { front, block, raw }, LockOutput::Opened { text, .. }) => {
+                let text = Arc::new(join(&front, text.as_str()));
+                if let Some(p) = &mut self.private {
+                    p.block = Arc::new(block);
+                    p.sealed = text.clone();
+                }
+                self.merge_in(Theirs { text, raw: Some(raw) }, out);
+            }
+            (Locking::Theirs { front, block, raw }, _) => {
+                // Encrypted anew elsewhere, for another password: this key
+                // is of no use for it.
+                if self.dirty() || self.typing {
+                    self.start_conflict(Theirs { text: Arc::new(front), raw: Some(raw) }, out);
+                } else {
+                    self.private = Some(Private::closed(&block));
+                    self.close();
+                    self.turn(Arc::new(front));
+                }
+            }
+            (Locking::Other { copy, front }, LockOutput::Opened { text, .. }) => self.take_other(join(&front, text.as_str()), copy),
+            (Locking::Other { copy, .. }, _) => self.no_other(&copy),
+        }
+    }
+
+    /// Use Other: `text` is the copy's.
+    fn take_other(&mut self, text: String, copy: String) {
+        self.replace(Arc::new(text));
+        self.issue = None;
+        self.trash_after_write = Some(copy);
+        self.want_save = true;
+    }
+
+    fn no_other(&mut self, copy: &str) {
+        self.issue = Some(Issue::SaveFailed(format!("Couldn’t read {}", paths::join(&self.root, copy))));
     }
 }
 
@@ -598,6 +993,10 @@ fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mu
         return;
     }
     note.typing = false;
+    // Of a closed note the editor has the front matter, and nothing else is
+    // the note's text.
+    let late = note.is_closed() && !body(&text).is_empty();
+    let text = if late { lock::front(&text).to_string() } else { text };
     note.outstanding.retain(|(v, _)| *v > seen);
     // The core's text is the editor's now, derived from `seen`: the next
     // version's edits apply on top of that.
@@ -607,19 +1006,30 @@ fn text_changed(model: &mut Model, id: NoteId, text: String, seen: u64, out: &mu
         // changed into `note.text`: merge the two.
         note.outstanding.clear();
         let theirs = note.text.clone();
-        let ours = Arc::new(text);
-        note.text = ours.clone();
+        // The editor hadn't seen the note opened: it changed the front
+        // matter only.
+        let opened = note.key().is_some() && body(&from).is_empty() && !body(&theirs).is_empty();
+        let with = |front: &str| join(lock::front(front), body(&theirs));
+        let (from, ours) = if opened { (Arc::new(with(&from)), Arc::new(with(&text))) } else { (from, Arc::new(text.clone())) };
+        note.text = Arc::new(text);
         note.synced = seen;
         match merge::merge(&from, &ours, &theirs) {
             Some(merged) => note.replace(Arc::new(merged)),
             // The user's text stays; the core's is kept beside the note.
-            None => note.pending_copy = Some(theirs),
+            None => {
+                note.replace(ours);
+                note.pending_copy = Some(theirs);
+            }
         }
     } else {
         if *note.text != text {
             note.text = Arc::new(text);
         }
         note.synced = seen;
+    }
+    if late {
+        // The rest goes from the editor.
+        note.load(note.text.clone());
     }
     if note.dirty() {
         note.want_save = true;
@@ -674,6 +1084,7 @@ pub struct NoteReply {
 #[derive(Debug)]
 pub enum NoteAnswer {
     Fs(FsOutput),
+    Lock(LockOutput),
     Time(TimeOutput),
 }
 
@@ -708,16 +1119,36 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
         // A failed stat or read: as if unchanged.
         (Io::Stat, _) => {}
         (Io::Read, NoteAnswer::Fs(FsOutput::Read(file))) => {
-            if file.text != *note.base && vault.as_ref().is_some_and(|(root, _)| *root == note.root) {
+            if !note.is_file(&file.text) && vault.as_ref().is_some_and(|(root, _)| *root == note.root) {
                 after = After::External { path: note.path.clone(), changed_ns: file.stamp.ctime_ns };
             }
             note.took(file, out);
         }
         (Io::Read, _) => {}
-        (Io::Write { text }, NoteAnswer::Fs(FsOutput::Written(stamp))) => {
+        (Io::Write { text, state }, NoteAnswer::Fs(FsOutput::Written(stamp))) => {
             note.stamp = Some(stamp);
-            note.base = text;
+            note.base = text.clone();
             note.missing = false;
+            note.must_write = false;
+            match state {
+                Written::AsWas(block) => {
+                    if let (Some(p), Some(block)) = (&mut note.private, block) {
+                        p.block = block;
+                        if p.is_open() {
+                            p.sealed = text;
+                        }
+                    }
+                }
+                Written::Protected { block, key, .. } => {
+                    let kind = lock::kind(&block);
+                    note.private = Some(Private { kind, block, sealed: text, key: Some(key) });
+                    note.locks.push_front(Ask::Close);
+                }
+                Written::Bare => {
+                    note.private = None;
+                    note.want_save |= note.dirty();
+                }
+            }
             if matches!(note.issue, Some(Issue::SaveFailed(_))) {
                 note.issue = None;
             }
@@ -727,15 +1158,24 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
                 out.fs(FsOp::Trash { path: paths::join(&note.root, &copy) }, |_| Reply::Nothing);
             }
         }
-        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Changed(Some(_)))) => {
+        (Io::Write { state, .. }, NoteAnswer::Fs(FsOutput::Changed(Some(_)))) => {
             // Someone else wrote first: read, merge, then write ours.
-            note.want_save = true;
+            match state {
+                Written::AsWas(_) => note.want_save = true,
+                Written::Protected { to, .. } => note.locks.push_front(Ask::Protect(to)),
+                Written::Bare => note.locks.push_front(Ask::Unprotect),
+            }
             note.start_read(out);
         }
         (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Changed(None) | FsOutput::NotFound)) => {
+            note.locks.clear();
             after = After::Missing { saving: true };
         }
-        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Failed(why))) => note.issue = Some(Issue::SaveFailed(why)),
+        (Io::Write { .. }, NoteAnswer::Fs(FsOutput::Failed(why))) => {
+            note.locks.clear();
+            note.issue = Some(Issue::SaveFailed(why));
+        }
+        (Io::Lock(what), NoteAnswer::Lock(answer)) => note.unlocked(what, answer, out),
         (Io::Write { .. }, _) => note.issue = Some(Issue::SaveFailed("unexpected answer".into())),
         (Io::Time { theirs }, NoteAnswer::Time(time)) => {
             let now = match time {
@@ -764,12 +1204,12 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
                 dir: paths::join(&note.root, dir),
                 base,
                 ext: ext.to_string(),
-                text: encode(&theirs, note.format),
+                text: encode(theirs.raw.as_ref().unwrap_or(&theirs.text), note.format),
             };
             note.fs(op, Io::Copy { theirs }, out);
         }
         (Io::Copy { theirs }, NoteAnswer::Fs(FsOutput::Created { path, stamp })) => {
-            note.base = theirs;
+            note.base = theirs.text;
             let copy = paths::to_rel(&note.root, &path).unwrap_or_else(|| file_name(&path).to_string());
             note.issue = Some(Issue::Conflict { copy: copy.clone() });
             note.want_save = true;
@@ -786,18 +1226,27 @@ pub fn reply(model: &mut Model, id: NoteId, reply: NoteReply, out: &mut Out) {
                 "The note changed on disk and the other version couldn’t be kept ({why}). Not saving."
             )));
         }
-        (Io::Other { copy }, NoteAnswer::Fs(FsOutput::Read(file))) => {
-            note.replace(Arc::new(file.text));
-            note.issue = None;
-            note.trash_after_write = Some(copy);
-            note.want_save = true;
-        }
-        (Io::Other { copy }, _) => {
-            note.issue = Some(Issue::SaveFailed(format!("Couldn’t read {}", paths::join(&note.root, &copy))));
-        }
+        (Io::Other { copy }, NoteAnswer::Fs(FsOutput::Read(file))) => match (lock::parts(&file.text), note.key().cloned()) {
+            (None, _) => note.take_other(file.text, copy),
+            (Some(p), Some(key)) => {
+                let (front, block) = (p.front.to_string(), p.block.to_string());
+                note.lock(LockOp::Open { block, with: With::Key(key) }, Locking::Other { copy, front }, out);
+            }
+            (Some(p), None) => {
+                // Closed: the copy's block takes the place of this one.
+                note.private = Some(Private::closed(p.block));
+                note.turn(Arc::new(p.front.to_string()));
+                note.issue = None;
+                note.trash_after_write = Some(copy);
+                note.must_write = true;
+                note.want_save = true;
+            }
+        },
+        (Io::Other { copy }, _) => note.no_other(&copy),
         (io, _) => note.io = io,
     }
     note.kick(out);
+    locks::keep(model, id);
     match after {
         After::Nothing => {}
         After::Missing { saving } => missing(model, id, saving, out),
@@ -902,10 +1351,9 @@ pub fn resolve_missing(model: &mut Model, out: &mut Out) {
 /// A candidate for a missing note was read.
 pub fn candidate(model: &mut Model, id: NoteId, path: String, answer: FsOutput, out: &mut Out) {
     let Some(note) = find_mut(model, id) else { return };
+    let same = matches!(&answer, FsOutput::Read(file) if note.is_file(&file.text));
     let Some(r) = note.resolving.as_mut() else { return };
-    if let FsOutput::Read(file) = answer
-        && file.text == *note.base
-    {
+    if same {
         r.matches.push(path);
     }
     r.pending = r.pending.saturating_sub(1);
@@ -1016,7 +1464,7 @@ pub fn kick(model: &mut Model, id: NoteId, out: &mut Out) {
 /// moves the caret. False if the note can't be changed (read-only, gone).
 pub fn edit(model: &mut Model, id: NoteId, text: String, caret: Option<u32>, out: &mut Out) -> bool {
     let Some(note) = find_mut(model, id) else { return false };
-    if note.read_only || note.discarded {
+    if note.read_only || note.discarded || (note.is_closed() && !body(&text).trim().is_empty()) {
         return false;
     }
     if *note.text == text {

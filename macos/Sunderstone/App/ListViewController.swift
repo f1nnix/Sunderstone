@@ -169,7 +169,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         let bases = store.bases.map { path in
             let a = try? FileManager.default.attributesOfItem(atPath: root + "/" + path)
             func ms(_ k: FileAttributeKey) -> Int64? { (a?[k] as? Date).map { Int64($0.timeIntervalSince1970 * 1000) } }
-            return NoteRow(path: path, name: ((path as NSString).lastPathComponent as NSString).deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate))
+            return NoteRow(path: path, name: ((path as NSString).lastPathComponent as NSString).deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate), private: nil)
         }
         func goesBefore(_ a: NoteRow, _ b: NoteRow) -> Bool {
             switch order {
@@ -204,8 +204,8 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
         c.recolor()
         c.isPicked = r.path == shownPath && !Kit.phone
         let date = store.prefs.local.order == .created ? r.createdMs : r.modifiedMs
-        let about = Store.isNote(r.path) ? store.core.noteStart(path: r.path, limit: 140) : Store.isBase(r.path) ? tr("База") : store.loose.first { $0.row.path == r.path }?.about
-        c.set(r.name, Dates.short(date), about ?? "", pinned: i < pinned)
+        let about = r.private.map { $0 ? tr("Отперта") : tr("Заперта") } ?? (Store.isNote(r.path) ? store.core.noteStart(path: r.path, limit: 140) : Store.isBase(r.path) ? tr("База") : store.loose.first { $0.row.path == r.path }?.about)
+        c.set(r.name, Dates.short(date), about ?? "", pinned: i < pinned, lock: r.private)
     }
 
     private func sortMenu() -> UIMenu {
@@ -325,6 +325,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
                 UIAction(title: tr("Скопировать ссылку"), image: UIImage(systemName: "link")) { _ in UIPasteboard.general.string = "[[\(isNote ? r.name : (r.path as NSString).lastPathComponent)]]" },
                 UIAction(title: Kit.phone ? tr("Показать в «Файлах»") : tr("Показать в Finder"), image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.store.files(.reveal(path: r.path)) },
             ].compactMap(\.self)),
+            isNote ? UIMenu(options: .displayInline, children: Commands.lockMenu(r.path, store.isOpen(r.path), short: true)) : nil,
             UIAction(title: tr("Убрать в корзину"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in Commands.trash(r.path) },
         ].compactMap(\.self))
     }
@@ -367,6 +368,7 @@ final class ListViewController: UIViewController, StoreObserver, UITableViewDele
 final class NoteCell: RowCell {
     private let start = Kit.label(.rowSmall, .label)
     private let pin = UIImageView()
+    private let lock = UIImageView()
     private let line = UIView()
     private var shown = ("", "")
 
@@ -374,31 +376,37 @@ final class NoteCell: RowCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         title.face = { .rowBold }
         pin.contentMode = .center
+        lock.contentMode = .center
         line.isHidden = !Kit.phone
-        for v in [start, pin, line] as [UIView] { contentView.addSubview(v) }
+        for v in [start, pin, lock, line] as [UIView] { contentView.addSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ name: String, _ date: String, _ text: String, pinned: Bool) {
+    func set(_ name: String, _ date: String, _ text: String, pinned: Bool, lock open: Bool?) {
         title.text = name
         title.textColor = style.text
         pin.isHidden = !pinned
         if pinned { pin.image = Kit.symbol("pin.fill", Kit.smallIcon) }
         pin.tintColor = style.faint
+        lock.isHidden = open == nil
+        if let open { lock.image = Kit.symbol(open ? "lock.open.fill" : "lock.fill", Kit.smallIcon) }
+        lock.tintColor = style.faint
+        setNeedsLayout()
         line.backgroundColor = style.line
         // The date a little darker than the text after it.
         let s = NSMutableAttributedString(string: date, attributes: [.foregroundColor: style.dim])
         if !text.isEmpty { s.append(NSAttributedString(string: (date.isEmpty ? "" : "  ") + text, attributes: [.foregroundColor: style.dim.withAlphaComponent(0.75)])) }
         start.attributedText = s
-        accessibilityLabel = "\(name), \(date)"
+        accessibilityLabel = open == nil ? "\(name), \(date)" : "\(name), \(text), \(date)"
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = contentView.bounds, big = Kit.phone, x: CGFloat = 16, w = b.width - 2 * x, mark = Kit.sized(12)
-        title.frame = CGRect(x: x, y: Kit.sized(big ? 10 : 7), width: w - (pin.isHidden ? 0 : mark + 4), height: Kit.sized(big ? 22 : 18))
+        title.frame = CGRect(x: x, y: Kit.sized(big ? 10 : 7), width: w - (pin.isHidden ? 0 : mark + 4) - (lock.isHidden ? 0 : mark + 4), height: Kit.sized(big ? 22 : 18))
         pin.frame = CGRect(x: b.width - x - mark, y: title.frame.minY, width: mark, height: title.frame.height)
+        lock.frame = pin.frame.offsetBy(dx: pin.isHidden ? 0 : -mark - 4, dy: 0)
         start.frame = CGRect(x: x, y: Kit.sized(big ? 33 : 26), width: w, height: Kit.sized(big ? 20 : 17))
         line.frame = CGRect(x: x, y: b.height - 0.5, width: b.width - x, height: 0.5)
     }

@@ -37,6 +37,7 @@ pub mod input;
 pub mod keys;
 pub mod links;
 pub mod lists;
+pub mod locks;
 pub mod packed;
 pub mod snapshot;
 mod versions;

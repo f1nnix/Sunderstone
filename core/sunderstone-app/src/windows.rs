@@ -27,7 +27,8 @@ use crate::model::{self, Model, Reply};
 use crate::notes::{self, Note};
 use crate::paths::{self, is_under};
 use crate::{Out, sidebar};
-use crate::capabilities::{FsOp, FsOutput};
+use crate::capabilities::{FsOp, FsOutput, LockOp, LockOutput, NoteFile};
+use sunderstone_lock::{Hidden, Key, With};
 
 /// The block a window shows alone (Focus In): its item's line (0-based)
 /// and that line's text (trimmed) when it was focused, which finds it again
@@ -250,7 +251,7 @@ pub fn input(model: &mut Model, id: WindowId, input: WindowInput, out: &mut Out)
         WindowInput::Focused => activate(model, id, out),
         WindowInput::Closed => close(model, id, out),
         WindowInput::Open { path, new_window } => {
-            let Some(path) = model.vault.as_ref().and_then(|v| v.rel(&path)) else { return };
+            let Some(path) = model.vault.as_ref().and_then(|v| Some(v.index.spelled(&v.rel(&path)?).to_string())) else { return };
             open(model, id, &path, OpenHow::new_window(new_window), out);
         }
         WindowInput::OpenLink { target, new_window } => crate::files::open_link(model, id, &target, new_window, out),
@@ -680,7 +681,7 @@ pub fn line_offset(text: &str, line: u32) -> u32 {
 fn put_line(model: &mut Model, window: WindowId, line: Option<u32>, out: &mut Out) {
     let Some(line) = line else { return };
     let Some(id) = model.windows.iter().find(|w| w.id == window).and_then(|w| w.note) else { return };
-    let Some(text) = notes::find(model, id).map(|n| (*n.text).clone()) else { return };
+    let Some(text) = notes::find(model, id).filter(|n| !n.is_closed()).map(|n| (*n.text).clone()) else { return };
     let caret = line_offset(&text, line);
     notes::edit(model, id, text, Some(caret), out);
 }
@@ -699,9 +700,47 @@ pub fn opened(model: &mut Model, window: WindowId, generation: u64, answer: FsOu
         // It opened elsewhere meanwhile.
         return activate(model, shown, out);
     }
+    // A private note opened before: its text comes with it, not after it.
+    if let (Some(p), Some(key)) = (sunderstone_lock::parts(&file.text), model.open_keys.get(&pending.path)) {
+        let op = LockOp::Open { block: p.block.to_string(), with: With::Key(key.clone()) };
+        if let Some(w) = get_mut(model, window) {
+            w.pending = Some(pending);
+        }
+        return out.lock(op, move |o| Reply::OpenedPrivate { window, generation, file: Box::new(file), out: o });
+    }
+    show(model, window, &root, &pending, file, None, out);
+}
+
+/// The private note `window` waits for was opened with the key it had.
+pub fn opened_private(model: &mut Model, window: WindowId, generation: u64, file: NoteFile, answer: LockOutput, out: &mut Out) {
+    let Some(w) = get_mut(model, window) else { return };
+    let Some(pending) = w.pending.take_if(|p| p.generation == generation) else { return };
+    let Some(root) = model.vault.as_ref().map(|v| v.root.clone()) else { return };
+    if let Some(shown) = window_showing(model, &pending.path) {
+        return activate(model, shown, out);
+    }
+    // Closed meanwhile, or encrypted anew elsewhere: it shows closed.
+    let text = match answer {
+        LockOutput::Opened { text, key } if model.open_keys.get(&pending.path).is_some() => Some((text, key)),
+        _ => None,
+    };
+    show(model, window, &root, &pending, file, text, out);
+}
+
+/// The note read for `pending` in `window`; a private one with its text if
+/// that is known.
+fn show(model: &mut Model, window: WindowId, root: &str, pending: &PendingOpen, file: NoteFile, text: Option<(Hidden, Key)>, out: &mut Out) {
     let id = model.ids.note();
-    let caret = pending.how.caret.or_else(|| pending.how.line.map(|l| line_offset(&file.text, l)));
-    model.notes.push(Note::new(id, &root, &pending.path, file, caret));
+    let mut note = Note::new(id, root, &pending.path, file, None);
+    if let Some((text, key)) = text {
+        note.opened(text.as_str(), key);
+        note.reload();
+    }
+    if !note.is_closed() {
+        note.content.caret = pending.how.caret.or_else(|| pending.how.line.map(|l| line_offset(&note.text, l)));
+    }
+    model.notes.push(note);
+    crate::locks::keep(model, id);
     attach_existing(model, window, id, out);
     shown_here(model, window, &pending.path, &pending.how, out);
 }
@@ -721,7 +760,8 @@ fn attach_existing(model: &mut Model, window: WindowId, id: NoteId, out: &mut Ou
 /// place the caret goes), history, focus, the sidebar, state.
 fn shown_here(model: &mut Model, window: WindowId, path: &str, how: &OpenHow, out: &mut Out) {
     let note = model.windows.iter().find(|w| w.id == window).and_then(|w| w.note);
-    let text = note.and_then(|n| notes::find(model, n)).map(|n| n.text.clone());
+    let shown = note.and_then(|n| notes::find(model, n));
+    let (text, closed) = (shown.map(|n| n.text.clone()), shown.is_some_and(Note::is_closed));
     let mut caret_line: Option<usize> = None;
     let focus = match (&how.focus, &text) {
         (Some(FocusTarget::Anchor(a)), _) => Some(a.clone()),
@@ -738,7 +778,7 @@ fn shown_here(model: &mut Model, window: WindowId, path: &str, how: &OpenHow, ou
         }
         _ => None,
     };
-    let fresh = how.rename || text.as_ref().is_some_and(|t| t.trim().is_empty());
+    let fresh = how.rename || !closed && text.as_ref().is_some_and(|t| t.trim().is_empty());
     if let Some(w) = get_mut(model, window) {
         w.fresh = fresh;
         if how.record {
@@ -818,6 +858,7 @@ pub fn follow(model: &mut Model, from: &str, to: &str, out: &mut Out) {
             crate::settings::state_changed(model, out);
         }
     }
+    model.open_keys.moved(from, to);
     if model.corpus.has_under(from) {
         Arc::make_mut(&mut model.corpus).moved(from, to);
     }
@@ -835,6 +876,7 @@ pub fn trashed(model: &mut Model, path: &str, out: &mut Out) {
         note.discarded = true;
         note.frozen = false;
     }
+    model.open_keys.removed(path);
     for w in &mut model.windows {
         w.history.remove(path);
     }

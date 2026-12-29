@@ -19,7 +19,7 @@ extension BlockEditorView {
 
     /// The whole name is selected, to be written anew.
     public func editTitle() {
-        guard let id = titleID, !readOnly else { return }
+        guard let id = titleID, !isFixed(0) else { return }
         go(to: .text(id, 0..<document.title.utf16.count))
         bar.hide()
     }

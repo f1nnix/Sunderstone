@@ -40,7 +40,7 @@ extension BlockEditorView: UITextViewDelegate {
     /// Return and Tab change blocks, not the text.
     func typed(_ text: String, at caret: NSRange) {
         guard let i = edited else { return }
-        if text == "\t" { perform(.tab) } else if panel.isOpen { panel.pick() } else if editedCell != nil { perform(.enter) } else { show(document.breakBlock(i, caret.range, before: place)) }
+        if readOnly { perform(text == "\t" ? .tab : .enter) } else if text == "\t" { perform(.tab) } else if panel.isOpen { panel.pick() } else if editedCell != nil { perform(.enter) } else { show(document.breakBlock(i, caret.range, before: place)) }
         // Nothing came of it: the text as the note has it.
         if let i = edited, let place, textView.stack.storage.string != field(i).parsed.text.string { go(to: place, reveal: false) }
     }
@@ -269,7 +269,7 @@ extension BlockEditorView: UITextViewDelegate {
 
     func deleteAtStart() -> Bool {
         guard let i = edited else { return false }
-        if editedCell != nil { return true }
+        if editedCell != nil || readOnly { return true }
         if let e = document.deleteAtStart(i, before: place) {
             show(e)
         } else if let j = document.shown(before: i), !document.blocks[j].type.isEditable || document.blocks[i].type == .paragraph {
@@ -319,8 +319,9 @@ extension BlockEditorView: UITextViewDelegate {
     }
 
     func pasteText() {
-        if pasteAttachments() { return }
+        if !readOnly, pasteAttachments() { return }
         guard let i = edited, let text = clipboard.string else { return }
+        if readOnly { return textView.insertText(text.replacingOccurrences(of: "\n", with: " ")) }
         // An address over selected text makes a link of it.
         if !caret.isEmpty, field(i).type.isRich, !text.contains(where: \.isWhitespace), text.hasPrefix("http://") || text.hasPrefix("https://") {
             return change(i, putting(BlockText.rich(textView.stack.storage).linking(caret, to: .link(destination: text)), document.blocks[i]))

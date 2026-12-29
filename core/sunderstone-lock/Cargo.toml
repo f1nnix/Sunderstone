@@ -1,0 +1,18 @@
+[package]
+name = "sunderstone-lock"
+description = "Sunderstone's private notes: the text of a note encrypted in the age format, inside the note's own plain text"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+age = { version = "0.11", default-features = false, features = ["armor"] }
+# The versions `age` itself uses: its file keys, and the payload written
+# again under one (`relock`).
+age-core = "0.11"
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+rand = "0.8"
+sha2 = "0.10"
+zeroize = "1"

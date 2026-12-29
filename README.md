@@ -20,6 +20,7 @@
 - **Everything linked** — `[[links]]` follow a renamed note.
 - **Extended Markdown** — tasks, tables, callouts, code, images, templates, Obsidian bases.
 - **Folding** — headings, lists and callouts, by levels; notes can open folded.
+- **Private notes** — the text is encrypted with Touch ID or a password, in the open [age](https://age-encryption.org) format; the name and tags stay searchable.
 - **Files in place** — PDFs, films, sound, tables, code and canvases open inside a note.
 
 <p align="center">

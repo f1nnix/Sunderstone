@@ -11,6 +11,7 @@
 
 use crux_core::capability::Operation;
 use serde::{Deserialize, Serialize};
+use sunderstone_lock::{Fail, Hidden, Key, To, With};
 
 // ----- identity and stamps --------------------------------------------------
 
@@ -225,6 +226,54 @@ pub enum StoreOutput {
 
 impl Operation for StoreOp {
     type Output = StoreOutput;
+}
+
+// ----- private notes ----------------------------------------------------------------
+
+/// The text of a private note, encrypted or opened ([`sunderstone_lock`]).
+/// Asked of the runtime because a password takes a good part of a second,
+/// and encrypting needs random numbers. Not serializable, unlike the other
+/// operations: what is in here is never written anywhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockOp {
+    /// Encrypts a text that wasn't.
+    Lock { text: Hidden, to: To },
+    /// Encrypts the next text of an open note.
+    Relock { text: Hidden, key: Key },
+    /// Opens the armoured `block` of a file.
+    Open { block: String, with: With },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockOutput {
+    Locked { block: String, key: Key },
+    Opened { text: Hidden, key: Key },
+    /// `Open`: it stays closed.
+    Closed(Fail),
+    /// `Lock`, `Relock`: why it couldn't be done.
+    Failed(String),
+}
+
+impl Operation for LockOp {
+    type Output = LockOutput;
+}
+
+impl LockOp {
+    /// Does it. Slow for a password: not on the core's thread.
+    pub fn run(self) -> LockOutput {
+        let locked = |r| match r {
+            Ok((block, key)) => LockOutput::Locked { block, key },
+            Err(why) => LockOutput::Failed(why),
+        };
+        match self {
+            LockOp::Lock { text, to } => locked(sunderstone_lock::lock(text.as_str(), &to)),
+            LockOp::Relock { text, key } => locked(sunderstone_lock::relock(text.as_str(), &key).map(|block| (block, key))),
+            LockOp::Open { block, with } => match sunderstone_lock::open(&block, &with) {
+                Ok((text, key)) => LockOutput::Opened { text, key },
+                Err(why) => LockOutput::Closed(why),
+            },
+        }
+    }
 }
 
 // ----- time ---------------------------------------------------------------------

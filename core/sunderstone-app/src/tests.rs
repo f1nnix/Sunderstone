@@ -63,6 +63,8 @@ struct Shell {
     /// Hold back writes of `mcp.json` (agent runs wait for them).
     hold_mcp: bool,
     held_store: Vec<Request<StoreOp>>,
+    hold_locks: bool,
+    held_locks: Vec<Request<LockOp>>,
     /// A shell that does what the core asks of it ([`api::FakeShell`]).
     fake: Option<api::FakeShell>,
 }
@@ -123,6 +125,8 @@ impl Shell {
             remote_ops: Vec::new(),
             hold_mcp: false,
             held_store: Vec::new(),
+            hold_locks: false,
+            held_locks: Vec::new(),
             fake: None,
         };
         for (path, text) in files {
@@ -398,6 +402,15 @@ impl Shell {
                         self.core.resolve(&mut req, StoreOutput::Saved).unwrap()
                     }
                 },
+                Effect::Lock(mut req) => {
+                    let op = req.operation.clone();
+                    if self.hold_locks {
+                        self.held_locks.push(req);
+                        vec![]
+                    } else {
+                        self.core.resolve(&mut req, op.run()).unwrap()
+                    }
+                }
                 Effect::Time(mut req) => match req.operation.clone() {
                     TimeOp::Now => {
                         let mut now = time(self.clock);
@@ -1629,6 +1642,7 @@ mod bridge;
 mod capture;
 mod daily;
 mod editing;
+mod locks;
 mod outline;
 mod panes;
 mod remote;

@@ -456,6 +456,8 @@ pub fn run_in_editor(model: &mut Model, note: NoteId, command: &str, anchor: u32
     let (base, path) = (n.text.clone(), n.path.clone());
     let (a, h) = (paths::byte_at_utf16(&base, anchor), paths::byte_at_utf16(&base, head));
     match command {
+        // A page of its own would have the text for everyone to read.
+        "daily.extract-block" if n.private.is_some() => notices::show(model, "The note is private: its text isn’t copied to another page", out),
         "daily.extract-block" => {
             commands::note_recent(model, command);
             match extraction(&base, a.min(h), a.max(h)) {

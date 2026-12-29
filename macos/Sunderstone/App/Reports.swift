@@ -143,6 +143,7 @@ final class NotesFolder {
             if only == "motion" { await motion() }
             if only == "modes" { await modes() }
             if only == "sizes" { await linkedSizes() }
+            if only == "locks" { await locks() }
             return done()
         }
         lines.append(String(format: "     from start to the folder: %.0f ms", (CACurrentMediaTime() - AppDelegate.started) * 1000))
@@ -161,6 +162,7 @@ final class NotesFolder {
         await code()
         await deleting()
         await naming()
+        await locks()
         await outside()
         await files()
         await sharing()
@@ -815,17 +817,17 @@ final class NotesFolder {
 @MainActor final class AppTour {
     private let dir: URL
     private var n = 0
-    private var store: Store { Store.shared }
-    private var main: MainViewController { Commands.main! }
+    var store: Store { Store.shared }
+    var main: MainViewController { Commands.main! }
 
     init(_ path: String) {
         dir = URL(filePath: path)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    private func rest(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    func rest(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
 
-    private func shot(_ name: String, _ wait: Int = 450) async {
+    func shot(_ name: String, _ wait: Int = 450) async {
         await rest(wait)
         guard let w = main.presentedViewController?.view.window ?? main.view.window else { return }
         n += 1
@@ -868,6 +870,7 @@ final class NotesFolder {
         for _ in 0..<200 where store.root == nil { await rest(20) }
         await rest(700)
         let env = ProcessInfo.processInfo.environment
+        if env["SUNDERSTONE_ONLY"] == "locks" { return await locks() }
         if let list = env["SUNDERSTONE_FILES"] { return await files(list.split(separator: "|").map(String.init)) }
         if Kit.phone { await shot("list") }
         if let p = env["SUNDERSTONE_NOTE"] {

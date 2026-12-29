@@ -172,6 +172,12 @@ impl VaultIndex {
         self.paths_lower.get(&*lower(path)).map(String::as_str)
     }
 
+    /// The file at `path` as the vault spells it: `й` there may be another
+    /// `й` ([`crate::names`]), and both open the same file.
+    pub fn spelled<'a>(&'a self, path: &'a str) -> &'a str {
+        self.file_any_case(path).filter(|p| compose(p) == compose(path)).unwrap_or(path)
+    }
+
     /// The file (note or attachment) with this identity.
     pub fn file_with_id(&self, id: FileId) -> Option<&str> {
         self.file_ids.get(&id).map(String::as_str)

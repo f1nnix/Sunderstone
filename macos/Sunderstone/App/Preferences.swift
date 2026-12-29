@@ -53,6 +53,8 @@ enum Source: Codable, Hashable {
     var linksSizes: Bool { didSet { defaults.set(linksSizes, forKey: "linksSizes") } }
     /// Notes the user never folded are opened folded.
     var foldsNotes: Bool { didSet { defaults.set(foldsNotes, forKey: "foldsNotes") } }
+    /// How notes are locked, when the user doesn't want to be asked each time.
+    var lockWay: LockWay? { didSet { defaults.set(lockWay?.rawValue, forKey: "lockWay") } }
     var inspectorTab: Int { didSet { defaults.set(inspectorTab, forKey: "inspectorTab") } }
     var foldersWidth: CGFloat { didSet { defaults.set(foldersWidth, forKey: "foldersWidth") } }
     var listWidth: CGFloat { didSet { defaults.set(listWidth, forKey: "listWidth") } }
@@ -81,6 +83,7 @@ enum Source: Codable, Hashable {
         showsProperties = defaults.bool(forKey: "showsProperties")
         linksSizes = defaults.bool(forKey: "linksSizes")
         foldsNotes = defaults.bool(forKey: "foldsNotes")
+        lockWay = defaults.string(forKey: "lockWay").flatMap(LockWay.init)
         inspectorTab = defaults.integer(forKey: "inspectorTab")
         foldersWidth = defaults.double(forKey: "foldersWidth")
         listWidth = defaults.double(forKey: "listWidth")

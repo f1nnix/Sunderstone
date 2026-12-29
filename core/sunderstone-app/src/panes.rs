@@ -877,7 +877,13 @@ impl File {
     }
 
     /// The file as read now, with our change (if any) merged in.
-    fn read(&mut self, file: NoteFile) -> Outcome {
+    fn read(&mut self, mut file: NoteFile) -> Outcome {
+        // Of a private note a pane shows the front matter, and doesn't
+        // write to it.
+        if let Some(front) = sunderstone_lock::parts(&file.text).map(|p| p.front.to_string()) {
+            file.text = front;
+            file.lossy = true;
+        }
         let theirs = match &self.disk {
             Some(d) if **d == file.text => d.clone(),
             _ => Arc::new(file.text),
@@ -1128,7 +1134,7 @@ fn open_note(notes: &[Note], root: &str, path: &str) -> Option<NoteId> {
 /// window has it, else as read; and whether it is read-only.
 fn current(notes: &[Note], files: &HashMap<String, File>, root: &str, path: &str) -> Option<(Arc<String>, bool)> {
     if let Some(n) = notes.iter().find(|n| n.root == root && n.path == path && !n.discarded) {
-        return Some((n.text.clone(), n.read_only));
+        return Some((n.public(), n.read_only || n.private.is_some()));
     }
     files.get(path).and_then(|f| f.text.clone().map(|t| (t, f.lossy)))
 }
@@ -1446,11 +1452,11 @@ pub fn refresh(model: &mut Model, out: &mut Out) {
                 && !f.pending()
                 && f.stamp != n.stamp
             {
-                f.text = Some(n.base.clone());
-                f.disk = Some(n.base.clone());
+                f.text = Some(n.public());
+                f.disk = f.text.clone();
                 f.stamp = n.stamp;
                 f.format = n.format;
-                f.lossy = n.read_only;
+                f.lossy = n.read_only || n.private.is_some();
                 f.gone = false;
             }
         }

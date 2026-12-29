@@ -26,6 +26,7 @@
 //!   `sunderstone-remote-conn` thread per connection.
 //!
 //! How each operation is carried out:
+//! * `LockOp`: on a worker: a password takes a moment.
 //! * `FsOp`: on a worker, through [`Config::file_system`]. Operations on the
 //!   same path run one after another in the order they were asked for.
 //! * `WatchOp::Start`: a recursive `notify` watcher (visible paths, the
@@ -71,7 +72,7 @@ use std::time::{Duration, Instant};
 
 use crux_core::{App, Core, Request, RequestHandle, Resolvable, ResolveError};
 use sunderstone_app::{
-    AgentEvent, AgentOp, BridgeEvent, BridgeInfo, BridgeOp, Effect, Event, FsOp, FsOutput, Sunderstone, LocalTime, PlatformOp,
+    AgentEvent, AgentOp, BridgeEvent, BridgeInfo, BridgeOp, Effect, Event, FsOp, FsOutput, Sunderstone, LocalTime, LockOp, LockOutput, PlatformOp,
     RemoteListen, StoreOp, StoreOutput, TimeOp, TimeOutput, WatchEvent, WatchOp,
 };
 use sunderstone_app::bridge::RemoteStatus;
@@ -660,6 +661,7 @@ impl<A: CoreApp> Rt<A> {
             Effect::Watch(request) => self.watch(request),
             Effect::Store(request) => self.store(request),
             Effect::Time(request) => self.time(request),
+            Effect::Lock(request) => self.lock(request),
             Effect::Platform(request) => self.platform(request),
             Effect::Agent(request) => self.agent(request),
             Effect::Bridge(request) => self.bridge(request),
@@ -704,6 +706,19 @@ impl<A: CoreApp> Rt<A> {
         }
         let output = output.unwrap_or_else(|| FsOutput::Failed("the file operation crashed".into()));
         self.resolve(&mut handle, output);
+    }
+
+    /// Counts as file work: what is being encrypted is about to be saved.
+    fn lock(&mut self, request: Request<LockOp>) {
+        self.fs_running += 1;
+        let (op, mut handle) = request.split();
+        self.spawn(
+            move || op.run(),
+            move |rt, output| {
+                rt.fs_running -= 1;
+                rt.resolve(&mut handle, output.unwrap_or_else(|| LockOutput::Failed("encryption crashed".into())));
+            },
+        );
     }
 
     // ----- watching -----

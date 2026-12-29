@@ -36,7 +36,26 @@ public final class BlockEditorView: UIScrollView {
     public var onMove: () -> Void = {}
     /// Only for reading: a file that isn't text in UTF-8.
     public var readOnly = false {
-        didSet { if readOnly { stopEditing() } }
+        didSet { if readOnly, !oldValue { stopEditing() } }
+    }
+    /// The note's text isn't here, only its name and properties are: with
+    /// `readOnly`, these can still be changed.
+    public var isLocked = false
+    /// Return in a locked note.
+    public var onUnlock: () -> Void = {}
+    /// Stands in place of a text that isn't here.
+    public var foot: UIView? {
+        didSet {
+            guard foot !== oldValue else { return }
+            if let old = oldValue { Motion.fade { old.alpha = 0 } done: { [weak self] _ in if self?.foot !== old { old.removeFromSuperview() } } }
+            if let foot {
+                foot.alpha = 0
+                addSubview(foot)
+                UIView.performWithoutAnimation { placeFoot() }
+                Motion.fade(Motion.appear) { foot.alpha = 1 }
+            }
+            fitContent(keeping: false)
+        }
     }
 
     var finding = Finding()
@@ -369,6 +388,11 @@ public final class BlockEditorView: UIScrollView {
     func fitContent(keeping: Bool) {
         let end = rows.isEmpty ? 0 : tops[rows.count - 1] + rows[rows.count - 1].height
         var height = end + max(120, bounds.height * 0.4)
+        if foot != nil {
+            let size = CGSize(width: bounds.width, height: placeFoot())
+            if contentSize != size { contentSize = size }
+            return
+        }
         if keeping {
             let seen = contentOffset.y + bounds.height - adjustedContentInset.bottom
             // Pulled past its end by a finger, the note springs back: that
@@ -377,6 +401,18 @@ public final class BlockEditorView: UIScrollView {
         }
         let size = CGSize(width: bounds.width, height: height)
         if contentSize != size { contentSize = size }
+    }
+
+    /// From the end of the name and the properties to that of the screen;
+    /// returns where it ends.
+    @discardableResult
+    private func placeFoot() -> CGFloat {
+        guard let foot, !rows.isEmpty else { return 0 }
+        let i = document.textStart, y = i < rows.count ? tops[i] : tops[rows.count - 1] + rows[rows.count - 1].height
+        let width = min(column, bounds.width), height = max(foot.sizeThatFits(CGSize(width: width, height: 0)).height, bounds.height - adjustedContentInset.top - adjustedContentInset.bottom - y)
+        let f = CGRect(x: (bounds.width - width) / 2, y: y, width: width, height: height)
+        if foot.frame != f { foot.frame = f }
+        return f.maxY
     }
 
     /// Puts exact heights in; what is on screen stays where it is.
@@ -501,6 +537,7 @@ public final class BlockEditorView: UIScrollView {
         noteScroll()
         if wantedColumn != column || contentSize.width != bounds.width { layOutAll() }
         tile()
+        if foot != nil { fitContent(keeping: false) }
         if titleShown != showsTitle {
             titleShown.toggle()
             onTitleShown()
@@ -669,7 +706,11 @@ public final class BlockEditorView: UIScrollView {
     }
 
     /// Those that look so.
-    public var picked: ClosedRange<Int>? { isAsleep ? nil : selection }
+    public var picked: ClosedRange<Int>? {
+        guard !isAsleep, let s = selection else { return nil }
+        // Of a locked note there is no text to pick.
+        return isLocked && s.upperBound >= document.textStart ? nil : s
+    }
 
     /// The user went away from the note; they come back to it navigating.
     private func fallAsleep() {
@@ -679,6 +720,9 @@ public final class BlockEditorView: UIScrollView {
         isAsleep = true
         paintSelection()
     }
+
+    /// Whether nothing can be written in block `i`.
+    func isFixed(_ i: Int) -> Bool { readOnly && !(isLocked && i < document.bodyStart) }
 
     private func editsText(_ p: Place) -> Bool { if case .blocks = p { false } else { true } }
 
@@ -703,7 +747,7 @@ public final class BlockEditorView: UIScrollView {
             if reveal { revealCaret() }
         case .text(let id, let range):
             guard let i = document.index(of: id) else { return }
-            guard document.blocks[i].type.isEditable, !readOnly else { return go(to: .blocks(anchor: id, head: id), reveal: reveal) }
+            guard document.blocks[i].type.isEditable, !isFixed(i) else { return go(to: .blocks(anchor: id, head: id), reveal: reveal) }
             place = new
             edit(i, range)
             paintSelection()

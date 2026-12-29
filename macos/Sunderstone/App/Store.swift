@@ -42,6 +42,7 @@ import UIKit
     private(set) var style = EditorStyle()
     private(set) lazy var themes = ThemeFile(self)
     private(set) lazy var incoming = Incoming(self)
+    private(set) lazy var locks = Locks(self)
     private let host = AppHost()
     private let observers = NSHashTable<AnyObject>.weakObjects()
     private var seenTree: UInt64 = 0
@@ -84,6 +85,7 @@ import UIKit
         makeStyle()
         apply(snapshot, initial: true)
         setUpFiles()
+        watchTheScreen()
     }
 
     func observe(_ o: any StoreObserver) { observers.add(o) }
@@ -148,7 +150,7 @@ import UIKit
         let name = (path as NSString).lastPathComponent as NSString
         let size = (a?[.size] as? Int64)?.formatted(.byteCount(style: .file).locale(locale))
         return Loose(
-            row: NoteRow(path: path, name: name.deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate)),
+            row: NoteRow(path: path, name: name.deletingPathExtension, folder: (path as NSString).deletingLastPathComponent, modifiedMs: ms(.modificationDate), createdMs: ms(.creationDate), private: nil),
             about: [name.pathExtension.uppercased(), size ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 

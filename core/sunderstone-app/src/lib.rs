@@ -50,6 +50,7 @@ pub mod ids;
 pub mod index;
 pub mod keys;
 pub mod lists;
+pub mod locks;
 pub mod merge;
 pub mod model;
 pub mod names;
@@ -80,6 +81,7 @@ pub use crate::commands::{Focus, FocusArea, KeysEdit};
 pub use crate::plugins::daily::{CaptureAction, CaptureResult};
 pub use crate::files::FileInput;
 pub use crate::ids::*;
+pub use crate::locks::LockInput;
 pub use crate::model::{Model, ShellInfo};
 pub use crate::notes::{BannerAction, EditorInput};
 pub use crate::panes::PaneInput;
@@ -90,6 +92,7 @@ pub use crate::switcher::{SwitcherInput, SwitcherKind};
 pub use crate::view::ViewModel;
 pub use crate::windows::WindowInput;
 
+pub use sunderstone_lock;
 pub use sunderstone_markdown;
 
 #[effect]
@@ -99,6 +102,7 @@ pub enum Effect {
     Watch(WatchOp),
     Store(StoreOp),
     Time(TimeOp),
+    Lock(LockOp),
     Platform(PlatformOp),
     Agent(AgentOp),
     Bridge(BridgeOp),
@@ -148,6 +152,8 @@ pub enum Event {
     Editor(NoteId, EditorInput),
     Sidebar(SidebarInput),
     Files(FileInput),
+    /// A private note: made one, opened, closed ([`locks`]).
+    Lock(LockInput),
     Switcher(SwitcherInput),
     Settings(SettingsEdit),
     Keys(KeysEdit),
@@ -226,6 +232,10 @@ impl Out {
     }
 
     pub fn time(&mut self, op: TimeOp, reply: impl FnOnce(TimeOutput) -> model::Reply + Send + 'static) {
+        self.push(Command::request_from_shell(op).then_send(move |out| Event::Shell(Box::new(reply(out)))));
+    }
+
+    pub fn lock(&mut self, op: LockOp, reply: impl FnOnce(LockOutput) -> model::Reply + Send + 'static) {
         self.push(Command::request_from_shell(op).then_send(move |out| Event::Shell(Box::new(reply(out)))));
     }
 

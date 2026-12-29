@@ -356,6 +356,8 @@ fn add(model: &mut Model, job: &mut Job, path: &str, change: impl Fn(&str) -> (S
     Ok(())
 }
 
+const PRIVATE: &str = "The note is private: nothing is added to it from outside";
+
 /// `put_caret`: an open note's caret goes where `change` says.
 fn written(model: &mut Model, job: &mut Job, path: &str, change: &impl Fn(&str) -> (String, usize), put_caret: bool, out: &mut Out) -> Step<()> {
     if job.cap.written {
@@ -379,8 +381,11 @@ fn written(model: &mut Model, job: &mut Job, path: &str, change: &impl Fn(&str) 
         return Err(Halt::Wait);
     }
     let root = model.vault.as_ref().map(|v| v.root.clone()).ok_or(Halt::Done)?;
-    let open = model.notes.iter().find(|n| n.root == root && n.path == path && !n.discarded).map(|n| (n.id, n.read_only, n.text.clone()));
-    if let Some((id, read_only, text)) = open {
+    let open = model.notes.iter().find(|n| n.root == root && n.path == path && !n.discarded).map(|n| (n.id, n.read_only, n.private.is_some(), n.text.clone()));
+    if let Some((id, read_only, private, text)) = open {
+        if private {
+            return Err(fail(job, PRIVATE));
+        }
         if read_only {
             return Err(fail(job, "The note isn’t UTF-8 text: Sunderstone doesn’t write to it"));
         }
@@ -394,6 +399,7 @@ fn written(model: &mut Model, job: &mut Job, path: &str, change: &impl Fn(&str) 
     }
     match job.cap.read.take() {
         None => fs(model, job, |v| FsOp::Read { path: v.abs(path) }, What::ReadTarget, out),
+        Some(file) if sunderstone_lock::parts(&file.text).is_some() => Err(fail(job, PRIVATE)),
         Some(file) => {
             let (text, caret) = change(&file.text);
             job.cap.caret = Some(caret);
@@ -517,7 +523,7 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             let index = index(model)?;
             let root = model.vault.as_ref().map(|v| v.root.clone()).ok_or(Halt::Done)?;
             if let Some(n) = model.notes.iter().find(|n| n.root == root && n.path == path && !n.discarded) {
-                let text = (*n.text).clone();
+                let text = (*n.public()).clone();
                 return done_with(job, Some(path.clone()), Some(attachments::link_text(&index, &path)), Some(text));
             }
             if !index.has_file(&path) {
@@ -525,7 +531,10 @@ pub(super) fn advance(model: &mut Model, job: &mut Job, cfg: &Config, now: Momen
             }
             match job.cap.read.take() {
                 None => fs(model, job, |v| FsOp::Read { path: v.abs(&path) }, What::ReadTarget, out),
-                Some(file) => done_with(job, Some(path.clone()), Some(attachments::link_text(&index, &path)), Some(file.text)),
+                Some(file) => {
+                    let text = sunderstone_lock::parts(&file.text).map(|p| p.front.to_string()).unwrap_or(file.text);
+                    done_with(job, Some(path.clone()), Some(attachments::link_text(&index, &path)), Some(text))
+                }
             }
         }
     }

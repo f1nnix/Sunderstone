@@ -312,6 +312,31 @@ final class MainViewController: UIViewController, StoreObserver, UINavigationCon
         present(h, animated: true)
     }
 
+    /// What the last such window asked, while it's there.
+    private(set) weak var asked: LockModel?
+
+    /// The window that asks how to lock a note.
+    func askHow(toLock path: String) {
+        guard presentedViewController == nil else { return }
+        let model = LockModel(path) { [weak self] in self?.dismiss(animated: true) }
+        asked = model
+        let h = UIHostingController(rootView: LockSheet(model: model))
+        h.overrideUserInterfaceStyle = store.look
+        h.view.backgroundColor = store.style.host
+        if Kit.phone {
+            model.onHeight = { [weak h] height in
+                guard let s = h?.sheetPresentationController else { return }
+                let set = { s.detents = [.custom { min(height, $0.maximumDetentValue) }] }
+                if h?.view.window == nil { set() } else { s.animateChanges(set) }
+            }
+            h.sheetPresentationController?.detents = [.medium()]
+        } else {
+            h.modalPresentationStyle = .formSheet
+            h.sizingOptions = .preferredContentSize
+        }
+        present(h, animated: true)
+    }
+
     /// The screens made anew, in another language; the settings stay open
     /// over them.
     func renew() {

@@ -277,6 +277,8 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
         // Not a folder, or gone: nothing changes (Swift: a silent failure).
         return;
     };
+    // What was open is closed, also when it's the same folder again.
+    crate::locks::input(model, crate::locks::LockInput::CloseAll, out);
     // The old vault's notes keep saving into it (they know their root).
     if let Some(old) = model.vault.take() {
         out.watch_stop(old.watch_generation);
@@ -285,6 +287,7 @@ fn opened(model: &mut Model, generation: u64, answer: FsOutput, out: &mut Out) {
     vault.install(entries);
     let root = vault.root.clone();
     model.vault = Some(vault);
+    model.open_keys.clear();
     files::reset(model);
     windows::reset(model, out);
     sidebar::reset(model);

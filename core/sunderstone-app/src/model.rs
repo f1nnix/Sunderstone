@@ -13,6 +13,7 @@ use crate::plugins::daily::{self, Daily, DailyReply};
 use crate::files::{self, Files, FilesReply, LinkReply};
 use crate::ids::{Ids, NoteId, NoticeId, WindowId};
 use crate::keys::KeyTable;
+use crate::locks::{self, OpenKeys};
 use crate::notes::{self, Note, NoteReply};
 use crate::notices::{self, Notice};
 use crate::panes::{self, Panes, PanesReply};
@@ -89,6 +90,8 @@ pub struct Model {
     pub active: Option<WindowId>,
     /// Notes shown in windows, and closed ones still saving.
     pub notes: Vec<Note>,
+    /// The private notes that are open, until they are closed again.
+    pub open_keys: OpenKeys,
     pub sidebar: Sidebar,
     pub switcher: Option<Switcher>,
     pub notices: Vec<Notice>,
@@ -137,6 +140,10 @@ pub enum Reply {
     Note(NoteId, NoteReply),
     /// A note that might be the missing note `note`, read.
     Candidate { note: NoteId, path: String, out: FsOutput },
+    /// The text of a private note that opens in a window, open before.
+    OpenedPrivate { window: WindowId, generation: u64, file: Box<NoteFile>, out: LockOutput },
+    /// The read of a note no window shows, for what was asked of its lock.
+    ToLock { path: String, root: String, ask: crate::locks::Ask, out: FsOutput },
     Files(FilesReply),
     Links(LinkReply),
     Attach(AttachReply),
@@ -171,6 +178,7 @@ pub fn update(event: Event, model: &mut Model, out: &mut Out) {
         Event::Editor(id, input) => notes::input(model, id, input, out),
         Event::Sidebar(input) => sidebar::input(model, input, out),
         Event::Files(input) => files::input(model, input, out),
+        Event::Lock(input) => locks::input(model, input, out),
         Event::Switcher(input) => switcher::input(model, input, out),
         Event::Settings(edit) => settings::edit(model, edit, out),
         Event::Keys(edit) => commands::edit_keys(model, edit, out),
@@ -218,6 +226,8 @@ fn reply(model: &mut Model, reply: Reply, out: &mut Out) {
         Reply::StoreTimer => settings::timer(model, out),
         Reply::Vault(reply) => vault::reply(model, reply, out),
         Reply::Opened { window, generation, out: answer } => windows::opened(model, window, generation, answer, out),
+        Reply::OpenedPrivate { window, generation, file, out: answer } => windows::opened_private(model, window, generation, *file, answer, out),
+        Reply::ToLock { path, root, ask, out: answer } => locks::read(model, path, root, ask, answer, out),
         Reply::Note(id, reply) => notes::reply(model, id, reply, out),
         Reply::Candidate { note, path, out: answer } => notes::candidate(model, note, path, answer, out),
         Reply::Files(reply) => files::reply(model, reply, out),

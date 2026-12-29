@@ -92,6 +92,9 @@ extension BlockEditorView: UIKeyInput {
             }
         }
         if ![.up, .down].contains(c) { goalX = nil }
+        // The name of a locked note is written, and Return ends it.
+        if isLocked, editedID == nil, c == .enter { return onUnlock() }
+        if readOnly, let id = editedID, c == .enter || c == .lineBreak { return go(to: .blocks(anchor: id, head: id), reveal: false) }
         if readOnly, ![.up, .down, .left, .right, .extendUp, .extendDown, .escape, .selectAll].contains(c) { return }
         switch c {
         case .undo: step(document.undo())
@@ -254,6 +257,7 @@ extension BlockEditorView: UIKeyInput {
     public override func cut(_ sender: Any?) {
         guard let s = selection else { return }
         copy(sender)
+        guard !readOnly else { return }
         show(document.remove(document.withSubtrees(s.lowerBound..<(s.upperBound + 1)), before: place))
     }
 
