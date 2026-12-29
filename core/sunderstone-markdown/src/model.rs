@@ -260,8 +260,6 @@ pub enum InlineKind {
     Autolink { url: String },
     /// A bare `http(s)://` URL (no marks).
     Url { url: String },
-    /// `#tag` / `#nested/tag` (no marks; content includes the `#`).
-    Tag,
     /// `[^label]`. Content is the label.
     FootnoteRef,
     /// `^[note text]`. Content is the note text.

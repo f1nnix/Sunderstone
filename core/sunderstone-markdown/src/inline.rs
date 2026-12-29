@@ -159,7 +159,6 @@ impl<'a> InlineParser<'a> {
         self.inline_footnotes(out);
         self.html(out);
         self.urls(out);
-        self.tags(out);
         self.block_id(out);
         self.emphasis(out);
         self.escapes(out);
@@ -904,46 +903,6 @@ impl<'a> InlineParser<'a> {
                 self.atom(i, k);
                 i = k;
                 continue;
-            }
-            i += 1;
-        }
-    }
-
-    /// `#tag`, `#nested/tag`.
-    fn tags(&mut self, out: &mut Vec<Inline>) {
-        let (s, n) = (self.s, self.n);
-        let mut i = 0;
-        while i + 1 < n {
-            if self.jump[i] != 0 {
-                i = self.jump[i];
-                continue;
-            }
-            if s[i] == HASH && self.free(i) {
-                let ok = match self.scalar_before(i) {
-                    Some(prev) => is_whitespace(prev) || prev == 0x28,
-                    None => true,
-                };
-                if ok {
-                    let mut k = i + 1;
-                    let mut non_digit = false;
-                    while k < n {
-                        let (ch, l) = scalar_at(s, k, n);
-                        let good = is_alphanumeric(ch) || ch == 0x5F || ch == 0x2F || ch == 0x2D;
-                        if !good || self.level[k] != FREE || self.esc[k] {
-                            break;
-                        }
-                        if !is_ascii_digit_scalar(ch) {
-                            non_digit = true;
-                        }
-                        k += l;
-                    }
-                    if k > i + 1 && non_digit {
-                        self.emit(out, InlineKind::Tag, (i, k), (i, k), &[]);
-                        self.atom(i, k);
-                        i = k;
-                        continue;
-                    }
-                }
             }
             i += 1;
         }

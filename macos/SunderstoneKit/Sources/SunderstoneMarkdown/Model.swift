@@ -291,8 +291,6 @@ public enum InlineKind: Sendable, Hashable {
     case autolink(url: String)
     /// A bare `http(s)://` URL (no marks).
     case url(url: String)
-    /// `#tag` / `#nested/tag` (no marks; content includes the `#`).
-    case tag
     /// `[^label]`. Content is the label.
     case footnoteRef
     /// `^[note text]`. Content is the note text.

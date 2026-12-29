@@ -159,7 +159,6 @@ enum PackedDocument {
             case 9: kind = .image(url: string())
             case 10: kind = .autolink(url: string())
             case 11: kind = .url(url: string())
-            case 12: kind = .tag
             case 13: kind = .footnoteRef
             case 14: kind = .inlineFootnote
             case 15: kind = .escape

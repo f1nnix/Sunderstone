@@ -430,8 +430,9 @@ fn unescape(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
-/// A note's tags without `#`: in its text and in `tags:` of its front
-/// matter, each once, as first written.
+/// A note's tags without `#`, from `tags:` of its front matter, each once,
+/// as first written. A `#word` in the text is no tag: it may be an order's
+/// number, a colour or a channel, and of a private note nobody sees it.
 pub fn tags(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -455,25 +456,6 @@ pub fn tags(text: &str) -> Vec<String> {
             }
         }
     }
-    if text.contains('#') {
-        for (_, line) in body(text) {
-            if !line.contains('#') {
-                continue;
-            }
-            let mut code = false;
-            let mut before = ' ';
-            for (i, c) in line.char_indices() {
-                if c == '`' {
-                    code = !code && line[i + 1..].contains('`');
-                }
-                if c == '#' && !code && before.is_whitespace() {
-                    let end = line[i + 1..].find(|c| !is_tag_char(c)).map_or(line.len(), |n| i + 1 + n);
-                    add(&line[i + 1..end]);
-                }
-                before = c;
-            }
-        }
-    }
     out
 }
 
@@ -486,7 +468,7 @@ fn is_tag_char(c: char) -> bool {
 pub fn all_tags(index: &VaultIndex, corpus: &Corpus) -> Vec<(String, u32)> {
     let mut counts: HashMap<String, (String, u32)> = HashMap::new();
     for (path, text) in corpus.texts() {
-        if index.note(path).is_none() || !(text.contains('#') || text.starts_with("---")) {
+        if index.note(path).is_none() || !text.starts_with("---") {
             continue;
         }
         let mut here: HashSet<String> = HashSet::new();
@@ -511,7 +493,7 @@ pub fn tagged<'a>(index: &'a VaultIndex, corpus: &Corpus, tag: &str, order: Orde
     let want = fold(tag.trim_start_matches('#'));
     let list = corpus
         .texts()
-        .filter(|(_, text)| text.contains('#') || text.starts_with("---"))
+        .filter(|(_, text)| text.starts_with("---"))
         .filter(|(_, text)| tags(text).iter().any(|t| fold(t).strip_prefix(&want).is_some_and(|r| r.is_empty() || r.starts_with('/'))))
         .filter_map(|(path, _)| index.note(path))
         .collect();
@@ -599,9 +581,11 @@ mod tests {
     }
 
     #[test]
-    fn tags_are_read_in_the_text_and_the_properties() {
-        assert_eq!(tags("---\ntags:\n  - Работа\n  - b/c\n---\nтекст #дом, `#код` a#b #123 #работа\n```\n#нет\n```\n## Заголовок\n"), ["Работа", "b/c", "дом"]);
-        let (index, corpus) = vault(&[("a.md", "#x/y"), ("b.md", "#X #z"), ("c.md", "нет")]);
+    fn tags_are_read_in_the_properties() {
+        assert_eq!(tags("---\ntags:\n  - Работа\n  - b/c\n---\nтекст #дом, заказ #123-4567890-1234567\n"), ["Работа", "b/c"]);
+        assert_eq!(tags("---\ntag: раз, #два раз\n---\n"), ["раз", "два"]);
+        assert!(tags("текст #дом\n").is_empty());
+        let (index, corpus) = vault(&[("a.md", "---\ntags: x/y\n---\n"), ("b.md", "---\ntags: [X, z]\n---\n"), ("c.md", "нет #x")]);
         let all = all_tags(&index, &corpus);
         assert_eq!(all.iter().map(|t| (t.0.to_lowercase(), t.1)).collect::<Vec<_>>(), [("x".into(), 2), ("x/y".into(), 1), ("z".into(), 1)]);
         assert_eq!(tagged(&index, &corpus, "x", Order::Name).len(), 2);

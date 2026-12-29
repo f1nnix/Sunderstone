@@ -156,6 +156,16 @@ final class NotesFolder {
         put("проверка/Вторая.md", "---\ntags: [одно]\n---\n\n## Начало\n\nВторая заметка, уникальноеслово здесь.\n\n## Конец\n\nВсё.\n")
         store.send(.activated)
         check("notes written by another program are seen", await until { self.store.core.notesIn(folder: "проверка", nested: false, order: .name).count == 2 })
+        put("проверка/Заказ.md", "Заказ #123-4567890-1234567 и #нетег.\n")
+        store.send(.activated)
+        // The whole folder is being read at this time.
+        let start = CACurrentMediaTime()
+        await until(20) { self.store.core.noteStart(path: "проверка/Заказ.md", limit: 9) != nil && self.store.core.tags().contains { $0.name == "одно" } }
+        let tags = store.core.tags().map(\.name)
+        check("tags are read in the properties, not in the text", tags.contains("одно") && !tags.contains { $0 == "нетег" || $0.hasPrefix("123-") }, String(format: "%.1f s, %d tags, %@ %@", CACurrentMediaTime() - start, tags.count, "\(tags.contains("одно"))", store.core.noteStart(path: "проверка/Заказ.md", limit: 9) ?? "not read"))
+        try? FileManager.default.removeItem(at: url("проверка/Заказ.md"))
+        store.send(.activated)
+        await until { self.store.core.notesIn(folder: "проверка", nested: false, order: .name).count == 2 }
         await opening()
         await writing()
         await modes()

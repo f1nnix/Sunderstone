@@ -135,18 +135,14 @@ import Testing
     #expect(spans("^[]").isEmpty)
 }
 
-@Test func tagsAndBlockIds() {
-    var t = "Tags: #sunderstone #project/active #2026plan"
-    #expect(spans(t).map(\.text) == ["#sunderstone", "#project/active", "#2026plan"])
-    #expect(spans("#123 not a tag").isEmpty)
-    #expect(spans("a#b C# x").isEmpty)
-    #expect(spans("(#tag)")[0].text == "#tag")
-    #expect(spans("#тег and #日本_語")[1].text == "#日本_語")
+@Test func blockIdsAndWordsWithAHash() {
+    // Tags are properties: in the text `#word` is a word.
+    #expect(spans("Tags: #sunderstone #project/active (#2026plan) #тег, order #123-4567890").isEmpty)
     #expect(kindsOf("https://a.com/#frag") == [.url(url: "https://a.com/#frag")])
     #expect(kindsOf("`#notag`") == [.code])
     #expect(spans("# x").isEmpty || doc("# x").lines[0].inlines.isEmpty)
 
-    t = "This paragraph has a block id. ^para-1"
+    let t = "This paragraph has a block id. ^para-1"
     #expect(spans(t) == [Span(.blockId, "^para-1", "^para-1")])
     #expect(spans("^abc")[0].kind == .blockId)
     #expect(spans("x ^abc  ")[0].text == "^abc")

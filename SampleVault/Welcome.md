@@ -2,6 +2,7 @@
 tags:
   - sunderstone
   - getting-started
+  - project/active
 aliases:
   - Start here
 created: 2026-11-11
@@ -12,13 +13,12 @@ rating: 5
 
 Sunderstone is a **native macOS** knowledge base that reads plain *Markdown* files. Everything you see here is ==live preview==: the markup hides itself when the caret leaves the element.
 
-## Links and tags
+## Links
 
 - Internal link: [[Formatting]] and with an alias: [[Tables|table showcase]]
 - Link to a heading: [[Formatting#Inline code]]
 - Unresolved link to a note that doesn't exist yet: [[Ideas backlog]]
 - External link: [Markdown help](https://commonmark.org/help) and a bare URL https://example.com
-- Tags: #sunderstone #project/active #2026plan
 
 ## Tasks
 

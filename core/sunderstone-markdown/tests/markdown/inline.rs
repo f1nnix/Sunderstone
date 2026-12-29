@@ -147,18 +147,14 @@ fn footnotes_inline() {
 }
 
 #[test]
-fn tags_and_block_ids() {
-    let mut t = "Tags: #sunderstone #project/active #2026plan";
-    assert_eq!(spans(t).into_iter().map(|s| s.text).collect::<Vec<_>>(), ["#sunderstone", "#project/active", "#2026plan"]);
-    assert!(spans("#123 not a tag").is_empty());
-    assert!(spans("a#b C# x").is_empty());
-    assert_eq!(spans("(#tag)")[0].text, "#tag");
-    assert_eq!(spans("#тег and #日本_語")[1].text, "#日本_語");
+fn block_ids_and_words_with_a_hash() {
+    // Tags are properties: in the text `#word` is a word.
+    assert!(spans("Tags: #sunderstone #project/active (#2026plan) #тег, order #123-4567890").is_empty());
     assert_eq!(kinds_of("https://a.com/#frag"), [url("https://a.com/#frag")]);
     assert_eq!(kinds_of("`#notag`"), [InlineKind::Code]);
     assert!(spans("# x").is_empty() || doc("# x").lines[0].inlines.is_empty());
 
-    t = "This paragraph has a block id. ^para-1";
+    let t = "This paragraph has a block id. ^para-1";
     assert_eq!(spans(t), [span(InlineKind::BlockId, "^para-1", "^para-1")]);
     assert_eq!(spans("^abc")[0].kind, InlineKind::BlockId);
     assert_eq!(spans("x ^abc  ")[0].text, "^abc");

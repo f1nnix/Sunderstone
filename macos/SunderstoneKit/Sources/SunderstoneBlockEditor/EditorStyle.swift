@@ -142,8 +142,6 @@ public struct EditorStyle: Sendable {
     /// Of the `n`-th folder: down the folders the colours go round the icon.
     public func folder(_ n: Int) -> UIColor? { color(Facet.allCases[n % Facet.allCases.count]) }
 
-    var tag: UIColor { ink(.pink) ?? accent }
-
     /// What went wrong. A theme of one colour has none for it, and takes the
     /// standard one's: it has to be seen for what it is.
     public var error: UIColor { ink(.coral) ?? Self.plain.ink(.coral)! }

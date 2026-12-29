@@ -99,7 +99,7 @@ extension BlockEditorView: UITextViewDelegate {
         restyle(rich, i)
     }
 
-    /// Colours tags and addresses as they are typed. Only attributes that
+    /// Colours addresses as they are typed. Only attributes that
     /// differ are set; the text and the caret stay.
     private func restyle(_ rich: RichText, _ i: Int) {
         let field = field(i)

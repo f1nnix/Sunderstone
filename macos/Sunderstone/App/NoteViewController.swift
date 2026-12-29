@@ -70,8 +70,6 @@ final class NoteViewController: UIViewController, StoreObserver {
     private var takesFocus = false
     /// The editor has a private note without its text.
     private(set) var isClosed = false
-    /// They are all there is to see of a locked note.
-    private var showsProperties: Bool { store.prefs.showsProperties || isClosed }
     /// What stands in place of that text, and what it was last told of.
     private(set) lazy var locked: LockedView = {
         let v = LockedView()
@@ -165,10 +163,6 @@ final class NoteViewController: UIViewController, StoreObserver {
             switch link {
             case .note(let target): store.openLink(target, newTab: newTab)
             case .url(let s): if let u = URL(string: s) ?? s.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init) { UIApplication.shared.open(u) }
-            case .tag(let t):
-                store.prefs.local.source = .tag(t)
-                store.tell(.list)
-                Commands.showList()
             }
         }
         editor.onAttach = { [weak self] items in
@@ -268,8 +262,8 @@ final class NoteViewController: UIViewController, StoreObserver {
             locked.colors(s)
             view.setNeedsLayout()
         }
-        if what.contains(.settings), editor.document.showsFrontmatter != showsProperties {
-            editor.showProperties(showsProperties)
+        if what.contains(.settings), editor.document.showsFrontmatter != store.prefs.showsProperties {
+            editor.showProperties(store.prefs.showsProperties)
             for d in kept.values { _ = d.showFrontmatter(store.prefs.showsProperties) }
         }
         if what.contains(.settings), editor.foldsNotes != store.prefs.foldsNotes {
@@ -408,7 +402,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             _ = document.setTitle(note.title)
             order.removeAll { $0 == note.path }
         } else {
-            document = BlockDocument(text: text, title: note.title, showsFrontmatter: showsProperties)
+            document = BlockDocument(text: text, title: note.title, showsFrontmatter: store.prefs.showsProperties)
         }
         shown = (note.id, note.path)
         called = note.title
@@ -481,7 +475,7 @@ final class NoteViewController: UIViewController, StoreObserver {
             leaveSource()
             if find.isShown { find.close() }
         }
-        let document = BlockDocument(text: text, title: note.title, showsFrontmatter: showsProperties)
+        let document = BlockDocument(text: text, title: note.title, showsFrontmatter: store.prefs.showsProperties)
         let active = isFocused, position = isClosed ? nil : store.prefs.local.places[note.path]
         Kit.redraw(editor) { self.editor.open(document, images: self.images(note), at: position) }
         if Kit.phone { view.endEditing(true) } else if active { editor.focus() }

@@ -43,7 +43,6 @@ enum BlockText {
             let range = NSRange(d.range)
             guard range.upperBound <= out.length else { continue }
             switch d.kind {
-            case .tag: out.addAttributes([.foregroundColor: style.tag, .blockLink: LinkBox(.tag(String((out.string as NSString).substring(with: range).drop { $0 == "#" })))], range: range)
             case .url(let url): out.addAttributes([.foregroundColor: style.accent, .blockLink: LinkBox(.url(url))], range: range)
             case .blockID, .html: out.addAttribute(.foregroundColor, value: style.faint, range: range)
             }

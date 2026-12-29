@@ -111,7 +111,7 @@ fn headings() {
     let t2 = "## Q4 **bold** #project/active";
     let d2 = doc(t2);
     let kinds: Vec<_> = d2.lines[0].inlines.iter().map(|x| x.kind.clone()).collect();
-    assert_eq!(kinds, [InlineKind::Strong, InlineKind::Tag]);
+    assert_eq!(kinds, [InlineKind::Strong]);
 }
 
 #[test]
@@ -494,8 +494,7 @@ fn non_ascii_offsets() {
     let inl = &d.lines[0].inlines;
     assert_eq!(inl[0].kind, InlineKind::Strong);
     assert_eq!(slice(t, &inl[0].content), "мир");
-    assert_eq!(inl[1].kind, InlineKind::Tag);
-    assert_eq!(slice(t, &inl[1].range), "#тег");
+    assert_eq!(inl.len(), 1);
     let r3 = table_row(&d.lines[3].kind).unwrap();
     assert_eq!(slice(t, &r3.1[0]), "Ёж");
     assert_eq!(slice(t, &r3.1[1]), "🦔");

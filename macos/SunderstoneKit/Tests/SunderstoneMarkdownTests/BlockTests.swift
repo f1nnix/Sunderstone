@@ -101,7 +101,7 @@ private struct H: Equatable {
     // inline content in headings
     let t2 = "## Q4 **bold** #project/active"
     let d2 = doc(t2)
-    #expect(d2.lines[0].inlines.map(\.kind) == [.strong, .tag])
+    #expect(d2.lines[0].inlines.map(\.kind) == [.strong])
 }
 
 @Test func thematicBreaks() {
@@ -453,8 +453,7 @@ private struct H: Equatable {
     let inl = d.lines[0].inlines
     #expect(inl[0].kind == .strong)
     #expect(slice(t, inl[0].content) == "мир")
-    #expect(inl[1].kind == .tag)
-    #expect(slice(t, inl[1].range) == "#тег")
+    #expect(inl.count == 1)
     let r3 = d.lines[3].kind.tableRow!
     #expect(slice(t, r3.cells[0]) == "Ёж")
     #expect(slice(t, r3.cells[1]) == "🦔")

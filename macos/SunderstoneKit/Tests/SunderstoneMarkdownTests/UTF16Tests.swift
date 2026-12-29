@@ -28,12 +28,10 @@ private func ns(_ text: String, _ r: Range<Int>) -> String {
     let t = "🎉 **a** 🦔 #тег_1 [[Note|🦔]]"
     let d = doc(t)
     let inl = d.lines[0].inlines
-    #expect(inl.map(\.kind) == [.strong, .tag, .wikiLink(target: "Note", heading: nil, embed: false)])
+    #expect(inl.map(\.kind) == [.strong, .wikiLink(target: "Note", heading: nil, embed: false)])
     #expect(inl[0].range == 3..<8)
-    #expect(inl[1].range == 12..<18)
-    #expect(ns(t, inl[1].range) == "#тег_1")
-    #expect(inl[2].content == 26..<28)
-    #expect(ns(t, inl[2].content) == "🦔")
+    #expect(inl[1].content == 26..<28)
+    #expect(ns(t, inl[1].content) == "🦔")
     #expect(d.lines[0].range == 0..<(t as NSString).length)
 }
 
@@ -50,16 +48,14 @@ private func ns(_ text: String, _ r: Range<Int>) -> String {
     #expect(d.blocks[0].range == 28..<(t as NSString).length)
 }
 
-@Test func astralLettersInTagsAndEmphasis() {
-    // 𝒜 (U+1D49C) is a letter outside the BMP: it continues a tag and
-    // counts as alphanumeric for emphasis flanking.
+@Test func astralLettersInEmphasis() {
+    // 𝒜 (U+1D49C) is a letter outside the BMP: it counts as alphanumeric
+    // for emphasis flanking.
     let t = "#𝒜b x*𝒜*y"
     let d = doc(t)
     let inl = d.lines[0].inlines
-    #expect(inl.map(\.kind) == [.tag, .emphasis])
-    #expect(ns(t, inl[0].range) == "#𝒜b")
-    #expect(inl[0].range == 0..<4)
-    #expect(ns(t, inl[1].content) == "𝒜")
+    #expect(inl.map(\.kind) == [.emphasis])
+    #expect(ns(t, inl[0].content) == "𝒜")
 }
 
 @Test func nsStringAndUTF16EntryPoints() {

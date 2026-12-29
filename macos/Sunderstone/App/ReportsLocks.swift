@@ -62,7 +62,15 @@ extension AppScenario {
         sheet.again = "верный пароль"
         sheet.go()
         check("a note is locked", await until(12) { self.shut && self.isAge(path) }, "\(note.isClosed) \(read(path) ?? "")")
-        check("its properties stay open, and are seen", read(path)?.hasPrefix(Self.front) == true && editor.properties.contains { $0.key == "tags" } && editor.document.showsFrontmatter)
+        check("its properties stay open", read(path)?.hasPrefix(Self.front) == true && editor.properties.contains { $0.key == "tags" })
+        let seen = { self.editor.document.blocks.contains { $0.type == .frontmatter } }
+        check("they are in the note only if the user wants them there", !store.prefs.showsProperties && !seen())
+        store.prefs.showsProperties = true
+        store.tell(.settings)
+        check("then they are", seen() && shut)
+        store.prefs.showsProperties = false
+        store.tell(.settings)
+        check("and gone again from a locked note", !seen() && shut)
         check("its text is nowhere on the screen", !editor.document.text.contains(secret) && note.locked.face == .password)
         await until { self.store.core.notePrivate(path: path) == false }
         check("nor in the search, nor in the list", store.core.searchNotes(query: secret, folder: nil, fullText: true, limit: 9).allSatisfy { $0.path != path } && store.core.noteStart(path: path, limit: 100) ?? "" == "")

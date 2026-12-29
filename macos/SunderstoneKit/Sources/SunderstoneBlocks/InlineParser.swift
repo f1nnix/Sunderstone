@@ -4,7 +4,7 @@ import SunderstoneMarkdown
 
 /// Text that only looks different: nothing in the source is hidden for it.
 public struct Decoration: Hashable, Sendable {
-    public enum Kind: Hashable, Sendable { case tag, url(String), blockID, html }
+    public enum Kind: Hashable, Sendable { case url(String), blockID, html }
     public var kind: Kind
     /// In the shown text, UTF-16.
     public var range: Range<Int>
@@ -107,7 +107,6 @@ public enum InlineParser {
                 let destination = text(min(inline.content.upperBound + 2, inline.range.upperBound)..<max(inline.range.upperBound - 1, min(inline.content.upperBound + 2, inline.range.upperBound)))
                 each(inline.content) { $0.span = .link(destination: destination); $0.link = n + 1 }
                 hide(inline.marks)
-            case .tag: decorations.append((.tag, inline.range))
             case .url(let url): decorations.append((.url(url), inline.range))
             case .blockId: decorations.append((.blockID, inline.range))
             case .html: decorations.append((.html, inline.range))

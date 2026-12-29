@@ -240,7 +240,6 @@ fn inline(p: &mut Packer, i: &md::Inline) {
             p.w(11);
             p.s(url);
         }
-        K::Tag => p.w(12),
         K::FootnoteRef => p.w(13),
         K::InlineFootnote => p.w(14),
         K::Escape => p.w(15),

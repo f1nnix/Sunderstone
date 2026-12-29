@@ -38,13 +38,11 @@ fn emoji_offsets() {
     let inl = &d.lines[0].inlines;
     assert_eq!(
         inl.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(),
-        [InlineKind::Strong, InlineKind::Tag, wiki("Note", None, false)]
+        [InlineKind::Strong, wiki("Note", None, false)]
     );
     assert_eq!(inl[0].range, 3..8);
-    assert_eq!(inl[1].range, 12..18);
-    assert_eq!(ns(t, &inl[1].range), "#тег_1");
-    assert_eq!(inl[2].content, 26..28);
-    assert_eq!(ns(t, &inl[2].content), "🦔");
+    assert_eq!(inl[1].content, 26..28);
+    assert_eq!(ns(t, &inl[1].content), "🦔");
     assert_eq!(d.lines[0].range, 0..ns_len(t));
 }
 
@@ -63,16 +61,14 @@ fn cjk_offsets() {
 }
 
 #[test]
-fn astral_letters_in_tags_and_emphasis() {
-    // 𝒜 (U+1D49C) is a letter outside the BMP: it continues a tag and
-    // counts as alphanumeric for emphasis flanking.
+fn astral_letters_in_emphasis() {
+    // 𝒜 (U+1D49C) is a letter outside the BMP: it counts as alphanumeric
+    // for emphasis flanking.
     let t = "#𝒜b x*𝒜*y";
     let d = doc(t);
     let inl = &d.lines[0].inlines;
-    assert_eq!(inl.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(), [InlineKind::Tag, InlineKind::Emphasis]);
-    assert_eq!(ns(t, &inl[0].range), "#𝒜b");
-    assert_eq!(inl[0].range, 0..4);
-    assert_eq!(ns(t, &inl[1].content), "𝒜");
+    assert_eq!(inl.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(), [InlineKind::Emphasis]);
+    assert_eq!(ns(t, &inl[0].content), "𝒜");
 }
 
 #[test]

@@ -11,8 +11,6 @@ public enum EditorLink: Hashable, Sendable {
     /// `[[target]]`, with its `#heading`.
     case note(String)
     case url(String)
-    /// Without `#`.
-    case tag(String)
 }
 
 /// Pasted or dropped, to be put among the note's files.
