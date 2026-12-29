@@ -109,6 +109,14 @@ final class EditTextView: UITextView {
         }
     }
 
+    /// ⌦ at the end of a block brings the next one up. There is no key
+    /// command for it: `UIKeyCommand.inputDelete` is ⌫.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let forward = presses.contains { $0.key?.keyCode == .keyboardDeleteForward && $0.key?.modifierFlags.isDisjoint(with: [.command, .alternate, .control, .shift]) == true }
+        guard forward, markedTextRange == nil, selectedRange == NSRange(location: stack.storage.length, length: 0), let editor else { return super.pressesBegan(presses, with: event) }
+        editor.perform(.deleteForward)
+    }
+
     // MARK: The keyboard's idea of the text
 
     private var inKey = false
@@ -160,7 +168,7 @@ final class EditTextView: UITextView {
     override func selectAll(_ sender: Any?) { editor?.perform(.selectAll) }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)) { return UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs }
+        if action == #selector(paste(_:)) { return editor?.canPaste == true }
         if action == #selector(runKey(_:)) { return true }
         return super.canPerformAction(action, withSender: sender)
     }

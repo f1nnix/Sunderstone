@@ -350,7 +350,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         func to(_ title: String, _ icon: String, _ type: BlockType) -> UIAction { action(title, icon) { e, r in e.show(e.document.convert(r, to: type, before: e.place)) } }
         // The name is only words.
         if range.upperBound <= document.bodyStart {
-            return UIMenu(children: [action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) }])
+            return UIMenu(children: [action(tr("Скопировать"), "doc.on.doc") { e, r in e.copyBlocks(r) }])
         }
         let kinds = UIMenu(title: tr("Превратить в"), image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: [
             to(tr("Текст"), "text.alignleft", .paragraph), to(tr("Заголовок 1"), "textformat.size.larger", .heading(1)), to(tr("Заголовок 2"), "textformat.size", .heading(2)), to(tr("Заголовок 3"), "textformat.size.smaller", .heading(3)),
@@ -364,7 +364,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 UIMenu(options: .displayInline, children: [item(.rowUp), item(.rowDown), item(.columnBack), item(.columnForward)]),
                 UIMenu(title: tr("Выравнивание столбца"), image: UIImage(systemName: "text.aligncenter"), children: [item(.left), item(.center), item(.right)]),
                 UIMenu(options: .displayInline, children: [
-                    action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(r) },
+                    action(tr("Скопировать"), "doc.on.doc") { e, r in e.copyBlocks(r) },
                     action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(r, before: e.place)) },
                     item(.removeRow), item(.removeColumn),
                     UIAction(title: tr("Удалить таблицу"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
@@ -376,7 +376,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         }
         return UIMenu(children: (range.count == 1 ? fileMenu(i) : []) + (range.count == 1 || document.isFolded(i) ? foldMenu(i) : []) + [
             kinds,
-            action(tr("Скопировать"), "doc.on.doc") { e, r in UIPasteboard.general.string = e.document.markdown(e.document.withSubtrees(r)) },
+            action(tr("Скопировать"), "doc.on.doc") { e, r in e.copyBlocks(e.document.withSubtrees(r)) },
             action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },
             action(tr("Переместить выше"), "arrow.up") { e, r in e.moveBlocks(r, up: true) },
             action(tr("Переместить ниже"), "arrow.down") { e, r in e.moveBlocks(r, up: false) },

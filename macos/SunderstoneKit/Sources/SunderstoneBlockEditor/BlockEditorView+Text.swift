@@ -296,7 +296,7 @@ extension BlockEditorView: UITextViewDelegate {
         let rich = BlockText.rich(textView.stack.storage)
         let has = rich.slice(caret).runs.contains { $0.span != nil }
         let text = rich.slice(caret).string
-        let pasted = UIPasteboard.general.hasURLs ? UIPasteboard.general.url?.absoluteString : nil
+        let pasted = clipboard.hasURLs ? clipboard.url?.absoluteString : nil
         change(i, putting(rich.linking(caret, to: has ? nil : (pasted.map { .link(destination: $0) } ?? .wiki(target: text))), document.blocks[i]))
     }
 
@@ -314,19 +314,21 @@ extension BlockEditorView: UITextViewDelegate {
     func copyText(cut: Bool) {
         guard let i = edited, !caret.isEmpty else { return }
         let piece = field(i).type.isRich ? InlineWriter.write(BlockText.rich(textView.stack.storage).slice(caret)) : (textView.stack.storage.string as NSString).substring(with: textView.selectedRange)
-        UIPasteboard.general.string = piece
+        clipboard.string = piece
         if cut { textView.insertText("") }
     }
 
     func pasteText() {
         if pasteAttachments() { return }
-        guard let i = edited, let text = UIPasteboard.general.string else { return }
+        guard let i = edited, let text = clipboard.string else { return }
         // An address over selected text makes a link of it.
         if !caret.isEmpty, field(i).type.isRich, !text.contains(where: \.isWhitespace), text.hasPrefix("http://") || text.hasPrefix("https://") {
             return change(i, putting(BlockText.rich(textView.stack.storage).linking(caret, to: .link(destination: text)), document.blocks[i]))
         }
         if let at = editedCell { return pasteCells(text, i, at) }
-        show(document.paste(text, i, caret, before: place))
+        // In code and formulas copied code is only text.
+        let type = field(i).type
+        show(document.paste(type.isRich || type == .title ? copiedMarkdown ?? text : text, i, caret, before: place))
     }
 
     // MARK: The `/` menu and names after `[[`

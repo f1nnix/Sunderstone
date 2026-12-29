@@ -3,6 +3,7 @@
 #if canImport(UIKit)
 import SunderstoneBlocks
 public import UIKit
+import UniformTypeIdentifiers
 
 enum Command: String {
     case escape, enter, lineBreak, tab, backtab
@@ -49,7 +50,7 @@ extension BlockEditorView: UIKeyInput {
         up: key(UIKeyCommand.inputUpArrow, [], .up, repeats: true), down: key(UIKeyCommand.inputDownArrow, [], .down, repeats: true),
         left: key(UIKeyCommand.inputLeftArrow, [], .left, repeats: true), right: key(UIKeyCommand.inputRightArrow, [], .right, repeats: true),
         extendUp: key(UIKeyCommand.inputUpArrow, .shift, .extendUp), extendDown: key(UIKeyCommand.inputDownArrow, .shift, .extendDown),
-        delete: key(UIKeyCommand.inputDelete, [], .deleteForward), enter: key("\r", [], .enter)
+        enter: key("\r", [], .enter)
     )
 
     public override var keyCommands: [UIKeyCommand]? {
@@ -67,7 +68,7 @@ extension BlockEditorView: UIKeyInput {
         if text.isOnFirstLine { keys += s.length == 0 ? [Self.edges.up, Self.edges.extendUp] : [Self.edges.extendUp] }
         if text.isOnLastLine { keys += s.length == 0 ? [Self.edges.down, Self.edges.extendDown] : [Self.edges.extendDown] }
         if s.length == 0, s.location == 0 { keys.append(Self.edges.left) }
-        if s.length == 0, s.location == n { keys += [Self.edges.right, Self.edges.delete] }
+        if s.length == 0, s.location == n { keys.append(Self.edges.right) }
         return keys
     }
 
@@ -221,7 +222,7 @@ extension BlockEditorView: UIKeyInput {
     public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(copy(_:)), #selector(cut(_:)): editedID == nil && selection != nil
-        case #selector(paste(_:)): editedID == nil && selection != nil && !readOnly && (UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs)
+        case #selector(paste(_:)): editedID == nil && selection != nil && !readOnly && canPaste
         case #selector(selectAll(_:)): editedID == nil
         case #selector(undoEdit(_:)): document.canUndo
         case #selector(redoEdit(_:)): document.canRedo
@@ -229,9 +230,25 @@ extension BlockEditorView: UIKeyInput {
         }
     }
 
+    var canPaste: Bool { clipboard.hasStrings || clipboard.hasImages || clipboard.hasURLs }
+
+    /// Markdown of blocks that are other text for other programs: pasted
+    /// into a note, code is a block again, in its language.
+    private static let blocksType = "com.sunderstone.blocks"
+
+    func copyBlocks(_ range: Range<Int>) {
+        let text = document.plain(range), markdown = document.markdown(range)
+        if text == markdown { clipboard.string = text } else { clipboard.setItems([[UTType.utf8PlainText.identifier: text, Self.blocksType: Data(markdown.utf8)]]) }
+    }
+
+    var copiedMarkdown: String? {
+        if clipboard.contains(pasteboardTypes: [Self.blocksType]), let data = clipboard.data(forPasteboardType: Self.blocksType) { return String(decoding: data, as: UTF8.self) }
+        return clipboard.string
+    }
+
     public override func copy(_ sender: Any?) {
         guard let s = selection else { return }
-        UIPasteboard.general.string = document.markdown(document.withSubtrees(s.lowerBound..<(s.upperBound + 1)))
+        copyBlocks(document.withSubtrees(s.lowerBound..<(s.upperBound + 1)))
     }
 
     public override func cut(_ sender: Any?) {
@@ -242,7 +259,7 @@ extension BlockEditorView: UIKeyInput {
 
     public override func paste(_ sender: Any?) {
         if pasteAttachments() { return }
-        guard let s = selection, let text = UIPasteboard.general.string else { return }
+        guard let s = selection, let text = copiedMarkdown else { return }
         show(document.paste(text, after: document.withSubtrees(s.lowerBound..<(s.upperBound + 1)), before: place))
     }
 

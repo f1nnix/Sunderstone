@@ -352,6 +352,19 @@ private func after(_ text: String, _ body: (BlockDocument) -> Edit?) -> [String]
         #expect(after("- a\n\t- b") { $0.paste("- x\n\t- y", 1, 1..<1, before: nil) } == ["- a", ".- b", ".- x", "..- y|"])
         #expect(after("a") { $0.paste("x\n\ny", after: 0..<1, before: nil) } == ["p a", "«p x»", "«p y»"])
     }
+
+    @Test func copiedCodeHasNoFence() {
+        let d = BlockDocument(text: "a\n\n```sh\nls\n\n\tpwd\n```\n\n~~~\nb\n~~~\n\n- c\n  ```\n  d\n    e\n  ```\n\n```\n```\n")
+        #expect(d.plain(1..<2) == "ls\n\n\tpwd")
+        #expect(d.markdown(1..<2) == "```sh\nls\n\n\tpwd\n```")
+        #expect(d.plain(2..<3) == "b")
+        #expect(d.plain(4..<5) == "d\n  e")
+        // With other blocks it's a piece of the note.
+        #expect(d.plain(0..<2) == "a\n\n```sh\nls\n\n\tpwd\n```")
+        #expect(d.plain(0..<1) == "a")
+        // Nothing would be left of an empty one.
+        #expect(d.plain(5..<6) == "```\n```")
+    }
 }
 
 struct SplitMix: RandomNumberGenerator {

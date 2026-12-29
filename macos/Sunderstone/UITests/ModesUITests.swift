@@ -28,6 +28,8 @@ import XCTest
         XCTAssert(keyboard.waitForExistence(timeout: 5))
         app.typeText(" Точно.")
         wait("it's in the file, and nothing else changed", 8) { self.trip == Self.trip.replacingOccurrences(of: "пятницы.", with: "пятницы. Точно.") }
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
+        wait("and deleted from its end again", 8) { self.trip == Self.trip }
     }
 
     func testTheButtonGoesFromModeToMode() {

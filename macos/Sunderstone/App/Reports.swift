@@ -127,11 +127,18 @@ final class NotesFolder {
         }
     }
 
+    /// ⌫ as the system sends it: to a key command first, if there is one.
+    func backspace() {
+        guard let f = main.view.window?.firstKeyInput else { return }
+        if let k = f.keyCommands?.last(where: { $0.input == UIKeyCommand.inputDelete && $0.modifierFlags.isEmpty }) { _ = f.perform(k.action, with: k) } else { f.deleteBackward() }
+    }
+
     func run() async {
         await until(20) { self.store.snapshot.ready && self.store.root != nil }
         if let only = ProcessInfo.processInfo.environment["SUNDERSTONE_ONLY"] {
             await until { self.store.core.notePath("Вторая") != nil }
             if only == "files" { await embeddedFiles() }
+            if only == "code" { await code(); await deleting() }
             if only == "folding" { await code(); await folding() }
             if only == "motion" { await motion() }
             if only == "modes" { await modes() }
@@ -152,6 +159,7 @@ final class NotesFolder {
         await writing()
         await modes()
         await code()
+        await deleting()
         await naming()
         await outside()
         await files()
@@ -299,6 +307,66 @@ final class NotesFolder {
         caret(1, 4)
         type("\tдва\n\tтри")
         check("Tab and Return in code", editor.document.text == "Строка.\n\n```\nодин\tдва\n\tтри\n```\n", editor.document.text)
+
+        // A clipboard of its own: the user's stays as it is.
+        let board = UIPasteboard.withUniqueName(), code = "один\tдва\n\tтри", fenced = "```\nодин\tдва\n\tтри\n```", first = editor.document.bodyStart
+        editor.clipboard = board
+        defer {
+            editor.clipboard = .general
+            UIPasteboard.remove(withName: board.name)
+        }
+        func pick(_ i: Int, to j: Int? = nil) { editor.go(to: .blocks(anchor: editor.document.blocks[i].id, head: editor.document.blocks[j ?? i].id)) }
+        var text: String { editor.document.text }
+        pick(first + 1)
+        check("a picked block can be copied", editor.canPerformAction(#selector(UIResponder.copy(_:)), withSender: nil))
+        editor.copy(nil)
+        check("copied code has no fence", board.string == code, board.string ?? "none")
+        editor.paste(nil)
+        check("pasted after a block it's code again", text == "Строка.\n\n\(fenced)\n\n\(fenced)\n", text)
+        pick(first + 2)
+        board.string = ""
+        editor.cut(nil)
+        check("cut code has none either", board.string == code && text == "Строка.\n\n\(fenced)\n", "\(board.string ?? "none") \(text)")
+        caret(1)
+        main.view.window?.firstKeyInput?.paste(nil)
+        check("in code it's pasted as text", text == "Строка.\n\n```\n\(code)\(code)\n```\n", text)
+        caret(0, 7)
+        main.view.window?.firstKeyInput?.paste(nil)
+        check("after a paragraph it's a block", text == "Строка.\n\n\(fenced)\n\n```\n\(code)\(code)\n```\n", text)
+        pick(first, to: first + 1)
+        editor.copy(nil)
+        check("code among other blocks keeps its fence", board.string == "Строка.\n\n\(fenced)", board.string ?? "none")
+    }
+
+    /// ⌫ at the very end of a text takes its last letter, whatever is below.
+    private func deleting() async {
+        let path = "проверка/удаление/Удаление.md", whole = "Первый.\n\nВторой.\n\n```\nодин\n\n```\n\n| Раз | Два |\n| --- | --- |\n| три | пять |\n\nТретий.\n"
+        put(path, whole)
+        store.send(.activated)
+        await until { self.store.core.notesIn(folder: "проверка/удаление", nested: false, order: .name).count == 1 }
+        guard await open(path) else { return check("a note to delete in", false) }
+        func deletes(_ name: String, _ from: String, _ to: String) {
+            backspace()
+            check(name, editor.document.text == whole.replacingOccurrences(of: from, with: to) && editor.title == "Удаление", editor.document.text.debugDescription)
+            while editor.can(.undo) { editor.run(.undo) }
+        }
+        caret(0, 7)
+        deletes("⌫ before another paragraph", "Первый.", "Первый")
+        caret(1, 7)
+        deletes("⌫ before code", "Второй.", "Второй")
+        caret(2, 5)
+        deletes("⌫ on the last line of code, an empty one", "один\n\n", "один\n")
+        caret(4, 7)
+        deletes("⌫ at the end of the note", "Третий.", "Третий")
+        let table = editor.document.blocks[editor.document.bodyStart + 3].id
+        editor.go(to: .cell(table, CellIndex(1, 1), 4..<4))
+        deletes("⌫ in a cell", "пять", "пят")
+        editor.go(to: .text(editor.document.blocks[0].id, 8..<8))
+        backspace()
+        check("⌫ in the name", editor.title == "Удалени" && editor.document.text == whole, editor.title)
+        while editor.can(.undo) { editor.run(.undo) }
+        check("and undo", editor.title == "Удаление" && editor.document.text == whole, editor.title)
+        editor.rest()
     }
 
     private func writing() async {

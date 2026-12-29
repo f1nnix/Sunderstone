@@ -277,7 +277,7 @@ extension BlockEditorView {
 
     /// Pictures and files of the clipboard, when it has no text.
     func pasteAttachments() -> Bool {
-        let board = UIPasteboard.general
+        let board = clipboard
         guard !board.hasStrings || board.hasImages else { return false }
         let files = (board.urls ?? []).filter(\.isFileURL)
         if !files.isEmpty {

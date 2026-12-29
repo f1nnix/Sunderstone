@@ -28,6 +28,8 @@ public final class BlockEditorView: UIScrollView {
     public var onOpen: (EditorLink, Bool) -> Void = { _, _ in }
     /// Files to put beside the note; the answer comes through `insert`.
     public var onAttach: ([EditorAttachment]) -> Void = { _ in }
+    /// The checks use one of their own, so the user's stays as it is.
+    public lazy var clipboard = UIPasteboard.general
     /// The properties at the top of the note were clicked.
     public var onProperties: () -> Void = {}
     /// The user is somewhere else in the note, or in another mode.

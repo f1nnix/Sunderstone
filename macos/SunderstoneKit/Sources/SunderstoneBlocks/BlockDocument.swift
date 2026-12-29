@@ -564,6 +564,13 @@ public final class BlockDocument {
         return out
     }
 
+    /// What other programs get of copied blocks: Markdown, but code by
+    /// itself is only the code, ready to run.
+    public func plain(_ range: Range<Int>) -> String {
+        if range.count == 1, case .code = blocks[range.lowerBound].type, !blocks[range.lowerBound].text.isEmpty { return blocks[range.lowerBound].text }
+        return markdown(range)
+    }
+
     /// Blocks from pasted Markdown, `depth` deeper.
     public func pasted(_ text: String, depth: Int, at: Int) -> [NoteBlock] {
         let read = BlockReader.read(text.replacingOccurrences(of: "\r\n", with: "\n")).blocks
