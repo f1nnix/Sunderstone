@@ -612,6 +612,8 @@ final class SourceView: UITextView, UITextViewDelegate {
     var onNameShown: () -> Void = {}
     private(set) var showsName = true
     private let title = Kit.label(.row, .label)
+    /// The space over the name, the same as in the editor: it doesn't move.
+    private var above: CGFloat = 0
     var name = "" { didSet { title.text = name; setNeedsLayout() } }
 
     init() {
@@ -635,6 +637,7 @@ final class SourceView: UITextView, UITextViewDelegate {
 
     func colors(_ s: EditorStyle) {
         title.face = { s.titleFont }
+        above = s.topMargin
         title.textColor = s.titleColor
         font = .monospacedSystemFont(ofSize: s.codeSize, weight: .regular)
         textColor = s.text
@@ -664,7 +667,7 @@ final class SourceView: UITextView, UITextViewDelegate {
         super.layoutSubviews()
         let side = max(20, (bounds.width - 720) / 2)
         let w = bounds.width - 2 * side - 10, h = title.sizeThatFits(CGSize(width: w, height: 1000)).height.rounded(.up)
-        title.frame = CGRect(x: side + 5, y: Kit.phone ? 20 : 40, width: w, height: h)
+        title.frame = CGRect(x: side + 5, y: above, width: w, height: h)
         let i = UIEdgeInsets(top: title.frame.maxY + 16, left: side, bottom: 120, right: side)
         if textContainerInset != i { textContainerInset = i }
         lookAtName()

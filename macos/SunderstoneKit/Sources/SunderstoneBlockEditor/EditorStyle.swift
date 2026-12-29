@@ -120,7 +120,7 @@ public struct EditorStyle: Sendable {
         indentStep = scaled(26)
         markerWidth = scaled(26)
         cellPad = UIEdgeInsets(top: scaled(6), left: scaled(10), bottom: scaled(6), right: scaled(10))
-        topMargin = phone ? 20 : 40
+        topMargin = 8
     }
 
     /// A size of the usual text, to halves of a point.
