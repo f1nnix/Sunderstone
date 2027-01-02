@@ -35,9 +35,3 @@ A change in the app or the editor isn't done until the app's own scenario says `
 - Every text the user sees is `tr("…")`: Russian in the code, with English, Ukrainian, German, French and Dutch in `Localizable.xcstrings`. A test fails if one is missing. Long texts must fit on an iPhone, German and French above all.
 - State goes through `Keeps`, not `UserDefaults.standard`, so tests stay apart from the user's settings.
 - Comments say why, in plain words; no comment repeats the code.
-- No product that served as a reference is named in the code, the comments, the texts or the commits. Claude may be; so may Obsidian, but only where its files are read (bases, canvases, tasks, templates).
-
-## Commits and releases
-
-- One short subject line in plain English, saying what the app does now. No body; a commit made with Claude Code ends with its `Co-Authored-By` line.
-- Pushes to `main` are tested, built and signed by GitHub Actions; a tag `v<MARKETING_VERSION>` is also notarized and released (`macos/package.sh`, `.github/workflows/ci.yml`).
