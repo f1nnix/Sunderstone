@@ -14,10 +14,11 @@ final class BlockView: UIView {
     /// The file of an embed, on loan from the editor.
     private(set) weak var file: FileBlockView?
     private static let tile: CGFloat = 600
-    private let picture = CALayer()
+    /// One, or those of a gallery.
+    private var pictures: [CALayer] = []
     private(set) var block: NoteBlock?
     private var style = EditorStyle.plain
-    private var pictureKey = ""
+    private var pictureKeys: [String] = []
     private var size = CGSize.zero
     private var visible: ClosedRange<CGFloat> = 0...0
     /// How far a table wider than the column is moved to the left.
@@ -32,9 +33,6 @@ final class BlockView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        picture.contentsGravity = .resize
-        picture.masksToBounds = true
-        picture.round(Corner.mark)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: BlockView, _) in v.recolor() }
         isAccessibilityElement = true
     }
@@ -186,43 +184,62 @@ final class BlockView: UIView {
         self.style = style
         let keeps = sameSize && content.keepsLook(b, style)
         self.size = size
-        if case .image(let ref) = b.type { content.hasPicture = images.size(ref.target) != nil } else { content.hasPicture = false }
         content.images = images
         content.set(b, style, size)
         if !keeps { redraw() }
         if b.type != .table { shift = 0 }
         clipsToBounds = wide > size.width
         place()
-        showPicture(b, images)
+        showPictures(b, images)
         if recolored { recolor() }
     }
 
-    private func showPicture(_ b: NoteBlock, _ images: ImageStore) {
-        guard case .image(let ref) = b.type, images.size(ref.target) != nil else {
-            picture.removeFromSuperlayer()
-            pictureKey = ""
-            return
-        }
-        let size = images.shownSize(ref, width: bounds.width - 2 * style.padX)
+    /// Its files may be others now: it is shown anew, whatever it looked like.
+    func forget() {
+        block = nil
+        pictureKeys = []
+    }
+
+    private func showPictures(_ b: NoteBlock, _ images: ImageStore) {
+        // One that isn't there has its name in its place (`BlockDrawing`).
+        let all = images.places(b.type, width: bounds.width - 2 * style.padX).filter { images.size($0.target) != nil }
         let scale = window?.screen.scale ?? traitCollection.displayScale
-        without { picture.frame = CGRect(x: style.padX, y: style.padY, width: size.width, height: size.height) }
-        if picture.superlayer == nil { layer.addSublayer(picture) }
-        let key = "\(ref.target) \(size.width)"
-        guard key != pictureKey else { return }
-        pictureKey = key
-        if let ready = images.cached(ref.target, width: size.width, scale: scale) {
-            without { picture.contents = ready.cgImage }
-            return
-        }
-        without { picture.contents = nil }
-        images.load(ref.target, size: size, scale: scale) { [weak self] image in
-            guard let self, pictureKey == key else { return }
-            picture.contents = image.cgImage
+        while pictures.count > all.count { pictures.removeLast().removeFromSuperlayer() }
+        let old = pictureKeys
+        pictureKeys = all.map { "\($0.target) \($0.frame.width)" }
+        for (n, p) in all.enumerated() {
+            if n == pictures.count { pictures.append(newPicture()) }
+            let picture = pictures[n], key = pictureKeys[n]
+            without { picture.frame = p.frame.offsetBy(dx: style.padX, dy: style.padY) }
+            guard n >= old.count || old[n] != key || picture.contents == nil else { continue }
+            if let ready = images.cached(p.target, width: p.frame.width, scale: scale) {
+                without { picture.contents = ready.cgImage }
+                continue
+            }
+            without { picture.contents = nil }
+            images.load(p.target, size: p.frame.size, scale: scale) { [weak self, weak picture] image in
+                guard let self, n < pictureKeys.count, pictureKeys[n] == key else { return }
+                picture?.contents = image.cgImage
+            }
         }
     }
 
+    /// For tests.
+    var drawnPictures: [CGRect] { pictures.filter { $0.contents != nil }.map(\.frame) }
+
+    private func newPicture() -> CALayer {
+        let p = CALayer()
+        p.contentsGravity = .resize
+        p.masksToBounds = true
+        p.round(Corner.mark)
+        p.backgroundColor = style.fill.resolvedColor(with: traitCollection).cgColor
+        layer.addSublayer(p)
+        return p
+    }
+
     private func recolor() {
-        without { picture.backgroundColor = style.fill.resolvedColor(with: traitCollection).cgColor }
+        let fill = style.fill.resolvedColor(with: traitCollection).cgColor
+        without { for p in pictures { p.backgroundColor = fill } }
         redraw()
     }
 
@@ -310,8 +327,6 @@ private final class Tile: UIView {
     var hiddenCell: CellIndex?
     /// Only the title of a callout is seen.
     var isFolded = false
-    /// A picture covers the block: no name of the file under it.
-    var hasPicture = false
     var images: ImageStore?
     private var block: NoteBlock?
     private var style = EditorStyle.plain
@@ -475,13 +490,16 @@ private final class Tile: UIView {
         case .rule:
             style.line.setFill()
             UIRectFill(CGRect(x: x, y: (full.height / 2).rounded(), width: box.width, height: 1))
-        case .image(let ref):
-            guard !hasPicture else { return }
+        case .image, .gallery:
+            guard let images else { return }
             let font = style.font(size: style.codeSize, weight: .regular)
-            style.fill.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: box.width, height: min(box.height, 44)), cornerRadius: Corner.block).fill()
-            NSAttributedString(string: ref.target, attributes: [.font: font, .foregroundColor: style.dim])
-                .draw(with: CGRect(x: x + 14, y: y + 22 - font.lineHeight / 2, width: box.width - 28, height: max(20, font.lineHeight + 1)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            for p in images.places(b.type, width: box.width) where images.size(p.target) == nil {
+                let f = p.frame.offsetBy(dx: x, dy: y)
+                style.fill.setFill()
+                UIBezierPath(roundedRect: f, cornerRadius: Corner.block).fill()
+                NSAttributedString(string: p.target, attributes: [.font: font, .foregroundColor: style.dim])
+                    .draw(with: CGRect(x: f.minX + 14, y: f.midY - font.lineHeight / 2, width: max(0, f.width - 28), height: max(20, font.lineHeight + 1)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            }
         default:
             break
         }

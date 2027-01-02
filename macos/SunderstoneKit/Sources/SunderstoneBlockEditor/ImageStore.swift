@@ -61,6 +61,16 @@ public final class ImageStore: @unchecked Sendable {
         return CGSize(width: w.rounded(), height: (w * own.height / own.width).rounded(.up))
     }
 
+    /// The pictures of a block and where they are in it, those that aren't
+    /// there too.
+    func places(_ type: BlockType, width: CGFloat) -> [(target: String, frame: CGRect)] {
+        switch type {
+        case .image(let ref): [(ref.target, CGRect(origin: .zero, size: shownSize(ref, width: width)))]
+        case .gallery(let targets): Array(zip(targets, Mosaic.frames(targets.map { size($0).map { $0.width / $0.height } ?? 4 / 3 }, width: width))).map { ($0, $1) }
+        default: []
+        }
+    }
+
     @MainActor func cached(_ target: String, width: CGFloat, scale: CGFloat) -> UIImage? {
         cache.object(forKey: Self.key(target, width * scale))
     }

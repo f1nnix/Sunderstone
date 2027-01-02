@@ -169,14 +169,14 @@ extension BlockEditorView {
         let found = images.forgetMissing()
         let list = document.blocks.indices.filter { i in
             switch document.blocks[i].type {
-            case .image: found
+            case .image, .gallery: found
             case .embed(let ref): images.shownKind(ref) == nil || images.isStale(ref)
             default: false
             }
         }
         guard !list.isEmpty else { return }
         let heights = list.map { ($0, measurer.height(document.blocks[$0], column: column)) }
-        for i in list { if let v = views.removeValue(forKey: document.blocks[i].id) { recycle(v) } }
+        for i in list { if let v = views.removeValue(forKey: document.blocks[i].id) { v.forget(); recycle(v) } }
         setHeights(heights)
         setNeedsLayout()
     }

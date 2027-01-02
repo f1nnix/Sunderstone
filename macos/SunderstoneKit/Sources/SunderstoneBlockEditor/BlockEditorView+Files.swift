@@ -14,6 +14,9 @@ extension BlockEditorView {
     /// Its height is the real one, and not a guess (for tests).
     public func isMeasured(_ i: Int) -> Bool { rows[i].exact }
 
+    /// Where its pictures are in it, those that are drawn by now (for tests).
+    public func pictures(_ i: Int) -> [CGRect] { views[document.blocks[i].id]?.drawnPictures ?? [] }
+
     /// The menu at the caret and the format bar (for tests).
     public var menu: (isOpen: Bool, seen: CGFloat, lit: [CGFloat]) { (panel.isShown, panel.seen, panel.lit) }
     public var formatBar: (isOpen: Bool, seen: CGFloat, lit: [CGFloat]) { (bar.isShown, bar.seen, bar.lit) }
@@ -145,17 +148,23 @@ extension BlockEditorView {
 
     // MARK: Menu
 
-    /// What the menu of a block has for its file or picture.
-    func fileMenu(_ i: Int) -> [UIMenuElement] {
+    /// What the menu of a block has for its file or picture; `p`: where it
+    /// was asked for.
+    func fileMenu(_ i: Int, at p: CGPoint? = nil) -> [UIMenuElement] {
         switch document.blocks[i].type {
         case .embed:
             guard let f = fileViews[document.blocks[i].id] else { return [] }
             return f.menu()
-        case .image(let ref):
-            guard let url = images.locate(ref.target) else { return [] }
-            var list: [UIMenuElement] = [UIAction(title: tr("Открыть"), image: UIImage(systemName: "photo")) { _ in FileHost.open(url) }]
-            list.append(UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in if let self { FileHost.share([url], from: views[document.blocks[min(i, document.blocks.count - 1)].id] ?? self) } })
-            list.append(FileBlockView.reveal(url))
+        case .image, .gallery:
+            // Of several the one under the pointer; without a pointer all.
+            let f = frame(i), all = images.places(document.blocks[i].type, width: f.width - 2 * style.padX)
+            let picked = p.flatMap { p in all.first { $0.frame.contains(CGPoint(x: p.x - f.minX - style.padX, y: p.y - f.minY - style.padY)) } }
+            let urls = (picked.map { [$0] } ?? all).compactMap { images.locate($0.target) }
+            guard let url = urls.first else { return [] }
+            var list: [UIMenuElement] = []
+            if urls.count == 1 { list.append(UIAction(title: tr("Открыть"), image: UIImage(systemName: "photo")) { _ in FileHost.open(url) }) }
+            list.append(UIAction(title: tr("Поделиться…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in if let self { FileHost.share(urls, from: views[document.blocks[min(i, document.blocks.count - 1)].id] ?? self) } })
+            if urls.count == 1 { list.append(FileBlockView.reveal(url)) }
             return [UIMenu(options: .displayInline, children: list)]
         default: return []
         }

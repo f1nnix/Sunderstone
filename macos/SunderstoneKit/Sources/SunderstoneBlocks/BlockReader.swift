@@ -94,6 +94,10 @@ public enum BlockReader {
                 let indent = string(leading(i))
                 add(.image(ImageReference(target: target, width: width, height: height)), lines: i..<(i + 1), depth: depthUnderList(indent), text: string(line.range), indent: indent)
                 i += 1
+            case .gallery(let targets) where targets.allSatisfy(ImageReference.isImage):
+                let indent = string(leading(i))
+                add(.gallery(targets), lines: i..<(i + 1), depth: depthUnderList(indent), text: string(line.range), indent: indent)
+                i += 1
             case .embed(let target, let width, let height, let wiki):
                 let indent = string(leading(i)), text = string(line.range)
                 add(.embed(FileReference(wiki ? target + FileReference.part(text) : target, width: width, height: height)), lines: i..<(i + 1), depth: depthUnderList(indent), text: text, indent: indent)

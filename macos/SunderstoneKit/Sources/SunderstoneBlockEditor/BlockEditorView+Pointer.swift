@@ -340,7 +340,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
     }
 
     /// The menu of a block (the `…` on its right).
-    func blockMenu() -> UIMenu {
+    func blockMenu(at p: CGPoint? = nil) -> UIMenu {
         guard let id = hovered, let i = document.index(of: id) else { return UIMenu() }
         var range = i..<(i + 1)
         if let s = selection, s.contains(i) { range = s.lowerBound..<(s.upperBound + 1) }
@@ -374,7 +374,7 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
                 ]),
             ])
         }
-        return UIMenu(children: (range.count == 1 ? fileMenu(i) : []) + (range.count == 1 || document.isFolded(i) ? foldMenu(i) : []) + [
+        return UIMenu(children: (range.count == 1 ? fileMenu(i, at: p) : []) + (range.count == 1 || document.isFolded(i) ? foldMenu(i) : []) + [
             kinds,
             action(tr("Скопировать"), "doc.on.doc") { e, r in e.copyBlocks(e.document.withSubtrees(r)) },
             action(tr("Дублировать"), "plus.square.on.square") { e, r in e.show(e.document.duplicate(e.document.withSubtrees(r), before: e.place)) },

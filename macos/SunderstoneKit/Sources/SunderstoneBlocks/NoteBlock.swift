@@ -18,6 +18,8 @@ public enum BlockType: Hashable, Sendable {
     /// What follows the opening fence.
     case code(info: String)
     case image(ImageReference)
+    /// `![](a.png, b.png)`: pictures beside each other.
+    case gallery([String])
     /// `![[Note]]` or another file that isn't a picture.
     case embed(FileReference)
     case rule
@@ -39,7 +41,7 @@ public enum BlockType: Hashable, Sendable {
     public var isRich: Bool {
         switch self {
         case .paragraph, .heading, .bullet, .ordered, .task, .quote, .callout: true
-        case .title, .code, .image, .embed, .rule, .table, .math, .comment, .frontmatter, .other: false
+        case .title, .code, .image, .gallery, .embed, .rule, .table, .math, .comment, .frontmatter, .other: false
         }
     }
 
@@ -55,7 +57,7 @@ public enum BlockType: Hashable, Sendable {
     /// front matter is changed as properties.
     public var isEditable: Bool {
         switch self {
-        case .image, .embed, .rule, .table, .frontmatter: false
+        case .image, .gallery, .embed, .rule, .table, .frontmatter: false
         default: true
         }
     }
@@ -243,7 +245,7 @@ public struct NoteBlock: Identifiable, Hashable, Sendable {
             return indent + fence + info + "\n" + (text.isEmpty ? "" : join { $1.isEmpty ? "" : indent + $1 } + "\n") + indent + fence
         case .rule:
             return "---"
-        case .image, .embed, .table, .math, .comment, .frontmatter, .other:
+        case .image, .gallery, .embed, .table, .math, .comment, .frontmatter, .other:
             return text
         }
     }

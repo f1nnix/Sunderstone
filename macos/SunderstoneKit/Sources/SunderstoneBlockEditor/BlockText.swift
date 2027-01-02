@@ -235,7 +235,7 @@ final class Measurer {
         let width = column - CGFloat(b.depth) * style.indentStep
         switch b.type {
         case .rule: return 22
-        case .image(let ref): return images.shownSize(ref, width: width).height + 2 * style.padY
+        case .image, .gallery: return (images.places(b.type, width: width).last?.frame.maxY ?? 44) + 2 * style.padY
         case .table: return TableLayout.of(b, width: width, style).height + 2 * style.padY
         case .embed(let ref): return height(ref, width: width) + 2 * style.padY
         case .frontmatter: return CGFloat(EditorStyle.propertyRows(NoteProperty.read(b.text).count).lines) * style.propertyHeight + 12 + 2 * style.padY
@@ -249,7 +249,7 @@ final class Measurer {
     /// A quick guess, close enough for a scroll bar.
     func estimate(_ b: NoteBlock, column: CGFloat) -> CGFloat {
         switch b.type {
-        case .rule, .image, .frontmatter: return height(b, column: column)
+        case .rule, .image, .gallery, .frontmatter: return height(b, column: column)
         case .embed(let ref): return guess(ref, width: column - CGFloat(b.depth) * style.indentStep) + 2 * style.padY
         case .table: return CGFloat(max(1, b.text.utf8.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) })) * (style.lineHeight + style.cellPad.top + style.cellPad.bottom) + 2 * style.padY
         default: break

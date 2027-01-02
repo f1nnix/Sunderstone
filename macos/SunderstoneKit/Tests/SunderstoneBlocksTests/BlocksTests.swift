@@ -17,6 +17,7 @@ private func shape(_ d: BlockDocument) -> [String] {
         case .callout: "!"
         case .code: "code"
         case .image: "img"
+        case .gallery(let all): "imgs \(all.joined(separator: "+"))"
         case .embed: "embed"
         case .rule: "hr"
         case .table: "table"
@@ -377,4 +378,28 @@ struct SplitMix: RandomNumberGenerator {
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
     }
+}
+
+@Test func picturesPutInTogetherAreOneBlock() {
+    let text = "![](a.png, Фото/b.jpg, <c, d.heic>)\n\n- item\n  ![](a.png, b.png)\n\n![](a.png, notes.pdf)\n"
+    let d = BlockDocument(text: text)
+    #expect(d.blocks.first?.type == .gallery(["a.png", "Фото/b.jpg", "c, d.heic"]))
+    #expect(d.blocks.last?.type == .other, "with another file it stays as it is written")
+    #expect(d.text == text)
+}
+
+@Test func aMosaicFillsTheColumn() {
+    let ratios: [CGFloat] = [1.5, 1, 0.75, 1.5, 1.5, 1], all = Mosaic.frames(ratios, width: 600)
+    #expect(all.count == ratios.count)
+    for (f, r) in zip(all, ratios) { #expect(abs(f.width - f.height * r) <= 2, "whole, in its proportions") }
+    let rows = Dictionary(grouping: all, by: \.minY), last = rows.keys.max()
+    #expect(rows.count > 1)
+    for (y, row) in rows where y != last { #expect(row.map(\.maxX).max() == 600) }
+    #expect(all.allSatisfy { $0.height <= 200 }, "no row is higher than what it aims at")
+    for (a, b) in zip(all, all.dropFirst()) { #expect(a.minY < b.minY ? b.minY == a.maxY + 4 : abs(b.minX - a.maxX - 4) <= 1) }
+    // Two wide ones side by side, on a phone too.
+    #expect(Set(Mosaic.frames([1.5, 1.5], width: 358).map(\.minY)) == [0])
+    // Sizes nobody can have.
+    #expect(Mosaic.frames([0, .infinity, .nan], width: 300).allSatisfy { $0.width > 0 && $0.height > 0 })
+    #expect(Mosaic.frames([1], width: 0).isEmpty && Mosaic.frames([], width: 300).isEmpty)
 }

@@ -355,7 +355,7 @@ extension BlockEditorView: UIContextMenuInteractionDelegate {
         if id == editedID, textView.frame.contains(p), document.blocks[i].type != .table { return nil }
         hovered = id
         if editedID != id, !(selection?.contains(i) ?? false) { go(to: .blocks(anchor: id, head: id), reveal: false) }
-        let menu = blockMenu()
+        let menu = blockMenu(at: p)
         guard let link = link(at: p) else { return UIContextMenuConfiguration(actionProvider: { _ in menu }) }
         let open = UIMenu(options: .displayInline, children: [
             UIAction(title: tr("Открыть ссылку"), image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in self?.onOpen(link, false) },

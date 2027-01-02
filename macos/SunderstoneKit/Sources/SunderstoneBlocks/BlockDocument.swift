@@ -230,7 +230,7 @@ public final class BlockDocument {
     private static func newlinesNeeded(_ a: NoteBlock, _ b: NoteBlock) -> Int {
         switch (a.type, b.type) {
         case (.paragraph, .paragraph), (.paragraph, .rule), (.paragraph, .table): 2
-        case (.table, .paragraph), (.table, .table), (.table, .image), (.table, .embed), (.table, .math), (.table, .comment), (.table, .other): 2
+        case (.table, .paragraph), (.table, .table), (.table, .image), (.table, .gallery), (.table, .embed), (.table, .math), (.table, .comment), (.table, .other): 2
         case (.quote, .quote), (.quote, .callout), (.callout, .quote), (.callout, .callout): 2
         case (_, .paragraph) where a.type.isList: 2
         default: 1

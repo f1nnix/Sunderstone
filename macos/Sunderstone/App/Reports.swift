@@ -578,6 +578,15 @@ final class NotesFolder {
         editor.focus()
         editor.onAttach([.image(UIImage(systemName: "star")!.pngData()!, ext: "png")])
         check("a pasted picture is a file and a link to it", await until(6) { self.editor.document.blocks.count > n && self.editor.document.text.contains("![") }, String(editor.document.text.suffix(80)) + " \(main.note.shown?.path ?? "none") \(store.note?.attached.count ?? -1)")
+        // Two at once: one block with both, side by side.
+        editor.onAttach(["sun.max", "moon"].map { .image(UIImage(systemName: $0)!.pngData()!, ext: "png") })
+        func pair() -> Int? { editor.document.blocks.firstIndex { if case .gallery(let all) = $0.type { all.count == 2 } else { false } } }
+        check("two pictures put in at once are one block", await until(6) { pair() != nil }, String(editor.document.text.suffix(120)))
+        if let i = pair() {
+            check("both are drawn", await until(6) { self.editor.pictures(i).count == 2 }, "\(editor.pictures(i))")
+            let p = editor.pictures(i), block = editor.rectOfBlock(i)
+            check("side by side, inside it", p.count == 2 && p[0].minY == p[1].minY && p[0].maxX < p[1].minX && p.allSatisfy { CGRect(origin: .zero, size: block.size).contains($0) }, "\(p) in \(block)")
+        }
     }
 
     /// What other apps give: opened files, and what the share extension
