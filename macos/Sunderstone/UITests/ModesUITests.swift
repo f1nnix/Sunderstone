@@ -59,4 +59,33 @@ import XCTest
         wait("the first touch picks it") { p.isSelected }
         XCTAssertFalse(keyboard.exists)
     }
+
+    /// The box is small; a finger beside it means it all the same.
+    func testATaskIsTickedBesideItsBox() throws {
+        let file = folder.appending(path: "Дела.md")
+        let text = "Купить:\n\n- [ ] Хлеб\n- [ ] Молоко\n\nИ ещё:\n\n- [ ] Позвонить\n\nВсё.\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        app.terminate()
+        app.launch()
+        row("Дела").tap()
+        let bread = paragraph("Хлеб"), milk = paragraph("Молоко"), call = paragraph("Позвонить")
+        XCTAssert(call.waitForExistence(timeout: 5), "the note is open")
+        func tap(_ e: XCUIElement, _ x: CGFloat, _ y: CGFloat) { e.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: e.frame.height / 2 + y)).tap() }
+        func wait(_ what: String, _ done: [String]) {
+            let want = done.reduce(text) { $0.replacingOccurrences(of: "- [ ] \($1)", with: "- [x] \($1)") }
+            self.wait(what, 8) { (try? String(contentsOf: file, encoding: .utf8)) == want }
+        }
+        tap(call, -9, 0)
+        wait("to the left of it", ["Позвонить"])
+        tap(call, 10, 19)
+        wait("under it", [])
+        tap(call, 10, -19)
+        wait("over it", ["Позвонить"])
+        // Of two the nearer one.
+        tap(bread, 10, 9)
+        wait("the upper one", ["Позвонить", "Хлеб"])
+        tap(milk, 10, -9)
+        wait("the lower one", ["Позвонить", "Хлеб", "Молоко"])
+        XCTAssertFalse(keyboard.exists, "nothing is being written")
+    }
 }

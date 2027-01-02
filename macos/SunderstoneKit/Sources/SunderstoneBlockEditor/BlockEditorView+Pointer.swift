@@ -141,10 +141,29 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
         return !isFixed(i) && (editedID != nil || hasNothingToPick(i) || !isAsleep && place == .blocks(anchor: id, head: id))
     }
 
+    /// The task whose box is meant at `p`. A finger gets 44 points both ways,
+    /// more than a row has: to the left, where nothing is, and a little over
+    /// and under the row. Between two boxes the nearer one is meant.
+    func taskBox(at p: CGPoint) -> Int? {
+        let least: CGFloat = UIDevice.current.userInterfaceIdiom == .mac ? 0 : 44
+        func middle(_ i: Int) -> CGFloat { frame(i).minY + style.padY + style.lineHeight / 2 }
+        func isMeant(_ i: Int) -> Bool {
+            guard case .task = document.blocks[i].type else { return false }
+            let f = frame(i), end = textFrame(i).minX - 2
+            guard p.x < end, p.x > min(f.minX, end - least) else { return false }
+            return p.y < max(f.minY + style.lineHeight + 2, middle(i) + least / 2)
+        }
+        if let i = block(at: p.y), isMeant(i) { return i }
+        return [-least / 2, least / 2].compactMap { block(at: p.y + $0) }
+            .filter { isMeant($0) && abs(middle($0) - p.y) < least / 2 }
+            .min { abs(middle($0) - p.y) < abs(middle($1) - p.y) }
+    }
+
     public func click(_ p: CGPoint, extend: Bool = false) {
         guard let i = block(at: p.y) else { return }
         panel.close()
         goalX = nil
+        if !readOnly, !(extend && !isAsleep && place != nil), let t = taskBox(at: p) { return toggleTasks(t..<(t + 1)) }
         // What is written under a folded heading would be in it.
         let b = document.blocks[i], last = document.shown(after: i) == nil && !(document.isFolded(i) && !b.type.isList && canWrite(i))
         if b.type == .frontmatter, p.y <= frame(i).maxY, !readOnly || isLocked {
@@ -161,7 +180,6 @@ extension BlockEditorView: UIGestureRecognizerDelegate {
             let end = rows.count
             return show(Edit(change: document.replace(end..<end, with: [new], before: place, after: to), place: to))
         }
-        if case .task = b.type, !readOnly, p.x < textFrame(i).minX - 2, p.y < frame(i).minY + style.lineHeight + 2, p.x > frame(i).minX { return toggleTasks(i..<(i + 1)) }
         guard clickWrites(i) else { return go(to: .blocks(anchor: b.id, head: b.id), reveal: false) }
         if b.type == .table {
             let t = tableLayout(i), f = frame(i), q = CGPoint(x: p.x - f.minX - style.padX + shift(i), y: p.y - f.minY - style.padY)

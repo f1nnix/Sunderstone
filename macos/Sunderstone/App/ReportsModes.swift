@@ -86,6 +86,16 @@ extension AppScenario {
         key(UIKeyCommand.inputEscape)
         press(task, 10)
         check("a task is ticked at once", editor.document.text.contains("- [x] Задача") && isPicked(table), state)
+        if UIDevice.current.userInterfaceIdiom != .mac {
+            // A finger has 44 points, more than the row.
+            let r = editor.rectOfBlock(task), middle = r.minY + 14
+            var ticked = true
+            for (x, y) in [(-10, 0), (10, -20), (10, 20), (-10, 20)] as [(CGFloat, CGFloat)] {
+                editor.click(CGPoint(x: r.minX + x, y: middle + y))
+                ticked.toggle()
+                check("so it is at \(Int(x)), \(Int(y)) from its box", editor.document.text.contains(ticked ? "- [x] Задача" : "- [ ] Задача") && isPicked(table), state)
+            }
+        }
         press(last)
         key("\r")
         type("\n")
